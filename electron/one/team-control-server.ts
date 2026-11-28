@@ -22,6 +22,7 @@ import { currentOneHistoryExecution, prepareOnePersonalIntegrationsNative } from
 import { personalDataHash, personalDataError } from './personal-data-store';
 import type { PersonalDataTarget } from '../../shared/one-personal-data';
 import { getDb } from '../store/db';
+import { guardPastedSecretInChat, guardTeamControlRequest, secretInRequestRefusal } from "./pasted-secret-guard";
 import { supervisorError } from "../../shared/one-supervisor";
 import { WORK_SESSION_TOOL_NAMES } from "../../shared/work-session-tools";
 import type { RuntimeStatus, RuntimeSelection } from "../../shared/types";
@@ -147,6 +148,13 @@ async function dispatchOneSupervisorToolUnrecorded(binding: Pick<OneTeamCapabili
     const phoneTool = personalOnePhoneToolName(name);
     if (phoneTool) {
       return (await import('./personal-one-phone-dispatch')).personalOnePhoneDispatch(binding, phoneTool, input);
+    }
+    // A secret the person pasted never leaves in a tool's words (pasted-secret-guard.ts): cut out of the brief or message, or the call is refused. One place for both hosts
+    // (Main here, the background service through supervisor-native-runtime) and for every runtime: they all reach these tools through this function. A call with no secret keeps its own object.
+    {
+      const guarded = guardPastedSecretInChat(name, input, binding.chatId);
+      if (guarded.action === "refused") return secretInRequestRefusal();
+      input = guarded.input as Record<string, unknown>;
     }
     const terminalAppCall=name === "one_app_call" && typeof input.operation === "string" &&
       (require("../app-control/policy") as typeof import("../app-control/policy")).isAppControlTerminalOperation(input.operation,
@@ -422,6 +430,13 @@ async function handleOneTeamControlRequestUnchecked(request: Record<string, unkn
   if (!tokenMatches(request.token, serverToken)) throw new Error("one-team-capability-invalid");
   const binding = typeof request.capabilityId === "string" ? capabilities.get(request.capabilityId) : undefined;
   if (!binding) throw new Error("one-team-capability-invalid");
+  // The words of the other operations that leave the turn (a teammate's brief, a message into another conversation, a room's say, a saved automation, a Toolchain call): the pasted-secret guard.
+  // The `supervisor` operation is guarded in dispatchOneSupervisorTool, the one place both hosts run it.
+  {
+    const guarded = guardTeamControlRequest(binding.chatId, request);
+    if (guarded === "refused") return secretInRequestRefusal();
+    request = guarded;
+  }
   // A message to another conversation of the same project (harness/deliver.ts): its own door, before any scope's list, and only for a capability
   // that was granted the tool. The sender is the capability's conversation and run - never a field of the call.
   if (request.operation === "message") {

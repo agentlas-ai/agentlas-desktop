@@ -1285,6 +1285,8 @@ const PORTS: PortDefinition[] = [
           return nested.status === "ok" ? ok(nested.data)
             : { status: nested.status, reason: nested.reason ?? nested.status, ...(nested.next ? { next: nested.next } : {}), ...(nested.data !== undefined ? { data: nested.data } : {}) };
         }
+        // A secret the person pasted never goes into an app operation's arguments (one_app_call has the same guard in one/team-control-server.ts; the owner's own surface "ui" is not a model).
+        if (ctx.chatId !== "ui" && (await import("../one/pasted-secret-guard")).guardPastedSecretInChat("app.call", read.args, ctx.chatId).action === "refused") return refused("secret_in_request");
         // An automation a model saves from a conversation inside a project belongs to that project (harness/automation-chat-project.ts).
         read.resolved.push(...(await import("./automation-chat-project")).defaultAutomationFromChat(read.operation, read.args, ctx.chatId));
         // Who may reach what (harness/tool-isolation.ts, one table) and the card for a delete or a send (harness/app-call-approval.ts,).

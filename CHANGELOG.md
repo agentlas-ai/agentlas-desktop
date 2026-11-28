@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.16 — 2026-11-29
+
+- Pasted keys: a key, token or password you paste into a conversation is no longer copied by the model into what it hands on. The brief of a hand-off or a Work session, a message into another conversation, a check-in and a teammate's brief go out with the value replaced by `[removed]`.
+- Automations, Toolchains, app operations and your personal page: a call that would carry a key you pasted in that conversation, or a provider key, JWT or private-key block, is refused instead of being saved or run with the key inside.
+
+This release binds Agentlas OS v1.2.100 at d35501658a1d0a6388a4ad6ac598c432d7080901; public runtime asset `agentlas-os-runtime-v1.2.100.tar.gz` is pinned at SHA-256 `2b05ea65514251b7c39b6e2e94ab5acd8077ad20f8f9ccbdf4ca37b91369892f`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.15 — 2026-11-28
 
 - Agentlas 2.0 move: when the move to 2.0 pauses, the status line now always says why and what ends the pause (for example waiting for the Agentlas update in Claude Code and Codex, being offline, or the next app start), instead of showing "Move paused" alone.
