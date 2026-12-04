@@ -74,6 +74,17 @@ export function prepareReleaseVerification() {
   if (harness) return harness;
   // Read and authenticate every byte before any verifier is executable.
   const files = Object.entries(pins).map(([name, digest]) => {
+    // A verifier that also has a current pin is served at its current bytes here too, so a caller that runs the
+    // harness copy directly (package-mac.sh) checks the same thing as releaseVerificationFile() does.
+    if (Object.hasOwn(currentPins, name)) {
+      const source = [join(root, "scripts", name), join(verificationRepository, "scripts", name)].find(candidate => existsSync(candidate));
+      if (!source) throw new Error(`Current private release verifier is missing: ${name}`);
+      const current = readFileSync(source);
+      if (createHash("sha256").update(current).digest("hex") !== currentPins[name]) {
+        throw new Error(`Current private release verifier SHA-256 mismatch: ${name}`);
+      }
+      return [name, current];
+    }
     const bytes = execFileSync("git", ["-C", verificationRepository, "show", `${predecessor}:scripts/${name}`], {
       cwd: root, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
     });
