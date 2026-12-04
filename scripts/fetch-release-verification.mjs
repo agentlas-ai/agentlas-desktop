@@ -32,6 +32,7 @@ let currentHarness;
 // An exact source archive has no ignored scripts; its original repository may
 // supply only these hash-bound bytes, never an arbitrary replacement verifier.
 const currentPins = {
+  "verify-packaged-workforce-runtime.cjs": "a5c99f6772bb3c75dc5823a7ff975a0a18b9c6468355137e3972df81d8af2eab",
   "verify-updater-withdrawn-release-guard.mjs": "71eb64235395257297ee37ddc26d3cee486c9b5bb355310d52fcfd7b6d716861",
   "verify-unanswerable-questions-hidden.mjs": "9fb5dbc618cf61511c52b171273939ab6d024bf152039ccf2c8c949c70d8b554",
 };

@@ -300,7 +300,7 @@ jobs:
           const cp = require('node:child_process');
           const manifestBytes = cp.execFileSync('git', ['-C', '.release-private-verification', 'show', `${process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_REF}:release-verification/desktop/manifest.json`]);
           const manifestDigest = crypto.createHash('sha256').update(manifestBytes).digest('hex');
-          if (manifestDigest !== process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_MANIFEST_SHA256 || manifestDigest !== '4c9ec5a411c7056c045c32f09cf079892285ec1cc3140ac2d1e817dbfbc5695f') throw new Error('Private Mac verification manifest digest mismatch');
+          if (manifestDigest !== process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_MANIFEST_SHA256 || manifestDigest !== '779788659fa5c0d2925375a340ea485db4d1430d1acce4c0a59f84a0a18d0a28') throw new Error('Private Mac verification manifest digest mismatch');
           const manifest = JSON.parse(manifestBytes);
           const approvedPins = new Map(Object.entries({
             "scripts/composer-event-sync-contract.mjs": "f13850e468e55431cb071b8f9ce83f707d5d00b05697e72bf9debdab00793857",
@@ -351,9 +351,10 @@ jobs:
             "scripts/lib/owned-node-fixture.cjs": "c05cdcc8ce5c3bb3591e51e865579cb563de997a93cfb14e97c4e0a7f92cc3fa",
             "scripts/lib/owned-core-fixture.cjs": "8ff3977b0c5a426864254dade21410eec98d6841532e29bde2dfeb22923e6223",
             "scripts/lib/owned-core-bootstrap.py": "487b33baa760907911c800bf784d7eb890b4e1a26f98b9cef5c48e2cdac90ca9",
-            "scripts/run-owned-release-gates.cjs": "d32e6153a1a2ebba0539be3d409dd077859d58ddf4c68e17599d4910c122db4e"
+            "scripts/run-owned-release-gates.cjs": "d32e6153a1a2ebba0539be3d409dd077859d58ddf4c68e17599d4910c122db4e",
+            "scripts/verify-packaged-workforce-runtime.cjs": "a5c99f6772bb3c75dc5823a7ff975a0a18b9c6468355137e3972df81d8af2eab"
           }));
-          if (manifest.files?.length !== 49 || approvedPins.size !== 49) throw new Error('All original private Mac verification entries and owned fixture lifecycles are required');
+          if (manifest.files?.length !== 50 || approvedPins.size !== 50) throw new Error('All original private Mac verification entries and owned fixture lifecycles are required');
           if (manifest.schema !== 'agentlas.private-release-verification.v1' || !Array.isArray(manifest.files)) throw new Error('Invalid private verification manifest');
           const seen = new Set();
           const sourceCommit = require('node:child_process').execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}']).toString().trim();
@@ -655,7 +656,7 @@ jobs:
           const cp = require('node:child_process');
           const manifestBytes = cp.execFileSync('git', ['-C', '.release-private-verification', 'show', `${process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_REF}:release-verification/desktop/manifest.json`]);
           const manifestDigest = crypto.createHash('sha256').update(manifestBytes).digest('hex');
-          if (manifestDigest !== process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_MANIFEST_SHA256 || manifestDigest !== '4c9ec5a411c7056c045c32f09cf079892285ec1cc3140ac2d1e817dbfbc5695f') throw new Error('Private Mac verification manifest digest mismatch');
+          if (manifestDigest !== process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_MANIFEST_SHA256 || manifestDigest !== '779788659fa5c0d2925375a340ea485db4d1430d1acce4c0a59f84a0a18d0a28') throw new Error('Private Mac verification manifest digest mismatch');
           const manifest = JSON.parse(manifestBytes);
           const approvedPins = new Map(Object.entries({
             "scripts/composer-event-sync-contract.mjs": "f13850e468e55431cb071b8f9ce83f707d5d00b05697e72bf9debdab00793857",
@@ -706,9 +707,10 @@ jobs:
             "scripts/lib/owned-node-fixture.cjs": "c05cdcc8ce5c3bb3591e51e865579cb563de997a93cfb14e97c4e0a7f92cc3fa",
             "scripts/lib/owned-core-fixture.cjs": "8ff3977b0c5a426864254dade21410eec98d6841532e29bde2dfeb22923e6223",
             "scripts/lib/owned-core-bootstrap.py": "487b33baa760907911c800bf784d7eb890b4e1a26f98b9cef5c48e2cdac90ca9",
-            "scripts/run-owned-release-gates.cjs": "d32e6153a1a2ebba0539be3d409dd077859d58ddf4c68e17599d4910c122db4e"
+            "scripts/run-owned-release-gates.cjs": "d32e6153a1a2ebba0539be3d409dd077859d58ddf4c68e17599d4910c122db4e",
+            "scripts/verify-packaged-workforce-runtime.cjs": "a5c99f6772bb3c75dc5823a7ff975a0a18b9c6468355137e3972df81d8af2eab"
           }));
-          if (manifest.files?.length !== 49 || approvedPins.size !== 49) throw new Error('All original private Mac verification entries and owned fixture lifecycles are required');
+          if (manifest.files?.length !== 50 || approvedPins.size !== 50) throw new Error('All original private Mac verification entries and owned fixture lifecycles are required');
           if (manifest.schema !== 'agentlas.private-release-verification.v1' || !Array.isArray(manifest.files)) throw new Error('Invalid private verification manifest');
           const seen = new Set();
           const sourceCommit = require('node:child_process').execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}']).toString().trim();
@@ -1056,7 +1058,7 @@ jobs:
           const cp = require('node:child_process');
           const manifestBytes = cp.execFileSync('git', ['-C', '.release-private-verification', 'show', `${process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_REF}:release-verification/desktop/manifest.json`]);
           const manifestDigest = crypto.createHash('sha256').update(manifestBytes).digest('hex');
-          if (manifestDigest !== process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_MANIFEST_SHA256 || manifestDigest !== '4c9ec5a411c7056c045c32f09cf079892285ec1cc3140ac2d1e817dbfbc5695f') throw new Error('Private Mac verification manifest digest mismatch');
+          if (manifestDigest !== process.env.AGENTLAS_MAC_PRIVATE_VERIFICATION_MANIFEST_SHA256 || manifestDigest !== '779788659fa5c0d2925375a340ea485db4d1430d1acce4c0a59f84a0a18d0a28') throw new Error('Private Mac verification manifest digest mismatch');
           const manifest = JSON.parse(manifestBytes);
           const approvedPins = new Map(Object.entries({
             "scripts/composer-event-sync-contract.mjs": "f13850e468e55431cb071b8f9ce83f707d5d00b05697e72bf9debdab00793857",
@@ -1107,9 +1109,10 @@ jobs:
             "scripts/lib/owned-node-fixture.cjs": "c05cdcc8ce5c3bb3591e51e865579cb563de997a93cfb14e97c4e0a7f92cc3fa",
             "scripts/lib/owned-core-fixture.cjs": "8ff3977b0c5a426864254dade21410eec98d6841532e29bde2dfeb22923e6223",
             "scripts/lib/owned-core-bootstrap.py": "487b33baa760907911c800bf784d7eb890b4e1a26f98b9cef5c48e2cdac90ca9",
-            "scripts/run-owned-release-gates.cjs": "d32e6153a1a2ebba0539be3d409dd077859d58ddf4c68e17599d4910c122db4e"
+            "scripts/run-owned-release-gates.cjs": "d32e6153a1a2ebba0539be3d409dd077859d58ddf4c68e17599d4910c122db4e",
+            "scripts/verify-packaged-workforce-runtime.cjs": "a5c99f6772bb3c75dc5823a7ff975a0a18b9c6468355137e3972df81d8af2eab"
           }));
-          if (manifest.files?.length !== 49 || approvedPins.size !== 49) throw new Error('All original private Mac verification entries and owned fixture lifecycles are required');
+          if (manifest.files?.length !== 50 || approvedPins.size !== 50) throw new Error('All original private Mac verification entries and owned fixture lifecycles are required');
           if (manifest.schema !== 'agentlas.private-release-verification.v1' || !Array.isArray(manifest.files)) throw new Error('Invalid private verification manifest');
           const seen = new Set();
           const sourceCommit = require('node:child_process').execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}']).toString().trim();

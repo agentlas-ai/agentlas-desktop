@@ -148,7 +148,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: agentlas-ai/agentlas-science
-          ref: f8e84b57e7e8d383dacf7bddad12db05ad52eecd
+          ref: aeab2b9ad607facf5c7ef6e2910fd5b432bf8574
           token: ${{ secrets.AGENTLAS_DESKTOP_RELEASE_TOKEN }}
           path: .release-private-verification
           sparse-checkout: release-verification/desktop
@@ -158,7 +158,7 @@ jobs:
         shell: bash
         run: |
           node scripts/run-private-release-gate.cjs PORTABLE_VERIFIER_MATERIALIZE -- bash -e -o pipefail -s <<'AGENTLAS_PRIVATE_STAGE'
-          test "$(git -C .release-private-verification rev-parse HEAD)" = "f8e84b57e7e8d383dacf7bddad12db05ad52eecd"
+          test "$(git -C .release-private-verification rev-parse HEAD)" = "aeab2b9ad607facf5c7ef6e2910fd5b432bf8574"
           node <<'NODE'
           const fs = require('node:fs');
           const path = require('node:path');
@@ -172,7 +172,7 @@ jobs:
           for (const entry of manifest.files) {
             if (!/^scripts\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+$/.test(entry.path) || entry.path.includes('..') || seen.has(entry.path)) throw new Error('Invalid verification path');
             seen.add(entry.path);
-            const bytes = require('node:child_process').execFileSync('git', ['-C', '.release-private-verification', 'show', `f8e84b57e7e8d383dacf7bddad12db05ad52eecd:release-verification/desktop/${entry.path}`]);
+            const bytes = require('node:child_process').execFileSync('git', ['-C', '.release-private-verification', 'show', `aeab2b9ad607facf5c7ef6e2910fd5b432bf8574:release-verification/desktop/${entry.path}`]);
             if (crypto.createHash('sha256').update(bytes).digest('hex') !== entry.sha256) throw new Error('Verification file digest mismatch');
             if (sourcePaths.has(entry.path)) {
               if (!fs.existsSync(entry.path) || !fs.lstatSync(entry.path).isFile()) throw new Error('Committed runtime file is missing from the release source');
@@ -414,7 +414,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: agentlas-ai/agentlas-science
-          ref: f8e84b57e7e8d383dacf7bddad12db05ad52eecd
+          ref: aeab2b9ad607facf5c7ef6e2910fd5b432bf8574
           token: ${{ secrets.AGENTLAS_DESKTOP_RELEASE_TOKEN }}
           path: .release-private-verification
           sparse-checkout: release-verification/desktop
@@ -424,7 +424,7 @@ jobs:
         shell: bash
         run: |
           node scripts/run-private-release-gate.cjs PORTABLE_VERIFIER_MATERIALIZE -- bash -e -o pipefail -s <<'AGENTLAS_PRIVATE_STAGE'
-          test "$(git -C .release-private-verification rev-parse HEAD)" = "f8e84b57e7e8d383dacf7bddad12db05ad52eecd"
+          test "$(git -C .release-private-verification rev-parse HEAD)" = "aeab2b9ad607facf5c7ef6e2910fd5b432bf8574"
           node <<'NODE'
           const fs = require('node:fs');
           const path = require('node:path');
@@ -438,7 +438,7 @@ jobs:
           for (const entry of manifest.files) {
             if (!/^scripts\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+$/.test(entry.path) || entry.path.includes('..') || seen.has(entry.path)) throw new Error('Invalid verification path');
             seen.add(entry.path);
-            const bytes = require('node:child_process').execFileSync('git', ['-C', '.release-private-verification', 'show', `f8e84b57e7e8d383dacf7bddad12db05ad52eecd:release-verification/desktop/${entry.path}`]);
+            const bytes = require('node:child_process').execFileSync('git', ['-C', '.release-private-verification', 'show', `aeab2b9ad607facf5c7ef6e2910fd5b432bf8574:release-verification/desktop/${entry.path}`]);
             if (crypto.createHash('sha256').update(bytes).digest('hex') !== entry.sha256) throw new Error('Verification file digest mismatch');
             if (sourcePaths.has(entry.path)) {
               if (!fs.existsSync(entry.path) || !fs.lstatSync(entry.path).isFile()) throw new Error('Committed runtime file is missing from the release source');
