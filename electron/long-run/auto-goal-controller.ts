@@ -5,14 +5,16 @@ import { managedOneConfigured } from "../managed-one/auth";
  */
 import type { GoalIntakeDecision, GoalCriterion, GoalSourceMessage } from "../../shared/auto-goal";
 import { admitsAutomaticGoal } from "../../shared/auto-goal";
-import { LONG_RUN_TERMINAL_STATUSES, type LongRunBudget } from "../../shared/long-run";
+import { LONG_RUN_TERMINAL_STATUSES, isKnownLongRunSurface, type LongRunBudget } from "../../shared/long-run";
 import { getDb } from "../store/db";
 import { createStoredAutomaticGoal } from "../store/chat-goals";
 import { closeGoal } from "../store/goal-close";
 import { setChatGoalBinding } from "../store/chats";
 import {
-  appendLongRunEvent, bindCurrentGoalRevisionToLongRun, createLongRun, getLongRun, getLongRunByGoalId,
-  longRunContinueDecision, resumeLongRunByUser, transitionLongRun, type LongRunRecord,
+  bindCurrentGoalRevisionToLongRun,
+  createLongRun,
+  getLongRunByGoalId,
+  type LongRunRecord,
 } from "../store/long-runs";
 
 function userSource(chatId: string, messageId: string): GoalSourceMessage {
@@ -59,7 +61,8 @@ export function admitJudgedAutomaticGoal(input: {
   return getDb().transaction(() => {
     const chat = getDb().prepare("SELECT goal_id, origin_surface, project_id FROM chats WHERE id = ?").get(input.chatId) as
       { goal_id: string | null; origin_surface: string | null; project_id: string | null } | undefined;
-    if (!chat || chat.origin_surface === "science") throw new Error("auto_goal_surface_not_supported");
+    // A chat whose surface this app does not know (an earlier build's or another product's) gets no Goal of its own.
+    if (!chat || (chat.origin_surface !== null && !isKnownLongRunSurface(chat.origin_surface))) throw new Error("auto_goal_surface_not_supported");
     if (chat.goal_id && chat.goal_id !== input.goalId) {
       const priorRun = getLongRunByGoalId(chat.goal_id);
       // Older releases could leave a chat bound to a campaign that had already
@@ -85,44 +88,5 @@ export function admitJudgedAutomaticGoal(input: {
     const bound = bindCurrentGoalRevisionToLongRun(run.id, run.version);
     setChatGoalBinding(input.chatId, input.goalId);
     return bound;
-  }).immediate();
-}
-
-/** Persist control before adapter interruption. A non-settled worker leaves
- * pausing/cancelling durable; the adapter must settle it after interrupt returns.
- */
-export function controlAutomaticGoal(input: {
-  runId: string;
-  sourceMessageId: string;
-  command: "pause" | "cancel" | "resume";
-  expectedVersion?: number;
-  appInstanceId: string;
-}): LongRunRecord {
-  return getDb().transaction(() => {
-    let run = getLongRun(input.runId);
-    if (!run || run.surface === "science" || !run.rootChatId) throw new Error("auto_goal_control_not_allowed");
-    const source = userSource(run.rootChatId, input.sourceMessageId);
-    if (LONG_RUN_TERMINAL_STATUSES.has(run.status)) return run;
-    if (input.command === "resume") {
-      if (input.expectedVersion === undefined) throw new Error("auto_goal_resume_version_required");
-      // Resume retains historical usage and uncertain effects without making either a stop gate.
-      getDb().prepare(`UPDATE chat_goal_contracts SET status = 'active', completed_at = NULL, updated_at = ?
-        WHERE goal_id = ? AND chat_id = ? AND status = 'blocked'`).run(new Date().toISOString(), run.goalId, run.rootChatId);
-      run = resumeLongRunByUser(run.id, input.appInstanceId, input.expectedVersion);
-      if (!longRunContinueDecision(run.goalId)?.continue) throw new Error("auto_goal_resume_not_ready");
-    } else if (input.command === "cancel") {
-      run = transitionLongRun({ runId: run.id, to: ["draft", "paused", "blocked"].includes(run.status) ? "cancelled" : "cancelling", actorKind: "user" });
-    } else if (!["paused", "pausing", "cancelling"].includes(run.status)) {
-      run = transitionLongRun({ runId: run.id, to: ["draft", "queued", "blocked"].includes(run.status) ? "paused" : "pausing", actorKind: "user", reason: "user" });
-    }
-    const unsettled = getDb().prepare("SELECT COUNT(*) AS n FROM long_run_worker_attempts WHERE run_id = ? AND state = 'running'")
-      .get(run.id) as { n: number };
-    if (unsettled.n === 0 && ["pausing", "cancelling"].includes(run.status)) {
-      run = transitionLongRun({ runId: run.id, to: run.status === "pausing" ? "paused" : "cancelled", actorKind: "host", reason: "user" });
-    }
-    if (run.status === "cancelled") closeGoal(run.goalId, "cancelled", "owner-stop", { reason: "user" }); // contract, link, tasks, due line: the one close
-    appendLongRunEvent({ runId: run.id, kind: "run.user_control", actorKind: "user", actorId: source.messageId,
-      payload: { command: input.command, status: run.status } });
-    return getLongRun(run.id)!;
   }).immediate();
 }

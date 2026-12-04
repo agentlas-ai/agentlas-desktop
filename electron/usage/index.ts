@@ -25,14 +25,12 @@ import type {
 import { getDb } from "../store/db";
 import { claudeUsageIdentityFile, currentClaudeUsageAccountFingerprint, getClaudeUsage } from "./claude";
 import { codexAuthFile, currentCodexUsageAccountFingerprint, getCodexUsage } from "./codex";
-import { getGrokUsage } from "./grok";
 import { currentKimiUsageAccountFingerprint, currentKimiUsageCredentialFingerprint, getKimiUsage, kimiUsageIdentityFiles } from "./kimi";
 import { localTokensForAsync } from "./local-logs";
-import { readProviderHealth } from "./provider-health";
 import { UsageRetryGate } from "./retry-policy";
 import { userDataPath } from "../runtime-paths";
 import { cliUserHome } from "../runtime/product-home-identity";
-import { isPaidOverageUsageWindow, isSupportedProviderUsageWindow, providerQuotaExhausted } from "../../shared/runtime-quota";
+import { isSupportedProviderUsageWindow, providerQuotaExhausted } from "../../shared/runtime-quota";
 
 // 하이브리드 사용량(ccusage + agentcat 절충):
 //  - 서버 usage API = 정확한 리밋 %·리셋 시각. 단 rate limit이 짜서 자주 못 친다.
@@ -123,7 +121,6 @@ function saveLastGood(): void {
 const ADAPTERS: Array<{ id: UsageRetryProviderId; fn: () => Promise<ProviderUsage | null> }> = [
   { id: "claude-code", fn: getClaudeUsage },
   { id: "codex", fn: getCodexUsage },
-  { id: "grok", fn: getGrokUsage },
   { id: "kimi", fn: getKimiUsage },
 ];
 
@@ -455,38 +452,6 @@ export function invalidateUsage(providerId?: string): void {
   }
 }
 
-/**
- * 역할 풀 선택용 동기 peek — 네트워크를 절대 치지 않는다. 마지막 정상
- * 스냅샷(메모리 → 디스크 last-good)에서 해당 프로바이더의 최대 사용률(%)을
- * 돌려주고, 자료가 없거나 너무 오래됐으면 null(= 판단 보류, 스킵 금지).
- * model이 있으면 그 모델에 해당하는 창만 포함한다. 리셋된 창은 현재 한도의 증거가 아니다.
- */
-export function peekProviderUsedPercent(providerId: string, now = Date.now(), model?: string): number | null {
-  if (developmentEffectsSuppressed()) return null;
-  loadLastGood();
-  const entry = lastResult.get(providerId) ?? lastGood.get(providerId);
-  if (providerId === "codex" && !codexAccountMatches(entry?.usage)) return null;
-  if (providerId === "claude-code" && !claudeAccountMatches(entry?.usage)) return null;
-  if (providerId === "kimi" && !kimiCredentialMatches(entry?.usage)) return null;
-  if (!entry || !Number.isFinite(entry.usage.fetchedAt)
-    || now - entry.usage.fetchedAt > LAST_GOOD_MAX_MS) return null;
-  const windows = entry.usage?.windows ?? [];
-  let max: number | null = null;
-  for (const window of windows) {
-    if (!isSupportedProviderUsageWindow(window, providerId)) continue;
-    if (isPaidOverageUsageWindow(window, providerId)) continue;
-    if (typeof window.usedPercent !== "number" || !Number.isFinite(window.usedPercent)) continue;
-    // An expired limit is no longer evidence of current exhaustion. Do not
-    // invent a fresh zero: a missing live observation remains unknown.
-    if (typeof window.resetAt === "number" && Number.isFinite(window.resetAt) && window.resetAt <= now) continue;
-    if (model && window.model && window.model !== model
-      && !(providerId === "claude-code" && ["opus", "sonnet", "haiku"].includes(window.model)
-        && (model === window.model || model.startsWith(`claude-${window.model}-`)))) continue;
-    max = max === null ? window.usedPercent : Math.max(max, window.usedPercent);
-  }
-  return max;
-}
-
 /** Runtime eligibility uses the same observed quota and native credits as the dashboard. */
 export function peekProviderQuotaExhausted(providerId: string, now = Date.now(), model?: string): boolean {
   if (developmentEffectsSuppressed()) return false;
@@ -544,13 +509,9 @@ async function fetchProvider(
     lastGood.delete(id);
     backoffUntil.delete(id);
   }
-  // 실제 실행에서 확인된 terminal 상태는 과거 정상/비할당 last-good보다 권위가 높다.
-  // runtime이 전체 cache를 비운 직후뿐 아니라 앱 재시작 후에도 바로 어댑터를 읽는다.
-  const terminalHealth = readProviderHealth(id);
-  const hasTerminalHealth = terminalHealth?.code === "grok_quota_exhausted";
   const last = lastResult.get(id);
-  if (!hasTerminalHealth && (backoffUntil.get(id) ?? 0) > now && last) return last.usage;
-  if (!hasTerminalHealth && last && now - last.at < FORCE_MIN_MS) return last.usage;
+  if ((backoffUntil.get(id) ?? 0) > now && last) return last.usage;
+  if (last && now - last.at < FORCE_MIN_MS) return last.usage;
   // 평상시(비-force)엔 서버를 10분에 한 번만 친다 — 그 사이 last-good을 그대로 재사용해 429 예방.
   const good = lastGood.get(id);
   // A provider reset ends the cached observation's validity even inside the
@@ -558,7 +519,7 @@ async function fetchProvider(
   const hasResetWindow = good?.usage.windows.some((window) =>
     typeof window.resetAt === "number" && Number.isFinite(window.resetAt) && window.resetAt <= now,
   );
-  if (!hasTerminalHealth && !force && good && !hasResetWindow && now - good.at < SERVER_MIN_INTERVAL_MS) {
+  if (!force && good && !hasResetWindow && now - good.at < SERVER_MIN_INTERVAL_MS) {
     lastResult.set(id, { usage: good.usage, at: now });
     return good.usage;
   }

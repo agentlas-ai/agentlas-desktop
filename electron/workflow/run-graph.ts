@@ -90,6 +90,7 @@ import {
   AutomationRunParentMissingError,
 } from "../store/automations";
 import { getAgentById } from "../mcp/registry";
+import { declaredCut, FIRM_UPSTREAM_RESULT_INLINE_MAX_CHARS, FIRM_UPSTREAM_TOTAL_MAX_CHARS } from "../mcp/firm-upstream-context";
 import { getFirm } from "../store/firms";
 import { getAgentConcurrency } from "../store/concurrency";
 import { getRunEventBySource, listRunEvents, recordRunEvent, tryRecordFailureEvent, tryRecordRunEvent } from "../store/run-events";
@@ -1678,8 +1679,9 @@ interface Substitution {
 /** {{var}} 치환 — 변수 백에서 값을 읽어 문자열에 삽입.
  *  미정의 키를 빈 문자열로 바꿔치우면 "값이 없다"와 "빈 값이 나왔다"가 구분되지 않는다.
  *  condition으로 건너뛴 브랜치가 produce하던 변수를 하류 노드가 읽으면, 앞 단계가 실행조차
- *  안 됐는데 프롬프트만 조용히 뭉개진 채 실행됐다. 치환은 그대로 하되 사실을 보고한다. */
-function substitute(template: string, vars: Record<string, unknown>): Substitution {
+ *  안 됐는데 프롬프트만 조용히 뭉개진 채 실행됐다. 치환은 그대로 하되 사실을 보고한다.
+ *  `bound`: a model prompt takes each value within the firm's upstream bounds (one value, all values), every cut declared. */
+function substitute(template: string, vars: Record<string, unknown>, bound?: { remaining: number }): Substitution {
   const missing: string[] = [];
   const text = template.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_m, key: string) => {
     const v = vars[key];
@@ -1687,9 +1689,17 @@ function substitute(template: string, vars: Record<string, unknown>): Substituti
       if (!missing.includes(key)) missing.push(key);
       return "";
     }
-    return typeof v === "string" ? v : JSON.stringify(v);
+    return boundedValue(typeof v === "string" ? v : JSON.stringify(v), bound);
   });
   return { text, missing };
+}
+
+/** The bound a model prompt applies to one upstream value (mcp/firm-upstream-context.ts composeUpstreamResults). */
+function boundedValue(raw: string, bound?: { remaining: number }): string {
+  if (!bound) return raw;
+  const allowed = Math.max(0, Math.min(FIRM_UPSTREAM_RESULT_INLINE_MAX_CHARS, bound.remaining));
+  bound.remaining -= Math.min(raw.length, allowed);
+  return declaredCut(raw, allowed);
 }
 
 /**
@@ -1726,10 +1736,6 @@ export function buildNodeContinuityPromptParts(chatId: string, prompt: string, s
     ...buildAutomationContinuityPromptParts(chatId, prompt),
     { id: "graph-node.strategy-context", stability: "turn-context", changeTriggers: ["checkpoint"], text: strategyDirective },
   ];
-}
-
-export function buildNodeContinuityPrompt(chatId: string, prompt: string, strategyDirective = ""): string {
-  return composeDeclaredPrompt(buildNodeContinuityPromptParts(chatId, prompt, strategyDirective));
 }
 
 /**
@@ -5110,7 +5116,9 @@ export async function runGraph(
               declaredOutputText,
             ].join("\n")
           : (str(node.config, "prompt") ?? str(node.config, "text") ?? automation.promptTemplate);
-        const substituted = substitute(rawPrompt, vars);
+        // What goes out verbatim is the deliverable, never cut; an instruction prompt takes upstream values within the bounds.
+        const valueBound = isOutwardOutput ? undefined : { remaining: FIRM_UPSTREAM_TOTAL_MAX_CHARS };
+        const substituted = substitute(rawPrompt, vars, valueBound);
         // ── loop.feedback.reason — 판정 사유를 재실행 프롬프트에 자동 첨부 ──────
         // 반복 바퀴에서 채점표가 fail을 낸 뒤 이 노드가 다시 도는 경우, "지난 시도가
         // 왜 떨어졌는지"를 커널이 붙인다. 사람이 {{x_reason}}을 프롬프트에 적어야만
@@ -5160,7 +5168,7 @@ export async function runGraph(
             if (referenced) continue;
             const rendered = judgeableText(vars[name]);
             if (!rendered.trim()) continue;
-            lines.push(`--- ${name} ---\n${rendered}`);
+            lines.push(`--- ${name} ---\n${boundedValue(rendered, valueBound)}`);
           }
           if (lines.length > 0) {
             consumedBlock = `\n\n[declared inputs]\n${lines.join("\n\n")}`;

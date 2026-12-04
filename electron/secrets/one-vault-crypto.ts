@@ -1,5 +1,5 @@
-import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
-import { ONE_VAULT_SCHEMA, ONE_VAULT_SUITE, OneVaultError, oneVaultCanonical as canonical, oneVaultUnsigned as unsigned, type OneVaultBinding, type OneVaultRequest, type OneVaultEnvelope, type OneVaultReceipt, type OneVaultStatusQuery, type OneVaultCancelQuery } from '../../shared/one-vault';
+import { createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
+import { ONE_VAULT_SCHEMA, ONE_VAULT_SUITE, OneVaultError, oneVaultCanonical as canonical, oneVaultUnsigned as unsigned, type OneVaultBinding, type OneVaultRequest, type OneVaultEnvelope, type OneVaultStatusQuery, type OneVaultCancelQuery } from '../../shared/one-vault';
 // NOTE: parent integration changes ../../shared to ../../../shared? In product electron/secrets -> ../../shared is correct.
 const b64 = (v: Uint8Array) => Buffer.from(v).toString('base64url');
 export const oneVaultDigest = (v: unknown): string => createHash('sha256').update(canonical(v)).digest('hex');
@@ -65,19 +65,6 @@ function encryptionKey(privateKey:KeyObject,publicKey:string,nonce:string,aad:st
   const shared = diffieHellman({privateKey,publicKey:oneVaultPublicKey(publicKey)});
   try { return Buffer.from(hkdfSync('sha256',shared,decodeOneVaultBase64(nonce,32),Buffer.from(aad),32)); } finally { shared.fill(0); }
 }
-/** Main/synthetic harness helper. UI must use WebCrypto/native equivalent without forwarding plaintext. */
-export function sealOneVault(request:OneVaultRequest,trustedHostPublicKey:string,senderKeyId:string,senderPrivateKey:KeyObject,operationId:string,value:Buffer|null,now=Date.now()):OneVaultEnvelope {
-  validateOneVaultRequest(request,now);
-  if (!verifyOneVault('request',request,trustedHostPublicKey)) throw new OneVaultError('host_mismatch');
-  id(operationId); id(senderKeyId);
-  if (value !== null && (value.length < 1 || value.length > 8192)) throw new OneVaultError('invalid_envelope');
-  const ephemeral = generateOneVaultKey();
-  const e:OneVaultEnvelope = {schema:ONE_VAULT_SCHEMA,suite:ONE_VAULT_SUITE,requestDigest:oneVaultDigest(request),operationId,action:value===null?'delete':'store',senderKeyId,ephemeralPublicKey:oneVaultPublicPoint(ephemeral.publicKey),iv:b64(randomBytes(12)),ciphertext:'',tag:'',signature:''};
-  const aad = oneVaultAad(e), key = encryptionKey(ephemeral.privateKey,request.recipientPublicKey,request.nonce,aad);
-  const plaintext = Buffer.from(canonical({action:e.action,value:value===null?null:value.toString('utf8')}));
-  try { const cipher=createCipheriv('aes-256-gcm',key,decodeOneVaultBase64(e.iv,12)); cipher.setAAD(Buffer.from(aad)); e.ciphertext=b64(Buffer.concat([cipher.update(plaintext),cipher.final()])); e.tag=b64(cipher.getAuthTag()); return signOneVault('envelope',e,senderPrivateKey); }
-  finally { key.fill(0); plaintext.fill(0); }
-}
 export function authenticateOneVaultEnvelope(request:OneVaultRequest,e:OneVaultEnvelope,trustedSenderPublicKey:string):void {
   exact(e,['schema','suite','requestDigest','operationId','action','senderKeyId','ephemeralPublicKey','iv','ciphertext','tag','signature']);
   id(e.operationId); id(e.senderKeyId);
@@ -96,31 +83,9 @@ export function openOneVault(request:OneVaultRequest,e:OneVaultEnvelope,trustedS
     return v.value===null?null:Buffer.from(v.value,'utf8');
   } catch { throw new OneVaultError('invalid_envelope'); } finally { key.fill(0); plaintext?.fill(0); }
 }
-/** Initial submit has no status nonce. A status reply must explicitly supply
- * its pending query nonce; host signature validity alone is not freshness. */
-export function verifyOneVaultReceipt(r:OneVaultReceipt,request:OneVaultRequest,e:OneVaultEnvelope,trustedHostPublicKey:string,expectedResponseNonce:string|null=null):boolean {
-  try {
-    exact(r,['schema','hostId','hostKeyId','requestDigest','operationId','envelopeDigest','requestId','requestRevision','state','credentialRef','generation','providerState','errorCode','observedAt','responseNonce','signature']);
-    if(expectedResponseNonce!==null)decodeOneVaultBase64(expectedResponseNonce,32);
-    return r.schema===ONE_VAULT_SCHEMA && r.hostId===request.binding.hostId && r.hostKeyId===request.hostKeyId && r.requestDigest===oneVaultDigest(request) && r.requestId===request.binding.requestId && r.requestRevision===request.binding.requestRevision && r.operationId===e.operationId && r.envelopeDigest===oneVaultDigest(e)
-      &&r.responseNonce===expectedResponseNonce&&r.providerState==='unverified'&&['saved','deleted','store_unknown','failed'].includes(r.state)
-      &&!(r.state==='saved'&&e.action!=='store'||r.state==='deleted'&&e.action!=='delete')
-      &&Number.isSafeInteger(r.generation)&&r.generation===request.binding.expectedGeneration+(['saved','deleted'].includes(r.state)?1:0)
-      &&verifyOneVault('receipt',r,trustedHostPublicKey);
-  }catch{return false;}
-}
 export function validateOneVaultStatus(q:OneVaultStatusQuery,request:OneVaultRequest,trustedSenderKey:string,now=Date.now()):void {
   exact(q,['schema','requestDigest','operationId','senderKeyId','nonce','expiresAt','signature']); id(q.operationId); id(q.senderKeyId); integer(q.expiresAt); decodeOneVaultBase64(q.nonce,32);
   if(q.schema!==ONE_VAULT_SCHEMA || q.requestDigest!==oneVaultDigest(request) || q.expiresAt<=now || q.expiresAt>now+120000 || !verifyOneVault('status',q,trustedSenderKey)) throw new OneVaultError('sender_untrusted');
-}
-/** Status consumers retain the exact signed pending query, request and envelope.
- * Original request/control validation remains the caller's native authority fence. */
-export function verifyOneVaultStatusReceipt(r:OneVaultReceipt,request:OneVaultRequest,e:OneVaultEnvelope,trustedHostPublicKey:string,query:OneVaultStatusQuery,trustedSenderPublicKey:string,now=Date.now()):boolean {
-  try {
-    validateOneVaultStatus(query,request,trustedSenderPublicKey,now);
-    return query.operationId===e.operationId&&Number.isSafeInteger(r.observedAt)&&r.observedAt>=now-120000&&r.observedAt<=now+30000
-      &&verifyOneVaultReceipt(r,request,e,trustedHostPublicKey,query.nonce);
-  }catch{return false;}
 }
 
 export function validateOneVaultCancel(q:OneVaultCancelQuery,request:OneVaultRequest,trustedSenderKey:string,now=Date.now()):void {

@@ -74,8 +74,3 @@ export async function syncTelegramBotCommands(
 export function forgetTelegramCommandSync(bindingId: string): void {
   syncedDigests.delete(bindingId);
 }
-
-/** 게이트가 검사하는 등록 목록. setMyCommands 로 실제 나가는 배열과 같은 함수를 쓴다. */
-export function registrationPayloadForTest(row: TelegramBindingRow): { ko: BotCommand[]; en: BotCommand[] } {
-  return { ko: commandsFor(row, "ko"), en: commandsFor(row, "en") };
-}

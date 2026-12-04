@@ -360,11 +360,3 @@ export class MobileBridgeAccountPairingClient {
     }
   }
 }
-
-export const mobileBridgeAccountPairingContract = {
-  desktopProofPath: DESKTOP_PROOF_PATH,
-  consumeAssertionPath: CONSUME_ASSERTION_PATH,
-  accountStatusPath: ACCOUNT_STATUS_PATH,
-  maxBodyBytes: MAX_BODY_BYTES,
-  audience: MOBILE_BRIDGE_PAIR_ASSERTION_AUDIENCE,
-} as const;

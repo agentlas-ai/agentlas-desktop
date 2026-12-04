@@ -13,7 +13,6 @@
 // 토큰, 정보 파일은 인스턴스별 userData 아래. 설치본과 개발본이 같이 떠도 서로의
 // 포트·승인 창을 덮어쓰지 않는다.
 import path from "node:path";
-import { app } from "electron";
 import { userDataPath } from "../runtime-paths";
 
 export const MCP_PROXY_CONTROL_FILE_ENV = "AGENTLAS_MCP_PROXY_CONTROL";
@@ -23,11 +22,6 @@ export const MCP_PROXY_TARGET_ENV = "AGENTLAS_MCP_PROXY_TARGET";
 export const MCP_PROXY_SERVER_KEY_ENV = "AGENTLAS_MCP_PROXY_SERVER_KEY";
 /** 이 실행의 승인 세션 키 — 같은 대화의 "이번 세션 동안 허용"이 물려지도록. */
 export const MCP_PROXY_SESSION_ENV = "AGENTLAS_MCP_PROXY_SESSION";
-/**
- * 이 노드의 도구 중개 계획 파일. 프록시가 사람에게 묻기 **전에** 이걸로 먼저 거른다 —
- * 그래프가 선언하지 않은 도구는 승인 대상이 아니라 애초에 없는 것이다.
- */
-export const MCP_PROXY_PLAN_ENV = "AGENTLAS_MCP_PROXY_PLAN";
 
 export function mcpProxyControlInfoPath(): string {
   return userDataPath("mcp", `proxy-control-${process.pid}.json`);

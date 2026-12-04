@@ -21,9 +21,6 @@ export const SKILL_MAX_BYTES = 20 * 1024;
 const DESCRIPTION_MAX = 1024;
 const NAME_MAX = 64;
 
-export type SkillFixCode =
-  | "fence_stripped" | "bom_removed" | "crlf_normalized" | "frontmatter_added" | "frontmatter_closed" | "name_set" | "description_filled"
-  | "description_truncated" | "section_added" | "trailing_newline" | "folder_renamed" | "file_name_case";
 export type SkillIssueCode = "skill_body_empty" | "skill_name_invalid" | "skill_name_private" | "skill_too_large" | "skill_secret";
 export interface SkillIssue { code: SkillIssueCode; path: string; message: string }
 export interface SkillFormatResult {

@@ -26,11 +26,6 @@ export interface RemoteAsk { rowId: string; askVia: "row" | "local"; from: strin
 
 /** One question as it goes up: the qid is this process's own request id. */
 export interface PluralQuestion { qid: string; kind: AskKind; target: string; preview?: string }
-/** What the host gate gets back from the row for one question. */
-export type RowDecision = { kind: "answered"; answer: AskAnswer } | { kind: "allowed" } | { kind: "refused" };
-
-/** A row's answer to the desktop that holds it, as the receiver reads it (GET `held[]`). */
-export interface HeldEntry { id: string; run: string; approvals: Array<{ qid: string; answer: AskAnswer }>; taskAllow: AskKind[] }
 
 /** What the sender side keeps of a row this desktop sent (GET `open[]` / `done[]`), for the conversation's cards. Nothing here is a model word. */
 export type SentCardState = "asking" | "reserved" | "waiting_desktop_off" | "waiting_phone_app" | "claimed" | "claimed_desktop_off" | "approval" | "done" | "failed" | "stopped" | "expired" | "cancelled";

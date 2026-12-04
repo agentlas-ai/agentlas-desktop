@@ -85,7 +85,6 @@ export function ledgerDrivenPassStep(input: {
   return { ledgerDrivenPasses, yieldNow: ledgerDrivenPasses > GOAL_LEDGER_DRIVEN_PASS_LIMIT };
 }
 export const STORMBREAKER_CONTINUE_MARKER = "<<stormbreaker-continue>>";
-export const STORMBREAKER_LONG_RUN_MARKER = "<<stormbreaker-long-run>>";
 /*
  * 완료 선언 마커. continue 마커의 반대쪽 절반이다.
  *
@@ -235,10 +234,6 @@ export function buildStormbreakerContinuationPrompt(previousOutput: string | nul
   ].join("\n");
 }
 
-export function isStormbreakerLongRunPrompt(prompt: string): boolean {
-  return prompt.includes(STORMBREAKER_LONG_RUN_MARKER);
-}
-
 /**
  * 모델이 마커를 안 붙였는데 goal 원장이 "미달"이라고 판정했을 때의 연속 프롬프트.
  * Codex의 "Goal != achieved → 계속"과 동형 — 계속의 근거가 모델 산문이 아니라
@@ -265,34 +260,6 @@ export function buildGoalDrivenContinuationPrompt(input: {
   ];
   if (input.previousOutput !== null) lines.push("", "Previous assistant output:", input.previousOutput);
   return lines.join("\n");
-}
-
-export function buildStormbreakerLongRunPrompt(input: {
-  sourceChatId: string;
-  previousOutput: string;
-  userPrompt: string;
-  workingFolder?: string | null;
-}): string {
-  // Composition order: fixed → variable (docs/PROMPT-COMPOSITION-POLICY.md, ledger desktop.hephaestus.stormbreaker.long-run).
-  return [
-    STORMBREAKER_LONG_RUN_MARKER,
-    "Continue the unfinished Stormbreaker Loop goal from the source chat.",
-    "next: unfinished safe packet, act, verify, record; history + workspace evidence, no restart",
-    `fully verified: no continue marker, last line ${GOAL_COMPLETE_MARKER}`,
-    "blocked (auth, payment, policy, secrets, tools, approval): report it, no marker",
-    `more safe work: last line ${STORMBREAKER_CONTINUE_MARKER}`,
-    "",
-    `Source chat: ${input.sourceChatId}`,
-    input.workingFolder ? `Workspace: ${input.workingFolder}` : "",
-    "",
-    "Original user request:",
-    input.userPrompt,
-    "",
-    "Previous visible Stormbreaker state:",
-    input.previousOutput,
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
 }
 
 /** An unfinished finite Goal retains its mandate while Main owns a wait or

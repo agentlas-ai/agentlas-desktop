@@ -51,9 +51,6 @@ const codeOf = (error: unknown): string => {
   const code = (error as { code?: unknown } | null)?.code ?? (error as Error | null)?.message;
   return typeof code === "string" && /^[a-z][a-z0-9_]{1,99}$/.test(code) ? code : "device_bridge_refused";
 };
-export function isDeviceBridgeFrame(value: unknown): boolean {
-  return !!value && typeof value === "object" && (value as { version?: unknown }).version === DEVICE_BRIDGE_VERSION;
-}
 
 export function createDeviceBridgeMain(ports: DeviceBridgeMainPorts) {
   const executions = new Map<string, { channel: object; dispose(): void }>();

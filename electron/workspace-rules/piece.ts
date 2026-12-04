@@ -22,8 +22,6 @@ import { cutAtLineBoundary, readWorkspaceRules, type WorkspaceRulesFileState } f
  */
 
 export const WORKSPACE_RULES_FILE_NAME = "WORKSPACE.md";
-/** The module declaration (the composition ledger registers it from here; mcp/client.ts declares the same id, lifetime and cause at its collector slot, where the gates need literals). */
-export const WORKSPACE_RULES_MODULE = { id: "workspace.rules", revision: 1, stability: "versioned-content", changeTriggers: ["workspace-rules"] } as const;
 
 /**
  * Runtimes whose adapter sends the collector's kept blocks again on every turn (they do not read `turnContextStable`, or send the context in front of the user message each turn):

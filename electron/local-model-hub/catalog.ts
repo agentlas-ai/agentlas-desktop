@@ -230,11 +230,6 @@ export function localEnginePackage(packageId: string): LocalEnginePackageIdentit
   return item ? { ...item, provenance: { ...item.provenance } } : null;
 }
 
-export function localModelPackage(packageId: string): LocalModelPackageIdentity | null {
-  const item = MODEL_CATALOG.find((candidate) => candidate.packageId === packageId);
-  return item ? { ...item } : null;
-}
-
 export function compatibleEnginePackage(platform = process.platform, arch = process.arch): {
   item: LocalEnginePackageIdentity | null;
   reasonCode: string | null;

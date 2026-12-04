@@ -30,5 +30,3 @@ export function clearPaneDrafts(): void { drafts.clear(); }
 export function forgetPaneDrafts(chatIds: Iterable<string>): void {
   for (const id of chatIds) drafts.delete(id);
 }
-
-export function paneDraftCountForTests(): number { return drafts.size; }

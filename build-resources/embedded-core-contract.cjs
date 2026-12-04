@@ -222,14 +222,43 @@ function verifyReceipt(root, pkg, { requiredSourceKind } = {}) {
   return receipt;
 }
 
+// Agentlas OS canonical main does not track the engine copies inside its two plugin folders: scripts/sync-adapters.sh
+// generates them from tracked files (the public tree and the release asset carry them). They are the only untracked files
+// a source checkout may hold, and only while `sync-adapters.sh --check` proves they equal their tracked sources.
+const GENERATED_PLUGIN_ROOTS = Object.freeze([
+  "claude/plugins/agentlas-core-engine-meta-agent/",
+  "codex/plugins/agentlas-core-engine-meta-agent/",
+]);
+
+function gitFileList(sourceRoot, args) {
+  const result = spawnSync("git", ["-C", sourceRoot, ...args, "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error("embedded Core source checkout could not be listed");
+  return result.stdout.split("\0").filter(Boolean);
+}
+
+/** Tracked files plus the generated plugin copies, after proving the copies reproduce from the tracked files. */
+function sourceCheckoutFiles(sourceRoot) {
+  const tracked = gitFileList(sourceRoot, ["ls-files"]);
+  const untracked = gitFileList(sourceRoot, ["ls-files", "--others", "--exclude-standard"]);
+  const stray = untracked.filter((file) => !GENERATED_PLUGIN_ROOTS.some((root) => file.startsWith(root)));
+  if (stray.length > 0) throw new Error(`embedded Core source checkout has untracked files: ${stray.slice(0, 8).join(", ")}`);
+  const generated = untracked.filter((file) => !/(?:^|\/)(?:__pycache__\/|\.DS_Store$)|\.py[co]$/.test(file));
+  if (generated.length > 0) {
+    const check = spawnSync("bash", ["scripts/sync-adapters.sh", "--check"], { cwd: sourceRoot, encoding: "utf8" });
+    if (check.status !== 0) throw new Error("embedded Core plugin copies do not reproduce from the pinned source (scripts/sync-adapters.sh --check)");
+  }
+  return { tracked, generated };
+}
+
 function verifyPinnedSource(sourceRoot, pkg) {
   const source = pkg.agentlasBundledRuntimeSource || {};
   const result = spawnSync("git", ["-C", sourceRoot, "rev-parse", "HEAD^{commit}"], { encoding: "utf8" });
   if (result.status !== 0 || result.stdout.trim() !== source.commit) {
     throw new Error("embedded Core source checkout does not match the immutable package pin");
   }
-  const dirty = spawnSync("git", ["-C", sourceRoot, "status", "--porcelain", "--untracked-files=normal"], { encoding: "utf8" });
+  const dirty = spawnSync("git", ["-C", sourceRoot, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" });
   if (dirty.status !== 0 || dirty.stdout.trim()) throw new Error("embedded Core source checkout is not clean");
+  sourceCheckoutFiles(sourceRoot);
   const manifest = JSON.parse(fs.readFileSync(path.join(sourceRoot, "manifest.json"), "utf8"));
   if (manifest.version !== pkg.agentlasUpdateCompatibility?.bundledRuntimeVersion) {
     throw new Error("embedded Core source manifest does not match the package runtime version");
@@ -280,6 +309,7 @@ function verifyPackagedSubset(packagedRoot, stagedRoot) {
 module.exports = {
   EMBEDDED_CORE_RECEIPT,
   EMBEDDED_CORE_STAGE_RELATIVE,
+  GENERATED_PLUGIN_ROOTS,
   REQUIRED_RUNTIME_PATHS,
   RETAINED_CAPABILITIES,
   RETIREMENT_TRANSFORM_ID,
@@ -288,6 +318,7 @@ module.exports = {
   packageProjection,
   policySha256,
   scanRetiredRuntime,
+  sourceCheckoutFiles,
   treeSha256,
   verifyPackagedSubset,
   verifyPinnedSource,

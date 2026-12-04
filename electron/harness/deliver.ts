@@ -8,9 +8,9 @@ import { admitScopeDelivery, type ScopeStamp } from "../../shared/scope-stamp";
  * path - a group room's lead router for a room, the ordinary next-turn queue for a session. It starts no turn of its own and keeps
  * no state of its own (the chain's state is harness/peer-chain.ts, the waiting message is the conversation's own queue row).
  *
- * Who may send to whom: both conversations belong to the SAME project. Never to or from a conversation without a project, to
- * a Science or Finance conversation, to a conversation of an agent that was only called from the Hub (it answers its caller
- * and nothing else), to the personal agent (it is the owner's secretary, the owner instructs it; it is not a peer - it reaches
+ * Who may send to whom (O9): both conversations belong to the SAME project. Never to or from a conversation without a project, to
+ * a screen pack's or Finance conversation, to a conversation of an agent that was only called from the Hub (O14: it answers its caller
+ * and nothing else), to the personal agent (O5: it is the owner's secretary, the owner instructs it; it is not a peer - it reaches
  * conversations through its own tool), or to a member's hidden session of a room (write to the room: its lead receives it).
  * The first message of a project asks the owner once (the card is the existing approval card for a send: "yes", "always allow in
  * this project", "no"); nobody to ask (an unattended run) refuses with the fact, the same way the approval rule refuses.
@@ -28,7 +28,7 @@ export interface PeerChatFacts {
   memberSession: boolean;
   /** A group room under the lead model: it receives through its lead. */
   leadRoom: boolean;
-  /** Science / Finance (a screen pack's own conversation). */
+  /** A screen pack's own conversation (legacy rows) or Finance. */
   pack: boolean;
   /** The personal agent's conversation, or a room it runs. */
   personal: boolean;

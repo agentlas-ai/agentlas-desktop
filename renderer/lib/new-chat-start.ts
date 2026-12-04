@@ -17,7 +17,6 @@ const emit = () => { for (const listener of [...listeners]) listener(); };
 
 export function openNewChatStart(request: NewChatStartRequest): void { nonce += 1; state = { ...request, nonce }; emit(); }
 export function closeNewChatStart(): void { if (!state) return; state = null; emit(); }
-export function getNewChatStart(): NewChatStartState { return state; }
 export function useNewChatStart(): NewChatStartState {
   return useSyncExternalStore((onChange) => { listeners.add(onChange); return () => { listeners.delete(onChange); }; }, () => state, () => null);
 }
@@ -39,7 +38,6 @@ export function takeFirstMessage(chatId: string): string | null {
   pendingFirst.delete(chatId);
   return text;
 }
-export function pendingFirstMessageCountForTests(): number { return pendingFirst.size; }
 
 /*
  * An Agent Chat room sends its held first message by its own send, from a view that can be drawn again (a failed read and a retry, a tab switch).

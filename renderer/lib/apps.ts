@@ -57,14 +57,6 @@ export function appDisplayName(app: AgentlasAppDefinition, locale: "ko" | "en"):
   return locale === "en" ? app.nameEn : app.name;
 }
 
-export function appTagline(app: AgentlasAppDefinition, locale: "ko" | "en"): string {
-  return locale === "en" ? app.taglineEn : app.tagline;
-}
-
-export function appSlashCommands(app: AgentlasAppDefinition): string[] {
-  return app.slashCommands;
-}
-
 export interface AppSlashRoute {
   app: AgentlasAppDefinition;
   command: string;

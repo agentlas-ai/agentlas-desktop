@@ -101,8 +101,8 @@ export class FinanceBuiltinPlugin {
   }
   private verified(scope: FinanceScope, noticeVersion: string): { pin: Pin; release: VerifiedInstalledPluginRelease } {
     const pin = this.pin(scope, noticeVersion); if (!pin) throw new Error('finance_plugin_activation_required');
-    const bundled = this.bundled(), directory = path.join(installedPluginsRoot({ configureScience: false }), SLUG);
-    const admitted = verifiedInstalledPluginRelease(directory, { configureScience: false });
+    const bundled = this.bundled(), directory = path.join(installedPluginsRoot(), SLUG);
+    const admitted = verifiedInstalledPluginRelease(directory);
     // The uncached exact-tree check also protects native in-process activation, not only a child launcher.
     const release = admitted && verifiedPinnedPluginRelease(directory, pin.digest);
     scope.assertCurrent();
@@ -126,10 +126,10 @@ export class FinanceBuiltinPlugin {
       scope.assertCurrent(); let previous: Pin | null;
       // A changed notice may be explicitly re-approved; malformed/cross-owner pins are never overwritten.
       try { previous = this.pin(scope, noticeVersion); } catch (error) { if (errorCode(error) !== 'finance_plugin_activation_required') throw error; previous = this.readPriorPin(scope, directory, owner); }
-      const bundled = this.bundled(), destinationDir = path.join(installedPluginsRoot({ configureScience: false }), SLUG);
+      const bundled = this.bundled(), destinationDir = path.join(installedPluginsRoot(), SLUG);
       const receipt = materializePluginRelease({ slug: SLUG, sourceDir: bundled.directory, destinationDir }); scope.assertCurrent();
       if (receipt.action === 'failed') throw new Error('finance_plugin_install_failed');
-      const installed = verifiedInstalledPluginRelease(destinationDir, { configureScience: false });
+      const installed = verifiedInstalledPluginRelease(destinationDir);
       if (!installed || installed.digest !== bundled.digest || installed.version !== VERSION || this.bundled().digest !== bundled.digest) throw new Error('finance_plugin_release_mismatch');
       if (previous && previous.noticeVersion === noticeVersion && previous.digest === installed.digest) { this.verified(scope, noticeVersion); return this.publicStatus(true, 'ready'); }
       const current = this.readPriorPin(scope, directory, owner);

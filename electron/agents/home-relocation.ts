@@ -43,25 +43,3 @@ export function relocatedPath(oldPath: string, moved: readonly MovedFolder[] = m
   }
   return null;
 }
-
-/**
- * 이 경로(옮긴 폴더 또는 그 안쪽)가 *옮기기 전에* 있던 곳 — 적힌 그대로의 경로와 실제 경로. 옮긴 폴더가 아니면 null. 아무것도 쓰지 않는다.
- * 위치를 정체성에 넣은 기록(열려 있는 Science 배정의 핀)이 "폴더를 옮긴 것"과 "패키지가 바뀐 것"을 가를 때 쓴다: 옮기기 전 위치로 다시 계산한 값이 기록과
- * 정확히 같으면 같은 패키지다.
- */
-export function locationBeforeMove(currentPath: string, root: string = agentHomeRoot()): { path: string; realPath: string } | null {
-  const roots = [path.resolve(root)];
-  try { const real = fs.realpathSync.native(root); if (real !== roots[0]) roots.push(real); } catch { /* the lexical root alone */ }
-  for (const candidate of roots) {
-    const relative = underFolder(candidate, currentPath);
-    if (!relative) continue;
-    const [unitName, ...rest] = relative.split(path.sep);
-    try {
-      const origin = JSON.parse(fs.readFileSync(path.join(candidate, unitName, ".agentlas-local", "origin.json"), "utf8").replace(/^\uFEFF/, "")) as { kind?: unknown; from?: unknown; realFrom?: unknown };
-      if (origin?.kind !== "moved" || typeof origin.from !== "string" || !path.isAbsolute(origin.from)) return null;
-      const realFrom = typeof origin.realFrom === "string" && path.isAbsolute(origin.realFrom) ? origin.realFrom : origin.from;
-      return { path: path.join(origin.from, ...rest), realPath: path.join(realFrom, ...rest) };
-    } catch { return null; }
-  }
-  return null;
-}

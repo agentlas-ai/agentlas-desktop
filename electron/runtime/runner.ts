@@ -5,7 +5,6 @@ import { composeTracedPrompt, restoreTracedPrompt, type PromptCompositionTrace }
 import { composeDeclaredPrompt, type DeclaredPromptPart } from "./prompt-order";
 import type { HistoryRuntimeFence } from "../one/history-runtime-fences";
 import type { AgentContextCapability } from "./agent-context";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 // 모든 런타임(CLI 3종 + BYOK 3종)이 구현해야 하는 통합 인터페이스.
 // mcp/client.ts가 활성 런타임 → 적절한 러너로 라우팅한다.
 import { runtimeNativeAbilitiesLine } from "./native-capabilities";
@@ -55,14 +54,8 @@ export interface RunnerRequest {
   beforeMcpToolResult?: BeforeMcpToolResult;
   /** Native exact-run closure, never serialized into a provider/CLI request. */
   historyRuntimeFence?: HistoryRuntimeFence;
-  /** Main-minted exact-run recovery authority; never accepted from renderer JSON. */
-  scienceRecoveryCapability?: object;
-  /** Main-minted object identity; JSON/renderer input cannot authorize collection. */
-  scienceCollectionCapability?: object;
   /** Main-authored Plan ceiling; mutation cannot be approved within this run. */
   planMode?: true;
-  /** Main-minted only for exact Science invocations; never copied from renderer input. */
-  sciencePromptProfile?: true;
   systemPrompt: string;
   /** Host-authored Build/Main composition data; carries no permission or execution grant. */
   systemPromptComposition?: PromptCompositionTrace;
@@ -193,26 +186,22 @@ export interface RunnerRequest {
   /** Ignore provider-global MCP/plugins and admit only Main's per-run config. */
   isolatedMcpConfig?: true;
   /**
-   * Main-authored: `mcpConfigPath` is an owner-issued grant (Science / Alive Science) whose
+   * Main-authored: `mcpConfigPath` is an owner-issued grant whose
    * catalog is the whole tool surface. Host-loop runtimes must not add Desktop builtins beside
    * it — the grant already bridges the Desktop tools it admits. Ordinary One/Work MCP configs
    * leave this unset so the host loop gives the same builtins every in-process runtime gets.
    */
   mcpGrantCatalogOnly?: true;
   /**
-   * Main-authored: this run's tool authority is a single-use, per-run grant (Science: a fresh token and config file per
+   * Main-authored: this run's tool authority is a single-use, per-run grant (a fresh token and config file per
    * invocation, revoked when the turn settles). Such a process can never serve the next turn, so it is never pooled.
-   * Measured 2026-09-20: a Science loop left one resident CLI (~0.5 GB with its MCP child) per turn, each holding a dead token.
+   * Measured 2026-09-20: a loop with per-run grants left one resident CLI (~0.5 GB with its MCP child) per turn, each holding a dead token.
    * Continuity is unaffected: it comes from --resume / history, not from residency.
-   * Since 2026-09-21 only plan-mode, criterion-review and pre-session Science grants are per-run; a normal Science turn
-   * carries a session grant (same token/config across turns) and is pooled like any chat.
    */
   ephemeralToolGrant?: true;
-  /** A root Science controller run: its Codex session compacts earlier (see scienceCompactionArgs in codex.ts). */
-  scienceController?: true;
   /**
    * Main-authored: this run has no next turn (a throwaway chat id, e.g. the post-turn memory review). Pooling it parks a
-   * CLI nobody can lease again until the 12h idle reap. Measured 2026-09-20: a Science loop left one resident claude
+   * CLI nobody can lease again until the 12h idle reap. Measured 2026-09-20: a reviewed loop left one resident claude
    * (~0.2 GB plus its plugin MCP children) per reviewed turn -- 6 after 40 minutes.
    */
   singleUse?: true;
@@ -1507,10 +1496,9 @@ function carrySurfaceMemoryRequest<T extends object>(original: object, next: T):
  * any addition here) is framed into its current user message instead (runner-turn-context-binding.ts). */
 export function withNativeBrowserGuidance(runner: Runner, runtimeKind?: string): Runner {
   return (req, events) => {
-    if (assertScienceRecoveryRequest(req)) return runner(req, events);
     const additions: DeclaredPromptPart[] = [];
     const stable: string[] = [];
-    if (!req.untrustedNoTools && !req.restrictedReadBoundary && !req.sciencePromptProfile
+    if (!req.untrustedNoTools && !req.restrictedReadBoundary
       && !req.judgmentOnly && !req.minimalObservation) {
       let invoked = "";
       try { invoked = explicitPluginRouterPrompt(req.surfaceUserPrompt ?? req.userPrompt); } catch { /* optional inventory */ }
@@ -1689,8 +1677,6 @@ export function wrapSystemPrompt(
   surfaceGate?: "auto" | "exclude",
   /** The concrete runtime running this prompt — names its own built-in abilities (native-capabilities.ts). */
   nativeRuntimeKind?: string,
-  /** Trusted Main Science origin, forwarded unchanged by each adapter. */
-  sciencePromptProfile?: true,
   /** Derived only from Main's existing judgmentOnly flag by the concrete adapter. */
   hostJudgmentProfile?: HostJudgmentPromptProfile,
   /** Adapter-owned output/image contracts; never supplied by model output. */
@@ -1709,7 +1695,7 @@ export function wrapSystemPrompt(
   // a tool can do, name lists for catalogs (owner 2026-10-13). Profiles keep their boundaries; only the bytes shrink.
   // Every runtime calls this function internally. A Main-authored Build prompt already passed the restricted Build
   // wrapper, so it is not wrapped again with unrelated chat/surface/connection lines.
-  if (!untrustedNoTools && !restrictedReadBoundary && sciencePromptProfile !== true && systemPromptComposition?.kind !== "main-host" && agentSystemPrompt.startsWith(BUILD_PROMPT_SENTINEL)) {
+  if (!untrustedNoTools && !restrictedReadBoundary && systemPromptComposition?.kind !== "main-host" && agentSystemPrompt.startsWith(BUILD_PROMPT_SENTINEL)) {
     if (systemPromptComposition) {
       const systemPromptParts = restoreTracedPrompt(agentSystemPrompt, systemPromptComposition);
       if (!systemPromptParts.some(part => part.id === "build.wrapper.authority"
@@ -1752,7 +1738,6 @@ export function wrapSystemPrompt(
       : mainAgentPrompt;
     return composePrompt({ ...base, agentPrompt, profile: "restricted" }).text;
   }
-  if (sciencePromptProfile === true) return composePrompt({ ...base, profile: "science" }).text;
   if (hostJudgmentProfile === "host-judgment") return composePrompt({ ...base, profile: "host-judgment" }).text;
   // Agentlas plugins first, outside equivalents only as the fallback (shared/capability-priority.ts, owner 2026-09-24).
   let preferredProviders: string[] = [];

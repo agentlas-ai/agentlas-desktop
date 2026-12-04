@@ -39,7 +39,6 @@ import type { RuntimeSelection } from "../../shared/types";
 import { goalDeadlineAt } from "./goal-deadline";
 import { applyPendingOwnerGoalAmendments, pendingOwnerGoalAmendmentCount, recordPendingOwnerGoalAmendment } from "./goal-owner-amendment";
 import { ensureGoalShapeBeforeTurn } from "./goal-shaping";
-import { ownsHostGoalLoop } from "./host-goal-surface";
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "cancelling"]);
 const shaping = new Map<string, { failed: boolean; running: boolean }>();
@@ -66,8 +65,8 @@ export function readGoalPanel(chatId: string, nowMs = Date.now()): GoalPanelView
     pendingAmendments: (() => { try { return pendingOwnerGoalAmendmentCount(goalId); } catch { return 0; } })(),
     shaping: shape?.running === true,
     shapeFailed: shape?.failed === true && shape.running === false,
-    // "Divide" is offered only where this app's goal loop runs the Goal (Science and another room's Goal answer goal_panel_shape_unavailable).
-    hostRunsGoal: !run || (run.rootChatId === chatId && ownsHostGoalLoop(run.surface)),
+    // "Divide" is offered only where this conversation's own Goal runs (another room's Goal answers goal_panel_shape_unavailable).
+    hostRunsGoal: !run || run.rootChatId === chatId,
   });
 }
 
@@ -362,7 +361,7 @@ export function requestGoalPanelShape(chatId: string, expectedGoalId: unknown, d
   if (!chat?.goalId || expectedGoalId !== chat.goalId) return { ok: false, code: "goal_control_binding_changed", view: view() };
   const goalId = chat.goalId;
   const run = getLongRunByGoalId(goalId);
-  if (!run || run.rootChatId !== chatId || !ownsHostGoalLoop(run.surface)) return { ok: false, code: "goal_panel_shape_unavailable", view: view() };
+  if (!run || run.rootChatId !== chatId) return { ok: false, code: "goal_panel_shape_unavailable", view: view() };
   if (TERMINAL.has(run.status)) return { ok: false, code: "goal_panel_goal_ended", view: view() };
   if (shaping.get(goalId)?.running) return { ok: true, outcome: "applied", view: view() };
   const done = startGoalShape(chatId, goalId, run, { ...deps, ownerRequested: true });
@@ -386,7 +385,7 @@ export function healGoalPanelPlan(chatId: string, deps: { shape?: typeof ensureG
     if (!chat || !goalId) return null;
     const run = getLongRunByGoalId(goalId);
     const revision = getChatGoalRevision(goalId);
-    if (!run || !revision || run.rootChatId !== chatId || !ownsHostGoalLoop(run.surface)) return null;
+    if (!run || !revision || run.rootChatId !== chatId) return null;
     if (TERMINAL.has(run.status) || run.status === "paused" || run.status === "pausing") return null;
     const plan = readGoalPlan(goalId);
     if (!plan || plan.revision >= revision.revision) return null;

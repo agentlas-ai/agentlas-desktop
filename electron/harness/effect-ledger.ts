@@ -287,11 +287,6 @@ export async function uncertainEffects(chatId?: string | null): Promise<Array<{ 
   return out;
 }
 
-/** Test seam: a private ledger file and a cold index. */
-export function useEffectLedgerFileForTest(file: string | null): void {
-  fileOverride = file; syncedFile = null; loadError = null; resetIndex();
-}
-
 /** Opaque per-run identity for a dispatcher object (an approval context or a proxy gate). */
 const runIds = new WeakMap<object, string>();
 export function effectRunId(owner: object): string {

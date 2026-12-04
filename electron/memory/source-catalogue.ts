@@ -3,7 +3,6 @@ import type Database from "better-sqlite3";
 import { getDb as productDb, openedStorePath } from "../store/db";
 import { getMemoryDb, getMemoryStoreInfo } from "./database";
 
-export const MEMORY_SOURCE_SCHEMA = "agentlas.memory-source.v1";
 export interface MemorySourceRef { sourceId: string; metadataRevision: number; sourceRevision: string }
 interface SourceInput {
   actorId: string | null; visibilityDomain: string; logicalKey: string; sourceKind: string;

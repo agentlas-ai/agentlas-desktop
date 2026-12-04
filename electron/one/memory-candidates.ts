@@ -34,24 +34,16 @@ import {
   tryRecordOneDomainEvent,
   type RecordOneDomainEventInput,
 } from "./domain-events";
-import { getOneValueClosureState } from "./value-closure";
 import { recordTurnRecord } from "../memory/turn-record";
 import { assertMemoryTicketSource } from "../memory/source-custody";
 import { getMemoryDb } from "../memory/database";
 
-export const ONE_MEMORY_META_KEY = "agentlas.one.memory.v1";
-
 function retiredApproval(): never { throw Object.assign(new Error("one_memory_approval_retired"), { code: "one_memory_approval_retired" }); }
 
-const SCOPES = new Set<OneMemoryScope>(["personal", "project", "agent", "team"]);
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 const CANDIDATE_ID_RE = /^memory_candidate_[a-f0-9]{32}$/;
 const MEMORY_ID_RE = /^memory_[a-f0-9]{32}$/;
-const VALUE_CLOSURE_ID_RE = /^value_closure_[a-f0-9]{32}$/;
 const UNSAFE_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
-const DEFAULT_REVIEW_MS = 90 * 24 * 60 * 60 * 1_000;
-const MIN_REVIEW_MS = 24 * 60 * 60 * 1_000;
-const MAX_REVIEW_MS = 730 * 24 * 60 * 60 * 1_000;
 const DEFAULT_REJECT_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1_000;
 const MIN_REJECT_COOLDOWN_MS = 60 * 60 * 1_000;
 const MAX_REJECT_COOLDOWN_MS = 365 * 24 * 60 * 60 * 1_000;
@@ -150,124 +142,6 @@ function cleanMemoryText(value: unknown, label: string): string {
   const normalized = value.replace(/\s+/g, " ").trim();
   if (normalized.length < 1 || normalized.length > 500) throw new RangeError(`${label} must contain 1-500 normalized characters`);
   return normalized;
-}
-
-function normalizeScope(
-  scopeValue: unknown,
-  scopeRefValue: unknown,
-): { scope: OneMemoryScope; scopeRef: string | null } {
-  if (typeof scopeValue !== "string" || !SCOPES.has(scopeValue as OneMemoryScope)) {
-    throw new TypeError("Invalid One Memory scope");
-  }
-  const scope = scopeValue as OneMemoryScope;
-  if (scope === "personal") {
-    if (scopeRefValue != null && scopeRefValue !== "") throw new TypeError("A personal Memory cannot have scopeRef");
-    return { scope, scopeRef: null };
-  }
-  assertSafeId(scopeRefValue, `${scope} scopeRef`);
-  return { scope, scopeRef: scopeRefValue };
-}
-
-function normalizeSource(value: unknown, allowLegacy = false): OneMemoryCandidateSource {
-  if (!isRecord(value)) throw new TypeError("Memory candidate source must be an object");
-  assertOnlyKeys(value, [
-    "provenanceStatus", "sourceTaskId", "sourceTaskVersion", "sourceRunId",
-    "sourceValueClosureId", "sourceValueClosureVersion", "sourceRef", "evidenceRefs", "basis",
-  ], "Memory candidate source");
-  assertSafeId(value.sourceTaskId, "source.sourceTaskId");
-  assertSafeId(value.sourceRef, "source.sourceRef");
-  if (
-    !Array.isArray(value.evidenceRefs) || value.evidenceRefs.length < 1 || value.evidenceRefs.length > 32 ||
-    value.evidenceRefs.some((item) => typeof item !== "string" || !SAFE_ID_RE.test(item)) ||
-    new Set(value.evidenceRefs).size !== value.evidenceRefs.length
-  ) throw new TypeError("source.evidenceRefs must contain 1-32 unique opaque ids");
-  if (typeof value.basis !== "string" || !new Set(["inferred", "explicit_user_statement", "user_correction"]).has(value.basis)) {
-    throw new TypeError("Invalid Memory candidate proposal basis");
-  }
-  if (value.provenanceStatus === "verified") {
-    assertVersion(value.sourceTaskVersion, "source.sourceTaskVersion");
-    assertSafeId(value.sourceRunId, "source.sourceRunId");
-    if (typeof value.sourceValueClosureId !== "string" || !VALUE_CLOSURE_ID_RE.test(value.sourceValueClosureId)) {
-      throw new TypeError("source.sourceValueClosureId must be an exact Value Closure id");
-    }
-    assertVersion(value.sourceValueClosureVersion, "source.sourceValueClosureVersion");
-  } else if (
-    value.provenanceStatus !== "legacy_unversioned"
-    || value.sourceTaskVersion !== null
-    || value.sourceRunId !== null
-    || value.sourceValueClosureId !== null
-    || value.sourceValueClosureVersion !== null
-  ) {
-    throw new TypeError("Memory candidate source provenance is malformed");
-  } else if (!allowLegacy) {
-    throw new Error("Unversioned Memory provenance cannot create a new candidate");
-  }
-  const source: OneMemoryCandidateSource = {
-    provenanceStatus: value.provenanceStatus,
-    sourceTaskId: value.sourceTaskId,
-    sourceTaskVersion: value.sourceTaskVersion,
-    sourceRunId: value.sourceRunId,
-    sourceValueClosureId: value.sourceValueClosureId,
-    sourceValueClosureVersion: value.sourceValueClosureVersion,
-    sourceRef: value.sourceRef,
-    evidenceRefs: [...value.evidenceRefs] as string[],
-    basis: value.basis as OneMemoryCandidateSource["basis"],
-  };
-  if (source.provenanceStatus === "verified") assertVerifiedSourceProvenance(source);
-  return source;
-}
-
-function assertVerifiedSourceProvenance(source: OneMemoryCandidateSource): void {
-  if (
-    source.provenanceStatus !== "verified"
-    || source.sourceTaskVersion === null
-    || source.sourceRunId === null
-    || source.sourceValueClosureId === null
-    || source.sourceValueClosureVersion === null
-  ) throw new Error("Memory source provenance is not verified");
-  const task = getCanonicalTask(source.sourceTaskId);
-  if (
-    !task
-    || task.status !== "completed"
-    || task.version !== source.sourceTaskVersion
-    || !task.originChatId
-  ) throw new Error("Memory source canonical Task no longer matches its exact version");
-  const run = getInvocationRunReceipt(source.sourceRunId);
-  if (!run || run.status !== "completed" || run.chatId !== task.originChatId) {
-    throw new Error("Memory source run is not the exact completed Task run");
-  }
-  const closureState = getOneValueClosureState();
-  const closure = closureState.closures.find((item) =>
-    item.closure.valueClosureId === source.sourceValueClosureId
-    && item.version === source.sourceValueClosureVersion,
-  );
-  if (
-    !closure
-    || closure.taskVersion !== task.version
-    || closure.closure.taskId !== task.id
-    || closure.closure.outcomeStatus !== "partially_verified"
-    || closure.closure.outcomeRefs.length !== 1
-    || !closure.closure.outcomeRefs[0]?.startsWith("result:accepted-internal:")
-  ) throw new Error("Memory source Value Closure no longer matches its exact Task version");
-  const acceptance = closureState.evidence.find((item) =>
-    closure.trustedEvidenceRefs.includes(item.evidenceRef)
-    && item.kind === "result_acceptance"
-    && item.source === "canonical_task_runtime"
-    && item.taskId === task.id
-    && item.taskVersion === task.version
-    && item.sourceRunRef === run.runId,
-  );
-  const execution = closureState.evidence.find((item) =>
-    closure.trustedEvidenceRefs.includes(item.evidenceRef)
-    && item.kind === "execution_receipt"
-    && item.source === "invocation_runtime"
-    && item.taskId === task.id
-    && item.taskVersion === task.version
-    && item.sourceRunRef === run.runId,
-  );
-  if (!acceptance || !execution) {
-    throw new Error("Memory source Value Closure lacks exact acceptance and execution evidence");
-  }
 }
 
 function normalizeUseOnceTarget(value: unknown): OneMemoryUseOnceBinding {
@@ -603,15 +477,6 @@ export function getOneMemoryState(): OneMemoryState {
   return readOrCreateState().state;
 }
 
-export function listOneMemoryCandidates(status?: OneMemoryCandidate["status"]): OneMemoryCandidate[] {
-  const candidates = getOneMemoryState().candidates;
-  return status ? candidates.filter((item) => item.status === status) : candidates;
-}
-
-export function listOneMemoryAssets(includeDisabled = false): OneMemoryAsset[] {
-  return getOneMemoryState().memories.filter((item) => includeDisabled || item.enabled);
-}
-
 function proposeOneMemoryCandidateInternal(
   input: ProposeOneMemoryCandidateInput,
   allowLegacy: boolean,
@@ -679,13 +544,6 @@ export function sealOneMemoryCandidateProvenance(
 ): OneMemoryMutationResult<OneMemoryCandidate[]> | null {
   // Historical approval provenance stays as recorded; acceptance no longer opens a writer.
   return null;
-}
-
-function saveCandidate(
-  input: SaveOneMemoryCandidateInput | EditAndSaveOneMemoryCandidateInput,
-  edited: boolean,
-): OneMemoryMutationResult<OneMemorySavedResult> {
-  return retiredApproval();
 }
 
 export function saveOneMemoryCandidate(

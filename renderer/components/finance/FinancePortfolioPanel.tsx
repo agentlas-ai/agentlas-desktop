@@ -8,10 +8,6 @@ import { financeQuoteBasis } from "@shared/finance-portfolio";
 import { ChartBlock } from "@/components/ChartBlock";
 import styles from "./FinancePortfolioPanel.module.css";
 export function financePortfolioHoldingRows(workspace:Pick<FinanceWorkspace,"holdings"|"watchlist"|"quotes"|"sources">){return workspace.holdings.map(holding=>{const asset=workspace.watchlist.find(item=>item.id===holding.assetId);const quote=workspace.quotes.filter(item=>item.assetId===holding.assetId&&item.currency===holding.currency&&item.priceBasis==="price").sort((a,b)=>b.asOf.localeCompare(a.asOf))[0];return{holding,asset,quote,value:quote?holding.quantity*quote.price:null,basis:quote?financeQuoteBasis(workspace.sources,quote):null};});}
-/** Complete compatible quotes are required per currency; a missing value never becomes a zero slice. */
-export function financePortfolioCompositionCharts(workspace:FinanceWorkspace,locale='en'){
- return portfolioCompositionCharts(financePortfolioHoldingRows(workspace),locale);
-}
 function portfolioCompositionCharts(holdingRows:ReturnType<typeof financePortfolioHoldingRows>,locale:string){
  const groups=new Map<string,ReturnType<typeof financePortfolioHoldingRows>>();
  for(const row of holdingRows){const group=groups.get(row.holding.currency)??[];group.push(row);groups.set(row.holding.currency,group);}

@@ -117,11 +117,6 @@ export function oneDispatchSidebarPredicate(): string {
     ? "AND NOT EXISTS (SELECT 1 FROM one_team_dispatches d WHERE d.child_chat_id = chats.id AND d.parent_chat_id <> chats.id)" : "";
 }
 
-/** Enrich an existing receipt on read. No new historical message, task, or recovery is created. */
-export function projectOneDispatchNotice(parentChatId: string, notice: ChatHostNotice | undefined): ChatHostNotice | undefined {
-  return createOneDispatchNoticeProjector(parentChatId)(notice);
-}
-
 type DispatchNotice = Extract<ChatHostNotice, { purpose: "one-dispatch-link" | "one-dispatch-result" }>;
 type ProjectionContext = { db: ReturnType<typeof getDb>; hasDispatches: boolean; retained: boolean };
 

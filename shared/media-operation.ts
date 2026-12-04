@@ -54,17 +54,6 @@ export interface MediaOperationRecord {
   updatedAt: string;
 }
 
-export interface MediaOperationEvent {
-  operationId: string;
-  sequence: number;
-  fromLifecycle: MediaOperationLifecycle | null;
-  toLifecycle: MediaOperationLifecycle;
-  cancellation: MediaCancellationState;
-  reasonCode: string;
-  detail: unknown | null;
-  createdAt: string;
-}
-
 export interface MediaOperationIntent {
   id: string;
   modality: MediaOperationModality;

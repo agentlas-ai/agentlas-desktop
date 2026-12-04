@@ -23,29 +23,6 @@ import { roomOfChat } from "@/lib/room-children";
 import { firstRequestPerOwner } from "@/lib/composer-decision-target";
 import type { AskUserRequestEvent } from "@/lib/types";
 
-/*
- * ★질문 카드는 그 질문을 낸 대화 안에서만 편다 (오너 2026-09-29, 1.2.50 설정 화면 실측:
- * "이게 왜 여기 뜨냐;; 그리고 왜 좌측에 뜨냐").
- *
- * chatId 가 있는 질문은 그 대화가 보일 때(markChatVisible)만 카드로 그린다. 다른 화면에서는
- * 카드도 떠다니는 칩도 없다 — 좌측 위 제품 전환기(ProductModeMenu)의 파란 점 하나로만
- * 알린다(오너 2026-09-29 "시트 띄우지말고 … 파란동그라미 등으로 피드백").
- * chatId 가 없는 질문은 갈 대화가 없으니 오너가 그 점의 목록에서 직접 열 때만 편다
- * (revealOrphanAttention).
- *
- * 대기열 자체는 lib/ask-user-queue 의 모듈 저장소다 — 시트가 언마운트돼도 질문은 살아 있다.
- *
- * 화면에 대화가 여럿(Space 의 칸들)이면 **칸마다 자기 질문 하나**를 그 칸의 작성창 위에 편다(lib/composer-decision-target.ts).
- * 예전에는 창에 카드가 하나뿐이고 가장 새로 열린 칸의 작성창에 붙어서, 강남구 대화의 질문이 숙제 대화의 입력 위에 떴고
- * 칸마다 낸 질문이 그 한 칸에 줄줄이 쌓였다.
- */
-/** Live questions whose conversation is not on screen — the attention dot counts them. */
-export function useAskUserElsewhere(): readonly AskUserRequestEvent[] {
-  const queue = useAskUserQueue();
-  const { visible } = useToolApprovals();
-  return queue.filter((item) => !item.chatId || !visible.has(item.chatId));
-}
-
 export function AskUserSheet() {
   const queue = useAskUserQueue();
   const orphansRevealed = useOrphanAttentionRevealed();

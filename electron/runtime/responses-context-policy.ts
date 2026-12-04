@@ -38,7 +38,7 @@ export function retainedResponsesPromptPacket(req: RunnerRequest): Readonly<Reta
   const systemPrompt = req.minimalObservation ? req.systemPrompt : wrapSystemPrompt(
     req.systemPrompt, req.locale, req.permission, "", false, req.restrictedReadBoundary,
     req.untrustedNoTools, undefined, undefined, undefined, "exclude", undefined,
-    req.sciencePromptProfile, req.judgmentOnly === true ? "host-judgment" : undefined,
+    req.judgmentOnly === true ? "host-judgment" : undefined,
       undefined,
       req.systemPromptComposition,
       req.unattendedNoAsk,
@@ -47,7 +47,7 @@ export function retainedResponsesPromptPacket(req: RunnerRequest): Readonly<Reta
   // Preserve the existing early-return isolation profiles. A dynamic packet
   // must not reintroduce ordinary tools/plugins/Surface into those boundaries.
   if (req.minimalObservation || req.restrictedReadBoundary || req.untrustedNoTools
-    || req.sciencePromptProfile || req.judgmentOnly) return Object.freeze({ systemPrompt, turnContext: "", stableBlocks: Object.freeze([]) });
+    || req.judgmentOnly) return Object.freeze({ systemPrompt, turnContext: "", stableBlocks: Object.freeze([]) });
   const stablePlugin = pluginRouterPrompt(""), selectedPlugin = pluginRouterPrompt(req.userPrompt);
   const plugin = selectedPlugin !== stablePlugin ? selectedPlugin : "";
   // No section is inlined: the surface spec and the UI schema are read through agentlas-ui tools (owner 2026-10-13).

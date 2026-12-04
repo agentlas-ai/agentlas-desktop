@@ -1,4 +1,3 @@
-import { ownsHostGoalLoop } from "./host-goal-surface";
 import type { GoalRuntimeSelectionReceipt, RuntimeSelection, RuntimeStatus } from "../../shared/types";
 import { ollamaModelListIncludes } from "../../shared/runtime-connect";
 import type { LongRunTaskCheckpoint } from "../../shared/long-run-checkpoint";
@@ -48,7 +47,7 @@ export function autoHandoffGoalRuntimeAtWait(input: {
   const now = input.now ?? Date.now();
   const run = getLongRunByGoalId(input.checkpoint.goalId);
   const revision = getChatGoalRevision(input.checkpoint.goalId);
-  if (!run || !ownsHostGoalLoop(run.surface) || revision?.lifecycle !== "ongoing"
+  if (!run || revision?.lifecycle !== "ongoing"
     || revision.revision !== input.checkpoint.goalRevision
     || getLongRunGoalRevisionBinding(run.id)?.revision !== revision.revision
     || input.checkpoint.sideEffects.state !== "settled") return { state: "unchanged" };
@@ -202,7 +201,7 @@ function goalHandoffTarget(chatId: string) {
   if (!chat?.goalId) return null;
   const run = getLongRunByGoalId(chat.goalId);
   const revision = getChatGoalRevision(chat.goalId);
-  if (!run || run.rootChatId !== chat.id || run.surface === "science" || revision?.lifecycle !== "ongoing"
+  if (!run || run.rootChatId !== chat.id || revision?.lifecycle !== "ongoing"
     || ["completed", "failed", "cancelled"].includes(run.status)) return null;
   return { chat, run, revision };
 }
@@ -282,7 +281,7 @@ export function handOffPinnedSelectionToOngoingGoal(chatId: string, selection: R
 
 export function getGoalRuntimeSelection(chatId: string): GoalRuntimeSelectionReceipt | null {
   const chat = getChat(chatId), run = chat?.goalId ? getLongRunByGoalId(chat.goalId) : null;
-  if (!chat || !run || run.rootChatId !== chat.id || run.surface === "science") return null;
+  if (!chat || !run || run.rootChatId !== chat.id) return null;
   const evidence = getGoalRuntimeSelectionEvidence(chat.id, run.goalId);
   return evidence ? { chat, goalId: run.goalId, ...evidence } : null;
 }
@@ -291,7 +290,7 @@ export function getGoalRuntimeSelection(chatId: string): GoalRuntimeSelectionRec
  * must not reconcile/create canonical Tasks while reading a status snapshot. */
 export function getGoalRuntimeSelectionEvidence(chatId: string, goalId: string): Omit<GoalRuntimeSelectionReceipt, "chat" | "goalId"> | null {
   const run = getLongRunByGoalId(goalId);
-  if (!run || run.rootChatId !== chatId || run.surface === "science") return null;
+  if (!run || run.rootChatId !== chatId) return null;
   const event = latest(run.id);
   const current = getChatGoalRevision(run.goalId)?.revision;
   // A pending choice made under an earlier revision still waits for the Goal's next episode (it is re-bound to the

@@ -1,7 +1,7 @@
 /**
  * The provider's own words for a refusal of the whole request, read for the one question the host acts on: is an allowance spent (quota),
  * or is it a throttle that lifts by itself (rate_limit)? Used by every runner that only has the provider's text to go on: the ACP agents
- * (acp.ts) and the legacy cursor/grok/kimi hand drivers. Evidence is wording, so callers type the result `source: "heuristic"`.
+ * (acp.ts). Evidence is wording, so callers type the result `source: "heuristic"`.
  */
 
 const NOT_ALLOWANCE_WORDS = "context|window|tokens?|images?|requests?|size|files?|messages?|prompt|rate";

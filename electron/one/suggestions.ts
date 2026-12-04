@@ -10,7 +10,6 @@ import {
   type AcceptOneSuggestionForReviewInput,
   type ArbitrateOneSuggestionInput,
   type DismissOneSuggestionInput,
-  type MarkOneSuggestionIgnoredInput,
   type NeverAskOneSuggestionInput,
   type OneAgentBuildSignal,
   type OneAutomationPreview,
@@ -709,19 +708,6 @@ export function getOneSuggestionState(): OneSuggestionState {
   return readOrCreateState().state;
 }
 
-export function listOneSuggestions(includeResolved = false, nowMs = Date.now()): OneEcosystemSuggestion[] {
-  if (!Number.isFinite(nowMs)) throw new TypeError("nowMs must be finite");
-  return getOneSuggestionState().suggestions.filter((item) => {
-    if (includeResolved) return true;
-    if (item.status === "open") return true;
-    return item.status === "snoozed" && item.resumeAfter !== null && Date.parse(item.resumeAfter) <= nowMs;
-  });
-}
-
-export function listOneSuggestionReviewRequests(): OneSuggestionReviewRequest[] {
-  return getOneSuggestionState().reviewRequests;
-}
-
 function reviewSurface(type: OneSuggestionType): {
   surface: OneSuggestionReviewSurface;
   baseRoute: string;
@@ -1283,56 +1269,6 @@ export function neverAskOneSuggestion(
           { name: "suppressionScope", value: "type:never_ask_again" },
         ],
       }],
-    };
-  });
-}
-
-export function markOneSuggestionIgnored(
-  input: MarkOneSuggestionIgnoredInput,
-): OneSuggestionMutationResult<OneSuggestionPatternFeedback> {
-  if (!isRecord(input)) throw new TypeError("Invalid One suggestion ignored observation");
-  assertOnlyKeys(input, [
-    "expectedStoreVersion", "suggestionId", "expectedSuggestionVersion", "observationConfirmed",
-  ], "One suggestion ignored observation");
-  assertPositiveVersion(input.expectedStoreVersion, "expectedStoreVersion");
-  if (input.observationConfirmed !== true) throw new Error("Ignored frequency requires a confirmed presentation observation");
-  return mutateState(input.expectedStoreVersion, (state, timestamp) => {
-    const suggestion = exactSuggestion(state, input.suggestionId, input.expectedSuggestionVersion);
-    const previous = state.patternFeedback.find((item) => item.patternKey === suggestion.patternKey);
-    if (!previous) throw new Error("Suggestion pattern feedback was not initialized");
-    const ignoredCount = previous.ignoredCount + 1;
-    const consecutiveIgnoredCount = previous.consecutiveIgnoredCount + 1;
-    const frequencyDivisor = Math.min(8, 2 ** Math.floor(consecutiveIgnoredCount / 2));
-    const cooldownMs = Math.min(MAX_COOLDOWN_MS, DEFAULT_SNOOZE_MS * frequencyDivisor);
-    const nextEligibleAt = new Date(timestamp.version + cooldownMs).toISOString();
-    const feedback: OneSuggestionPatternFeedback = {
-      ...previous,
-      ignoredCount,
-      consecutiveIgnoredCount,
-      frequencyDivisor,
-      lastIgnoredAt: timestamp.iso,
-      nextEligibleAt,
-    };
-    const updated: OneEcosystemSuggestion = {
-      ...suggestion,
-      version: timestamp.version,
-      status: "ignored",
-      reviewRequestId: null,
-      resumeAfter: null,
-      cooldownUntil: nextEligibleAt,
-      updatedAt: timestamp.iso,
-      resolvedAt: timestamp.iso,
-    };
-    return {
-      state: stateWithTimestamp(state, timestamp, {
-        suggestions: state.suggestions.map((item) => item.id === suggestion.id ? updated : item),
-        patternFeedback: state.patternFeedback.map((item) => item.patternKey === suggestion.patternKey ? feedback : item),
-        suppressions: [
-          ...state.suppressions,
-          suppression(suggestion, timestamp, "pattern", "ignored_frequency", nextEligibleAt),
-        ],
-      }),
-      value: feedback,
     };
   });
 }

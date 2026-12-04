@@ -50,10 +50,6 @@ export function createConfirmGate(deps: { now(): number; host: () => ConfirmHost
   if (typeof deps.screenControl !== "function") throw new Error("confirm_gate_needs_screen_control");
   return buildConfirmGate(deps, deps.screenControl);
 }
-/** A gate with NO screen-control check. Only a test of the gate's own other rules uses it; the name says what it is. Product code never calls it. */
-export function createConfirmGateWithoutScreenCheckForTest(deps: { now(): number; host: () => ConfirmHost }) {
-  return buildConfirmGate(deps, null);
-}
 function buildConfirmGate(deps: { now(): number; host: () => ConfirmHost }, screenControl: ScreenControl | null) {
   const screenBusy = (kind: string): boolean => !SCREEN_CHECK_SKIPPED_KINDS.has(kind) && !VIEW_ONLY_KINDS.has(kind) && screenControl?.(deps.now()).active === true;
   let pending: Pending | null = null;

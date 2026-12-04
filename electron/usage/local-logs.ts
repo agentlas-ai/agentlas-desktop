@@ -9,7 +9,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { realClaudeConfigDir } from "../runtime/claude-product-home";
-import { realCodexHome } from "../runtime/codex-product-home";
 import { userDataPath } from "../runtime-paths";
 
 export interface LocalWindowTokens {
@@ -43,39 +42,6 @@ function sumTokens(u: Record<string, unknown>): number {
   return n("input_tokens") + n("output_tokens") + n("cache_creation_input_tokens");
 }
 
-/** 디렉터리에서 최근 mtime jsonl 파일 경로만 수집(재귀, 상한). */
-function recentJsonlFiles(root: string, now: number, limit = 400): string[] {
-  const out: string[] = [];
-  const stack = [root];
-  let guard = 0;
-  while (stack.length && out.length < limit && guard < 20_000) {
-    guard++;
-    const dir = stack.pop();
-    if (!dir) break;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) {
-        if (e.name === "node_modules" || e.name.startsWith(".")) continue;
-        stack.push(p);
-      } else if (e.isFile() && e.name.endsWith(".jsonl")) {
-        try {
-          const st = fs.statSync(p);
-          if (now - st.mtimeMs <= FILE_MTIME_WINDOW_MS) out.push(p);
-        } catch {
-          /* skip */
-        }
-      }
-    }
-  }
-  return out;
-}
-
 type Extract = (line: Record<string, unknown>) => { ts: number; tokens: number } | null;
 
 /** Append [ts, tokens] when this JSONL line (raw bytes) carries a usage record. Screened as bytes; decoded and parsed only on a hit. */
@@ -95,56 +61,6 @@ function pushUsageHit(flat: number[], line: Buffer, extract: Extract): void {
  */
 const fileHits = new Map<string, { size: number; mtimeMs: number; hits: Float64Array }>();
 
-/** 한 파일의 usage 기록 [ts, tokens, ts, tokens, …]: usage 힌트가 있는 라인만 JSON.parse(성능). 읽기 실패는 null. */
-function fileUsageHits(key: string, file: string, extract: Extract): Float64Array | null {
-  let st: fs.Stats;
-  try {
-    st = fs.statSync(file);
-  } catch {
-    return null;
-  }
-  const known = fileHits.get(key);
-  if (known && known.size === st.size && known.mtimeMs === st.mtimeMs) return known.hits;
-  let raw: Buffer;
-  try {
-    raw = fs.readFileSync(file);
-  } catch {
-    return null;
-  }
-  const flat: number[] = [];
-  // Lines are cut and screened as bytes (0x0A never occurs inside a multi-byte UTF-8 sequence); only the few lines that
-  // carry usage are decoded. Decoding the whole file to a string first was ~40% of a cold scan.
-  for (let start = 0; start < raw.length;) {
-    let end = raw.indexOf(NEWLINE, start);
-    if (end === -1) end = raw.length;
-    pushUsageHit(flat, raw.subarray(start, end), extract);
-    start = end + 1;
-  }
-  const hits = Float64Array.from(flat);
-  fileHits.set(key, { size: st.size, mtimeMs: st.mtimeMs, hits });
-  return hits;
-}
-
-/** 파일들을 순서대로 5시간·7일 창에 더한다. */
-function accumulateFiles(kind: string, files: string[], now: number, extract: Extract, acc: LocalWindowTokens): void {
-  const seen = new Set<string>();
-  for (const file of files) {
-    const key = `${kind}\0${file}`;
-    seen.add(key);
-    const hits = fileUsageHits(key, file, extract);
-    if (!hits) continue;
-    for (let i = 0; i < hits.length; i += 2) {
-      const ts = hits[i]!, tokens = hits[i + 1]!;
-      const age = now - ts;
-      if (age < 0 || age > SEVEN_DAY_MS) continue;
-      acc.sevenDay += tokens;
-      if (age <= FIVE_HOUR_MS) acc.fiveHour += tokens;
-      if (acc.lastActivity == null || ts > acc.lastActivity) acc.lastActivity = ts;
-    }
-  }
-  for (const key of fileHits.keys()) if (key.startsWith(`${kind}\0`) && !seen.has(key)) fileHits.delete(key);
-}
-
 /**
  * Every folder one CLI's logs live in: the person's own, and the product home Agentlas's own runs of that CLI write to
  * (claude-product-home.ts, codex-product-home.ts). Product runs spend the same subscription, so a meter that read only the
@@ -153,83 +69,6 @@ function accumulateFiles(kind: string, files: string[], now: number, extract: Ex
  */
 function logRoots(personal: string[], product: () => string[]): string[] {
   try { return [...personal, ...product()]; } catch { return personal; }
-}
-
-/** Recent files under all roots, each counted once: a file reachable through a linked mirror is the same file. */
-function recentJsonlFilesUnder(roots: string[], now: number): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const root of roots) {
-    if (!fs.existsSync(root)) continue;
-    for (const file of recentJsonlFiles(root, now)) {
-      let real: string;
-      try { real = fs.realpathSync(file); } catch { real = path.resolve(file); }
-      if (seen.has(real)) continue;
-      seen.add(real);
-      out.push(file);
-    }
-  }
-  return out;
-}
-
-/** Claude Code 로컬 로그 → 윈도우 토큰. (개인 $CLAUDE_CONFIG_DIR/projects + 제품 claude-product-home/projects 하위 .jsonl 재귀) */
-export function getClaudeLocalTokens(): LocalWindowTokens {
-  return withCache("claude", () => {
-    const now = Date.now();
-    const roots = logRoots([path.join(realClaudeConfigDir(), "projects")], () => [userDataPath("claude-product-home", "projects")]);
-    const acc = { fiveHour: 0, sevenDay: 0, lastActivity: null as number | null };
-    accumulateFiles("claude", recentJsonlFilesUnder(roots, now), now, (obj) => {
-      const msg = (obj.message ?? null) as Record<string, unknown> | null;
-      const usage = (msg?.usage ?? null) as Record<string, unknown> | null;
-      const tsRaw = obj.timestamp;
-      if (!usage || typeof tsRaw !== "string") return null;
-      const ts = Date.parse(tsRaw);
-      return Number.isNaN(ts) ? null : { ts, tokens: sumTokens(usage) };
-    }, acc);
-    return acc;
-  });
-}
-
-/** Codex CLI 로컬 로그 → 윈도우 토큰. (개인 $CODEX_HOME + 제품 codex-product-home/store 의 sessions·archived_sessions 하위 .jsonl 재귀) */
-export function getCodexLocalTokens(): LocalWindowTokens {
-  return withCache("codex", () => {
-    const now = Date.now();
-    const acc = { fiveHour: 0, sevenDay: 0, lastActivity: null as number | null };
-    const subs = ["sessions", "archived_sessions"];
-    const roots = logRoots(subs.map((sub) => path.join(realCodexHome(), sub)),
-      () => subs.map((sub) => userDataPath("codex-product-home", "store", sub)));
-    accumulateFiles("codex", recentJsonlFilesUnder(roots, now), now, (obj) => {
-      // Codex rollout 라인은 형태가 다양 — usage/token_usage 어느 쪽이든 총합을 집는다.
-      const usage =
-        (obj.usage as Record<string, unknown> | undefined) ??
-        ((obj.info as Record<string, unknown> | undefined)?.token_usage as Record<string, unknown> | undefined) ??
-        ((obj.payload as Record<string, unknown> | undefined)?.usage as Record<string, unknown> | undefined);
-      if (!usage) return null;
-      const tsRaw = obj.timestamp ?? obj.ts ?? (obj.payload as Record<string, unknown> | undefined)?.timestamp;
-      const ts = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : NaN;
-      if (Number.isNaN(ts)) return null;
-      const total = Number(usage.total_tokens);
-      const tokens = Number.isFinite(total) && total > 0 ? total : sumTokens(usage);
-      return { ts, tokens };
-    }, acc);
-    return acc;
-  });
-}
-
-function withCache(key: string, compute: () => LocalWindowTokens): LocalWindowTokens {
-  const now = Date.now();
-  const hit = cache.get(key);
-  if (hit && now - hit.at < TTL_MS) return hit.value;
-  const value = compute();
-  cache.set(key, { value, at: now });
-  return value;
-}
-
-export function localTokensFor(provider: string): LocalWindowTokens | null {
-  if (provider === "claude-code") return getClaudeLocalTokens();
-  // Codex(rollout 형식 다양·archived 방대해 느림)와 Antigravity(로컬 토큰 로그 없음)는 서버 전용.
-  // 서버 usage 조회가 안정적이라 폴백 필요가 낮다 — 후속에 Codex 로컬을 정밀화할 수 있다.
-  return null;
 }
 
 const asyncLocalReads = new Map<string, Promise<LocalWindowTokens>>();

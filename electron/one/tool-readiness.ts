@@ -11,7 +11,6 @@ import type { InstalledMcpServer, McpServerStatus } from '../../shared/types';
 const observations = new Map<string, { fingerprint: string; oneId: string; credentialRevision: string; status: McpServerStatus }>();
 let scopedCredentialRevision = 0;
 const credentialRevision = () => `${scopedCredentialRevision}:${getCredentialStateRevision()}:${getEnvConfigurationRevision()}`;
-export function invalidateOneToolReadiness(): void { scopedCredentialRevision += 1; observations.clear(); }
 const pending = new Map<string, Promise<McpServerStatus>>();
 const FRESHNESS_MS = 60_000;
 function fingerprint(server: InstalledMcpServer): string {

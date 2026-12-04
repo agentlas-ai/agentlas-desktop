@@ -129,6 +129,3 @@ function defaultProbe(bin: string): boolean {
     return result.status === 0;
   } catch { return false; }
 }
-
-/** Test seam: forget the cached probe. */
-export function resetLinuxSandboxProbe(): void { probed = undefined; }

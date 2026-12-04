@@ -44,12 +44,6 @@ export function runHostShutdownHooks(): void {
   hooks.clear();
 }
 
-/** 테스트 전용 — 같은 프로세스에서 여러 시나리오를 재려면 상태를 되돌려야 한다. */
-export function __resetHostShutdownForTests(): void {
-  hooks.clear();
-  ran = false;
-}
-
 /** 아직 정리가 돌지 않았는가 — 진단용. */
 export function hostShutdownPending(): boolean {
   return !ran;

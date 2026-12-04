@@ -12783,11 +12783,6 @@ function SearchHitRow({ hit, active, locale, mutationBusy, onOpenTask, onOpenCon
     conversation: "one.shell.searchhit.kind.conversation",
     team: "one.shell.searchhit.kind.team",
   } as const;
-  // A screen pack's conversation (PLAN Science S6) carries its pack's label; Work/One hits carry none.
-  const packKeys: Partial<Record<string, "one.shell.searchhit.pack.science">> = {
-    science: "one.shell.searchhit.pack.science",
-  };
-  const packKey = hit.surfacePack ? packKeys[hit.surfacePack] : undefined;
   const matchKeys = {
     task_title: "one.shell.searchhit.match.task_title",
     conversation_title: "one.shell.searchhit.match.conversation_title",
@@ -12811,7 +12806,7 @@ function SearchHitRow({ hit, active, locale, mutationBusy, onOpenTask, onOpenCon
   return (
     <article className={styles.searchHit} data-active={active ? "true" : "false"} data-archived={hit.archived ? "true" : "false"}>
       <button type="button" className={styles.searchHitOpen} onClick={open}>
-        <span className={styles.searchHitHeading}><span className={styles.searchKind}>{tFor(locale, kindKeys[hit.kind])}</span>{packKey && <span className={styles.searchKind} data-surface-pack={hit.surfacePack}>{tFor(locale, packKey)}</span>}<strong>{hit.title}</strong></span>
+        <span className={styles.searchHitHeading}><span className={styles.searchKind}>{tFor(locale, kindKeys[hit.kind])}</span><strong>{hit.title}</strong></span>
         {hit.detail && <span className={styles.searchHitDetail}>{hit.detail}</span>}
         <small>{hit.archived ? tFor(locale, "one.shell.searchhit.status.archived") : tFor(locale, statusKeys[hit.status])} · {formatTimestamp(hit.updatedAt, locale)} · {hit.matchedBy.map((kind) => tFor(locale, matchKeys[kind])).join(" · ")}</small>
       </button>

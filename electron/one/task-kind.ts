@@ -214,13 +214,6 @@ export function snapshotOneParticipantExecution(
   return { bindings, effectivePrompts };
 }
 
-/** Compatibility helper for receipt-only callers. New execution code must keep the full snapshot. */
-export function deriveOneParticipantVersionBindings(
-  participants: InstalledAgent[],
-): OneParticipantVersionBinding[] | null {
-  return snapshotOneParticipantExecution(participants)?.bindings ?? null;
-}
-
 /**
  * Revalidate the in-memory snapshot at dispatch and expose only exact agent-id
  * lookups. This prevents a caller from swapping prompt bytes after Main minted

@@ -568,7 +568,7 @@ function readSettledEpisode(input: GoalStrategyReflectionInput): SettledEpisodeE
   const goal = getChatGoalRevision(input.goalId, input.expectedGoalRevision);
   const contract = getChatGoalContract(input.goalId);
   const binding = run ? getLongRunGoalRevisionBinding(run.id) : null;
-  if (!run || run.id !== input.runId || run.surface === "science" || !goal || !contract) {
+  if (!run || run.id !== input.runId || !goal || !contract) {
     throw new Error("goal_strategy_goal_missing");
   }
   if (!currentGoal || currentGoal.revision !== input.expectedGoalRevision
@@ -1239,19 +1239,6 @@ export async function reflectGoalStrategyProposal(
     ...(detailed.runtimeReceipt ? { runtimeReceipt: detailed.runtimeReceipt } : {}),
     ...(detailed.attempts ? { attempts: detailed.attempts } : {}),
   };
-}
-
-/** Read-only ledger projection for future Goal surfaces and local QA. */
-export function listGoalStrategyProposals(goalId: string, limit = 20): GoalStrategyProposalReceiptV1[] {
-  if (!goalId.trim() || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) return [];
-  const run = getLongRunByGoalId(goalId);
-  if (!run) return [];
-  const rows = getDb().prepare(`SELECT seq FROM long_run_events
-    WHERE run_id = ? AND kind = 'goal.strategy_proposal' ORDER BY seq DESC LIMIT ?`).all(run.id, limit) as Array<{ seq: number }>;
-  return rows.flatMap((row) => {
-    const value = readStoredProposal(run.id, row.seq);
-    return value && value.goal.goalId === goalId ? [value] : [];
-  });
 }
 
 // Keep these imports visible to plain-node contract tests without making them

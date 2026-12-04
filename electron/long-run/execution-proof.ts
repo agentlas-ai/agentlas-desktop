@@ -4,6 +4,7 @@ import { recordRunEvent, redactRunEventSensitiveText } from "../store/run-events
 import { getChatGoalRevision } from "../store/chat-goals";
 import { getLongRunAttemptGoalRevision } from "../store/long-runs";
 import { decodeRuntimeEvidence } from "../../shared/runtime-evidence";
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 import { parseEffectMetadata } from "../invocation/effect-metadata";
 import { readInvocationEffectBoundary } from "../invocation/effect-boundary-reader";
 import { captureGoalVerificationBoundary } from "./verification-boundary";
@@ -35,7 +36,7 @@ function rows(runId: string): Row[] {
 function owner(runId: string): (Owner & {revision: number}) | null {
   const attempts = getDb().prepare(`SELECT a.id,a.run_id,r.goal_id,r.root_chat_id FROM long_run_worker_attempts a
     JOIN long_run_workers w ON w.id=a.worker_id JOIN long_runs r ON r.id=a.run_id
-    WHERE a.invocation_run_id=? AND w.role='controller' AND r.surface IN ('one','work')`)
+    WHERE a.invocation_run_id=? AND w.role='controller' AND r.${KNOWN_LONG_RUN_SURFACE_SQL}`)
     .all(runId) as Owner[];
   if (attempts.length !== 1) return null;
   const attempt = attempts[0], revision = getLongRunAttemptGoalRevision(attempt.run_id, attempt.id);

@@ -1,5 +1,3 @@
-import type { OneTeamPreflightProposal } from "../../shared/one-team-preflight";
-
 /**
  * Automatic team confirmation after an owner message: what one refused attempt means.
  *
@@ -59,24 +57,6 @@ export function oneTeamPreflightAutoStartStep(input: {
     return { kind: "final", outcome: code === undefined ? "unclassified" : "refused", code };
   }
   return { kind: "retry", delayMs: 1_000 * 2 ** Math.max(0, input.failures - 1) };
-}
-
-const PENDING_STATUSES = new Set(["proposed", "blocked", "deferred", "team_reserved", "workforce_reserved", "solo_reserved"]);
-
-/** Main still holds this proposal open for a start (the same states the auto-start effect acts on). */
-export function oneTeamPreflightProposalPending(
-  current: Pick<OneTeamPreflightProposal, "proposalId" | "status"> | null | undefined,
-  proposalId: string,
-): boolean {
-  return Boolean(current && current.proposalId === proposalId && PENDING_STATUSES.has(current.status));
-}
-
-/** May One be asked to recover after this step? Never while retrying, never for a typed refusal. */
-export function oneTeamPreflightRecoveryAllowed(
-  step: OneTeamPreflightAutoStartStep,
-  proposalStillPending: boolean,
-): boolean {
-  return step.kind === "final" && step.outcome === "unclassified" && !proposalStillPending;
 }
 
 /** The owner's exact text back in the composer, keeping anything typed since (same rule as a refused submit). */

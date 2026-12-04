@@ -5,7 +5,6 @@ import {
   ONE_PROFILE_CONTRACT_VERSION,
   ONE_BUBBLE_COLORS,
   isOneProfile,
-  projectOneProfileForDevice,
   type OneOperatingPrinciple,
   type OneOperatingPrincipleCreateInput,
   type OneOperatingPrincipleDeleteInput,
@@ -13,7 +12,6 @@ import {
   type OneOperatingPrincipleScope,
   type OneOperatingPrincipleUpdateInput,
   type OneProfile,
-  type OneProfileDeviceProjection,
   type OneProfileLocale,
   type OneProfileUpdateInput,
 } from "../../shared/one-profile";
@@ -443,10 +441,6 @@ function recordProfileUpdated(profile: OneProfile, changedFields: string[], scop
 
 export function getOneProfile(): OneProfile {
   return readOrCreateRawProfile().profile;
-}
-
-export function getOneProfileDeviceProjection(): OneProfileDeviceProjection {
-  return projectOneProfileForDevice(getOneProfile());
 }
 
 const displayNameListeners = new Set<(next: string, previous: string) => void>();

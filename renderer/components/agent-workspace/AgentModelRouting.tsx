@@ -12,18 +12,9 @@ import { Select } from "@/components/Select";
 import { ipc } from "@/lib/ipc";
 import { effortOptions } from "@/lib/effort-label";
 import { runtimeUsesEngineModelSetting } from "@shared/models";
-import type { AgentModelLine, AgentModelOrderResult, AgentModelOrderView, AgentRuntimeOverride, AgentRuntimeOverrideScope, RuntimeStatus } from "@shared/types";
+import type { AgentModelLine, AgentModelOrderResult, AgentModelOrderView, RuntimeStatus } from "@shared/types";
 import { effortLabel, lineLabels, modelRefusalText, runtimeForLine } from "./agent-manage-model";
 import styles from "./AgentManage.module.css";
-
-/** Which saved row would decide this agent's runtime, most specific first, or null for the global default. Pure. */
-export function inheritedOverride(overrides: AgentRuntimeOverride[], targets: Array<{ scope: AgentRuntimeOverrideScope; targetId: string }>): AgentRuntimeOverride | null {
-  for (const target of targets) {
-    const found = overrides.find((item) => item.scope === target.scope && item.targetId === target.targetId);
-    if (found) return found;
-  }
-  return null;
-}
 
 const MAX_LINES = 12;
 const optionKey = (kind: string, backend: string | undefined, acp: string | undefined, model: string | null | undefined) => [kind, backend ?? "", acp ?? "", model ?? ""].join("\u0000");

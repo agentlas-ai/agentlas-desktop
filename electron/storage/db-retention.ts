@@ -313,10 +313,6 @@ function memoryTableExists(memory: Database.Database, name: string): boolean {
   try { memory.prepare(`SELECT 1 FROM ${name} LIMIT 0`); return true; } catch { return false; }
 }
 
-function tableExists(db: Database.Database, name: string): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
-}
-
 /* ---------------------------------------------------------------- vacuum */
 
 function fileBytes(db: Database.Database): number {
@@ -452,9 +448,6 @@ async function rewriteRootIfOwedInner(db: Database.Database, opts: { alreadyRewr
   finish();
   return { ran: true, reason: "rewritten" };
 }
-
-/** Test seam: the in-process "a child failed a short while ago" memory is forgotten (a restart of the app does the same). */
-export function resetRootRewriteRetry(): void { rootRewriteFailedAt = 0; }
 
 /* ------------------------------------------------------------------ pass */
 

@@ -1,7 +1,7 @@
 import { APP_CONTROL_CATALOG, type AppControlCatalogEntry } from "./catalog.generated";
 import { APP_CONTROL_ARGUMENT_SCHEMAS } from "./argument-schemas.generated";
 import { classifyAppControlPolicy, type AppControlEffect, type AppControlPolicyClassification } from "./policy";
-import type { AppControlEventChannel, AppControlGeneratedContract, AppControlOutputBasis } from "./operation-contracts.generated";
+import type { AppControlGeneratedContract, AppControlOutputBasis } from "./operation-contracts.generated";
 
 // Native-harness operation descriptors (docs/2026-10-13-native-harness/14 sections 6 and 8, notyet NH19): one
 // OperationDescriptor per app-control operation, derived as DATA from facts the sources already declare. It changes no
@@ -15,7 +15,7 @@ import type { AppControlEventChannel, AppControlGeneratedContract, AppControlOut
 //                   any other declared effect                                                    -> command
 //                   no declared effect -> "unclassified" with a reason (none today)
 //   outputSchema  operation-contracts.generated.ts: the registered Main handler's data before app.call serialization,
-//                 else the renderer bridge's declared type, else the Science daemon command's return statements; "untyped"
+//                 else the renderer bridge's declared type; "untyped"
 //                 with the reason when no source types it. bridgeAgreement says whether the handler's result fits the bridge.
 //   execution     which Main entry runs it: a domain service (registerAppControlDomainIpc: no renderer needed, so the
 //                 background service, SDK and harness reach it headless) or an owner-interaction IPC handler (needs the
@@ -50,7 +50,7 @@ export interface OperationExecution {
   headless: boolean;
   /** The file whose registration call names the channel (or the host table for window operations). */
   registration: string;
-  /** The Science daemon command Main forwards the call to. */
+  /** The daemon command Main forwards the call to (none today). */
   daemonCommand?: string;
 }
 export interface OperationJobRole { jobId: string; role: "start" | "status" | "cancel"; key: string }
@@ -64,7 +64,7 @@ export interface OperationDescriptor {
   kindReason?: OperationUnclassifiedReason;
   /** Which declared fact decided `kind`. */
   kindBasis: "surface-app" | "policy-facet" | "policy-effect" | "policy-denied-effect" | "declared-job" | "undecided";
-  surface: "desktop" | "science" | "app";
+  surface: "desktop" | "app";
   /** The declared effect class (a denied operation keeps the effect its denial declares). */
   effect: AppControlEffect | null;
   inputSchema: Record<string, unknown> | "unknown";
@@ -104,20 +104,6 @@ export interface OperationDescriptor {
   handlerRef: string;
 }
 
-/** A push channel a bridge subscribes to. app.call is request/response, so none is callable through it. */
-export interface EventChannelDescriptor {
-  operationId: string;
-  kind: "subscription";
-  member: string;
-  surface: "desktop" | "science";
-  channel: string;
-  payloadSchema: Record<string, unknown>;
-  payloadBasis: AppControlEventChannel["payloadBasis"];
-  callable: false;
-  deniedReason: string;
-  projections: { oneTools: false; harnessAppCall: false; daemonDeviceBridge: false; mobile: false };
-}
-
 // ── declared jobs ───────────────────────────────────────────────────────────────────────────────────────────────────
 // A start operation, the operation that stops it and (when one exists) the one that reads its state, tied by the key
 // they share. `key` is a path into the start's input ("input.payload.operationId") or result ("result.runId"); every
@@ -150,11 +136,6 @@ export const APP_CONTROL_JOBS: readonly AppControlJobDeclaration[] = [
     status: { operation: "runtime.connectGet", key: "kind" }, events: ["runtime:connectEvent"] },
   { jobId: "multimodal.startVideo", start: "multimodal.startVideo", key: "result.id", cancel: { operation: "multimodal.cancelVideo", key: "id" },
     status: { operation: "multimodal.getVideoJob", key: "id" } },
-  { jobId: "science.composer.start", start: "science.composer.start", key: "result.turn.id", cancel: { operation: "science.composer.cancel", key: "input.turnId" },
-    status: { operation: "science.composer.receipt", key: "input.turnId" }, events: ["science:turnEvent"] },
-  { jobId: "science.manuscripts.createRenderJob", start: "science.manuscripts.createRenderJob", key: "result.id",
-    cancel: { operation: "science.manuscripts.cancelRenderJob", key: "input.jobId" }, status: { operation: "science.manuscripts.getRenderJob", key: "input.jobId" } },
-  { jobId: "science.math.command", start: "science.math.command", key: "input.input.requestId", cancel: { operation: "science.math.cancel", key: "input.requestId" } },
   { jobId: "site.launchAgentApp", start: "site.launchAgentApp", key: "input.payload.projectId", cancel: { operation: "site.stopAgentApp", key: "payload.projectId" },
     status: { operation: "site.agentAppRuntimeStatus", key: "payload.projectId" } },
   { jobId: "oneSupervisor.startWork", start: "oneSupervisor.startWork", key: "result.taskId", cancel: { operation: "oneSupervisor.stopTask", key: "input.taskId" } },
@@ -289,7 +270,6 @@ function build(input: BuildInput): OperationDescriptor {
     ...(input.contract?.daemonCommand ? { daemonCommand: input.contract.daemonCommand } : {}),
   };
   const requiredHostPorts = windowOperation ? ["window"] : entry === "domain-service" ? ["main-process"] : ["main-process", "window"];
-  if (execution.daemonCommand) requiredHostPorts.push("science-daemon");
   const cancellation: OperationCancellation = role?.role === "start"
     ? { kind: "job", jobId: role.jobId, cancelOperation: role.declaration.cancel.operation }
     : effect === "read" || role?.role === "cancel" ? { kind: "not-applicable" } : { kind: "not-cancellable" };
@@ -366,22 +346,6 @@ export function describeHostOperation(input: { path: string; effect: AppControlE
     inputSchema: input.inputSchema, aliases: [], handlerRef: `host:${input.path}`, hostOutput: HOST_REPLY_SCHEMA });
 }
 
-let cached: readonly OperationDescriptor[] | null = null;
-/** One descriptor per catalog operation, in catalog order. */
-export function appControlOperationDescriptors(): readonly OperationDescriptor[] {
-  return cached ??= APP_CONTROL_CATALOG.map(describeCatalogOperation);
-}
-
-/** One descriptor per push channel the bridges subscribe to. */
-export function appControlEventDescriptors(): readonly EventChannelDescriptor[] {
-  return contracts().APP_CONTROL_EVENT_CHANNELS.map((event) => ({
-    operationId: `event:${event.member}:${event.channel}`, kind: "subscription", member: event.member, surface: event.surface, channel: event.channel,
-    payloadSchema: withOutputDefs(event.payloadSchema), payloadBasis: event.payloadBasis, callable: false,
-    deniedReason: "a renderer push channel; app.call is request/response and no SDK, harness or mobile transport subscribes to it",
-    projections: { oneTools: false, harnessAppCall: false, daemonDeviceBridge: false, mobile: false },
-  }));
-}
-
 /** Every declared job names catalog operations, and every key path exists in the generated input/output schemas. */
 export function validateAppControlJobs(jobs: readonly AppControlJobDeclaration[] = APP_CONTROL_JOBS): string[] {
   const errors: string[] = [];
@@ -408,58 +372,4 @@ export function validateAppControlJobs(jobs: readonly AppControlJobDeclaration[]
     for (const event of job.events ?? []) if (!events.has(event)) errors.push(`${job.jobId}: no bridge subscribes to ${event}`);
   }
   return errors;
-}
-
-export interface OperationDescriptorReport {
-  total: number; catalogTotal: number; ok: boolean; errors: string[];
-  byKind: Record<OperationKind, number>; unclassifiedByReason: Record<string, number>;
-  byOutputBasis: Record<string, number>; byBridgeAgreement: Record<string, number>; byExecution: Record<string, number>; byIdempotency: Record<string, number>;
-  /** Legacy keys shared by more than one operation (excluded from aliases). */
-  ambiguousAliases: string[];
-}
-
-/** Zero operationId collisions, exactly one descriptor per catalog operation, every alias resolves to one operation,
- * every output schema declared (typed, or untyped with its reason), every declared job consistent with the schemas. */
-export function validateOperationDescriptors(descriptors: readonly OperationDescriptor[] = appControlOperationDescriptors(),
-  catalog: readonly Pick<AppControlCatalogEntry, "path" | "channel">[] = APP_CONTROL_CATALOG): OperationDescriptorReport {
-  const errors: string[] = [];
-  const byId = new Map<string, number>();
-  for (const descriptor of descriptors) byId.set(descriptor.operationId, (byId.get(descriptor.operationId) ?? 0) + 1);
-  for (const [id, count] of byId) if (count > 1) errors.push(`duplicate operationId ${id} (${count})`);
-  const catalogPaths = new Set<string>();
-  for (const entry of catalog) {
-    if (catalogPaths.has(entry.path)) errors.push(`duplicate catalog path ${entry.path}`);
-    catalogPaths.add(entry.path);
-    if (byId.get(entry.path) !== 1) errors.push(`catalog operation ${entry.path} has ${byId.get(entry.path) ?? 0} descriptors`);
-  }
-  for (const id of byId.keys()) if (!catalogPaths.has(id) && !id.startsWith("app.")) errors.push(`descriptor ${id} is not in the catalog`);
-  const aliasOwner = new Map<string, string>();
-  for (const descriptor of descriptors) for (const alias of descriptor.aliases) {
-    const owner = aliasOwner.get(alias);
-    if (owner && owner !== descriptor.operationId) errors.push(`alias ${alias} resolves to ${owner} and ${descriptor.operationId}`);
-    aliasOwner.set(alias, descriptor.operationId);
-    if (byId.has(alias) && alias !== descriptor.operationId) errors.push(`alias ${alias} collides with an operationId`);
-  }
-  const byKind: Record<OperationKind, number> = { query: 0, command: 0, job: 0, subscription: 0, "device-action": 0, unclassified: 0 };
-  const unclassifiedByReason: Record<string, number> = {}, byOutputBasis: Record<string, number> = {}, byBridgeAgreement: Record<string, number> = {}, byExecution: Record<string, number> = {}, byIdempotency: Record<string, number> = {};
-  for (const descriptor of descriptors) {
-    byKind[descriptor.kind] += 1;
-    if (descriptor.kind === "unclassified") {
-      if (!descriptor.kindReason) errors.push(`${descriptor.operationId} is unclassified without a reason`);
-      unclassifiedByReason[descriptor.kindReason ?? "none"] = (unclassifiedByReason[descriptor.kindReason ?? "none"] ?? 0) + 1;
-    }
-    if (!isRecord(descriptor.outputSchema)) errors.push(`${descriptor.operationId} has no output schema`);
-    if (descriptor.outputBasis === "untyped" && !descriptor.untypedReason) errors.push(`${descriptor.operationId} is untyped without a reason`);
-    if (descriptor.execution.registration === "not-found-statically") errors.push(`${descriptor.operationId}: no registration call names ${descriptor.handlerRef}`);
-    if (descriptor.kind === "query" && descriptor.cancellation.kind !== "not-applicable") errors.push(`${descriptor.operationId}: a query declares cancellation`);
-    if (descriptor.kind === "job" && descriptor.cancellation.kind !== "job") errors.push(`${descriptor.operationId}: a job without its cancel operation`);
-    byOutputBasis[descriptor.outputBasis] = (byOutputBasis[descriptor.outputBasis] ?? 0) + 1;
-    byBridgeAgreement[descriptor.bridgeAgreement ?? "none"] = (byBridgeAgreement[descriptor.bridgeAgreement ?? "none"] ?? 0) + 1;
-    byExecution[descriptor.execution.entry] = (byExecution[descriptor.execution.entry] ?? 0) + 1;
-    byIdempotency[descriptor.idempotency] = (byIdempotency[descriptor.idempotency] ?? 0) + 1;
-  }
-  errors.push(...validateAppControlJobs());
-  const ambiguousAliases = [...new Set(descriptors.flatMap((descriptor) => descriptor.ambiguousAliases ?? []))].sort();
-  return { total: descriptors.length, catalogTotal: catalog.length, ok: errors.length === 0, errors, byKind, unclassifiedByReason,
-    byOutputBasis, byBridgeAgreement, byExecution, byIdempotency, ambiguousAliases };
 }

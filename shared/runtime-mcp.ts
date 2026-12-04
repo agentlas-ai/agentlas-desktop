@@ -68,12 +68,12 @@ export const RUNTIME_MCP_SUPPORT: Record<RuntimeKind, RuntimeMcpSupport | null> 
   grok: {
     delivery: "acp-session-new",
     extraTransports: "negotiated",
-    evidence: "ACP_PREFERRED_KINDS routes grok to the ACP runner; the legacy electron/runtime/grok.ts driver represents every transport via `grok mcp add`",
+    evidence: "ACP_PREFERRED_KINDS routes grok to createAcpRunner; same session/new translation as cursor",
   },
   cursor: {
     delivery: "acp-session-new",
     extraTransports: "negotiated",
-    evidence: "ACP_PREFERRED_KINDS routes cursor to createAcpRunner; acpMcpServersFromConfig translates our config into session/new.mcpServers; the legacy electron/runtime/cursor.ts (AGENTLAS_DISABLE_ACP) has no MCP channel and refuses a run that carries a config (cursor_legacy_mcp_unsupported)",
+    evidence: "ACP_PREFERRED_KINDS routes cursor to createAcpRunner; acpMcpServersFromConfig translates our config into session/new.mcpServers",
   },
   kimi: {
     delivery: "acp-session-new",
@@ -153,8 +153,3 @@ export function runtimeKindSupportsMcpTransport(
   if (row.extraTransports === "negotiated") return true;
   return row.extraTransports.includes(transport);
 }
-
-/** Runtime kinds that can receive MCP, for receipts and diagnostics. */
-export const MCP_CAPABLE_RUNTIME_KINDS: readonly RuntimeKind[] = (
-  Object.keys(RUNTIME_MCP_SUPPORT) as RuntimeKind[]
-).filter((kind) => RUNTIME_MCP_SUPPORT[kind] !== null);

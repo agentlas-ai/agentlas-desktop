@@ -36,7 +36,7 @@ export function ticketConversationOf(caller: ToolCaller): TicketConversation {
     case "agent":
     case "member": {
       const actor = memoryActorKind(caller.agentId);
-      // An agent with a folder of its own (and the built-in Finance and Science agents) keeps its own memory; a resident actor (a Work session) is the machine's work knowledge.
+      // An agent with a folder of its own (and the built-in Finance agent) keeps its own memory; a resident actor (a Work session) is the machine's work knowledge.
       return actor === "folderAgent" || actor === "special" ? "folder_agent" : actor === "resident" ? "work_session" : "guest";
     }
     default: return "guest";

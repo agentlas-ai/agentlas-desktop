@@ -68,8 +68,6 @@ const MAX_METADATA_BYTES = 256 * 1024;
 /** The SDK's LATEST_PROTOCOL_VERSION denotes its legacy default; modern uses discovery. */
 const MODERN_PROTOCOL_VERSION = "2026-07-28";
 export const MCP_OAUTH_CLIENT_METADATA_URL = "https://agentlas.cloud/oauth/desktop-client-metadata.json";
-/** Hosted metadata declares this exact native redirect; DCR still uses an ephemeral port. */
-export const MCP_OAUTH_CIMD_REDIRECT_URI = "http://127.0.0.1:27843/callback";
 
 function secureOAuthUrl(raw: string): URL {
   const url = new URL(raw);

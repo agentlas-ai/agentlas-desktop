@@ -67,7 +67,7 @@ const HOST_LOCAL_REFUSAL_CODES: ReadonlySet<string> = new Set(["byok_credential_
 /** Most records either map keeps. Keys carry the model name, so a user who rotates models would otherwise grow them without end. */
 const MAX_RECORDS = 256;
 /**
- * How long a "signed out" fact blocks a start the owner chose by hand (a Goal pick, Science availability). Past this the start
+ * How long a "signed out" fact blocks a start the owner chose by hand (a Goal pick). Past this the start
  * goes through and that run is the probe: a success clears the fact, a real auth failure writes it again. The fact itself never
  * expires, so the dashboard badge does not turn green on a guess.
  */
@@ -104,7 +104,7 @@ function seatKeys(map: ReadonlyMap<string, unknown>, runtime: RuntimeIdentity): 
 }
 /**
  * The stored keys that can answer for a runtime, nearest first. Identities are rebuilt in several places (checkpoint selections, judgment receipts,
- * the Science probe) and not all of them can name an ACP seat, so a record and a lookup must still meet:
+ * availability probes) and not all of them can name an ACP seat, so a record and a lookup must still meet:
  * - a caller that names its seat sees that seat's record and a record made without a seat (that one covers every seat of the executable and model);
  * - a caller that cannot name its seat sees the record made without a seat, else the single seat that is cooling.
  */

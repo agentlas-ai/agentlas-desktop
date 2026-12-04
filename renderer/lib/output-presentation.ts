@@ -79,26 +79,6 @@ export function outputPresentationKindForManifest(manifest: OneSurfaceManifestV1
   return "standard";
 }
 
-export function outputPresentationKindForWorkbenchManifest(manifest: Record<string, unknown> | null | undefined): OutputPresentationKind {
-  if (!manifest) return "standard";
-  const layout = String(manifest.layout ?? "").toLowerCase();
-  const widgets = Array.isArray(manifest.widgets) ? manifest.widgets : [];
-  const data = manifest.data && typeof manifest.data === "object" ? Object.values(manifest.data as Record<string, unknown>) : [];
-  if (layout.includes("map") || widgets.some((item) => String((item as Record<string, unknown>)?.type ?? "").toLowerCase() === "map") || data.some((item) => String((item as Record<string, unknown>)?.type ?? "").toLowerCase() === "routes")) return "map";
-  if (layout.includes("service") || layout.includes("app") || widgets.some((item) => String((item as Record<string, unknown>)?.type ?? "").toLowerCase() === "app-shell") || Boolean((manifest.app as Record<string, unknown> | undefined)?.deployment)) return "web";
-  if (data.some((item) => ["media", "storyboard", "asset-board"].includes(String((item as Record<string, unknown>)?.type ?? "").toLowerCase()))) return "video";
-  if (data.some((item) => String((item as Record<string, unknown>)?.type ?? "").toLowerCase() === "artifacts")) return "document";
-  return "standard";
-}
-
 export function isWideOutputKind(kind: OutputPresentationKind): boolean {
   return kind !== "standard";
-}
-
-/** Width used by the supplied desktop reference: roughly 43% of the content window. */
-export function preferredOutputRailWidth(viewportWidth: number, minWidth: number, maxWidth: number): number {
-  // 오너 결정 2026-08-24: 처음 떴을 때 화면 절반을 먹지 않는다. 넓은 창 기준
-  // 계수를 절반으로 내렸다(0.432 -> 0.216). 좁은 창은 원래대로 거의 전폭을 쓴다.
-  const requested = viewportWidth <= 760 ? Math.round(viewportWidth * 0.86) : Math.round(viewportWidth * 0.216);
-  return Math.min(maxWidth, Math.max(minWidth, requested));
 }

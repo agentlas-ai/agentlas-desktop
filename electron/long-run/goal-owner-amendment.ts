@@ -34,6 +34,7 @@ import { GOAL_DIRECTIVE_JUDGE_UNAVAILABLE_PREFIX } from "../../shared/goal-execu
 
 
 import { createHash } from "node:crypto";
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 import { getDb } from "../store/db";
 import { getChatGoalContract, getChatGoalRevision, reviseStoredAutomaticGoal } from "../store/chat-goals";
 import {
@@ -138,15 +139,6 @@ export async function classifyOwnerGoalAmendmentDetailed(input: {
     const code = error instanceof Error ? error.message.replace(/[^A-Za-z0-9_.:-]+/g, "_").slice(0, 80) : "threw";
     return { label: "unknown", reasonCode: `judge_unavailable:${code || "threw"}` };
   }
-}
-
-export async function classifyOwnerGoalAmendment(input: {
-  objective: string;
-  message: string;
-  signal?: AbortSignal;
-  judgeFn?: JudgeFn;
-}): Promise<AmendmentLabel> {
-  return (await classifyOwnerGoalAmendmentDetailed(input)).label;
 }
 
 /**
@@ -448,7 +440,7 @@ export async function retryUnavailableOwnerGoalReviews(goalId: string, opts: {
  */
 export function nextUnavailableOwnerReviewAt(): number | null {
   const rows = getDb().prepare(`SELECT DISTINCT l.goal_id AS goalId FROM long_runs l
-    WHERE l.status NOT IN ('completed','cancelled','failed') AND l.surface IN ('one','work')
+    WHERE l.status NOT IN ('completed','cancelled','failed') AND l.${KNOWN_LONG_RUN_SURFACE_SQL}
       AND l.execution_location = 'desktop-local' AND l.host_owner_kind = 'desktop'
       AND EXISTS (SELECT 1 FROM long_run_events e WHERE e.run_id = l.id AND e.kind = ?
         AND json_extract(e.payload_json, '$.kind') = 'pending'
@@ -475,7 +467,7 @@ export function nextUnavailableOwnerReviewAt(): number | null {
 /** Periodic half (blocked-goal-sweep): ask again for every live Goal that holds a message the judge could not answer. */
 export function sweepUnavailableOwnerGoalReviews(): void {
   const rows = getDb().prepare(`SELECT DISTINCT l.goal_id AS goalId FROM long_runs l
-    WHERE l.status NOT IN ('completed','cancelled','failed') AND l.surface IN ('one','work')
+    WHERE l.status NOT IN ('completed','cancelled','failed') AND l.${KNOWN_LONG_RUN_SURFACE_SQL}
       AND l.execution_location = 'desktop-local' AND l.host_owner_kind = 'desktop'
       AND EXISTS (SELECT 1 FROM long_run_events e WHERE e.run_id = l.id AND e.kind = ?
         AND json_extract(e.payload_json, '$.kind') = 'pending'

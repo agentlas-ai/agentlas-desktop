@@ -6,7 +6,6 @@ export function registerOneSupervisorIpc(input:{ipc:Pick<IpcMain,"handle">;asser
     snapshot:()=>oneSupervisorEndpoint().snapshot(),
     send:(value:any)=>oneSupervisorEndpoint().send(value,{surface:"desktop"}),
     startWork:(value:any)=>oneSupervisorEndpoint().startWork(value,{surface:"desktop"}),
-    startScience:(value:any)=>oneSupervisorEndpoint().startScience(value),
     control:(value:any)=>oneSupervisorEndpoint().control(value),
     stopReply:(value:any)=>oneSupervisorEndpoint().stopReply(value),
     appearance:(value:any)=>oneSupervisorEndpoint().appearance(value),

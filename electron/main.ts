@@ -5,12 +5,6 @@ import { initializeOneContext } from "./one/context-platform";
 import { guiLeaseRoadOn } from "./one/companion-take-roads";
 import { assertOneContextTask } from "./one/context-task-scope";
 import { getOneProfile } from "./store/one-profile";
-import { configureOneSupervisorScience } from "./one/supervisor";
-import { configureMobileScienceChatClient } from "./mobile-bridge/science-chat";
-import { createScienceCapabilityCatalog, readScientificSkillCatalogMetadata, registerScienceCapabilityCatalogIpc } from "./science-host/capability-catalog";
-import { listRoutes as listScienceCapabilityAgentRoutes } from "./agents/routes";
-import { reviewScienceAnalysisPlanWithFreshness } from "agentlas-science";
-import * as ScienceSDK from "agentlas-science";
 // Electron 진입점.
 // dev:  ELECTRON_START_URL = http://localhost:3100 (Next.js dev server)
 // prod: file://dist/renderer/index.html (next export 결과)
@@ -38,12 +32,10 @@ import {
   screen,
   session,
   shell,
-  webContents,
 } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
 import { installModelCatalogResolver, refreshRemoteCatalog } from "./runtime/model-catalog";
 import { scheduleLegacyProductSessionMove } from "./runtime/legacy-product-sessions-once";
 import { installGoogleSessionTrace } from "./browser/google-session-trace";
@@ -63,7 +55,7 @@ import {
 import { registerIpcHandlers, assertTrustedSitePublishIpcSender, recoverRendererPreflightSteers, authorizeNativeGuiRenderer, initializeNativeGuiInvocationOwner } from "./ipc";
 import { LocalModelHubManager } from "./local-model-hub/manager";
 import { configureLocalModelHubManager, configureLocalModelRuntime } from "./local-model-hub/runtime-adapter";
-import { createLocalModelDaemonClient } from "./local-model-hub/daemon-client";
+import { createLocalModelDaemonClient, type LocalModelDaemonClientOptions } from "./local-model-hub/daemon-client";
 import { createOllamaMigrationService } from "./local-model-hub/migration-runtime";
 import { registerOllamaMigrationIpc } from "./local-model-hub/migration-ipc";
 import { registerLocalModelHubIpc } from "./local-model-hub-ipc";
@@ -85,18 +77,10 @@ import { registerRoomDiscussionIpc } from './one/room-discussion-ipc';
 import { closeOnePersonalIntegrations, invalidateOnePersonalIntegrations, configureOnePersonalIntegrationPolicy } from './one/personal-integrations-runtime';
 import { configureDevelopmentEffectPolicy, developmentEffectPolicyRequested, developmentEffectsSuppressed, developmentIpcBoundary, developmentRendererRequestAllowed, reachQaAdmission } from "./development-effect-policy";
 import { openRendererLink } from "./renderer-link-open";
-import { ScienceProjectFolderSelections, validateScienceProjectFolderPath } from "agentlas-science";
-import { installDesktopScienceHost } from "./science-host";
-import { createScienceDaemonClient, type ScienceDaemonClientOptions } from "./science-host/daemon-client";
-import { registerScienceDaemonExecutionIpc } from "./science-host/daemon-ipc";
-import { registerScienceQuestionDecisionIpc } from "./science-host/question-ipc";
-import { scienceQuestionHost } from "./science-host/question-continuation";
-import { isScienceStoreFormatRefusal, scienceBootstrapFailure } from "./science-host/bootstrap-failure";
-import { createAgentlasWindowVisualSessionControl } from "./mobile-bridge/visual-session";
 import { installConnectorRouteInMain } from "./connectors/main-wiring";
 import { listPendingAskUserRequests, submitAskUserAnswer } from "./confirm/ask-user";
 import { buildAppMenu } from "./menu";
-import { closeStore, getDb, initStore, openedStorePath, resolveStorePath, runPostContinuityStoreRepairs, STORE_SCHEMA_VERSION } from "./store/db";
+import { closeStore, getDb, initStore, openedStorePath, resolveStorePath, runPostContinuityStoreRepairs, STORE_SCHEMA_VERSION, takeStoreSetAsideNotice } from "./store/db";
 import { getDaemonAutostartEnabled, markDaemonAutostartStoreReady, readDaemonAutostartStoreReady } from "./store/daemon-autostart";
 import { storeIdentityDigest } from "./daemon/diagnostic-log";
 import { GUI_BACKGROUND_START_ARG } from "./daemon/gui-background-launch";
@@ -151,14 +135,13 @@ import {
   writeUpdateResumeLedger,
   type UpdateWorkItem,
 } from "./updater/update-resume";
-import { scrubInactiveUpdaterRecoveryOpenCrabCredentialUrls } from "./updater/continuity";
+import { pruneVerifiedUpdaterRecoveryCopies } from "./updater/continuity";
 import { resolveMacAppBundle } from "./updater/controller";
 import { disposeAppFactoryLaunches } from "./app-factory/operations";
 import { disposeAppFactoryLivePreviews } from "./app-factory/live-preview";
 import { disposeSiteAgentAppRuntimes } from "./site/agent-app-runtime";
 import {
   bootAuthFromKeychain,
-  getAuthenticatedActorIds,
   getAuthSession,
   onAuthSessionInvalidated,
   onAuthSessionRestored,
@@ -181,12 +164,10 @@ import { migrateRegisteredAgents } from "./architecture/agent-migrations";
 import { seedBuiltinAgents } from "./architecture/seed";
 import { repairAllRootChatSurfaceControllers } from "./store/chats";
 import { ensureDefaultMcpPluginsInstalled } from "./mcp-tools/defaults";
-import { installedPluginsRoot, materializeBuiltinPlugins } from "./plugins/materialize";
+import { materializeBuiltinPlugins } from "./plugins/materialize";
 import { startHephaestusRuntimeAutoUpdate } from "./hephaestus/engine";
 import { createOptionalMaintenance } from "./runtime/optional-maintenance";
 import { startCliRuntimeAutoUpdate, stopCliRuntimeAutoUpdate } from "./runtime/auto-update";
-import { scrubLegacyOpenCrabMcpConfig } from "./mcp-tools/mcp-config";
-import { scrubLegacyOpenCrabCredentialUrls } from "./mcp-tools/registry";
 import { startBrowserApprovalServer, stopBrowserApprovalServer } from "./browser/approval-server";
 import { startMcpProxyApprovalServer, stopMcpProxyApprovalServer } from "./mcp-tools/proxy-server";
 import { startComputerUseControlServer, stopComputerUseControlServer } from "./computer-use/control-server";
@@ -195,7 +176,7 @@ import { serveLocalMediaRange } from "./fs/local-media-range";
 import { serveLocalThumbnail } from "./fs/local-thumbnail";
 import { readChatMessageAttachment } from "./store/chat-message-attachments";
 import { serveChatAttachmentRequest } from "./media/chat-attachment-response";
-import { backfillDurableOneArtifactChatImages, serveOneArtifactProtocolRequest } from "./one/artifact-preview";
+import { serveOneArtifactProtocolRequest } from "./one/artifact-preview";
 import { resolveOneTeamAvatarProtocolPath } from "./one/avatar";
 import { servePluginIconRequest } from "./mcp-tools/plugin-brand";
 import { reconcileOneHubDerivativeDraftStorage } from "./one/hub-derivative";
@@ -254,124 +235,13 @@ import {
   browserCdpOrphanSweepArmed,
   closeBrowserCdpIfIdle,
 } from "./mcp-tools/browser-cdp-launcher";
-import {
-  installScienceExtension,
-  installScienceSuite,
-  scienceExtensionStatus,
-  activeScienceExtension,
-  scienceSuiteStatus,
-  scienceRendererPackStatuses,
-  resolveVerifiedScienceRenderer,
-  setScienceExtensionEnabled,
-  uninstallScienceExtension,
-} from "./extensions/science";
-import {
-  closeAllScienceExtensionViews,
-  closeScienceExtensionView,
-  closeScienceExtensionViewForSender,
-  captureScienceExtensionViewRegion,
-  assertScienceExtensionReleasePermission,
-  assertScienceExtensionViewPermission,
-  assertScienceExtensionTerminalScope,
-  isScienceExtensionViewSender,
-  openScienceExtensionView,
-  bindSciencePresentation,
-  publishSciencePresentation,
-  sciencePresentationScopeForOwner,
-  captureSciencePresentationForSender,
-  setScienceExtensionViewBounds,
-  mountScienceRendererView,
-  updateScienceRendererViewBounds,
-  setScienceRendererViewVisibility,
-  disposeScienceRendererView,
-  scienceRendererHandshake,
-  scienceRendererReport,
-  captureStableScienceRenderer,
-  markScienceRendererCaptured,
-  failScienceRendererCapture,
-  authorizeScienceChemistryCommit,
-  authorizeScienceMolstarCommit,
-  notifyScienceChemistryCommitted,
-  notifyScienceArtifactChanged,
-  sendScienceTurnEventToView,
-  notifyScienceResearcherQuestion,
-  setScienceToolApprovalWatch,
-} from "./extensions/view-host";
-import {
-  closeScienceStore,
-  configureScienceRuntimeRole,
-  resolveScienceWorkspaceBinding,
-  scienceArtifactPublicationValidator,
-  scienceChemistryValidator,
-  scienceEvidenceGraphService,
-  scienceStore,
-  configureScienceServiceAvailability, retryFailedScienceServiceLoad,
-  scienceStatisticsMethodCatalogue, createScienceDatasetIngestionService, scienceSchemaVersion,
-} from "agentlas-science";
-import type {
-  MaterializeScienceEvidenceGraphInferenceInput,
-  ProposeScienceEvidenceGraphInferenceInput,
-  RefreshScienceEvidenceGraphInput,
-  ReviewScienceEvidenceGraphInferenceInput,
-} from "agentlas-science/dist/contracts/science-evidence-graph";
-import { scienceLabDecisionProjectionsForProject } from "agentlas-science";
-import { registerScienceWorkbookIntakeHandlers } from "./science-host/workbook-intake-ipc";
-import { registerScienceProjectDataHandlers } from "./science-host/project-data-ipc";
-import { inspectScienceEpisodeResultReview, recordScienceEpisodeResultReview } from "agentlas-science";
-import { commitScienceVegaEdit, parseScienceVegaEditInput } from "agentlas-science";
-import {
-  renderScienceStatisticsFigurePdf,
-  renderScienceStatisticsFigurePng,
-  renderScienceStatisticsFigureSvg,
-  renderScienceStatisticsFigureSvgPreviewPng,
-  renderScienceStatisticsFigureTiff,
-} from "agentlas-science";
 
 // Credential recovery markers deliberately survive crashes, but an installed
 // upgrade must get one bounded chance to exercise its repaired native bridge.
 // Child/daemon hosts inherit this exact package generation from Desktop.
 process.env.AGENTLAS_DESKTOP_VERSION = app.getVersion();
-import { validateScienceNumericSurfacePngBytes } from "agentlas-science";
-import { validateScienceResidueInteraction } from "agentlas-science";
-import { draftManuscript } from "agentlas-science";
-import { inspectScienceManuscriptDepth } from "agentlas-science";
-import type {
-  ReviseScienceHypothesisInput,
-  ScienceManuscriptBinding,
-  ScienceSubmissionMetadata,
-  ApplyScienceManuscriptTransactionInput,
-  RevertScienceManuscriptTransactionInput,
-  CreateScienceManuscriptSelectionContextInput,
-  CreateScienceManuscriptEditProposalInput,
-  ApplyScienceManuscriptEditProposalInput,
-  RejectScienceManuscriptEditProposalInput,
-  AppendScienceManuscriptVersionInput,
-  InspectScienceEpisodeResultReviewInput,
-  RecordScienceEpisodeResultReviewInput,
-  CaptureScienceArtifactInput,
-  RecordScienceManuscriptBlueprintAssessmentInput,
-  CreateScienceJournalProfileInput,
-  CreateScienceSubmissionExportInput,
-  ConfirmScienceJournalIdentityInput,
-  ConfirmScienceJournalHumanAttestationInput,
-  CreateScienceProjectInput,
-  UpdateScienceProjectRelatedDomainsInput,
-  UpsertScienceProjectLabBindingInput,
-  ApproveScienceResearchContractInput,
-  SetScienceApprovalPolicyInput,
-  StartScienceLoopSessionInput,
-  TransitionScienceLoopSessionInput,
-  AnswerScienceDecisionInput,
-  DeferScienceDecisionInput,
-  PresentScienceDecisionInput,
-  ReviewScienceAnalysisPlanInput,
-  ScienceDecisionRequest,
-} from "agentlas-science/dist/contracts/science-contract";
-import type { ProductExtensionPermission } from "../shared/product-extension";
-import { productExtensionSignedPayload } from "../shared/product-extension";
 import { toolApprovalActionId } from "../shared/tool-approval-action";
 import type { ToolApprovalDecision } from "../shared/types";
-import type { ScienceComposerStartInput, ScienceSteerInput } from "agentlas-science";
 import {
   getToolApprovalResolution,
   listPendingToolApprovals,
@@ -383,24 +253,7 @@ import {
   revokeChatAlwaysApproval,
 } from "./store/capability-grants";
 
-const activeScienceChemistryCommits = new Set<string>();
-configureScienceServiceAvailability(() => {
-  const status = scienceExtensionStatus();
-  return status.phase === "installed" && status.enabled;
-});
-import {
-  SCIENCE_RENDERER_REQUEST_SCHEMA,
-  SCIENCE_RESIDUE_INTERACTION_SCHEMA,
-  isScienceChemistryCommitInput,
-  isScienceMolstarCommitInput,
-  isMountScienceRendererInput,
-  scienceRendererBindingsEqual,
-  type MountScienceRendererInput,
-  type ScienceChemistryCommitInput,
-  type ScienceMolstarCommitInput,
-} from "agentlas-science/dist/contracts/science-renderer-runtime";
 import { installMainSystemNetwork } from "./net/system-network";
-import { sameFileIdentity } from "../shared/file-identity";
 
 // Node fetch/https/ws in Main follow the system proxy (WinINET/PAC) and the OS
 // trust store, like the app's own browser windows (Windows company networks).
@@ -441,10 +294,7 @@ const ipcMain = new Proxy(mainIpcBoundary, {
 let localModelHubControl: ReturnType<typeof registerLocalModelHubIpc> | null = null;
 let localModelDaemonClient: ReturnType<typeof createLocalModelDaemonClient> | null = null;
 let localModelOwnerCleanup: (() => Promise<void>) | null = null;
-let scienceDaemonClient: ReturnType<typeof createScienceDaemonClient> | null = null;
-let scienceExecutionIpc: ReturnType<typeof registerScienceDaemonExecutionIpc> | null = null;
-let scienceDaemonStartupPromise: ReturnType<ReturnType<typeof createScienceDaemonClient>["ensureStarted"]> | null = null;
-let reconcileAutostartAfterSciencePolicy: (() => Promise<void>) | null = null;
+let reconcileAutostartAfterContinuityPolicy: (() => Promise<void>) | null = null;
 const AUTH_SESSION_CHANGED_CHANNEL = "auth:sessionChanged";
 let disposeAuthSessionInvalidation: (() => void) | null = null;
 let disposeAuthSessionRestoration: (() => void) | null = null;
@@ -461,15 +311,6 @@ const oneTeamNotificationKeys = new Set<string>();
  * the verifier; ordinary packaged launches never create this file.
  */
 const UPDATER_E2E_TRACE_PATH_ENV = "AGENTLAS_UPDATER_E2E_TRACE_PATH";
-/**
- * A remote Science rejection carries the daemon's machine code in `failure`;
- * logging only the Error printed a bare stack and hid the cause for days
- * (science_daemon_remote_rejected on every packaged boot, 2026-09-27~29).
- */
-function scienceDaemonFailureForLog(error: unknown): unknown {
-  const failure = (error as { failure?: unknown } | null)?.failure;
-  return failure && typeof failure === "object" ? { ...failure } : error;
-}
 
 function traceUpdaterStartup(stage: string): void {
   if (developmentEffectPolicyRequested()) return;
@@ -616,7 +457,7 @@ function initializeInstallIdentity(): InstallIdentity {
       localCandidateUserDataDir: process.env.AGENTLAS_LOCAL_CANDIDATE_USER_DATA_DIR,
     });
     const effectsSuppressed = developmentEffectsSuppressed();
-    if (effectsSuppressed && process.argv.some((arg) => arg === "--graph-surface" || arg === "--headless-automations")) {
+    if (effectsSuppressed && process.argv.includes("--graph-surface")) {
       throw new Error("development_effect_policy_refused: headless entry");
     }
     // Official releases intentionally preserve their historical values:
@@ -701,7 +542,7 @@ async function initializeDesktopStore(options: Parameters<typeof initStore>[0] =
 
 /** All native clients address the exact opened store and installation. */
 let nativeBrowserMainBroker: Promise<import("./browser/main-browser-broker").MainBrowserBroker> | null = null;
-const desktopBrowserCapability: NonNullable<ScienceDaemonClientOptions["browserCapability"]> = async (binding) => {
+const desktopBrowserCapability: NonNullable<LocalModelDaemonClientOptions["browserCapability"]> = async (binding) => {
   if (!nativeBrowserMainBroker) {
     traceUpdaterStartup("native-browser-broker-started");
     const flight = import("./browser/main-browser-broker").then(module => module.startMainBrowserBroker({
@@ -720,12 +561,9 @@ const desktopBrowserCapability: NonNullable<ScienceDaemonClientOptions["browserC
   }
   return (await nativeBrowserMainBroker).issue(binding);
 };
-function desktopDaemonClientOptions(): ScienceDaemonClientOptions {
+function desktopDaemonClientOptions(): LocalModelDaemonClientOptions {
   const storePath = openedStorePath();
   if (!storePath) throw new Error("daemon-client-store-not-open");
-  // Early clients can spawn the daemon before materialization. Select the same
-  // plugin root now so the child inherits the QA/dev installation boundary.
-  installedPluginsRoot();
   return {
     userDataDir: userDataDir(), storePath, installIdentity,
     appVersion: app.getVersion(), parentPid: process.pid,
@@ -830,8 +668,7 @@ let nativePersonalEpoch=0,nativePersonalCleanupUnknown=false;const nativePersona
 let pendingOneNotification: { taskId?: string; chatId?: string } | null = null;
 // One operates the app through the same handlers the window calls (electron/app-control).
 configureAppControlHost({ mainWindow: () => mainWindow, interactionWindow: () => getOneWindow() ?? mainWindow,
-  showMain: async (route) => { leaveBackgroundHold(); if (!mainWindow || mainWindow.isDestroyed()) await createWindow({ initialRoute: route }); return mainWindow; },
-  scienceInstalled: () => scienceExtensionStatus().phase === "installed" });
+  showMain: async (route) => { leaveBackgroundHold(); if (!mainWindow || mainWindow.isDestroyed()) await createWindow({ initialRoute: route }); return mainWindow; } });
 configureOneWindowHost({ mainWindow: () => mainWindow, locale: () => currentUiLocale() === "ko" ? "ko" : "en",
   externalEffectsAllowed: () => !developmentEffectsSuppressed(),
   showMain: async (route) => {
@@ -1898,8 +1735,6 @@ function stopQuitServices(): Promise<void> {
       .then(async (module) => {
         // Close observers first so no reconnect can respawn the service mid-stop.
         if (quitDaemonMode === "stop") {
-          scienceExecutionIpc?.close();
-          scienceDaemonClient?.close();
           await localModelDaemonClient?.detach().catch(() => {});
         }
         const released = await module.releaseDaemonForGuiQuit({
@@ -1913,8 +1748,6 @@ function stopQuitServices(): Promise<void> {
       })
       .catch((error) => console.error("[daemon] GUI quit release failed", error))),
   ]).then(() => undefined).finally(() => {
-    scienceExecutionIpc?.close();
-    scienceDaemonClient?.close();
     localModelDaemonClient?.close();
     return memoryCleanupStopped;
   });
@@ -2054,8 +1887,6 @@ async function prepareAutomaticUpdateQuit(): Promise<void> {
     }
   }
   try {
-    scienceExecutionIpc?.close();
-    scienceDaemonClient?.close();
     await localModelDaemonClient?.detach();
     const daemonStopped = await stopDaemonService({ userDataDir: userDataDir(), storePath: openedStorePath(), installIdentity }, 40_000);
     if (!daemonStopped.stopped) throw new Error("daemon-runtime-update-shutdown-timed-out");
@@ -2094,7 +1925,6 @@ function finishQuitCleanup(options: { preserveUpdater?: boolean } = {}): Promise
     shellReadyForWindows = false;
     quitCleanupPromise = (async () => {
       try { await disposeAutoUpdater(); } catch (error) { console.error("[updater] continuity worker shutdown incomplete", error); }
-      try { await closeScienceStore(); } catch (error) { console.error("[science-store] close failed", error); }
       try { closeStore(); } catch (error) { console.error("[store] close failed", error); }
       await localModelHubControl?.shutdown();
       quitCleanupDone = true;
@@ -2105,8 +1935,6 @@ function finishQuitCleanup(options: { preserveUpdater?: boolean } = {}): Promise
     const clock = quitClock();
     // Detach synchronously before aborting GUI waits: the local-model client
     // marks detaching before returning, so abort cannot cancel daemon work.
-    try { scienceExecutionIpc?.close(); } catch (error) { console.error("[science-daemon] IPC detach failed", error); }
-    try { scienceDaemonClient?.close(); } catch (error) { console.error("[science-daemon] client detach failed", error); }
     let localModelDetach: Promise<void> | undefined;
     try { localModelDetach = localModelDaemonClient?.detach(); }
     catch (error) {
@@ -2176,9 +2004,6 @@ function finishQuitCleanup(options: { preserveUpdater?: boolean } = {}): Promise
         try { await disposeAutoUpdater(); } catch (error) { console.error("[updater] continuity worker shutdown incomplete", error); }
       });
     }
-    await clock.step("science-store", async () => {
-      try { await closeScienceStore(); } catch (error) { console.error("[science-store] close failed", error); }
-    });
     await clock.step("store", () => {
       try { closeStore(); } catch (error) { console.error("[store] close failed", error); }
     });
@@ -2234,19 +2059,16 @@ function forceQuitAfterContinuity(reason: string): void {
   // Name what the quit was still waiting for, so the next slow quit is diagnosable from main.log alone.
   if (quitStepClock) console.error(`[shutdown] cleanup steps at forced exit ${JSON.stringify(quitStepClock.summary())}`);
   recordImmediateExit("cleanup-deadline", 0, { reason });
-  // Long-run and Science each had their bounded opportunity to checkpoint.
+  // Long-run work had its bounded opportunity to checkpoint.
   // An OS credential prompt or native worker must not leave an invisible
   // Main process and defunct helpers alive indefinitely after Quit.
   shellReadyForWindows = false;
-  try { scienceExecutionIpc?.close(); } catch {}
-  try { scienceDaemonClient?.close(); } catch {}
   try { localModelDaemonClient?.close(); } catch {}
   try { closeAutomationDispatchForShutdown(); } catch {}
   try { invocationService.beginAppShutdown(); } catch {}
   try { closeLongRunVerifierAdmission(); } catch {}
   try { interruptLongRunVerifiers(); } catch {}
   try { runHostShutdownHooks(); } catch {}
-  try { void Promise.resolve(closeScienceStore()).catch(() => {}); } catch {}
   try { closeStore(); } catch {}
   quitCleanupDone = true;
   applyRelaunchAfterQuit();
@@ -2377,7 +2199,7 @@ async function resolveOrdinaryQuit(): Promise<void> {
     const needsCensus = !quitFullConfirmed && !relaunching && !headless && !nonInteractive && !systemShutdownInProgress;
     let census = needsCensus ? await readQuitCensus() : { count: 0, unreadable: false };
     // A service that is there but missed the short ping usually answers a longer one. If it still does not, ask: stopping it on a
-    // census nobody could read cut a running Science turn. "Stop work and quit" in the prompt is always available.
+    // census nobody could read cut a running turn. "Stop work and quit" in the prompt is always available.
     if (census.unreadable) census = await readQuitCensus(4_000);
     if (census.unreadable) console.warn("[quit] service work census unreadable; asking instead of stopping it", { code: "daemon_active_work_unknown" });
     const activeWork = census.unreadable ? 1 : census.count;
@@ -2553,7 +2375,7 @@ app.whenReady().then(async () => {
   // so the app looked dead. The placeholder is a read-only data: page with no
   // IPC surface and starts no runtime, so it may appear before the seal. Only
   // GUI launches get it; headless entries below never open a window.
-  const headlessEntry = process.argv.includes("--graph-surface") || process.argv.includes("--headless-automations");
+  const headlessEntry = process.argv.includes("--graph-surface");
   let startupPlaceholderShown = false;
   if (!headlessEntry && !oneOnlyLaunch && !backgroundStartPending) {
     await createWindow({ startupPlaceholder: true });
@@ -2620,18 +2442,6 @@ app.whenReady().then(async () => {
   if (!installIdentity.updatesEnabled) {
     console.info(`[updater] ${installIdentity.channel} install identity has no update feed`);
   }
-  // This file is derived runtime material, never recovery authority. Remove
-  // legacy credential copies before either GUI or headless pending-install exits.
-  try {
-    if (!developmentEffectsSuppressed() && scrubLegacyOpenCrabMcpConfig()) {
-      console.warn("[opencrab] removed a legacy generated MCP config containing a credential URL");
-    }
-  } catch {
-    console.error("[opencrab] legacy generated MCP config scrub failed");
-  }
-  // Older releases could be launched by a persisted LaunchAgent. Local work is
-  // now app-scoped, so this legacy entry may clean up the launcher but may not
-  // open the store, claim work, or execute an automation.
   // ── 그래프 표면(커넥터 C47·C48) ───────────────────────────────
   // 코드(SDK)와 다른 에이전트(MCP)가 그래프를 부르는 입구. **stdio 전용**이라
   // 이 프로세스를 직접 띄운 쪽에만 닿고, 네트워크에서 도달할 방법이 없다.
@@ -2644,20 +2454,6 @@ app.whenReady().then(async () => {
     } catch (err) {
       console.error("[graph-surface] failed:", err);
       noteQuitIntent("headless-done", { surface: "graph-surface", failed: true });
-      app.quit();
-    }
-    return;
-  }
-
-  if (process.argv.includes("--headless-automations")) {
-    try {
-      const { disableLegacyAutomationLaunchd } = await import("./launchd/agent");
-      const status = disableLegacyAutomationLaunchd();
-      if (status.error) console.error("[headless-automations] legacy launcher cleanup failed:", status.error);
-    } catch (err) {
-      console.error("[headless-automations] legacy launcher cleanup failed:", err);
-    } finally {
-      noteQuitIntent("headless-done", { surface: "headless-automations" });
       app.quit();
     }
     return;
@@ -2700,6 +2496,7 @@ app.whenReady().then(async () => {
   startupStage = "store-opening";
   await initializeDesktopStore({ deferPostContinuityRepairs: updatePreflight.pendingInstall || developmentEffectsSuppressed() });
   if (!developmentEffectsSuppressed()) {
+    if (Notification.isSupported()) { const setAside = takeStoreSetAsideNotice(); if (setAside) retainNotification(new Notification({ ...setAside, silent: true })).show(); }
     const { initializeVideoJobs } = await import("./multimodal/video");
     initializeVideoJobs();
     // Storage budget for every user (owner 2026-10-16): intermediates, run detail, CLI transcripts, low-disk notice.
@@ -2779,7 +2576,7 @@ app.whenReady().then(async () => {
   let releaseLocalModelDaemonStartup!: () => void;
   const localModelDaemonStartupReady = new Promise<void>((resolve) => { releaseLocalModelDaemonStartup = resolve; });
   // The daemon has one starter: the protected launch below (ensureDesktopDaemon), the only one that hands it the native
-  // enrollment it reads at boot. Science and local models (and their self-heal) attach and never spawn one of their own.
+  // enrollment it reads at boot. Local models (and their self-heal) attach and never spawn one of their own.
   let desktopDaemonLaunch: (() => Promise<unknown>) | null = null;
   let releaseDesktopDaemonLaunch!: () => void;
   const desktopDaemonLaunchReady = new Promise<void>((resolve) => { releaseDesktopDaemonLaunch = resolve; });
@@ -2884,18 +2681,6 @@ app.whenReady().then(async () => {
   }
   startupStage = "store-ready";
   traceStartup("store-ready");
-  /*
-   * 사이언스는 자기 저장소(agentlas-science)에 살고, 이 앱에게 필요한 것을 host 경계로
-   * 요구한다. 저장소가 열린 직후 한 벌 넣어 준다 — 그 뒤 사이언스를 처음 부르는 자리가
-   * 어디든 이미 준비돼 있다.
-   */
-  configureScienceRuntimeRole("data-client");
-  installDesktopScienceHost();
-  if (!developmentEffectsSuppressed()) {
-    scienceDaemonClient = createScienceDaemonClient(desktopDaemonClientOptions());
-    configureOneSupervisorScience(scienceDaemonClient);
-    configureMobileScienceChatClient(scienceDaemonClient);
-  }
   // A native update target must reconcile its durable install journal before
   // optional keychain/session restoration. On a locked or headless machine
   // that restoration can be slow, while the update handoff is already
@@ -2940,42 +2725,12 @@ app.whenReady().then(async () => {
     // repair projections mutate protected local rows.
     runPostContinuityStoreRepairs();
   }
-  try {
-    const imageBackfill = backfillDurableOneArtifactChatImages();
-    if (imageBackfill.attached > 0) {
-      console.info(`[one-artifacts] backfilled ${imageBackfill.attached} durable chat image(s) across ${imageBackfill.messages} message(s)`);
-    }
-  } catch (error) {
-    console.error("[one-artifacts] durable chat image backfill failed:", error);
-  }
-  {
-    try {
-      const openCrabScrub = scrubLegacyOpenCrabCredentialUrls();
-      if (openCrabScrub.scrubbed > 0) {
-        console.warn(`[opencrab] disabled and scrubbed ${openCrabScrub.scrubbed} legacy credential URL row(s)`);
-      }
-    } catch {
-      console.error("[opencrab] live database credential URL scrub failed");
-    }
-    try {
-      // initAutoUpdater has either completed continuity verification and cleared
-      // its journal, or the helper below will observe the remaining journal and
-      // leave every recovery copy untouched. Never run this from the headless
-      // path, which deliberately does not own post-update verification.
-      const recoveryScrub = developmentEffectsSuppressed() ? { scrubbedDatabases: 0, scrubbedRows: 0, skippedUnsafe: 0 } : scrubInactiveUpdaterRecoveryOpenCrabCredentialUrls({
-        userDataPath: userDataDir(),
-      });
-      if (recoveryScrub.scrubbedDatabases > 0) {
-        console.warn(
-          `[opencrab] scrubbed ${recoveryScrub.scrubbedRows} legacy credential URL row(s) from ${recoveryScrub.scrubbedDatabases} inactive updater recovery database(s)`,
-        );
-      }
-      if (recoveryScrub.skippedUnsafe > 0) {
-        console.error("[opencrab] one or more inactive updater recovery databases could not be scrubbed safely");
-      }
-    } catch {
-      console.error("[opencrab] inactive updater recovery credential URL scrub failed");
-    }
+  // initAutoUpdater has either completed continuity verification and cleared its journal, or the
+  // remaining journal leaves every recovery copy untouched. Never from the headless path, which
+  // deliberately does not own post-update verification.
+  if (!developmentEffectsSuppressed()) {
+    try { pruneVerifiedUpdaterRecoveryCopies({ userDataPath: userDataDir() }); }
+    catch { console.error("[updater] inactive recovery copy prune failed"); }
   }
   initializeOneContext({activeOneId:()=>getOneProfile().oneId,assertTask:scope=>{
     const db=getDb();
@@ -3111,1947 +2866,9 @@ app.whenReady().then(async () => {
     shell.showItemInFolder(file);
     return { ok: true };
   });
-  const broadcastScienceExtension = () => {
-    const status = scienceExtensionStatus();
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
-      try {
-        window.webContents.send("productExtensions:changed", status);
-      } catch (error) {
-        console.warn("[science-extension] status broadcast failed", error);
-      }
-    }
-    return status;
-  };
-  const refreshScienceExtensionViews = (changed: boolean) => {
-    if (changed) {
-      try { closeAllScienceExtensionViews(); }
-      catch (error) { console.warn("[science-extension] closing stale views failed", error); }
-    }
-    try { broadcastScienceExtension(); }
-    catch (error) { console.warn("[science-extension] status refresh failed", error); }
-  };
-  ipcMain.handle("productExtensions:scienceStatus", () => scienceExtensionStatus());
-  ipcMain.handle("productExtensions:scienceOutputScope", (event) => {
-    if (isAppControlEvent(event) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
-    const scope = sciencePresentationScopeForOwner(event.sender.id);
-    if (!scope) return null;
-    const binding = scienceStore().getConversationRuntimeBinding(scope.projectId, scope.conversationId);
-    return binding ? { ...scope, chatId: binding.runtimeChatId } : null;
-  });
-  ipcMain.handle("productExtensions:scienceSuiteStatus", () => scienceSuiteStatus());
-  ipcMain.handle("productExtensions:installScience", async () => {
-    try {
-      const receipt = await installScienceExtension();
-      refreshScienceExtensionViews(receipt.ok && receipt.action !== "unchanged");
-      return receipt;
-    } catch (error) {
-      refreshScienceExtensionViews(false);
-      console.error("[science-extension] install failed outside the receipt boundary", error);
-      return {
-        ok: false,
-        id: "agentlas-science",
-        action: "failed",
-        version: null,
-        code: "science-extension-install-unexpected",
-        message: "Agentlas Science could not be installed.",
-      };
-    }
-  });
-  ipcMain.handle("productExtensions:installScienceSuite", async (event) => {
-    try {
-      const receipt = await installScienceSuite((progress) => {
-        if (event.sender.isDestroyed()) return;
-        try { event.sender.send("productExtensions:scienceSuiteProgress", progress); }
-        catch (error) { console.warn("[science-extension] progress delivery failed", error); }
-      });
-      // A renderer-only suite update does not replace the Science parent.
-      refreshScienceExtensionViews(receipt.ok && receipt.components.some(component => component.id === "agentlas-science"
-        && component.ok && (component.action === "installed" || component.action === "updated")));
-      return receipt;
-    } catch (error) {
-      refreshScienceExtensionViews(false);
-      console.error("[science-extension] suite install failed outside the receipt boundary", error);
-      return {
-        ok: false,
-        id: "agentlas-science-suite",
-        action: "failed",
-        components: [],
-        code: "science-suite-install-unexpected",
-        message: "The Agentlas Science suite could not be installed.",
-      };
-    }
-  });
-  ipcMain.handle("productExtensions:setScienceEnabled", (_event, enabled: unknown) => {
-    if (typeof enabled !== "boolean") return scienceExtensionStatus();
-    if (!enabled) closeAllScienceExtensionViews();
-    const status = setScienceExtensionEnabled(enabled);
-    broadcastScienceExtension();
-    return status;
-  });
-  ipcMain.handle("productExtensions:uninstallScience", () => {
-    closeAllScienceExtensionViews();
-    const receipt = uninstallScienceExtension();
-    broadcastScienceExtension();
-    return receipt;
-  });
-  const scienceViewLeaseId = (value: unknown): string => {
-    if (typeof value !== "string" || !/^[a-zA-Z0-9._:-]{16,128}$/.test(value)) throw new Error("science-view-lease-invalid");
-    return value;
-  };
-  ipcMain.handle("productExtensions:openScienceView", async (event, bounds, rawLeaseId) => {
-    const leaseId = scienceViewLeaseId(rawLeaseId);
-    const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window || window.isDestroyed()) return { id: "agentlas-science", leaseId, state: "error", errorCode: "owner-window-missing", errorMessage: "The Desktop window is unavailable." };
-    retryFailedScienceServiceLoad();
-    return openScienceExtensionView({
-      ownerId: event.sender.id,
-      leaseId,
-      window,
-      bounds,
-      send: (status) => {
-        if (!event.sender.isDestroyed()) event.sender.send("productExtensions:viewStatus", status);
-      },
-      onPresentationChanged: () => {
-        if (!event.sender.isDestroyed()) event.sender.send("productExtensions:changed", scienceExtensionStatus());
-      },
-    });
-  });
-  ipcMain.handle("productExtensions:setScienceViewBounds", (event, bounds, rawLeaseId) => setScienceExtensionViewBounds(event.sender.id, scienceViewLeaseId(rawLeaseId), bounds));
-  ipcMain.handle("productExtensions:closeScienceView", (event, rawLeaseId) => closeScienceExtensionView(event.sender.id, scienceViewLeaseId(rawLeaseId)));
-  const assertScienceSender = (event: Electron.IpcMainInvokeEvent, input: unknown, permission: ProductExtensionPermission = "science:projects") => {
-    const extensionId = input && typeof input === "object" && "extensionId" in input ? String((input as { extensionId?: unknown }).extensionId ?? "") : "";
-    // One operating Science (electron/app-control) is a Main-built event, not a view: same installed check, and the
-    // release's own declared permissions instead of an open view's.
-    const appControl = isAppControlEvent(event);
-    if (extensionId !== "agentlas-science" || (!appControl && !isScienceExtensionViewSender(event.sender.id))) throw new Error("science-extension-sender-not-authorized");
-    const status = scienceExtensionStatus();
-    if (status.phase !== "installed") throw new Error("science-extension-not-active");
-    if (appControl) {
-      assertScienceExtensionReleasePermission(permission);
-      return status;
-    }
-    if (permission === "science:agent-runtime" && event.senderFrame !== event.sender.mainFrame) throw new Error("science-extension-subframe-denied");
-    assertScienceExtensionViewPermission(event.sender.id, permission);
-    return status;
-  };
-  const assertSciencePresentationSender = (event: Electron.IpcMainInvokeEvent, input: unknown) => {
-    if (isAppControlEvent(event) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
-      throw new Error("science-presentation-native-main-frame-required");
-    }
-    assertScienceSender(event, input, "science:projects");
-  };
-  const assertScienceTerminalSender = (event: Electron.IpcMainInvokeEvent, envelope: unknown) => {
-    // App-control retains its ordinary fresh-release admission. Only the exact
-    // native frame can withdraw authority through the bound presentation lane.
-    if (isAppControlEvent(event)) return assertScienceSender(event, envelope, "science:agent-runtime");
-    const value = envelope && typeof envelope === "object" ? envelope as { extensionId?: unknown; input?: unknown } : null;
-    const payload = value?.input && typeof value.input === "object" && !Array.isArray(value.input)
-      ? value.input as { projectId?: unknown; conversationId?: unknown } : null;
-    if (value?.extensionId !== "agentlas-science" || event.sender.isDestroyed() || !event.senderFrame
-      || event.senderFrame !== event.sender.mainFrame || typeof payload?.projectId !== "string" || typeof payload.conversationId !== "string") {
-      throw new Error("science-terminal-native-owner-required");
-    }
-    assertScienceExtensionTerminalScope(event.sender.id, { projectId: payload.projectId, conversationId: payload.conversationId });
-  };
-  ipcMain.handle("sciencePresentation:bind", (event, input) => {
-    assertSciencePresentationSender(event, input);
-    return bindSciencePresentation(event.sender.id);
-  });
-  ipcMain.handle("sciencePresentation:publish", (event, input) => {
-    assertSciencePresentationSender(event, input);
-    return publishSciencePresentation(event.sender.id, input?.context, input?.sequence, input?.scope);
-  });
-  const captureQuestionDecisionOwner = (event: Electron.IpcMainInvokeEvent,envelope: unknown) => {
-        assertSciencePresentationSender(event,envelope);
-        assertScienceExtensionViewPermission(event.sender.id,"science:agent-runtime");
-        const held=captureSciencePresentationForSender(event.sender.id);
-        if(!held.scope) throw new Error("science-question-view-scope-changed");
-        return {...held.scope,assertCurrent:()=>{
-          assertSciencePresentationSender(event,envelope);
-          assertScienceExtensionViewPermission(event.sender.id,"science:agent-runtime");
-          const current=captureSciencePresentationForSender(event.sender.id);
-          if(current.generation!==held.generation || current.contextId!==held.contextId || current.leaseId!==held.leaseId
-            || current.documentEpoch!==held.documentEpoch || current.scope?.projectId!==held.scope?.projectId
-            || current.scope?.conversationId!==held.scope?.conversationId) throw new Error("science-question-view-scope-changed");
-        }};
-  };
-  if (scienceDaemonClient) {
-    scienceExecutionIpc = registerScienceDaemonExecutionIpc({
-      ipcMain: {
-        handle: (channel, listener) => ipcMain.handle(channel, listener),
-        removeHandler: channel => electronIpcMain.removeHandler(channel),
-      },
-      assertScienceSender, client: scienceDaemonClient,
-      assertScienceTerminalSender,
-      captureQuestionDecisionOwner,
-      assertScienceViewPermission: assertScienceExtensionViewPermission,
-      assertHumanComputeSender: (event, envelope) => {
-        if (isAppControlEvent(event) || !isScienceExtensionViewSender(event.sender.id) || event.sender.isDestroyed()) throw Error("science-human-compute-view-required");
-        assertScienceSender(event, envelope, "science:agent-runtime");
-        assertScienceExtensionViewPermission(event.sender.id, "science:agent-runtime");
-        const release = activeScienceExtension();
-        if (!release) throw Error("science-extension-not-active");
-        return { releaseId: createHash("sha256").update(productExtensionSignedPayload(release.manifest), "utf8").digest("hex") };
-      },
-      onConnectionState: state => {
-        if (state.errorCode) console.warn("[science-runtime] observation disconnected", state);
-      },
-    });
-  } else {
-    registerScienceQuestionDecisionIpc({ipcMain,captureOwner:captureQuestionDecisionOwner,
-      read:input=>scienceQuestionHost().read(input),
-      answer:(input,requestId)=>scienceQuestionHost().answerFromOwner(input,{requestId})});
-  }
-  registerScienceCapabilityCatalogIpc({
-    handle: (channel, listener) => ipcMain.handle(channel, listener),
-    authorize: (event, input) => {
-      if (isAppControlEvent(event) || !isScienceExtensionViewSender(event.sender.id)) throw new Error("science-capability-view-required");
-      assertScienceSender(event, input, "science:agent-runtime");
-    },
-    catalog: createScienceCapabilityCatalog({
-      skills: () => readScientificSkillCatalogMetadata(path.join(__dirname, "../plugins/agentlas-science-skills")),
-      connectors: () => getDb().prepare("SELECT id,name,name_en,catalog_id,transport,enabled FROM mcp_servers ORDER BY id").all().map((raw) => {
-        const row = raw as { id: string; name: string; name_en?: string; catalog_id?: string | null; transport: string; enabled: number };
-        return { id: row.id, name: row.name, nameEn: row.name_en, catalogId: row.catalog_id, transport: row.transport, enabled: row.enabled === 1 };
-      }),
-      agents: () => getDb().prepare("SELECT id,slug,name,builtin FROM installed_agents ORDER BY id").all() as Array<{ id: string; slug: string; name: string; builtin: number }>,
-      routes: () => listScienceCapabilityAgentRoutes().map(({ agentId, kind, source, missingSince }) => ({ agentId, kind, source, missingSince })),
-    }),
-    navigate: (route) => {
-      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) throw new Error("science-owner-window-missing");
-      mainWindow.webContents.send("menu:navigate", route);
-      mainWindow.show(); mainWindow.focus();
-    },
-  });
-  ipcMain.handle("science:shell:backToWork", (event, input: unknown) => {
-    let owner: BrowserWindow;
-    if (isAppControlEvent(event)) {
-      assertScienceSender(event, input);
-      if (!mainWindow || mainWindow.isDestroyed()) throw new Error("science-owner-window-missing");
-      owner = mainWindow;
-      closeScienceExtensionView(owner.webContents.id);
-    } else {
-      const extensionId = input && typeof input === "object" && "extensionId" in input ? (input as { extensionId?: unknown }).extensionId : null;
-      if (extensionId !== "agentlas-science" || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) throw new Error("science-extension-sender-not-authorized");
-      owner = closeScienceExtensionViewForSender(event.sender.id);
-    }
-    if (owner.isDestroyed() || owner.webContents.isDestroyed()) throw new Error("science-owner-window-missing");
-    owner.webContents.send("menu:navigate", "/dashboard");
-    owner.show();
-    owner.focus();
-    return { ok: true, route: "/dashboard" };
-  });
-  ipcMain.handle("science:bootstrap", async (event, input: unknown) => {
-    const status = assertScienceSender(event, input);
-    // On a fresh install the execution owner creates/migrates Science before
-    // this data-only GUI opens it. Reopening an existing owner is idempotent.
-    if (scienceDaemonClient) {
-      let owner = await (scienceDaemonStartupPromise ?? scienceDaemonClient.ensureStarted());
-      // The daemon may have started before an optional Science suite was installed.
-      // Its earlier "disabled" result is not a live owner and must not be used
-      // to open the GUI's data-client store on the first post-install visit.
-      if (owner.state === "disabled") owner = await scienceDaemonClient.ensureStarted();
-      // The owner's errorCode is the cause (e.g. a Science data file written by a newer build); the Science UI
-      // prints this message as-is, so it must be a sentence with a way out, not the bare unavailable code.
-      if (owner.state !== "ready") throw scienceBootstrapFailure({ code: owner.errorCode, state: owner.state, locale: currentUiLocale() });
-    }
-    assertScienceSender(event, input);
-    let projects: ReturnType<ReturnType<typeof scienceStore>["listProjects"]>;
-    try {
-      projects = scienceStore().listProjects();
-    } catch (error) {
-      if (isScienceStoreFormatRefusal(error)) throw scienceBootstrapFailure({ code: error.message, locale: currentUiLocale() });
-      throw error;
-    }
-    const fullAutonomyReader = (ScienceSDK as unknown as { fullAutonomyPlatformSupported?: () => boolean }).fullAutonomyPlatformSupported;
-    return {
-      extensionId: status.id,
-      extensionVersion: status.version ?? "0.0.0",
-      schemaVersion: scienceSchemaVersion(),
-      locale: currentUiLocale(),
-      projects,
-      rendererPacks: scienceRendererPackStatuses(),
-      ...(typeof fullAutonomyReader === "function" ? { capabilities: { fullAutonomy: fullAutonomyReader() } } : {}),
-    };
-  });
-  ipcMain.handle("science:rendererPacks:list", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    return scienceRendererPackStatuses();
-  });
-  ipcMain.handle("science:projects:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    return scienceStore().listProjects();
-  });
-  ipcMain.handle("science:projects:library", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    return scienceStore().listProjectLibrarySummaries();
-  });
-  const scienceProjectFolders = new ScienceProjectFolderSelections();
-  const scienceFolderPickers = new Set<number>();
-  const scienceFolderDocuments = new Map<number, number>();
-  const trackScienceFolderDocument = (sender: Electron.WebContents) => {
-    if (scienceFolderDocuments.has(sender.id)) return;
-    scienceFolderDocuments.set(sender.id, 0);
-    sender.once("destroyed", () => {
-      scienceFolderPickers.delete(sender.id);
-      scienceProjectFolders.clear(sender.id);
-      scienceFolderDocuments.delete(sender.id);
-    });
-    sender.on("did-start-navigation", (_navigationEvent, _url, isInPlace, isMainFrame) => {
-      if (isMainFrame && !isInPlace) {
-        scienceFolderPickers.delete(sender.id);
-        scienceProjectFolders.clear(sender.id);
-        scienceFolderDocuments.set(sender.id, (scienceFolderDocuments.get(sender.id) ?? 0) + 1);
-      }
-    });
-  };
-  const assertScienceProjectDocument = (event: Electron.IpcMainInvokeEvent, envelope: unknown): string => {
-    assertScienceSender(event, envelope);
-    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) throw new Error("science-extension-subframe-denied");
-    const release = activeScienceExtension();
-    const actualUrl = new URL(event.senderFrame.url);
-    actualUrl.hash = "";
-    // One's sealed Main event has already passed the active release's permissions in assertScienceSender.
-    // Its document is the owner's main window, rather than the extension view. Folder selections still
-    // belong to this exact sender/document, and native user-gesture operations remain guarded.
-    if (!release || !isAppControlEvent(event) && actualUrl.href !== pathToFileURL(release.entryPath).href) throw new Error("science-project-folder-origin-denied");
-    trackScienceFolderDocument(event.sender);
-    return `${event.senderFrame.processId}:${event.senderFrame.routingId}:${scienceFolderDocuments.get(event.sender.id)}:${actualUrl.href}`;
-  };
-  registerScienceWorkbookIntakeHandlers({ ipcMain, assertScienceSender, assertScienceProjectDocument, scienceStore });
-  registerScienceProjectDataHandlers({
-    ipcMain,
-    assertScienceSender,
-    assertScienceProjectDocument,
-    scienceStore,
-    datasetIngestionService: createScienceDatasetIngestionService,
-  });
-  ipcMain.handle("science:projects:pickFolder", async (event, envelope: unknown) => {
-    const documentId = assertScienceProjectDocument(event, envelope);
-    const senderId = event.sender.id;
-    if (scienceFolderPickers.has(senderId)) return { canceled: true, busy: true };
-    scienceFolderPickers.add(senderId);
-    try {
-      if (process.env.AGENTLAS_E2E === "1") {
-        const qaDir = process.env.AGENTLAS_QA_USER_DATA_DIR
-          ? path.join(path.dirname(process.env.AGENTLAS_QA_USER_DATA_DIR), "projects", "dino-research")
-          : path.join(os.homedir(), "Science", "Projects", "dino-research");
-        fs.mkdirSync(qaDir, { recursive: true });
-        return { canceled: false, ...scienceProjectFolders.select(senderId, documentId, qaDir) };
-      }
-      // Read activation in an isolated world without manufacturing a user gesture.
-      const active = await event.sender.executeJavaScriptInIsolatedWorld(1007, [{ code: "navigator.userActivation.isActive === true" }]);
-      if (active !== true) throw new Error("science-project-folder-user-gesture-required");
-      if (assertScienceProjectDocument(event, envelope) !== documentId) throw new Error("science-project-folder-document-changed");
-      const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-      if (!owner || owner.isDestroyed()) throw new Error("science-owner-window-missing");
-      const selected = await dialog.showOpenDialog(owner, { title: "Choose project folder", properties: ["openDirectory"] });
-      if (assertScienceProjectDocument(event, envelope) !== documentId) throw new Error("science-project-folder-document-changed");
-      if (selected.canceled) return { canceled: true };
-      if (selected.filePaths.length !== 1) throw new Error("science-project-folder-selection-invalid");
-      return { canceled: false, ...scienceProjectFolders.select(senderId, documentId, selected.filePaths[0]) };
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith("science-")) throw error;
-      return { canceled: true };
-    } finally {
-      scienceFolderPickers.delete(senderId);
-    }
-  });
-  ipcMain.handle("science:projects:specifyFolder", async (event, envelope: unknown) => {
-    const documentId = assertScienceProjectDocument(event, envelope);
-    const senderId = event.sender.id;
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : envelope;
-    const rawPath = input && typeof input === "object" && "path" in input ? (input as { path: unknown }).path : typeof input === "string" ? input : "";
-    if (typeof rawPath !== "string" || !rawPath.trim()) {
-      throw new Error("science-project-folder-path-invalid");
-    }
-    let resolved = rawPath.trim();
-    if (resolved.startsWith("~/")) {
-      resolved = path.join(os.homedir(), resolved.slice(2));
-    } else if (resolved === "~") {
-      resolved = os.homedir();
-    }
-    resolved = path.resolve(resolved);
-    /*
-     * A typed path is a real need -- without one a researcher who cannot reach the OS dialog cannot
-     * create a project at all. But the reason only the dialog could name a folder was that a human
-     * chose the location. Replacing the dialog with "any absolute path the extension asks for" hands
-     * that choice to the Science UI, which may then create a directory anywhere this account can
-     * write, including inside another application's data.
-     *
-     * So the typed path keeps the human's territory and loses everything else: it must be inside the
-     * home directory, and it must not reach into a hidden directory, the macOS Library, or this
-     * app's own storage. The OS dialog is unaffected and can still go anywhere the person points it.
-     */
-    const home = path.resolve(os.homedir());
-    const inside = (root: string, target: string) => target === root || target.startsWith(`${root}${path.sep}`);
-    const relativeToHome = path.relative(home, resolved);
-    if (!inside(home, resolved) || relativeToHome.startsWith("..") || path.isAbsolute(relativeToHome)) {
-      throw new Error("science-project-folder-outside-home");
-    }
-    const segments = relativeToHome ? relativeToHome.split(path.sep) : [];
-    if (segments.some((segment) => segment.startsWith("."))) throw new Error("science-project-folder-hidden-path");
-    if (segments[0] === "Library") throw new Error("science-project-folder-reserved-path");
-    if (inside(path.resolve(userDataPath()), resolved)) throw new Error("science-project-folder-reserved-path");
-    const existing = fs.existsSync(resolved) ? fs.lstatSync(resolved) : null;
-    if (existing && (existing.isSymbolicLink() || !existing.isDirectory())) {
-      throw new Error("science-project-folder-not-a-directory");
-    }
-    if (!existing) {
-      try {
-        fs.mkdirSync(resolved, { recursive: true });
-      } catch {
-        throw new Error("science-project-folder-unavailable");
-      }
-    }
-    return { canceled: false, ...scienceProjectFolders.select(senderId, documentId, resolved) };
-  });
-  ipcMain.handle("science:projects:create", (event, envelope: unknown) => {
-    const documentId = assertScienceProjectDocument(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("science-project-input-invalid");
-    const request = input as CreateScienceProjectInput & { folderPath?: unknown };
-    let selectedPath: string | undefined;
-    if (request.folderSelectionId !== undefined) {
-      selectedPath = scienceProjectFolders.resolve(request.folderSelectionId, event.sender.id, documentId, request.requestId);
-    } else if (request.folderPath !== undefined) {
-      throw new Error("science-project-folder-selection-required");
-    }
-    const result = scienceStore().createProject(request, selectedPath);
-    if (request.folderSelectionId) scienceProjectFolders.commit(request.folderSelectionId, request.requestId);
-    return result;
-  });
-  ipcMain.handle("science:projects:bindFolder", (event, envelope: unknown) => {
-    const documentId = assertScienceProjectDocument(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("science-project-input-invalid");
-    const request = input as Parameters<ReturnType<typeof scienceStore>["bindProjectWorkspace"]>[0];
-    const selected = scienceProjectFolders.resolve(request.folderSelectionId, event.sender.id, documentId, request.requestId);
-    const result = scienceStore().bindProjectWorkspace(request, selected);
-    scienceProjectFolders.commit(request.folderSelectionId, request.requestId);
-    return result;
-  });
-  ipcMain.handle("science:projects:openFolder", async (event, envelope: unknown) => {
-    const documentId = assertScienceProjectDocument(event, envelope);
-    const active = await event.sender.executeJavaScriptInIsolatedWorld(1007, [{ code: "navigator.userActivation.isActive === true" }]);
-    if (active !== true) throw new Error("science-project-folder-user-gesture-required");
-    if (assertScienceProjectDocument(event, envelope) !== documentId) throw new Error("science-project-folder-document-changed");
-    const projectId = envelope && typeof envelope === "object" && "projectId" in envelope
-      ? (envelope as { projectId?: unknown }).projectId : null;
-    if (typeof projectId !== "string") throw new Error("science-project-id-invalid");
-    const project = scienceStore().getProject(projectId);
-    if (!project) throw new Error("science-project-not-found");
-    if (!project.folderPath) throw new Error("science-project-folder-not-selected");
-    const canonical = resolveScienceWorkspaceBinding(project);
-    const error = await shell.openPath(canonical);
-    if (error) throw new Error("science-project-folder-open-failed");
-    return { opened: true };
-  });
-  // Owner request 2026-09-24: a Data Table opens in the person's own spreadsheet app (Excel, Numbers, LibreOffice),
-  // not only in the in-app grid. The exact current version is written as a UTF-8 (BOM) CSV copy and handed to the OS.
-  ipcMain.handle("science:artifacts:openTableExternally", async (event, envelope: unknown) => {
-    const documentId = assertScienceProjectDocument(event, envelope);
-    const active = await event.sender.executeJavaScriptInIsolatedWorld(1007, [{ code: "navigator.userActivation.isActive === true" }]);
-    if (active !== true) throw new Error("science-table-open-user-gesture-required");
-    if (assertScienceProjectDocument(event, envelope) !== documentId) throw new Error("science-table-open-document-changed");
-    const record = envelope && typeof envelope === "object" ? envelope as { projectId?: unknown; artifactId?: unknown } : {};
-    if (typeof record.projectId !== "string" || typeof record.artifactId !== "string") throw new Error("science-table-open-input-invalid");
-    const artifact = scienceStore().getArtifactForProject(record.projectId, record.artifactId);
-    const payload = artifact?.version?.payload as { schema?: unknown; title?: unknown; columns?: unknown; rows?: unknown } | undefined;
-    if (!artifact || !payload || payload.schema !== "agentlas.science-table/v1" || !Array.isArray(payload.columns) || !Array.isArray(payload.rows)) {
-      throw new Error("science-table-open-not-a-table");
-    }
-    const columns = (payload.columns as Array<Record<string, unknown>>).map((column) => ({
-      key: String(column?.id ?? column?.name ?? ""), label: String(column?.label ?? column?.name ?? column?.id ?? "") }));
-    const cell = (value: unknown): string => {
-      if (value === null || value === undefined) return "";
-      let text = typeof value === "object" ? JSON.stringify(value) : String(value);
-      // A spreadsheet runs a cell that starts like a formula; keep such text as text.
-      if (typeof value === "string" && /^[\s]*[=+@-]/u.test(text)) text = `'${text}`;
-      return /[",\r\n]/u.test(text) || text !== text.trim() ? `"${text.replace(/"/gu, '""')}"` : text;
-    };
-    const lines = [columns.map((column) => cell(column.label)).join(",")];
-    for (const row of payload.rows as unknown[]) {
-      lines.push(columns.map((column, index) => cell(Array.isArray(row) ? row[index] : (row as Record<string, unknown> | null)?.[column.key])).join(","));
-    }
-    const title = String(payload.title || artifact.title || "table").replace(/[^\p{L}\p{N} ._-]+/gu, "_").trim().slice(0, 80) || "table";
-    const dir = path.join(app.getPath("userData"), "science-table-exports", record.projectId);
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${title} v${artifact.version.version}.csv`);
-    fs.writeFileSync(file, `\uFEFF${lines.join("\r\n")}\r\n`, "utf8");
-    const error = await shell.openPath(file);
-    // No app registered for .csv: show the file so the person can choose one.
-    if (error) { shell.showItemInFolder(file); return { opened: false, revealed: true, file }; }
-    return { opened: true, file };
-  });
-  ipcMain.handle("science:projects:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().getProject(projectId);
-  });
-  ipcMain.handle("science:projects:updateOutputLanguage", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object") throw new Error("science-project-input-invalid");
-    const record = input as Record<string, unknown>;
-    const store = scienceStore() as unknown as { updateProjectOutputLanguage?: (value: { requestId: string; projectId: string; outputLanguage: string | null }) => unknown };
-    if (typeof store.updateProjectOutputLanguage !== "function") throw new Error("science-project-output-language-unavailable");
-    return store.updateProjectOutputLanguage({ requestId: String(record.requestId ?? ""), projectId: String(record.projectId ?? ""), outputLanguage: record.outputLanguage === null ? null : String(record.outputLanguage ?? "") });
-  });
-  ipcMain.handle("science:projects:updateRelatedDomains", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceStore().updateProjectRelatedDomains(input as UpdateScienceProjectRelatedDomainsInput);
-  });
-  ipcMain.handle("science:researchContracts:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().latestResearchContract(projectId);
-  });
-  ipcMain.handle("science:researchContracts:approve", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceStore().approveResearchContract(input as ApproveScienceResearchContractInput);
-  });
-  // How this project wants to be asked. Reading is free; changing it is a decision the researcher
-  // makes, so it goes through Main like every other authorization rather than the agent's tools.
-  ipcMain.handle("science:approvalPolicy:get", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const record = envelope && typeof envelope === "object" ? envelope as { projectId?: unknown } : null;
-    return scienceStore().approvalPolicy(String(record?.projectId ?? ""));
-  });
-  ipcMain.handle("science:approvalPolicy:set", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const policy = scienceStore().setApprovalPolicy(input as SetScienceApprovalPolicyInput);
-    if (policy.mode === "autonomous" && policy.scopes.includes("full-autonomy")) {
-      // The new grant is durable before this side effect. Re-read the Science
-      // owner and OS preference; a missed login-service attempt can retry on
-      // the next launch without repeating the owner's approval revision.
-      void reconcileAutostartAfterSciencePolicy?.().catch(error =>
-        console.error("[daemon] Full Autonomy login continuity reconcile failed", error));
-    }
-    return policy;
-  });
-  const scienceRuntimeInput = (envelope: unknown) => {
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("science-runtime-input-invalid");
-    const record = input as Record<string, unknown>;
-    if (typeof record.projectId !== "string" || typeof record.conversationId !== "string") throw new Error("science-runtime-input-invalid");
-    return { projectId: record.projectId, conversationId: record.conversationId, selection: record.selection, requestId: typeof record.requestId === "string" ? record.requestId : undefined };
-  };
-  ipcMain.handle("science:messageBlocks:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const messageId = input && typeof input === "object" && "messageId" in input ? String((input as { messageId?: unknown }).messageId ?? "") : "";
-    return scienceStore().listMessageBlocksForProject(projectId, messageId);
-  });
-  ipcMain.handle("science:citations:listForMessage", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const messageId = input && typeof input === "object" && "messageId" in input ? String((input as { messageId?: unknown }).messageId ?? "") : "";
-    return scienceStore().listCitationsForMessageForProject(projectId, messageId);
-  });
-  /*
-   * 근거 칩 하나가 어느 인용에서 왔는지 **한 번에** 답한다.
-   *
-   * 예전에는 화면이 대화 목록을 받고, 대화마다 말풍선을 받고, 말풍선마다 인용을 받아
-   * 직접 대조했다. 근거 하나를 찾는 데 (대화 수 + 전체 말풍선 수) 회의 왕복이 직렬로
-   * 나가고, 연구가 길어질수록 그 수가 계속 커진다.
-   */
-  ipcMain.handle("science:citations:forEvidence", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().findCitationForEvidenceSpan(
-      String(record.projectId ?? ""),
-      String(record.evidenceSpanId ?? ""),
-      String(record.sourceId ?? ""),
-      String(record.sourceVersionId ?? ""),
-    );
-  });
-  /*
-   * 대화 하나를 여는 데 필요한 것을 **한 번에** 답한다: 말풍선마다의 블록·인용, 그리고 그
-   * 인용들이 가리키는 근거 구간.
-   *
-   * 예전에는 말풍선마다 블록 1회 + 인용 1회를 부르고, 그 안에서 인용 하나마다 근거를 또
-   * 불렀다. 85개짜리 대화에서 170회가 넘고 한 번이 약 180ms 다. 대화가 길수록 여는 시간이
-   * 길어져서, 오래 붙든 연구일수록 열기 힘들어지는 구조였다.
-   *
-   * 근거 구간은 중복을 제거해 담는다 -- 여러 인용이 같은 구간을 가리키는 일이 흔하다.
-   */
-  ipcMain.handle("science:messages:evidenceMany", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const messageIds = Array.isArray(record.messageIds) ? record.messageIds.map((id) => String(id ?? "")) : [];
-    const store = scienceStore();
-    const spans = new Map<string, unknown>();
-    const rows = messageIds.map((messageId) => {
-      if (!messageId) return { messageId, blocks: [], citations: [] };
-      const citations = store.listCitationsForMessageForProject(projectId, messageId) ?? [];
-      for (const citation of citations as Array<{ evidenceSpanId?: string }>) {
-        const spanId = citation?.evidenceSpanId;
-        if (!spanId || spans.has(spanId)) continue;
-        const span = store.getEvidenceSpanForProject(projectId, spanId);
-        if (span) spans.set(spanId, span);
-      }
-      return { messageId, blocks: store.listMessageBlocksForProject(projectId, messageId) ?? [], citations };
-    });
-    return { rows, spans: [...spans.values()] };
-  });
-  ipcMain.handle("science:evidence:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const evidenceId = input && typeof input === "object" && "evidenceId" in input ? String((input as { evidenceId?: unknown }).evidenceId ?? "") : "";
-    return scienceStore().getEvidenceSpanForProject(projectId, evidenceId);
-  });
-  /* 인용마다 한 번씩 묻던 근거 구간. 말풍선마다 여러 개라 위의 것과 곱해진다. */
-  ipcMain.handle("science:evidence:getMany", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const evidenceIds = Array.isArray(record.evidenceIds) ? record.evidenceIds.map((id) => String(id ?? "")) : [];
-    const store = scienceStore();
-    return evidenceIds.map((evidenceId) => (evidenceId ? store.getEvidenceSpanForProject(projectId, evidenceId) : null));
-  });
-  ipcMain.handle("science:evidenceGraph:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceEvidenceGraphService().get(projectId);
-  });
-  ipcMain.handle("science:evidenceGraph:refresh", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:agent-runtime");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceEvidenceGraphService().refresh(input as RefreshScienceEvidenceGraphInput);
-  });
-  ipcMain.handle("science:evidenceGraph:bounded", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const query = input && typeof input === "object" && "query" in input ? String((input as { query?: unknown }).query ?? "") : "";
-    const limit = input && typeof input === "object" && "limit" in input ? Number((input as { limit?: unknown }).limit ?? 40) : 40;
-    return scienceEvidenceGraphService().boundedContext(projectId, query, limit);
-  });
-  ipcMain.handle("science:evidenceGraph:propose", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:agent-runtime");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceEvidenceGraphService().proposeInference(input as ProposeScienceEvidenceGraphInferenceInput);
-  });
-  ipcMain.handle("science:evidenceGraph:review", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:agent-runtime");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceEvidenceGraphService().reviewInference(input as ReviewScienceEvidenceGraphInferenceInput);
-  });
-  ipcMain.handle("science:evidenceGraph:materialize", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:agent-runtime");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceEvidenceGraphService().materializeInferenceAsHypothesis(input as MaterializeScienceEvidenceGraphInferenceInput);
-  });
-  ipcMain.handle("science:evidenceGraph:path", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const fromNodeId = input && typeof input === "object" && "fromNodeId" in input ? String((input as { fromNodeId?: unknown }).fromNodeId ?? "") : "";
-    const toNodeId = input && typeof input === "object" && "toNodeId" in input ? String((input as { toNodeId?: unknown }).toNodeId ?? "") : "";
-    return scienceEvidenceGraphService().explainPath(projectId, fromNodeId, toNodeId);
-  });
-  ipcMain.handle("science:sources:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().listSources(projectId);
-  });
-  // Exact SourceVersion transport; older Stores must never substitute today's
-  // current version for a requested historical version.
-  function scienceSourceReaderForIpc(input: unknown) {
-    const value = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = typeof value.projectId === "string" ? value.projectId : "";
-    const sourceId = typeof value.sourceId === "string" ? value.sourceId : "";
-    if (!projectId || !sourceId) throw new Error("science-source-reader-scope-invalid");
-    const sourceVersionId = value.sourceVersionId === undefined ? undefined : value.sourceVersionId;
-    if (sourceVersionId !== undefined && (typeof sourceVersionId !== "string" || !sourceVersionId.trim())) throw new Error("science-source-version-invalid");
-    const store = scienceStore() as ReturnType<typeof scienceStore> & {
-      sourceReaderView?: (projectId: string, sourceId: string, sourceVersionId?: string) => unknown;
-    };
-    const result = typeof store.sourceReaderView === "function" ? store.sourceReaderView(projectId, sourceId, sourceVersionId as string | undefined) : null;
-    if (result === null) return { projectId, sourceId, store, view: null };
-    if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("science-source-reader-version-mismatch");
-    const view = result as unknown as Record<string, unknown>;
-    if (view.schema !== "agentlas.science.source-reader/v1" || view.sourceId !== sourceId
-      || typeof view.sourceVersionId !== "string" || !view.sourceVersionId
-      || (sourceVersionId !== undefined && view.sourceVersionId !== sourceVersionId)) throw new Error("science-source-reader-version-mismatch");
-    return { projectId, sourceId, store, view };
-  }
-  ipcMain.handle("science:sources:reader", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    return scienceSourceReaderForIpc(input).view;
-  });
-  ipcMain.handle("science:sources:openOriginal", async (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const { projectId, sourceId, store, view } = scienceSourceReaderForIpc(input);
-    const original = view?.original;
-    if (!view || view.bodyState !== "hash-verified" || !original || typeof original !== "object" || Array.isArray(original)) return { ok: false };
-    const proof = original as Record<string, unknown>, hash = /^[a-f0-9]{64}$/u;
-    if (proof.sourceId !== sourceId || proof.sourceVersionId !== view.sourceVersionId
-      || typeof view.sourceContentSha256 !== "string" || !hash.test(view.sourceContentSha256)
-      || proof.sourceContentSha256 !== view.sourceContentSha256 || typeof proof.rawSha256 !== "string" || !hash.test(proof.rawSha256)
-      || typeof proof.mirrorSha256 !== "string" || !hash.test(proof.mirrorSha256) || typeof proof.path !== "string"
-      || (proof.kind !== "pdf" && proof.kind !== "html")
-      || (proof.kind === "pdf" ? proof.transformation !== "identity" || proof.rawSha256 !== proof.mirrorSha256 : proof.transformation !== "inert-html/v1")) return { ok: false };
-    const folder = store.getProject(projectId)?.folderPath;
-    if (!folder) return { ok: false };
-    let fd: number | undefined, real: string;
-    try {
-      const papers = path.join(folder, "papers"), papersStat = fs.lstatSync(papers);
-      if (!papersStat.isDirectory() || papersStat.isSymbolicLink()) return { ok: false };
-      real = fs.realpathSync(proof.path);
-      if (real !== path.resolve(proof.path) || !real.startsWith(fs.realpathSync(papers) + path.sep)
-        || path.extname(real).toLowerCase() !== `.${proof.kind}` || !fs.lstatSync(real).isFile()) return { ok: false };
-      fd = fs.openSync(real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-      const before = fs.fstatSync(fd);
-      if (!before.isFile() || before.size > 64 * 1024 * 1024) return { ok: false };
-      const bytes = fs.readFileSync(fd), after = fs.fstatSync(fd), named = fs.lstatSync(real);
-      if (bytes.length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs
-        || after.ino !== before.ino || after.dev !== before.dev || named.isSymbolicLink()
-        || !sameFileIdentity(named, after) || named.size !== after.size || named.mtimeMs !== after.mtimeMs
-        || fs.realpathSync(proof.path) !== real || createHash("sha256").update(bytes).digest("hex") !== proof.mirrorSha256
-        || (proof.kind === "pdf" && !bytes.subarray(0, 5).equals(Buffer.from("%PDF-")))) return { ok: false };
-    } catch { return { ok: false }; }
-    finally { if (fd !== undefined) fs.closeSync(fd); }
-    // Re-admit after the exact file read; shell still owns the final pathname
-    // open, so this check is not an atomic OS-viewer/file-descriptor handoff.
-    assertScienceSender(event, input);
-    const error = await shell.openPath(real!);
-    return { ok: !error };
-  });
-  ipcMain.handle("science:sources:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const sourceId = input && typeof input === "object" && "sourceId" in input ? String((input as { sourceId?: unknown }).sourceId ?? "") : "";
-    const sourceVersionId = input && typeof input === "object" && "sourceVersionId" in input ? String((input as { sourceVersionId?: unknown }).sourceVersionId ?? "") : "";
-    if (input && typeof input === "object" && "sourceVersionId" in input) {
-      const source = scienceStore().getSourceVersionByIdForProject(projectId, sourceVersionId);
-      return source && (!sourceId || source.id === sourceId) ? source : null;
-    }
-    return scienceStore().getSourceForProject(projectId, sourceId);
-  });
-  /*
-   * 화면이 목록을 받은 뒤 **한 건씩** 다시 읽어 확인하던 자리. 확인 자체는 옳다 — 목록 행은
-   * 투영이고, 프로젝트 범위 단건 읽기라야 그 출처가 지금 판으로도 이 프로젝트에 붙어 있음이
-   * 증명된다. 문제는 그 증명을 오가는 횟수였다.
-   *
-   * 실측(출처 188건): 목록 한 번 92ms, 그 뒤 단건 읽기 188번 47,134ms. 확인은 여기 안에서
-   * 그대로 하고, 오가는 것만 한 번으로 줄인다. 하는 일과 판정은 전과 같다.
-   */
-  ipcMain.handle("science:sources:getMany", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const sourceIds = Array.isArray(record.sourceIds) ? record.sourceIds.map((id) => String(id ?? "")) : [];
-    const store = scienceStore();
-    // 순서를 지킨다 — 화면이 목록 순서와 짝지어 읽는다. 못 찾은 자리는 null 로 남아 "미해결"이 된다.
-    return sourceIds.map((sourceId) => (sourceId ? store.getSourceForProject(projectId, sourceId) : null));
-  });
-  ipcMain.handle("science:runs:getMany", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const runIds = Array.isArray(record.runIds) ? record.runIds.map((id) => String(id ?? "")) : [];
-    const store = scienceStore();
-    return runIds.map((runId) => (runId ? store.getResearchRunForProject(projectId, runId) : null));
-  });
-  ipcMain.handle("science:datasets:importCsv", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("science-dataset-input-invalid");
-    const record = input as Record<string, unknown>;
-    const options: Electron.OpenDialogOptions = {
-      title: "Import CSV dataset",
-      properties: ["openFile"],
-      filters: [{ name: "CSV datasets", extensions: ["csv"] }],
-    };
-    const owner = BrowserWindow.fromWebContents(event.sender);
-    const selected = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
-    if (selected.canceled || selected.filePaths.length !== 1) return { canceled: true };
-    const store = scienceStore();
-    const imported = await createScienceDatasetIngestionService(store).importFile(selected.filePaths[0], {
-      requestId: String(record.requestId ?? ""),
-      projectId: String(record.projectId ?? ""),
-      conversationId: String(record.conversationId ?? ""),
-      originMessageId: String(record.originMessageId ?? ""),
-      title: typeof record.title === "string" ? record.title : undefined,
-    });
-    const materialized = store.materializeDatasetTable({
-      requestId: String(record.artifactRequestId ?? ""),
-      projectId: String(record.projectId ?? ""),
-      runId: imported.run.id,
-      title: typeof record.title === "string" ? record.title : undefined,
-    });
-    return { ...imported, artifact: materialized.artifact, artifactReplayed: materialized.replayed };
-  });
-  // A typed-path fallback for CSV import. Native `dialog.showOpenDialog` can be launched but never
-  // become interactive in some hosting environments (the same class of problem the project-folder
-  // picker hit -- see science:projects:specifyFolder), leaving "Import CSV" stuck on "Validating..."
-  // forever with no way to cancel or retry. This mirrors specifyFolder's boundary: a typed path must
-  // resolve to a real, existing file inside the user's home directory, not hidden, not inside this
-  // app's own storage, so a compromised or careless caller cannot read arbitrary files on the disk.
-  ipcMain.handle("science:datasets:importCsvFromPath", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("science-dataset-input-invalid");
-    const record = input as Record<string, unknown>;
-    const rawPath = record.filePath;
-    if (typeof rawPath !== "string" || !rawPath.trim()) throw new Error("science-dataset-path-invalid");
-    let resolved = rawPath.trim();
-    if (resolved.startsWith("~/")) resolved = path.join(os.homedir(), resolved.slice(2));
-    else if (resolved === "~") resolved = os.homedir();
-    resolved = path.resolve(resolved);
-    const home = path.resolve(os.homedir());
-    const inside = (root: string, target: string) => target === root || target.startsWith(`${root}${path.sep}`);
-    const relativeToHome = path.relative(home, resolved);
-    if (!inside(home, resolved) || relativeToHome.startsWith("..") || path.isAbsolute(relativeToHome)) {
-      throw new Error("science-dataset-path-outside-home");
-    }
-    if (relativeToHome.split(path.sep).some((segment) => segment.startsWith("."))) throw new Error("science-dataset-path-hidden");
-    if (inside(path.resolve(userDataPath()), resolved)) throw new Error("science-dataset-path-reserved");
-    if (path.extname(resolved).toLowerCase() !== ".csv") throw new Error("science-dataset-path-not-csv");
-    let stat: fs.Stats;
-    try { stat = fs.lstatSync(resolved); } catch { throw new Error("science-dataset-path-not-found"); }
-    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("science-dataset-path-not-a-file");
-    const store = scienceStore();
-    const imported = await createScienceDatasetIngestionService(store).importFile(resolved, {
-      requestId: String(record.requestId ?? ""),
-      projectId: String(record.projectId ?? ""),
-      conversationId: String(record.conversationId ?? ""),
-      originMessageId: String(record.originMessageId ?? ""),
-      title: typeof record.title === "string" ? record.title : undefined,
-    });
-    const materialized = store.materializeDatasetTable({
-      requestId: String(record.artifactRequestId ?? ""),
-      projectId: String(record.projectId ?? ""),
-      runId: imported.run.id,
-      title: typeof record.title === "string" ? record.title : undefined,
-    });
-    return { ...imported, artifact: materialized.artifact, artifactReplayed: materialized.replayed };
-  });
-  ipcMain.handle("science:sourceFigures:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().listSourceFigures(projectId);
-  });
-  ipcMain.handle("science:sourceFigures:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getSourceFigureForProject(String(record.projectId ?? ""), String(record.figureId ?? ""));
-  });
-  ipcMain.handle("science:runs:list", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().listResearchRuns(projectId);
-  });
-  ipcMain.handle("science:runs:get", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getResearchRunForProject(String(record.projectId ?? ""), String(record.runId ?? ""));
-  });
-  ipcMain.handle("science:artifacts:list", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().listArtifacts(projectId);
-  });
-  // The method catalogue the launch screen offers. Read from the same loader the Research Director
-  // uses, so the screen and the agent cannot end up offering different sets of methods.
-  ipcMain.handle("science:statistics:methods", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:compute");
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    if (Object.keys(record).some((key) => key !== "extensionId")) throw new Error("science-statistics-method-catalogue-input-invalid");
-    return scienceStatisticsMethodCatalogue();
-  });
-  ipcMain.handle("science:artifacts:listStatisticsFigures", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    const allowed = new Set(["extensionId", "projectId", "statisticsArtifactId"]);
-    if (Object.keys(record).some((key) => !allowed.has(key))) throw new Error("science-statistics-figure-list-input-invalid");
-    return scienceStore().listStatisticsFigures(
-      String(record.projectId ?? ""),
-      record.statisticsArtifactId === undefined ? undefined : String(record.statisticsArtifactId),
-    );
-  });
-  ipcMain.handle("science:artifacts:materializeStatisticsFigure", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-statistics-figure-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    const allowed = new Set(["requestId", "projectId", "statisticsArtifactId", "statisticsArtifactVersion", "statisticsArtifactContentSha256", "visualizationIndex", "title"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))) throw new Error("science-statistics-figure-input-invalid");
-    const result = scienceStore().materializeStatisticsFigure(record as unknown as import("agentlas-science/dist/contracts/science-contract").MaterializeScienceStatisticsFigureInput);
-    notifyScienceArtifactChanged(String(record.projectId ?? ""), result.artifact);
-    return result;
-  });
-  ipcMain.handle("science:artifacts:materializeStatisticsNumericSurface", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-statistics-numeric-surface-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    const allowed = new Set(["requestId", "projectId", "statisticsArtifactId", "statisticsArtifactVersion", "statisticsArtifactContentSha256", "sourceArtifactIndex"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))) throw new Error("science-statistics-numeric-surface-input-invalid");
-    const result = scienceStore().materializeStatisticsNumericSurface(
-      record as unknown as import("agentlas-science/dist/contracts/science-contract").MaterializeScienceStatisticsNumericSurfaceInput,
-    );
-    notifyScienceArtifactChanged(String(record.projectId ?? ""), result.artifact);
-    return result;
-  });
-  ipcMain.handle("science:artifacts:getNumericSurfaceViewState", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-numeric-surface-view-state-frame-denied");
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : null;
-    const allowed = new Set(["extensionId", "projectId", "artifactId", "artifactVersion", "artifactContentSha256"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))
-      || !Number.isSafeInteger(record.artifactVersion) || Number(record.artifactVersion) < 1) {
-      throw new Error("science-numeric-surface-view-state-input-invalid");
-    }
-    return scienceStore().getNumericSurfaceViewState(
-      String(record.projectId ?? ""), String(record.artifactId ?? ""), Number(record.artifactVersion), String(record.artifactContentSha256 ?? ""),
-    );
-  });
-  ipcMain.handle("science:artifacts:persistNumericSurfaceViewState", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-numeric-surface-view-state-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    const allowed = new Set(["projectId", "artifactId", "artifactVersion", "artifactContentSha256", "viewState"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))
-      || !Number.isSafeInteger(record.artifactVersion) || Number(record.artifactVersion) < 1) {
-      throw new Error("science-numeric-surface-view-state-input-invalid");
-    }
-    return scienceStore().persistNumericSurfaceViewState(
-      record as unknown as import("agentlas-science/dist/contracts/science-numeric-3d").PersistScienceNumericSurfaceViewStateInput,
-    );
-  });
-  for (const operation of ["getViewState", "persistViewState"] as const) {
-    ipcMain.handle(`science:artifacts:${operation}`, (event, envelope: unknown) => {
-      assertScienceSender(event, envelope, "science:artifacts");
-      if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-artifact-view-state-frame-denied");
-      const outer = envelope && typeof envelope === "object" && !Array.isArray(envelope)
-        ? envelope as Record<string, unknown> : null;
-      if (!outer || Object.keys(outer).some((key) => key !== "extensionId" && key !== "input")) {
-        throw new Error("science-artifact-view-state-envelope-invalid");
-      }
-      const record = outer.input && typeof outer.input === "object" && !Array.isArray(outer.input)
-        ? outer.input as Record<string, unknown> : null;
-      const allowed = ["projectId", "artifactId", "artifactVersion", "artifactContentSha256", "stateSchema",
-        ...(operation === "persistViewState" ? ["requestId", "expectedRevision", "expectedStateSha256", "viewState"] : [])];
-      if (!record || Object.keys(record).length !== allowed.length
-        || Object.keys(record).some((key) => !allowed.includes(key))) {
-        throw new Error("science-artifact-view-state-input-invalid");
-      }
-      // The independent store owns exact artifact identity, schema validation,
-      // idempotent replay and state CAS. The host supplies no alternate writer.
-      return operation === "getViewState"
-        ? scienceStore().getArtifactViewState(record as unknown as import("agentlas-science/dist/contracts/science-artifact-view-state").ScienceArtifactViewStateTarget)
-        : scienceStore().persistArtifactViewState(record as unknown as import("agentlas-science/dist/contracts/science-artifact-view-state").PersistScienceArtifactViewStateInput);
-    });
-  }
-  ipcMain.handle("science:artifacts:exportNumericSurfacePng", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-numeric-surface-raster-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    const allowed = new Set(["projectId", "artifactId", "artifactVersion", "contentSha256", "rendered", "png", "readbackRgba"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))
-      || !Number.isSafeInteger(record.artifactVersion) || Number(record.artifactVersion) < 1
-      || !(record.png instanceof Uint8Array) || !(record.readbackRgba instanceof Uint8Array)) {
-      throw new Error("science-numeric-surface-png-export-input-invalid");
-    }
-    const projectId = String(record.projectId ?? "");
-    const artifactId = String(record.artifactId ?? "");
-    const artifactVersion = Number(record.artifactVersion);
-    const contentSha256 = String(record.contentSha256 ?? "");
-    const store = scienceStore();
-    const artifact = store.getArtifactForProject(projectId, artifactId);
-    if (!artifact || artifact.kind !== "chart.numeric-3d" || artifact.version.rendererId !== "agentlas.three-numeric"
-      || artifact.currentVersion !== artifactVersion || artifact.version.contentSha256 !== contentSha256
-      || artifact.version.payload.schema !== "agentlas.science.numeric-surface-artifact/v2") {
-      throw new Error("science-numeric-surface-raster-parent-invalid");
-    }
-    const validated = await validateScienceNumericSurfacePngBytes(record.rendered, record.png, record.readbackRgba);
-    const current = store.getArtifactForProject(projectId, artifactId);
-    if (!current || current.currentVersion !== artifactVersion || current.version.contentSha256 !== contentSha256) {
-      throw new Error("science-artifact-version-conflict");
-    }
-    const requestSeed = JSON.stringify({
-      schema: "agentlas.science.numeric-surface-raster-ipc/v1",
-      projectId,
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      viewStateReceiptSha256: validated.rendered.viewStateReceiptSha256,
-      dpi: validated.rendered.dpi,
-      width: validated.rendered.width,
-      height: validated.rendered.height,
-      rgbaSha256: validated.rendered.readback.rgbaSha256,
-      pngSha256: validated.rendered.sha256,
-    });
-    const digest = createHash("sha256").update(requestSeed, "utf8").digest("hex");
-    const requestId = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
-    const persisted = store.persistNumericSurfacePng({
-      requestId,
-      projectId,
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      rendered: validated.rendered,
-      png: validated.png,
-    });
-    notifyScienceArtifactChanged(projectId, persisted.artifact);
-    return {
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      ...validated.rendered,
-      exportArtifact: {
-        id: persisted.artifact.id,
-        version: persisted.artifact.currentVersion,
-        kind: persisted.artifact.kind,
-        contentSha256: persisted.artifact.version.contentSha256,
-        captureId: persisted.visualCapture.id,
-        captureSha256: persisted.visualCapture.sha256,
-        exportSha256: persisted.payload.export.sha256,
-        exportReceiptSha256: persisted.payload.exportSha256,
-      },
-      replayed: persisted.replayed,
-    };
-  });
-  ipcMain.handle("science:artifacts:exportStatisticsFigureSvg", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-statistics-figure-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    const allowed = new Set(["projectId", "artifactId", "artifactVersion", "contentSha256"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))
-      || !Number.isSafeInteger(record.artifactVersion) || Number(record.artifactVersion) < 1) {
-      throw new Error("science-statistics-figure-svg-export-input-invalid");
-    }
-    const projectId = String(record.projectId ?? "");
-    const artifactId = String(record.artifactId ?? "");
-    const artifact = scienceStore().getArtifactForProject(projectId, artifactId);
-    if (!artifact || artifact.kind !== "chart.vega" || artifact.version.rendererId !== "agentlas.vega") {
-      throw new Error("science-statistics-figure-not-found");
-    }
-    const artifactVersion = Number(record.artifactVersion);
-    const contentSha256 = String(record.contentSha256 ?? "");
-    if (artifact.currentVersion !== artifactVersion || artifact.version.contentSha256 !== contentSha256) {
-      throw new Error("science-artifact-version-conflict");
-    }
-    const rendered = await renderScienceStatisticsFigureSvg(artifact.version.payload);
-    const preview = await renderScienceStatisticsFigureSvgPreviewPng(rendered);
-    const requestSeed = JSON.stringify({
-      schema: "agentlas.science.statistics-figure-vector-ipc/v1",
-      projectId,
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      exportSha256: rendered.sha256,
-      previewSha256: preview.sha256,
-    });
-    const digest = createHash("sha256").update(requestSeed, "utf8").digest("hex");
-    const requestId = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
-    const persisted = scienceStore().persistStatisticsFigureSvg({
-      requestId,
-      projectId,
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      rendered,
-      svg: Buffer.from(rendered.svg, "utf8"),
-      preview,
-      previewPng: Buffer.from(preview.dataBase64, "base64"),
-    });
-    notifyScienceArtifactChanged(projectId, persisted.artifact);
-    return {
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      ...rendered,
-      exportArtifact: {
-        id: persisted.artifact.id,
-        version: persisted.artifact.currentVersion,
-        kind: persisted.artifact.kind,
-        contentSha256: persisted.artifact.version.contentSha256,
-        captureId: persisted.visualCapture.id,
-        captureSha256: persisted.visualCapture.sha256,
-        exportSha256: persisted.payload.export.sha256,
-        exportReceiptSha256: persisted.payload.exportSha256,
-      },
-      replayed: persisted.replayed,
-    };
-  });
-  ipcMain.handle("science:artifacts:exportStatisticsFigurePng", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-statistics-figure-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    const allowed = new Set(["projectId", "artifactId", "artifactVersion", "contentSha256", "dpi", "widthMm"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))
-      || !Number.isSafeInteger(record.artifactVersion) || Number(record.artifactVersion) < 1
-      || ![300, 600].includes(Number(record.dpi))
-      || record.widthMm !== undefined && (!Number.isFinite(Number(record.widthMm)) || Number(record.widthMm) < 20 || Number(record.widthMm) > 200)) {
-      throw new Error("science-statistics-figure-png-export-input-invalid");
-    }
-    const projectId = String(record.projectId ?? "");
-    const artifactId = String(record.artifactId ?? "");
-    const store = scienceStore();
-    const artifact = store.getArtifactForProject(projectId, artifactId);
-    if (!artifact || artifact.kind !== "chart.vega" || artifact.version.rendererId !== "agentlas.vega") {
-      throw new Error("science-statistics-figure-not-found");
-    }
-    const artifactVersion = Number(record.artifactVersion);
-    const contentSha256 = String(record.contentSha256 ?? "");
-    if (artifact.currentVersion !== artifactVersion || artifact.version.contentSha256 !== contentSha256) {
-      throw new Error("science-artifact-version-conflict");
-    }
-    const rendered = await renderScienceStatisticsFigurePng(artifact.version.payload, {
-      dpi: Number(record.dpi) as 300 | 600,
-      ...(record.widthMm === undefined ? {} : { widthMm: Number(record.widthMm) }),
-    });
-    const requestSeed = JSON.stringify({
-      schema: "agentlas.science.statistics-figure-raster-ipc/v1",
-      projectId,
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      dpi: rendered.dpi,
-      widthMm: rendered.widthMm,
-      exportSha256: rendered.sha256,
-    });
-    const digest = createHash("sha256").update(requestSeed, "utf8").digest("hex");
-    const requestId = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
-    const persisted = store.persistStatisticsFigurePng({
-      requestId,
-      projectId,
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      rendered,
-      png: Buffer.from(rendered.dataBase64, "base64"),
-    });
-    notifyScienceArtifactChanged(projectId, persisted.artifact);
-    return {
-      artifactId,
-      artifactVersion,
-      contentSha256,
-      ...rendered,
-      exportArtifact: {
-        id: persisted.artifact.id,
-        version: persisted.artifact.currentVersion,
-        kind: persisted.artifact.kind,
-        contentSha256: persisted.artifact.version.contentSha256,
-        captureId: persisted.visualCapture.id,
-        captureSha256: persisted.visualCapture.sha256,
-        exportSha256: persisted.payload.export.sha256,
-        exportReceiptSha256: persisted.payload.exportSha256,
-      },
-      replayed: persisted.replayed,
-    };
-  });
-  const exportScienceStatisticsFigurePublicationBinary = async (
-    event: Electron.IpcMainInvokeEvent,
-    envelope: unknown,
-    format: "pdf" | "tiff",
-  ) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-statistics-figure-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
-    const allowed = new Set(["projectId", "artifactId", "artifactVersion", "contentSha256", "dpi", "widthMm", "colorSpace"]);
-    if (!record || Object.keys(record).some((key) => !allowed.has(key))
-      || !Number.isSafeInteger(record.artifactVersion) || Number(record.artifactVersion) < 1
-      || ![300, 600].includes(Number(record.dpi))
-      || record.widthMm !== undefined && (!Number.isFinite(Number(record.widthMm)) || Number(record.widthMm) < 20 || Number(record.widthMm) > 200)
-      || record.colorSpace !== undefined && record.colorSpace !== "srgb") {
-      throw new Error(`science-statistics-figure-${format}-export-input-invalid`);
-    }
-    const projectId = String(record.projectId ?? "");
-    const artifactId = String(record.artifactId ?? "");
-    const artifact = scienceStore().getArtifactForProject(projectId, artifactId);
-    if (!artifact || artifact.kind !== "chart.vega" || artifact.version.rendererId !== "agentlas.vega") {
-      throw new Error("science-statistics-figure-not-found");
-    }
-    const artifactVersion = Number(record.artifactVersion);
-    const contentSha256 = String(record.contentSha256 ?? "");
-    if (artifact.currentVersion !== artifactVersion || artifact.version.contentSha256 !== contentSha256) {
-      throw new Error("science-artifact-version-conflict");
-    }
-    const options = {
-      dpi: Number(record.dpi) as 300 | 600,
-      ...(record.widthMm === undefined ? {} : { widthMm: Number(record.widthMm) }),
-      ...(record.colorSpace === undefined ? {} : { colorSpace: "srgb" as const }),
-    };
-    const rendered = format === "pdf"
-      ? await renderScienceStatisticsFigurePdf(artifact.version.payload, options)
-      : await renderScienceStatisticsFigureTiff(artifact.version.payload, options);
-    return { artifactId, artifactVersion, contentSha256, ...rendered };
-  };
-  ipcMain.handle("science:artifacts:exportStatisticsFigurePdf", (event, envelope: unknown) => (
-    exportScienceStatisticsFigurePublicationBinary(event, envelope, "pdf")
-  ));
-  ipcMain.handle("science:artifacts:exportStatisticsFigureTiff", (event, envelope: unknown) => (
-    exportScienceStatisticsFigurePublicationBinary(event, envelope, "tiff")
-  ));
-  ipcMain.handle("science:artifacts:get", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const artifactId = input && typeof input === "object" && "artifactId" in input ? String((input as { artifactId?: unknown }).artifactId ?? "") : "";
-    return scienceStore().getArtifactForProject(projectId, artifactId);
-  });
-  ipcMain.handle("science:artifacts:context", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const artifactVersion = record.artifactVersion === undefined ? undefined : Number(record.artifactVersion);
-    return scienceStore().getArtifactContextForProject(String(record.projectId ?? ""), String(record.artifactId ?? ""), artifactVersion);
-  });
-  /*
-   * 산출물 여러 개의 맥락을 한 번에 답한다.
-   *
-   * 원고 삽입 고르기와 원고 편집기는 산출물마다 맥락을 한 번씩 물었다. 그림이 30개인
-   * 연구에서 그 화면 하나를 여는 데만 수십 번의 왕복이 나간다. 판정은 그대로 두고
-   * 왕복만 줄인다 — 한 건이 실패해도 나머지는 그대로 온다.
-   */
-  ipcMain.handle("science:artifacts:contextMany", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const targets = Array.isArray(record.targets) ? record.targets : [];
-    const store = scienceStore();
-    return targets.map((entry) => {
-      const target = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
-      const artifactId = String(target.artifactId ?? "");
-      const artifactVersion = target.artifactVersion === undefined ? undefined : Number(target.artifactVersion);
-      if (!artifactId) return { artifactId, artifactVersion: null, context: null, error: "science-artifact-id-missing" };
-      try {
-        return { artifactId, artifactVersion: artifactVersion ?? null, context: store.getArtifactContextForProject(projectId, artifactId, artifactVersion), error: "" };
-      } catch (error) {
-        return { artifactId, artifactVersion: artifactVersion ?? null, context: null, error: String((error as Error)?.message ?? error) };
-      }
-    });
-  });
-  ipcMain.handle("science:artifacts:history", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getArtifactVersionHistoryForProject(String(record.projectId ?? ""), String(record.artifactId ?? ""));
-  });
-  ipcMain.handle("science:artifacts:diff", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    const allowed = new Set(["extensionId", "projectId", "artifactId", "fromVersion", "toVersion"]);
-    if (Object.keys(record).some((key) => !allowed.has(key)) || typeof record.fromVersion !== "number" || typeof record.toVersion !== "number") {
-      throw new Error("science-artifact-diff-input-invalid");
-    }
-    return scienceStore().getArtifactVersionDiffForProject(
-      String(record.projectId ?? ""), String(record.artifactId ?? ""), record.fromVersion, record.toVersion,
-    );
-  });
-  ipcMain.handle("science:artifacts:listForMessage", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().listArtifactContextsForMessage(
-      String(record.projectId ?? ""), String(record.conversationId ?? ""), String(record.messageId ?? ""),
-    );
-  });
-  /*
-   * 대화를 열 때 말풍선 하나마다 물어보던 자리. 85개짜리 대화에서 한 건 181ms × 85 = 15.4초다.
-   * 대화가 길수록 여는 시간이 그만큼 길어진다 -- 오래 한 연구일수록 열기 힘들어지는 셈이었다.
-   */
-  ipcMain.handle("science:artifacts:listForMessages", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const targets = Array.isArray(record.targets) ? record.targets : [];
-    const store = scienceStore();
-    return targets.map((entry) => {
-      const target = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
-      const messageId = String(target.messageId ?? "");
-      if (!messageId) return { messageId, contexts: [] };
-      return {
-        messageId,
-        contexts: store.listArtifactContextsForMessage(projectId, String(target.conversationId ?? ""), messageId),
-      };
-    });
-  });
-  ipcMain.handle("science:artifactEvents:listForMessage", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    const allowed = new Set(["extensionId", "projectId", "conversationId", "messageId"]);
-    if (Object.keys(record).some((key) => !allowed.has(key))) throw new Error("science-conversation-artifact-event-input-invalid");
-    return scienceStore().listConversationArtifactEventsForMessage(
-      String(record.projectId ?? ""), String(record.conversationId ?? ""), String(record.messageId ?? ""),
-    );
-  });
-  ipcMain.handle("science:artifacts:resolveConversationRoute", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    const allowed = new Set(["extensionId", "projectId", "conversationId", "messageId", "artifactId", "artifactVersion"]);
-    if (Object.keys(record).some((key) => !allowed.has(key))
-      || !Number.isSafeInteger(record.artifactVersion)
-      || Number(record.artifactVersion) < 1) {
-      throw new Error("science-conversation-artifact-route-input-invalid");
-    }
-    return scienceStore().resolveConversationArtifactRoute(
-      String(record.projectId ?? ""),
-      String(record.conversationId ?? ""),
-      String(record.messageId ?? ""),
-      String(record.artifactId ?? ""),
-      Number(record.artifactVersion),
-    );
-  });
-  ipcMain.handle("science:artifacts:listForLab", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().listArtifactContextsForLab(String(record.projectId ?? ""), String(record.labId ?? ""));
-  });
-  ipcMain.handle("science:artifacts:preview", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().artifactVisualPreviewForProject(
-      String(record.projectId ?? ""), String(record.artifactId ?? ""), Number(record.artifactVersion),
-    );
-  });
-  ipcMain.handle("science:artifacts:updateVega", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-vega-edit-frame-denied");
-    const raw = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const input = parseScienceVegaEditInput(raw);
-    const result = commitScienceVegaEdit(scienceStore(), input);
-    notifyScienceArtifactChanged(input.projectId, result.artifact);
-    return result;
-  });
-  ipcMain.handle("science:labs:list", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().listLabs(projectId);
-  });
-  ipcMain.handle("science:labs:catalog", async (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const { activeScienceLabCapabilityCatalog } = await import("agentlas-science");
-    return activeScienceLabCapabilityCatalog();
-  });
-  ipcMain.handle("science:labs:decisionProjections", async (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const projectId = input && typeof input === "object" && "projectId" in input
-      ? String((input as { projectId?: unknown }).projectId ?? "")
-      : "";
-    const { activeScienceLabCapabilityCatalog } = await import("agentlas-science");
-    const catalog = await activeScienceLabCapabilityCatalog();
-    return scienceLabDecisionProjectionsForProject(scienceStore(), projectId, catalog);
-  });
-  ipcMain.handle("science:resultReviews:inspect", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-episode-result-review-frame-denied");
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    const { activeScienceLabCapabilityCatalog } = await import("agentlas-science");
-    return inspectScienceEpisodeResultReview(
-      scienceStore(),
-      await activeScienceLabCapabilityCatalog(),
-      input as InspectScienceEpisodeResultReviewInput,
-    );
-  });
-  ipcMain.handle("science:resultReviews:record", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("science-episode-result-review-frame-denied");
-    const actor = getAuthenticatedActorIds();
-    if (!actor) throw new Error("science-episode-result-review-actor-required");
-    const reviewerRef = `account-sha256:${createHash("sha256").update(`${actor.workspaceId}\0${actor.userId}`, "utf8").digest("hex")}`;
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    const { activeScienceLabCapabilityCatalog } = await import("agentlas-science");
-    return recordScienceEpisodeResultReview(
-      scienceStore(),
-      await activeScienceLabCapabilityCatalog(),
-      input as RecordScienceEpisodeResultReviewInput,
-      reviewerRef,
-    );
-  });
-  ipcMain.handle("science:labs:upsertBinding", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : null;
-    if (!record) throw new Error("science-project-lab-binding-input-invalid");
-    const { activeScienceLabCapabilityCatalog } = await import("agentlas-science");
-    const catalog = await activeScienceLabCapabilityCatalog();
-    if (!catalog.labs.some((lab) => lab.id === String(record.labId ?? ""))) throw new Error("science-project-lab-definition-not-found");
-    return scienceStore().upsertProjectLabBinding(input as UpsertScienceProjectLabBindingInput);
-  });
-  ipcMain.handle("science:renderers:mount", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    const value = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!isMountScienceRendererInput(value)) throw new Error("science-renderer-mount-input-invalid");
-    const input: MountScienceRendererInput = value;
-    const artifact = scienceStore().getArtifactForProject(input.projectId, input.artifactId);
-    if (!artifact || artifact.currentVersion !== input.artifactVersion || artifact.version.contentSha256 !== input.contentSha256) throw new Error("science-artifact-version-conflict");
-    const resolved = resolveVerifiedScienceRenderer(artifact.version.rendererId, artifact.kind);
-    if (!resolved || !artifact.version.rendererBinding || !scienceRendererBindingsEqual(resolved.binding, artifact.version.rendererBinding)) throw new Error("science-renderer-binding-unavailable");
-    const rendererInput = scienceStore().artifactRendererInputForProject(input.projectId, input.artifactId);
-    const payloadBytes = rendererInput.kind === "protein-structure"
-      ? rendererInput.bytes.byteLength
-      : Buffer.byteLength(rendererInput.ket, "utf8") + Buffer.byteLength(rendererInput.canonicalSmiles, "utf8");
-    if (payloadBytes < 1 || payloadBytes > resolved.renderer.maxPayloadBytes) throw new Error("science-renderer-payload-invalid");
-    const instanceId = randomUUID();
-    const renderRequestId = randomUUID();
-    return mountScienceRendererView(event.sender.id, {
-      projectId: input.projectId,
-      releaseDir: resolved.releaseDir,
-      entryPath: path.resolve(resolved.releaseDir, resolved.pack.entry),
-      bounds: input.bounds,
-      request: {
-        schema: SCIENCE_RENDERER_REQUEST_SCHEMA,
-        instanceId,
-        renderRequestId,
-        artifactId: artifact.id,
-        artifactVersion: artifact.currentVersion,
-        artifactKind: artifact.kind,
-        artifactContentSha256: artifact.version.contentSha256,
-        binding: resolved.binding,
-        input: rendererInput,
-      },
-    });
-  });
-  ipcMain.handle("science:renderers:bounds", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    const value = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!isMountScienceRendererInput(value)) throw new Error("science-renderer-bounds-input-invalid");
-    return updateScienceRendererViewBounds(event.sender.id, value);
-  });
-  ipcMain.handle("science:renderers:visibility", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    const allowed = new Set(["extensionId", "visible"]);
-    if (Object.keys(record).some((key) => !allowed.has(key)) || typeof record.visible !== "boolean") {
-      throw new Error("science-renderer-visibility-input-invalid");
-    }
-    return setScienceRendererViewVisibility(event.sender.id, record.visible);
-  });
-  ipcMain.handle("science:renderers:dispose", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    return disposeScienceRendererView(event.sender.id);
-  });
-  ipcMain.handle("scienceRenderer:handshake", (event, input: unknown) => {
-    const instanceId = input && typeof input === "object" && "instanceId" in input ? String((input as { instanceId?: unknown }).instanceId ?? "") : "";
-    return scienceRendererHandshake(event.sender.id, instanceId);
-  });
-  ipcMain.handle("scienceRenderer:report", (event, input: unknown) => {
-    const instanceId = input && typeof input === "object" && "instanceId" in input ? String((input as { instanceId?: unknown }).instanceId ?? "") : "";
-    const report = input && typeof input === "object" && "report" in input ? (input as { report?: unknown }).report : null;
-    const status = scienceRendererReport(event.sender.id, instanceId, report);
-    if (status.phase !== "capturing") return status;
-    // A guest must receive its stable-report acknowledgement before Main asks
-    // that same WebContents to paint into capturePage. Awaiting capture inside
-    // ipcRenderer.invoke can deadlock the renderer paint needed by capture.
-    setImmediate(() => {
-      void captureStableScienceRenderer(instanceId).then((result) => {
-        scienceStore().recordArtifactVisualCapture({
-          projectId: result.identity.projectId,
-          artifactId: result.identity.artifactId,
-          artifactVersion: result.identity.artifactVersion,
-          contentSha256: result.identity.contentSha256,
-          png: result.png,
-          renderContext: result.renderContext,
-          renderRequestId: result.renderRequestId,
-          rendererBinding: result.rendererBinding,
-          sceneRevision: result.sceneRevision,
-        });
-        try {
-          scienceArtifactPublicationValidator().validate({
-            projectId: result.identity.projectId,
-            artifactId: result.identity.artifactId,
-            artifactVersion: result.identity.artifactVersion,
-          });
-        } catch (error) {
-          // Rendering and immutable capture are useful even when an older or
-          // imported artifact cannot yet pass the stricter manuscript gate.
-          // The explicit validation API returns the same machine error later.
-          console.warn("[science-publication] capture not eligible", error instanceof Error ? error.message : String(error));
-        }
-        markScienceRendererCaptured(instanceId);
-      }).catch((error) => {
-        const summary = error instanceof Error ? error.message : String(error);
-        try { failScienceRendererCapture(instanceId, "science-renderer-capture-store-failed", summary); }
-        catch { console.warn("[science-renderer] capture failed after renderer disposal", summary); }
-      });
-    });
-    return status;
-  });
-  ipcMain.handle("scienceRenderer:chemistryCommit", async (event, input: unknown) => {
-    if (!isScienceChemistryCommitInput(input)) throw new Error("science-chemistry-commit-input-invalid");
-    const commit: ScienceChemistryCommitInput = input;
-    const authorized = authorizeScienceChemistryCommit(event.sender.id, commit);
-    const commitKey = `${event.sender.id}:${authorized.artifactId}`;
-    if (activeScienceChemistryCommits.has(commitKey)) throw new Error("science-chemistry-commit-in-flight");
-    activeScienceChemistryCommits.add(commitKey);
-    try {
-    const artifactContext = scienceStore().getArtifactContextForProject(authorized.projectId, authorized.artifactId, authorized.artifactVersion);
-    if (!artifactContext || artifactContext.selectedVersion.rendererId !== "agentlas.ketcher" || artifactContext.artifact.kind !== "chemistry.document") throw new Error("science-chemistry-artifact-not-found");
-    const artifact = artifactContext.artifact;
-    const baseVersion = artifactContext.selectedVersion;
-    if (!baseVersion.rendererBinding || !scienceRendererBindingsEqual(baseVersion.rendererBinding, authorized.rendererBinding)) throw new Error("science-renderer-binding-conflict");
-    const authoritative = await scienceChemistryValidator().validateKet({
-      title: baseVersion.semantic.title,
-      ket: commit.document.ket,
-      binding: authorized.rendererBinding,
-    });
-    const document = authoritative.payload.document;
-    const validation = authoritative.payload.validation;
-    const renewed = authorizeScienceChemistryCommit(event.sender.id, commit);
-    if (renewed.projectId !== authorized.projectId || renewed.artifactId !== authorized.artifactId
-      || renewed.artifactVersion !== authorized.artifactVersion || renewed.contentSha256 !== authorized.contentSha256
-      || !scienceRendererBindingsEqual(renewed.rendererBinding, authorized.rendererBinding)) {
-      throw new Error("science-chemistry-commit-identity-conflict");
-    }
-    const priorWarnings = baseVersion.semantic.warnings.filter((warning) => !warning.startsWith("Indigo validation:"));
-    const result = scienceStore().appendArtifactVersion({
-      requestId: commit.requestId,
-      projectId: authorized.projectId,
-      artifactId: authorized.artifactId,
-      expectedArtifactVersion: authorized.artifactVersion,
-      expectedContentSha256: authorized.contentSha256,
-      payload: { document, validation },
-      semantic: {
-        ...baseVersion.semantic,
-        observations: [
-          ...baseVersion.semantic.observations.filter((observation) => !["Atoms", "Bonds", "Canonical SMILES"].includes(observation.label)),
-          { label: "Atoms", value: validation.atomCount, unit: null },
-          { label: "Bonds", value: validation.bondCount, unit: null },
-          { label: "Canonical SMILES", value: document.canonicalSmiles, unit: null },
-        ],
-        warnings: [...new Set([...priorWarnings, ...validation.warnings.map((warning) => `Indigo validation: ${warning}`)])],
-      },
-      provenance: baseVersion.provenance,
-    });
-    notifyScienceChemistryCommitted(commit.instanceId, authorized.projectId, result.artifact);
-    return result;
-    } finally {
-      activeScienceChemistryCommits.delete(commitKey);
-    }
-  });
-  ipcMain.handle("scienceRenderer:molstarCommit", async (event, input: unknown) => {
-    if (!isScienceMolstarCommitInput(input)) throw new Error("science-molstar-commit-input-invalid");
-    const commit: ScienceMolstarCommitInput = input;
-    const authorized = authorizeScienceMolstarCommit(event.sender.id, commit);
-    const artifact = scienceStore().getArtifactForProject(authorized.projectId, authorized.artifactId);
-    if (!artifact || artifact.version.rendererId !== "agentlas.molstar" || artifact.kind !== "protein.structure") throw new Error("science-molstar-artifact-not-found");
-    if (!artifact.version.rendererBinding || !scienceRendererBindingsEqual(artifact.version.rendererBinding, authorized.rendererBinding)) throw new Error("science-renderer-binding-conflict");
-    const rendererInput = scienceStore().artifactRendererInputForProject(authorized.projectId, authorized.artifactId);
-    if (rendererInput.kind !== "protein-structure") throw new Error("science-molstar-source-conflict");
-    const interactionInput = commit.viewState.interaction ?? {
-      schema: SCIENCE_RESIDUE_INTERACTION_SCHEMA,
-      granularity: "residue" as const,
-      residues: [],
-      focus: null,
-    };
-    const residue = await validateScienceResidueInteraction({
-      bytes: rendererInput.bytes,
-      format: rendererInput.format,
-      structureContentSha256: rendererInput.assetSha256,
-      interaction: interactionInput,
-    });
-    const priorObservations = artifact.version.semantic.observations.filter((observation) => !["Representation", "Color theme", "Pinned residues", "Focused residue"].includes(observation.label));
-    const result = scienceStore().appendArtifactVersion({
-      requestId: commit.requestId,
-      projectId: authorized.projectId,
-      artifactId: authorized.artifactId,
-      expectedArtifactVersion: authorized.artifactVersion,
-      expectedContentSha256: authorized.contentSha256,
-      payload: {
-        ...artifact.version.payload,
-        representation: commit.viewState.representation,
-        colorTheme: commit.viewState.colorTheme,
-        interaction: residue.interaction,
-        interactionValidation: residue.validation,
-      },
-      semantic: {
-        ...artifact.version.semantic,
-        observations: [
-          ...priorObservations,
-          { label: "Representation", value: commit.viewState.representation, unit: null },
-          { label: "Color theme", value: commit.viewState.colorTheme, unit: null },
-          { label: "Pinned residues", value: residue.interaction.residues.length, unit: "residues" },
-          { label: "Focused residue", value: residue.interaction.focus ? `${residue.interaction.focus.authAsymId}:${residue.interaction.focus.compId}${residue.interaction.focus.authSeqId}${residue.interaction.focus.insertionCode}` : "None", unit: null },
-        ],
-      },
-      provenance: artifact.version.provenance,
-    });
-    notifyScienceArtifactChanged(authorized.projectId, result.artifact);
-    return result;
-  });
-  ipcMain.handle("science:artifacts:capture", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object") throw new Error("science-capture-input-invalid");
-    const capture = input as CaptureScienceArtifactInput;
-    const artifact = scienceStore().getArtifactForProject(String(capture.projectId ?? ""), String(capture.artifactId ?? ""));
-    if (!artifact) throw new Error("science-artifact-not-found");
-    if (artifact.currentVersion !== capture.artifactVersion || artifact.version.contentSha256 !== capture.contentSha256) throw new Error("science-artifact-version-conflict");
-    const captured = await captureScienceExtensionViewRegion(event.sender.id, {
-      artifactId: artifact.id,
-      artifactVersion: artifact.currentVersion,
-      contentSha256: artifact.version.contentSha256,
-    });
-    const observation = scienceStore().recordArtifactVisualCapture({ ...capture, png: captured.png, renderContext: captured.renderContext });
-    try {
-      const publicationValidation = scienceArtifactPublicationValidator().validate({
-        projectId: artifact.projectId,
-        artifactId: artifact.id,
-        artifactVersion: artifact.currentVersion,
-      });
-      return { ...observation, publicationValidation };
-    } catch (error) {
-      return { ...observation, publicationValidationError: error instanceof Error ? error.message : String(error) };
-    }
-  });
-  ipcMain.handle("science:artifacts:observation", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    const artifactId = input && typeof input === "object" && "artifactId" in input ? String((input as { artifactId?: unknown }).artifactId ?? "") : "";
-    return scienceStore().artifactObservationBundleForProject(projectId, artifactId);
-  });
-  ipcMain.handle("science:artifactValidations:list", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const artifactVersion = record.artifactVersion === undefined ? undefined : Number(record.artifactVersion);
-    const projectId = String(record.projectId ?? "");
-    const artifactId = String(record.artifactId ?? "");
-    const store = scienceStore();
-    return store.getArtifactForProject(projectId, artifactId)?.kind === "table"
-      ? store.listArtifactTableValidationReceipts(projectId, artifactId, artifactVersion)
-      : store.listArtifactValidationReceipts(projectId, artifactId, artifactVersion);
-  });
-  /*
-   * 결과·그림 화면은 산출물마다 검증 기록을 따로 물었다. 62건짜리 프로젝트에서 그 화면을
-   * 여는 데 33초가 걸렸고, 느리다는 이유로 조회 상한까지 걸려 있어서 상한을 넘은 산출물은
-   * 화면에 "검증 상태를 확인하지 않았습니다"로 남았다 — 느림이 그대로 빈칸이 된 셈이다.
-   * 한 번에 물으면 기다림도 상한도 필요 없어진다. 읽는 내용과 판정은 그대로다.
-   */
-  ipcMain.handle("science:artifactValidations:listMany", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const targets = Array.isArray(record.targets) ? record.targets : [];
-    const store = scienceStore();
-    return targets.map((entry) => {
-      const target = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
-      const artifactId = String(target.artifactId ?? "");
-      const artifactVersion = target.artifactVersion === undefined ? undefined : Number(target.artifactVersion);
-      if (!artifactId) return { artifactId, receipts: [], error: "science-artifact-id-missing" };
-      try {
-        const receipts = store.getArtifactForProject(projectId, artifactId)?.kind === "table"
-          ? store.listArtifactTableValidationReceipts(projectId, artifactId, artifactVersion)
-          : store.listArtifactValidationReceipts(projectId, artifactId, artifactVersion);
-        return { artifactId, receipts, error: "" };
-      } catch (error) {
-        // 한 건이 실패해도 나머지는 그대로 온다 — 예전 한 건씩 부르던 길과 같은 성질이다.
-        return { artifactId, receipts: [], error: String((error as Error)?.message ?? error) };
-      }
-    });
-  });
-  ipcMain.handle("science:artifactValidations:closure", (event, input: unknown) => {
-    assertScienceSender(event, input, "science:artifacts");
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const projectId = String(record.projectId ?? "");
-    const receiptId = String(record.receiptId ?? "");
-    const store = scienceStore();
-    return store.getArtifactValidationRunArtifactBindingForProject(projectId, receiptId)
-      || store.getArtifactTableValidationRunArtifactBindingForProject(projectId, receiptId);
-  });
-  ipcMain.handle("science:artifactValidations:validate", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:artifacts");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object") throw new Error("science-publication-validation-input-invalid");
-    const record = input as Record<string, unknown>;
-    const projectId = String(record.projectId ?? "");
-    const artifactId = String(record.artifactId ?? "");
-    const artifactVersion = Number(record.artifactVersion);
-    if (scienceStore().getArtifactForProject(projectId, artifactId)?.kind === "table") {
-      // Tables have exact rows and a digest, not pixels. Load their existing validator only when needed.
-      const { ScienceArtifactTablePublicationValidator } = require("agentlas-science/dist/artifact-publication-validator") as typeof import("agentlas-science/dist/artifact-publication-validator");
-      return new ScienceArtifactTablePublicationValidator(scienceStore()).validate({
-        requestId: record.requestId === undefined ? undefined : String(record.requestId),
-        projectId, artifactId, artifactVersion,
-      });
-    }
-    // Vega 차트에 채택된 캡처가 없으면 화면 없이(Vega→SVG→PNG) 찍고 검증한다 — 결과·그림 화면의 "지금 검증".
-    // 편집된 판(v2…)은 데이터가 같으면 실행 계보를 이어받는다(Science 0.1.28).
-    return scienceArtifactPublicationValidator().validateWithCapture({
-      requestId: record.requestId === undefined ? undefined : String(record.requestId),
-      projectId, artifactId, artifactVersion,
-    });
-  });
-  ipcMain.handle("science:manuscripts:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const projectId = input && typeof input === "object" && "projectId" in input ? String((input as { projectId?: unknown }).projectId ?? "") : "";
-    return scienceStore().listManuscripts(projectId);
-  });
-  ipcMain.handle("science:manuscripts:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getManuscriptForProject(String(record.projectId ?? ""), String(record.manuscriptId ?? ""));
-  });
-  ipcMain.handle("science:manuscripts:editorModel", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const editorModel = scienceStore().getManuscriptEditorModelForProject(String(record.projectId ?? ""), String(record.manuscriptId ?? ""));
-    return editorModel ? {
-      ...editorModel,
-      depthPreflight: inspectScienceManuscriptDepth(editorModel.manuscript.version.markdown),
-      blueprint: editorModel.manuscript.version.blueprintBinding
-        ? scienceStore().getManuscriptBlueprintForProject(String(record.projectId ?? ""), editorModel.manuscript.version.blueprintBinding.blueprintId)
-        : null,
-      blueprintAssessment: scienceStore().getManuscriptBlueprintAssessmentForManuscript(String(record.projectId ?? ""), String(record.manuscriptId ?? "")),
-      scholarlyAssessment: scienceStore().getManuscriptScholarlyAssessmentForManuscript(String(record.projectId ?? ""), String(record.manuscriptId ?? "")),
-      coherenceAssessment: scienceStore().getManuscriptCoherenceAssessmentForManuscript(String(record.projectId ?? ""), String(record.manuscriptId ?? "")),
-    } : null;
-  });
-  ipcMain.handle("science:manuscripts:blueprintAssessment", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getManuscriptBlueprintAssessmentForManuscript(String(record.projectId ?? ""), String(record.manuscriptId ?? ""));
-  });
-  ipcMain.handle("science:manuscripts:scholarlyAssessment", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getManuscriptScholarlyAssessmentForManuscript(String(record.projectId ?? ""), String(record.manuscriptId ?? ""));
-  });
-  ipcMain.handle("science:manuscripts:coherenceAssessment", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getManuscriptCoherenceAssessmentForManuscript(String(record.projectId ?? ""), String(record.manuscriptId ?? ""));
-  });
-  ipcMain.handle("science:manuscripts:recordBlueprintAssessment", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-blueprint-assessment-input-invalid");
-    return scienceStore().recordManuscriptBlueprintAssessment(input as RecordScienceManuscriptBlueprintAssessmentInput);
-  });
-  ipcMain.handle("science:manuscripts:history", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const limit = Number(record.limit ?? 100);
-    return scienceStore().listManuscriptTransactions(
-      String(record.projectId ?? ""),
-      String(record.manuscriptId ?? ""),
-      Number.isFinite(limit) ? limit : 100,
-    );
-  });
-  ipcMain.handle("science:manuscripts:selectionContexts", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const limit = Number(record.limit ?? 100);
-    return scienceStore().listManuscriptSelectionContexts(
-      String(record.projectId ?? ""),
-      String(record.manuscriptId ?? ""),
-      Number.isFinite(limit) ? limit : 100,
-    );
-  });
-  ipcMain.handle("science:manuscripts:selectionContext", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getManuscriptSelectionContextForProject(
-      String(record.projectId ?? ""),
-      String(record.manuscriptId ?? ""),
-      String(record.selectionContextId ?? ""),
-    );
-  });
-  ipcMain.handle("science:manuscripts:editProposals", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const limit = Number(record.limit ?? 100);
-    return scienceStore().listManuscriptEditProposals(
-      String(record.projectId ?? ""),
-      String(record.manuscriptId ?? ""),
-      Number.isFinite(limit) ? limit : 100,
-    );
-  });
-  ipcMain.handle("science:manuscripts:editProposal", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getManuscriptEditProposalForProject(
-      String(record.projectId ?? ""),
-      String(record.manuscriptId ?? ""),
-      String(record.proposalId ?? ""),
-    );
-  });
-  ipcMain.handle("science:claimLedgers:getForManuscript", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getClaimLedgerForManuscript(String(record.projectId ?? ""), String(record.manuscriptId ?? ""));
-  });
-  ipcMain.handle("science:manuscripts:appendVersion", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-input-invalid");
-    return scienceStore().appendManuscriptVersion(input as AppendScienceManuscriptVersionInput);
-  });
-  ipcMain.handle("science:manuscripts:applyTransaction", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-transaction-input-invalid");
-    return scienceStore().applyManuscriptTransaction(input as ApplyScienceManuscriptTransactionInput);
-  });
-  ipcMain.handle("science:manuscripts:revertTransaction", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-transaction-input-invalid");
-    return scienceStore().revertManuscriptTransaction(input as RevertScienceManuscriptTransactionInput);
-  });
-  ipcMain.handle("science:manuscripts:createSelectionContext", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-selection-input-invalid");
-    return scienceStore().createManuscriptSelectionContext(input as CreateScienceManuscriptSelectionContextInput);
-  });
-  ipcMain.handle("science:manuscripts:createEditProposal", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-proposal-input-invalid");
-    return scienceStore().createManuscriptEditProposal(input as CreateScienceManuscriptEditProposalInput);
-  });
-  ipcMain.handle("science:manuscripts:applyEditProposal", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-proposal-input-invalid");
-    return scienceStore().applyManuscriptEditProposal(input as ApplyScienceManuscriptEditProposalInput);
-  });
-  ipcMain.handle("science:manuscripts:rejectEditProposal", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-manuscript-proposal-input-invalid");
-    return scienceStore().rejectManuscriptEditProposal(input as RejectScienceManuscriptEditProposalInput);
-  });
-  // 공식 사이트가 죽었을 때의 화면 경로(2026-09-14): 규정 본문 붙여넣기 / 거울 페이지.
-  ipcMain.handle("science:submissions:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().listSubmissionExports(String(record.projectId ?? ""), String(record.manuscriptId ?? ""));
-  });
-  ipcMain.handle("science:submissions:read", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().submissionExportBytesForProject(String(record.projectId ?? ""), String(record.exportId ?? ""));
-  });
-  ipcMain.handle("science:analysisSpecs:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().listAnalysisSpecs(String(record.projectId ?? ""));
-  });
-  ipcMain.handle("science:analysisSpecs:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getAnalysisSpecForProject(String(record.projectId ?? ""), String(record.analysisSpecId ?? ""));
-  });
-  // Analysis-plan approval is a human authorization boundary. The MCP-visible freeze route can
-  // only verify an already approved/frozen exact version; it cannot manufacture this receipt.
-  ipcMain.handle("science:analysisSpecs:review", async (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: unknown }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-analysis-plan-review-input-invalid");
-    return reviewScienceAnalysisPlanWithFreshness(scienceStore(), input as ReviewScienceAnalysisPlanInput);
-  });
-  ipcMain.handle("science:decisions:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const statuses = Array.isArray(record.statuses) ? record.statuses.map(String) as ScienceDecisionRequest["status"][] : undefined;
-    const analysisSpecId = record.analysisSpecId === undefined || record.analysisSpecId === null || record.analysisSpecId === "" ? undefined : String(record.analysisSpecId);
-    return scienceStore().listDecisionRequests(String(record.projectId ?? ""), analysisSpecId, statuses);
-  });
-  // A researcher question is distinct from an analysis-plan decision. Only the verified
-  // Science renderer gets the human-answer route; the model-facing tool server gets none.
-  const researcherQuestions = () => (scienceStore() as unknown as {
-    researcherQuestions: () => {
-      list: (projectId: string, conversationId: string) => unknown;
-      answer: (input: {
-        requestId: string; projectId: string; conversationId: string; questionId: string;
-        expectedSequence: 1; source: "authenticated-user"; answer: string;
-      }) => unknown;
-    };
-  }).researcherQuestions();
-  ipcMain.handle("science:decisions:get", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    return scienceStore().getDecisionRequestForProject(String(record.projectId ?? ""), String(record.decisionId ?? ""));
-  });
-  ipcMain.handle("science:decisions:present", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:agent-runtime");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceStore().presentDecision(input as PresentScienceDecisionInput);
-  });
-  ipcMain.handle("science:decisions:defer", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope, "science:agent-runtime");
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    return scienceStore().deferDecision(input as DeferScienceDecisionInput);
-  });
-  // Hypothesis authorization is the human half of the research loop. The AI-visible MCP route
-  // records only evidence-derived states (proposed / supported / contradicted); `approved` and
-  // `rejected` may be written solely here, from the verified Science view, so an agent cannot
-  // authorize its own hypothesis. The successor revision stays immutable and version-fenced.
-  ipcMain.handle("science:hypotheses:list", (event, input: unknown) => {
-    assertScienceSender(event, input);
-    const record = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    const currentOnly = record.currentOnly === undefined ? true : record.currentOnly === true;
-    return scienceStore().listHypotheses(String(record.projectId ?? ""), currentOnly);
-  });
-  ipcMain.handle("science:hypotheses:decide", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope
-      ? (envelope as { input?: Record<string, unknown> }).input
-      : null;
-    if (!input || typeof input !== "object") throw new Error("science-hypothesis-decision-input-invalid");
-    const decision = input.decision;
-    if (decision !== "approved" && decision !== "rejected") throw new Error("science-hypothesis-decision-invalid");
-    const parent = scienceStore().getHypothesisForProject(String(input.projectId ?? ""), String(input.hypothesisId ?? ""));
-    if (!parent) throw new Error("science-hypothesis-not-found");
-    // The decision succeeds the exact reviewed revision; the statement and falsification criteria
-    // are carried over verbatim so a decision can never silently restate the hypothesis.
-    return scienceStore().reviseHypothesis({
-      requestId: String(input.requestId ?? ""),
-      projectId: String(input.projectId ?? ""),
-      parentHypothesisId: parent.id,
-      expectedParentVersion: Number(input.expectedVersion),
-      expectedParentContentSha256: String(input.expectedContentSha256 ?? ""),
-      role: parent.role,
-      status: decision,
-      statement: parent.statement,
-      rationale: typeof input.rationale === "string" && input.rationale.trim()
-        ? input.rationale
-        : parent.rationale,
-      falsificationCriteria: parent.falsificationCriteria,
-      evidenceSpanIds: parent.evidenceSpanIds,
-      episodeResultIds: parent.episodeResultIds,
-    } as ReviseScienceHypothesisInput);
-  });
-  ipcMain.handle("science:decisions:answer", (event, envelope: unknown) => {
-    assertScienceSender(event, envelope);
-    const input = envelope && typeof envelope === "object" && "input" in envelope ? (envelope as { input?: unknown }).input : null;
-    if (!input || typeof input !== "object") throw new Error("science-decision-answer-input-invalid");
-    return scienceStore().answerDecision(input as AnswerScienceDecisionInput);
-  });
   disposeMobileBridgeStateChange = onMobileBridgeStateChanged((reason) => {
     if (reason === "device-ready") {
-      void reconcileAutostartAfterSciencePolicy?.().catch(error =>
+      void reconcileAutostartAfterContinuityPolicy?.().catch(error =>
         console.error("[daemon] mobile continuity reconcile failed", error));
     }
     for (const window of BrowserWindow.getAllWindows()) {
@@ -5486,45 +3303,13 @@ app.whenReady().then(async () => {
     void daemonStartupPromise.then(() => localModelMigration.reconcile())
       .catch(error => console.error("[local-model-migration] startup_reconcile_failed", error));
   }
-  // The daemon has one bootstrap owner. Science recovery waits for that owner
-  // and for the built-in agents/plugins materialized above, then runs beside
-  // the first window paint. The renderer bootstrap awaits the same promise.
-  if (scienceDaemonClient) {
-    scienceDaemonStartupPromise = daemonStartupPromise.then(daemon => {
-      if (!daemon || daemon.outcome.status === "failed" || daemon.outcome.status === "disabled") {
-        throw new Error("science_daemon_bootstrap_unavailable");
-      }
-      return scienceDaemonClient!.ensureStarted();
-    }).catch(error => {
-      // A transient launcher failure cannot pin every later renderer attach
-      // to a permanently rejected startup promise.
-      scienceDaemonStartupPromise = null;
-      throw error;
-    });
-    void scienceDaemonStartupPromise.then(status => {
-      console.info("[science-runtime] daemon service", { state: status.state, ownerEpoch: status.ownerEpoch });
-    }).catch(error => console.error("[science-runtime] daemon startup failed", scienceDaemonFailureForLog(error)));
-  }
   // The OS supervisor is an owner continuity mechanism, not a Codex task.
-  // Ask the live Science owner whether recoverable work exists; the GUI never
-  // runs Science recovery merely to decide whether to install a login entry.
   if (daemonStoreBootstrapToken) {
     let reconciliation: Promise<void> = Promise.resolve();
-    const reconcileForLatestScienceWork = () => {
+    const reconcileLoginContinuity = () => {
       // Startup and a new Full Autonomy grant must not race: the later pass
       // observes current durable work and always runs after the earlier one.
       reconciliation = reconciliation.catch(() => {}).then(async () => {
-        const scienceReady = scienceDaemonStartupPromise
-          ?? (scienceDaemonClient ? scienceDaemonClient.ensureStarted() : Promise.resolve(null));
-        const status = await scienceReady.catch(error => {
-          console.error("[daemon] Science recovery observation unavailable", scienceDaemonFailureForLog(error));
-          return null;
-        });
-        let hasRecoverableScienceWork = false;
-        if (status?.state === "ready" && scienceDaemonClient) {
-          try { hasRecoverableScienceWork = await scienceDaemonClient.commandObserved({ op: "autostart.hasRecoverableScienceWork" }) === true; }
-          catch (error) { console.error("[daemon] recoverable Science work observation failed", error); }
-        }
         const daemon = await daemonStartupPromise;
         if (!daemon || daemon.outcome.status === "failed" || daemon.outcome.status === "disabled") return;
         // Re-read after every await, so an explicit OFF during startup wins.
@@ -5535,15 +3320,15 @@ app.whenReady().then(async () => {
         const hasPairedMobile = getAuthSession().signedIn && bridge.running &&
           bridge.connectedDeviceIds.some(id => bridge.devices.some(device => device.deviceId === id && device.revokedAt === null));
         coordinator.recoverAutostartUpdateSuspension();
-        coordinator.observeAutostartDefault(hasRecoverableScienceWork || hasPairedMobile);
+        coordinator.observeAutostartDefault(hasPairedMobile);
         const command = daemon.module.buildDaemonAutostartCommand({ ...desktopDaemonClientOptions(), storeBootstrapToken: daemonStoreBootstrapToken });
         const result = await coordinator.reconcileAutostartIntent(command);
         console.info("[daemon] login continuity", { enabled: getDaemonAutostartEnabled(), installed: result.installed, loaded: result.loaded });
       });
       return reconciliation;
     };
-    reconcileAutostartAfterSciencePolicy = reconcileForLatestScienceWork;
-    void reconcileForLatestScienceWork().catch(error => console.error("[daemon] login continuity reconcile failed", error));
+    reconcileAutostartAfterContinuityPolicy = reconcileLoginContinuity;
+    void reconcileLoginContinuity().catch(error => console.error("[daemon] login continuity reconcile failed", error));
   }
   // Start only after update continuity and store bootstrap have passed. A
   // bridge failure must not make Desktop unusable; Settings exposes the exact
@@ -5588,7 +3373,6 @@ app.whenReady().then(async () => {
       await startAgentlasMobileBridge({
         userDataPath: userDataDir(),
         appVersion: app.getVersion(),
-        visualSessionControl: createAgentlasWindowVisualSessionControl(() => mainWindow),
         nativeToolApprovals: authorize => nativeGuiControls?.mobileApprovalPort(authorize) ?? null,
       });
     } catch (err) {

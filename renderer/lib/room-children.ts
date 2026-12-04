@@ -21,11 +21,6 @@ export function roomOfChat(chatId: string | null | undefined): string | null {
   return childOfRoom.get(chatId)?.parent ?? chatId;
 }
 
-export function noteRoomChildren(entries: ReadonlyArray<readonly [string, ChildEntry]>): void {
-  if (childOfRoom.size > CAP) childOfRoom.clear();
-  for (const [id, entry] of entries) childOfRoom.set(id, entry);
-}
-
 /**
  * The running chats whose parent is `roomChatId` (the members working in this room right now). Live state only: nothing after a
  * restart, nothing for a room with no running member. `enabled:false` reads nothing.

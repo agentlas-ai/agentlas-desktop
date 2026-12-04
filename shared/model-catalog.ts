@@ -150,18 +150,6 @@ export function resolveModel(
   return undefined;
 }
 
-/** Selectable models for a provider — probe/override rows only, in insertion order. */
-export function enumerateModels(catalog: MergedCatalog, provider: string): CatalogModel[] {
-  const table = catalog.byProvider.get(provider.trim().toLowerCase());
-  if (!table) return [];
-  return [...table.values()].filter((row) => row.available === true);
-}
-
-/** Context window from the merged table (exact or via decomposition); undefined if nobody knows. */
-export function contextWindowFor(catalog: MergedCatalog, provider: string, id: string | null | undefined): number | undefined {
-  return resolveModel(catalog, provider, id)?.contextWindow;
-}
-
 /** Map an Agentlas backend/runtime to the models.dev provider ids to consult, in priority order. */
 export const PROVIDER_ALIASES: Record<string, string[]> = {
   anthropic: ["anthropic"],

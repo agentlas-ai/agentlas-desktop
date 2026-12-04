@@ -1,11 +1,10 @@
 import { goalNextWake } from "../long-run/goal-next-wake";
 import type { GoalNextWake } from "../../shared/goal-wake";
 import { admitMainInvocation, MainInvocationLifetime, runMainBackgroundTask } from "../runtime/scheduled-root-context";
-import { ownsHostGoalLoop } from "../long-run/host-goal-surface";
 import type { LongRunUsageInput } from "../long-run/budget";
 // Compatibility bridge from the existing Goal-mode loop to Desktop-owned
 // long-running work. Agentlas OS and its Python ledger are intentionally not
-// part of this path: One, Work, and Science must remain inspectable and
+// part of this path: One and Work must remain inspectable and
 // pausable from the Desktop store alone.
 import { createHash } from "node:crypto";
 import { normalizeProgressText } from "../../shared/progress-key";
@@ -13,7 +12,6 @@ import {
   appendLongRunEvent,
   ensureGoalLongRun,
   getLongRunByGoalId,
-  listLongRunTasks,
   longRunOwnerHold,
   longRunContinueDecision,
   recordLongRunCycle,
@@ -58,14 +56,6 @@ export interface GoalLedgerSnapshot {
   nextWake?: GoalNextWake | null;
 }
 
-export interface GoalLedgerTask {
-  taskId: string;
-  summary: string;
-  state: string;
-  evidenceRef: string | null;
-  blockedReason: string | null;
-}
-
 export const GOAL_HARD_STOP_REASONS: ReadonlySet<string> = new Set([
   "goal_terminal",
   "goal_paused",
@@ -82,7 +72,7 @@ function decisionForGoal(goalId: string): GoalLedgerDecision | null {
   const decision = longRunContinueDecision(goalId);
   if (!decision) return null;
   const run = getLongRunByGoalId(goalId);
-  const advisory = run && ownsHostGoalLoop(run.surface) && !longRunOwnerHold(run.id)
+  const advisory = run && !longRunOwnerHold(run.id)
     && (decision.reason === "goal_blocked" || decision.reason.startsWith("budget_"));
   return {
     continue: advisory ? true : decision.continue,
@@ -170,8 +160,7 @@ export function ensureGoalLedgerGoal(input: {
       stallWindow: input.stallWindow,
     });
     lastFailure = null;
-    return !["completed", "failed", "cancelled"].includes(run.status)
-      && (run.status !== "blocked" || ownsHostGoalLoop(run.surface));
+    return !["completed", "failed", "cancelled"].includes(run.status);
   } catch (error) {
     /*
      * ★목표가 조용히 안 만들어지고 있었다 (오너 실사용 2026-09-08:
@@ -222,7 +211,7 @@ export async function recordGoalLedgerCycle(input: {
   try {
     const run = getLongRunByGoalId(input.goalId);
     const ongoingOne = input.progressAuthority === "one-host-receipts"
-      && ownsHostGoalLoop(run?.surface) && getChatGoalRevision(input.goalId)?.lifecycle === "ongoing";
+      && run !== null && getChatGoalRevision(input.goalId)?.lifecycle === "ongoing";
     if (ongoingOne) {
       // This executes inside an unfinished invocation, possibly once per
       // model pass. The current episode has no settled verification receipt
@@ -249,7 +238,6 @@ function cancelRun(goalId: string, reason: string): boolean {
   if (!run) return false;
   if (run.status === "cancelled") return true;
   if (run.status === "completed" || run.status === "failed") return false;
-  if (run.surface === "science") return false; // a Science run is a projection of Science's own state: this tool never closed it (it was refused)
   closeGoal(goalId, "cancelled", "owner-tool", { reason });
   return true;
 }
@@ -287,42 +275,6 @@ export function goalProgressKeyForText(text: string): string {
   // 정규화는 자동화 도구 반복 감지(automation-progress-guard)와 한 벌이다.
   const normalized = normalizeProgressText(text);
   return `sha256:${createHash("sha256").update(normalized).digest("hex").slice(0, 40)}`;
-}
-
-export async function listGoalLedgerTasks(
-  goalId: string,
-  _projectDir?: string | null,
-): Promise<GoalLedgerTask[] | null> {
-  try {
-    const run = getLongRunByGoalId(goalId);
-    if (!run) return null;
-    return listLongRunTasks(run.id, true).map((task) => ({
-      taskId: task.id,
-      summary: task.title,
-      state: task.state,
-      evidenceRef: task.evidenceRef,
-      blockedReason: task.blockedReason,
-    }));
-  } catch {
-    return null;
-  }
-}
-
-/** A completion claim requests verification; it never completes a task. */
-export async function completeGoalLedgerTask(input: {
-  goalId: string;
-  taskId: string;
-  evidence?: string | null;
-  projectDir?: string | null;
-}): Promise<boolean> {
-  try {
-    const run = getLongRunByGoalId(input.goalId);
-    if (!run || !listLongRunTasks(run.id, true).some((task) => task.id === input.taskId)) return false;
-    requestLongRunVerification(input.goalId, input.evidence);
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 const backgroundLedgerVerifications = new Map<string, Promise<unknown>>();

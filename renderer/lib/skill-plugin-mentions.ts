@@ -22,7 +22,7 @@ export function appendSkillPluginMention(text:string,mention:string):string{retu
 declare global { interface Window { agentlasComposerMentions?: { plugins: (chatId: string | null) => Promise<SkillPluginMention[]> } } }
 /**
  * The "@" menu's plugins for one conversation. Main answers by the conversation's own domain tool menu (the one the model's lookups follow):
- * Finance lists Finance's plugins, Science lists Science's, an ordinary One/Work chat hides what a domain owns. Without that bridge
+ * Finance lists Finance's plugins, an ordinary One/Work chat hides what a domain owns. Without that bridge
  * (an old Main) the renderer-side discovery below is the fallback.
  */
 export async function loadChatSkillPluginMentions(chatId: string | null | undefined, fallback: Reader): Promise<SkillPluginMention[]> {

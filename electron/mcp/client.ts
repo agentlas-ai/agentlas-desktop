@@ -21,13 +21,6 @@ import { invocationProvesNoOutsideEffect, withAdapterEffectObserver } from "../i
 import { runWithOwnerControl } from "../runtime/owner-control-pump";
 import { assertGraphWorkerAttempt, noteGraphWorkerDispatch, noteGraphWorkerReturnedFailure, noteGraphWorkerAdapterStart, noteGraphWorkerAdapterFinish, noteGraphWorkerCoverageUnknown, noteGraphWorkerActivity, noteGraphWorkerTool, noteGraphWorkerPrepare, noteGraphWorkerSelection, noteGraphWorkerFailure, settleGraphWorkerAttempt, type GraphWorkerAttempt, type GraphWorkerFailureReceipt } from "../workflow/graph-worker-fallback";
 import { prepareWorkAttachmentContext, mainWorkAttachmentContext, redactWorkAttachmentText, isWorkAttachmentInput } from "../invocation/work-attachments";
-import { issueScienceCollectionCapability, assertScienceCollectionRuntimeSelection } from "../runtime/science-collection-boundary";
-import { readScienceCollectionAuthority } from "../science-host/collection-authority";
-import { resolveScienceRecoveryAuthority, freshScienceRecoveryRequest, bindScienceRecoveryGeneration } from "../science-host/recovery-authority";
-import { readScienceRecoveryAuthority } from "../science-host/recovery-mint";
-import { bindScienceAliveDesktopToolWake, bindScienceDesktopToolTurn,
-  type ScienceAliveDesktopToolScope } from "../science-host/desktop-tool-bridge";
-import { ALIVE_DECISION_OUTPUT_SCHEMA } from "../alive-decision-schema";
 import { bindInvocationJudgmentRuntime, withInvocationJudgmentContext } from "../runtime/judgment-context";
 import { longRunMonetaryRefusal, type LongRunUsageInput } from "../long-run/budget";
 import { beginAccountedInferenceBestEffort as beginAccountedInference } from "../system-agents/accounting-best-effort";
@@ -49,8 +42,6 @@ import { selectionForRuntime } from "../../shared/runtime-selection";
 import { roomChipRuntimeSelection } from "../runtime/room-chip-runtime";
 import { ownerPickedEffort, effortDeviation, effortDeviationNotice } from "../runtime/effort-deviation";
 import { officeTaskContextForInvocation } from "../office-task-context";
-import { readGoalWaitProposal, recordGoalWaitProposal } from "../long-run/goal-wait-proposal";
-import { assertInvocationRunOwner, invocationRunOwners } from "../store/invocation-run-owners";
 import { goalDeadlineWaitClause, goalWaitProtocol, parseGoalWaitIntent, stripGoalWaitDisplayText, type ParsedGoalWait } from "../long-run/wait-emitter";
 import { prepareCheckpointContinuation } from "../long-run/continuation";
 import { goalContinuationSessionIdentity } from "../long-run/goal-session-owner";
@@ -254,8 +245,7 @@ import { buildMemoryContext, ownerProfilePiece } from "../memory/context";
 import { ownerSpokeOfTurn, ownerWordsOfTurn } from "../invocation/owner-spoke";
 import { decideUiPresentationOnce, hasUiPresentationDecider, presentationSurfaceFor, presentationTurnKey, renderUiPresentation } from "../ui-presentation";
 import { orderPromptParts, registerDeclaredPromptModule, type DeclaredPromptPart, type PromptChangeTrigger, type PromptOrderingMetadata, type PromptStability } from "../runtime/prompt-order";
-import { renderControllerSurfaceMemory, bindSurfaceMemoryRequest, bindAssignedTargetMemoryRequest } from "../memory/surface-recall";
-import { scienceAliveMemory, scienceAliveMemoryGuard } from "../memory/science-alive-memory";
+import { bindAssignedTargetMemoryRequest } from "../memory/surface-recall";
 import { bindAppMemoryRequest, appRunMemory, appMemoryRunGuard } from "../memory/agent-app-memory";
 import { invocationMemoryScope, captureAssignedTargetMemoryBoundary } from "../memory/invocation-scope";
 import { findAgentHome, readsUnion, storeAgentId } from "../memory/stores";
@@ -326,7 +316,6 @@ import { setResolvedCliModelAlias } from "../../shared/models";
 import { runtimeFallbackNoticeText } from "../../shared/runtime-fallback-notice";
 import { runtimeStoppedLine } from "../../shared/runtime-stopped-line";
 import { buildMcpConfigFile, isKeylessPlaywrightMcpDuplicate, type BrowserApprovalScope } from "../mcp-tools/mcp-config";
-import { surfacePackScreen } from "../store/surface-conversation-schema";
 import { AGENTLAS_WORKSPACE_PREVIEW_CATALOG_ID } from "../workspace-preview/mcp-server";
 import { AGENTLAS_UI_CATALOG_ID } from "../ui-schema/mcp-server";
 import { AGENTLAS_TURN_CATALOG_ID } from "../turn-tools/mcp-server";
@@ -632,10 +621,11 @@ function mainOneParticipantExecutionSnapshot(req: McpInvocationRequest): unknown
  * One is the only controller allowed to start owner Cloud, Build, or federated
  * Network routes. `hep-network --stormbreaker` is a legacy spelling of the
  * local Storm command and intentionally remains available to every teammate.
+ * The engine's public names are `/agentlas-build|cloud|network` (Codex `$agentlas-…`); the `hep-` names are older engines'.
  */
 export function oneControllerOnlyHephaestusCommand(prompt: string): "build" | "cloud" | "network" | null {
   if (/^\s*\/?hep-network\s+--stormbreaker\b/i.test(prompt)) return null;
-  const match = prompt.match(/^\s*\/?hep-(build|cloud|network)\b/i);
+  const match = prompt.match(/^\s*[/$]?(?:hep|agentlas)-(build|cloud|network)\b/i);
   return match ? match[1].toLowerCase() as "build" | "cloud" | "network" : null;
 }
 
@@ -898,7 +888,7 @@ class InvocationRunnerFailureError extends Error {
 export function runtimeFailureFacts(failure: RunnerFailure, now: number, behindUnsettledTurn = false): Omit<InvocationRuntimeFailure, "cause"> | null {
   // A typed context-window overflow reported as an `exit` (claude-code terminal_reason prompt_too_long) is the same fact codex and the
   // managed adapters already report as `refused` + code: the same request is refused again. It travels as that, with the code, so
-  // Science continues with a smaller step instead of waiting out a timer (contextCapacityFailureReason owns the code list).
+  // a caller continues with a smaller step instead of waiting out a timer (contextCapacityFailureReason owns the code list).
   const overflowExit = failure.kind === "exit" && contextCapacityFailureReason(failure) === "context_capacity";
   // `empty` (no text and no tool call) is carried only as the cause behind an unfinished turn: the failure itself stays one
   // of the four provider verdicts, which is what the replay guard and the status rule read (shared/types.ts).
@@ -1854,41 +1844,14 @@ export async function pickActiveRunner(): Promise<
  *  여기 source를 추가하고 넘겨라 — 안 넘기면 대화형으로 오인된다(fail-open). */
 export interface InvocationExecutionContext {
   graphWorkerAttempt?: GraphWorkerAttempt;
-  /** Main-minted exact-run capability; future Science recovery writer only. */
-  scienceRecovery?: object;
-  /** Set by a domain build on its own turns when this host advertises the common Work journal (science-host/install.ts
-   *  execution.commonWorkRecovery): the run's tool calls are journaled like Work's (invocation/main-work-recovery.ts
-   *  mainWorkRecoveryApplies). Absent on an older build's turns, which keep their own recovery. */
+  /** Set by a domain build on its own turns when this host advertises the common Work journal: the run's tool calls are
+   *  journaled like Work's (invocation/main-work-recovery.ts mainWorkRecoveryApplies). */
   commonWorkRecovery?: true;
-  /** Set by a domain build whose conversation lives in its common chat (science-host/install.ts execution.commonConversation,
-   *  PLAN S6): the build already committed the owner's words there as a 'view' row, so the composed prompt this run persists
-   *  is marked runtime input (store/surface-conversation.ts). Absent on an older build's turns: the row is written as before. */
+  /** Set by a domain build whose conversation lives in its common chat: the build already committed the owner's words there
+   *  as a 'view' row, so the composed prompt this run persists is marked runtime input (store/surface-conversation.ts). */
   surfaceConversation?: true;
-  /** Main-minted object identity; serialized fields cannot authorize a reviewer. */
-  scienceReview?: object;
-  /** Host-minted custody of an immutable registered helper assignment. */
-  scienceSpecialist?: object;
   /** "agent-mail": a One run the inbound-mail loop started for one received message (no person to ask). */
-  source: "automation" | "site-studio" | "telegram" | "trex" | "mobile" | "science" | "alive" | "agent-mail";
-  /** An Alive wake's attached Science playground, not a Research Director turn. Main-only. */
-  aliveScience?: Readonly<{ agentId: string; wakeId: string; controlEpoch: number; attachmentId: string }>;
-  /** Main-owned Science turn authority. Never reconstruct this by parsing surfaceContext. */
-  science?: Readonly<{
-    projectId: string;
-    conversationId: string;
-    turnId: string;
-    originUserMessageId: string;
-    invocationRunId: string;
-    researchDirectorAgentId: string;
-    researchDirectorAgentSlug: string;
-    researchDirectorPackageVersion: string;
-    researchDirectorPackageDigest: string;
-    researchDirectorSystemPromptSha256: string;
-    /** Current Science host bound the project's working range before dispatch. */
-    workingSessionScope?: boolean;
-    /** Main-selected route hint for a bounded Science workflow. */
-    workflowRoute?: "dinosaur-comparative-proxy";
-  }>;
+  source: "automation" | "site-studio" | "telegram" | "trex" | "mobile" | "agent-mail";
   /**
    * 표면이 붙이는 안내(방 정보·언어 규칙·모드 지시). **userPrompt 에 섞으면 안 된다** —
    * userPrompt 는 "사람이 실제로 한 말"이고 goal 목표·수락 기준·대화 제목·기억이
@@ -1998,7 +1961,6 @@ function isUnattendedExecution(executionContext?: InvocationExecutionContext): b
     executionContext?.source === "automation" ||
     executionContext?.source === "site-studio" ||
     executionContext?.source === "trex" ||
-    executionContext?.source === "alive" ||
     executionContext?.source === "agent-mail"
   );
 }
@@ -2227,7 +2189,7 @@ export function runMcpInvocation(
     try {
       const run = goalId ? getLongRunByGoalId(goalId) : null;
       const revision = goalId ? getChatGoalRevision(goalId) : null;
-      if (goalId && run && run.surface !== "science" && revision) {
+      if (goalId && run && revision) {
         admittedGoal = { goalId, runId: run.id, revision: revision.revision };
       }
     } catch { /* Missing admission evidence cannot authorize a Goal transition. */ }
@@ -2413,34 +2375,10 @@ async function runMcpInvocationInContext(
   // site generation, legacy scripts) still receive one internal identity so their
   // content-free memory curation receipts are not silently lost.
   if (!req.runId) req = { ...req, runId: `direct-${randomUUID()}` };
-  // Alive's host-supplied state, not its hidden Work chat, owns this wake.
-  const isAliveControllerRun = executionContext?.source === "alive";
-  // One question-channel decision for this run: nobody can answer (scheduled/background, not Alive's own controller).
+  // One question-channel decision for this run: nobody can answer (scheduled/background).
   // It closes the turn context with UNATTENDED_NO_ASK_DIRECTIVE, withholds ask_form, skips the briefing ask contract
   // and makes every runtime omit the system `ask:` module (RunnerRequest.unattendedNoAsk), so no channel offers an ask.
-  const scienceRecovery = readScienceRecoveryAuthority(executionContext, req.runId!, req.chatId, req.runtimeSelection);
-  if (scienceRecovery) {
-    if (req.oneMode || req.agentAppMode || req.borrowAgents?.length || req.taskForceTargets !== undefined
-      || req.routerAgent || req.goalMode || req.stormbreakerMode) throw new Error("science_recovery_orchestration_denied");
-    req = { ...req, sessionRouting: false, hubMode: "local-only", taskIntent: "conversation" };
-  }
-  const scienceCollectionCurrent = readScienceCollectionAuthority(executionContext, req.runId!, req.chatId, req.runtimeSelection);
-  let scienceCollectionCapability: object | undefined;
-  if (scienceCollectionCurrent) {
-    if (req.oneMode || req.agentAppMode || req.borrowAgents?.length || req.taskForceTargets !== undefined || req.routerAgent) {
-      throw new Error("science_collection_orchestration_denied");
-    }
-    req = { ...req, permissions: "read", sessionRouting: false, planMode: false, taskIntent: "conversation" };
-  }
-  const assertSpecialistCurrent = executionContext?.source === "science" || executionContext?.scienceSpecialist
-    ? () => require("../science-host/local-specialists").assertScienceSpecialistExecution(executionContext, req.runId!, req.chatId, req.permissions)
-    : undefined;
-  assertSpecialistCurrent?.();
-  const scienceReview = executionContext?.scienceReview
-    ? (await import("../science-host/criterion-review")).resolveScienceReviewAuthority(executionContext.scienceReview,req.runId!,req.chatId) : null;
-  if (scienceReview && (executionContext?.source!=="science" || req.planMode!==true || req.permissions!=="read")) throw new Error("science-review-read-ceiling-required");
-  const unattendedNoAsk = (isUnattendedExecution(executionContext) && !isAliveControllerRun)
-    || Boolean(scienceRecovery || scienceCollectionCurrent || scienceReview);
+  const unattendedNoAsk = isUnattendedExecution(executionContext);
   const planReadOnly = req.planMode === true;
   if (req.agentAppMode) {
     /*
@@ -2765,21 +2703,16 @@ async function runMcpInvocationInContext(
   if (roomChipSelection) req = { ...req, runtimeSelection: roomChipSelection };
   // The effort the owner picked for THIS request, fixed before any fallback or Goal normalization rewrites req.runtimeSelection:
   // when the run cannot honour it, it says so (effort-deviation.ts). Only the owner's own turn or the room chip that governs it
-  // counts; a fast turn asks for the lowest level on purpose, and an automation, Science or Agent App run has no such pick.
+  // counts; a fast turn asks for the lowest level on purpose, and an automation or Agent App run has no such pick.
   const pickedEffort = ownerPickedEffort(req.runtimeSelection,
     req.promptOrigin !== "system" && (Boolean(explicitRuntimeSelection) || Boolean(roomChipSelection))
     && !isUnattendedExecution(executionContext) && !executionContext?.graphWorkerAttempt && req.agentAppMode !== true && req.fastMode !== true);
   /** What the owner was last told about the effort of this run: undefined = nothing yet, null = "the runtime's default". */
   let effortToldRan: string | null | undefined;
-  // The screen that shows this chat's approvals: its pack's screen (PLAN S6: a Science conversation and its review chats are tagged
-  // with the Science pack), otherwise the surface that opened it.
-  const chatPackScreen = surfacePackScreen(chat.surfacePack);
+  // The screen that shows this chat's approvals: the surface that opened it.
   const browserApprovalScope: BrowserApprovalScope | undefined = chat.id === req.chatId
-    ? chatPackScreen
-      ? Object.freeze({ surface: chatPackScreen, chatId: chat.id })
-      : chat.originSurface === "one" || chat.originSurface === "work"
-        ? Object.freeze({ surface: chat.originSurface, chatId: chat.id })
-        : undefined
+    && (chat.originSurface === "one" || chat.originSurface === "work")
+    ? Object.freeze({ surface: chat.originSurface, chatId: chat.id })
     : undefined;
   // Freeze conversation state before this turn becomes durable. Every routing
   // decision and model history below must see only earlier turns; otherwise the
@@ -2808,11 +2741,11 @@ async function runMcpInvocationInContext(
   // words showed twice and the model read its own prompt as history (a real installation 8 such conversations since August).
   const ingressFirstMessage = req.promptOrigin === "system" || req.agentAppMode ? null : ingressFirstUserMessage(chat.id, req);
   if (ingressFirstMessage) excludedSupervisorInputs.add(ingressFirstMessage);
-  const history = req.agentAppMode || executionContext?.source === "automation" || scienceRecovery
+  const history = req.agentAppMode || executionContext?.source === "automation"
     ? []
     : listChatMessages(chat.id, 80).filter(message => !excludedSupervisorInputs.has(message.id));
   const priorHistory = history;
-  const hadPriorConversationContext = scienceRecovery || req.agentAppMode || isAliveControllerRun || ingressFirstMessage
+  const hadPriorConversationContext = req.agentAppMode || ingressFirstMessage
     ? false
     : hasPriorConversationContext(chat.id);
   // Group, firm, borrowed-task-force, and Stormbreaker branches return before
@@ -2895,15 +2828,12 @@ async function runMcpInvocationInContext(
   // ontology, or project-scoped Experience. This is deliberately narrower than
   // `restrictedReadBoundary`: the selected runtime and its read tools remain
   // available, preserving Desktop/Mobile execution parity.
-  // Science and Alive own their state outside Work. A runtime directory must
-  // not seed Work memory or evolution proposals into either actor.
-  const suppressMutableProjectContext = isAliveControllerRun || executionContext?.source === "science"
-    || (executionContext?.source === "automation" && !canWrite);
+  const suppressMutableProjectContext = executionContext?.source === "automation" && !canWrite;
   // Permission still controls normal Desktop write authority. It is unrelated
   // to whether the request originated from a paired phone.
   const projectReadOnlyBoundary = !canWrite || restrictedReadBoundary;
-  const suppressProjectBinding = executionContext?.source === "site-studio" || isAliveControllerRun;
-  // Site Studio and Alive have hidden conversations, but those chat rows are
+  const suppressProjectBinding = executionContext?.source === "site-studio";
+  // Site Studio has hidden conversations, but those chat rows are
   // not authority to consume an arbitrary Desktop Project. Freeze the effective
   // project id once in Main so a stale/tampered row cannot re-enter through
   // context notes, Experience selection, firm delegation, or curation.
@@ -2973,8 +2903,8 @@ async function runMcpInvocationInContext(
       error: {
         code: "one-controller-command-required",
         message: locale === "ko"
-          ? `hep-${oneControllerOnlyCommand}는 One만 실행할 수 있습니다. 이 동료에게는 로컬 Tool·MCP와 hep-storm을 사용할 수 있습니다.`
-          : `Only One can run hep-${oneControllerOnlyCommand}. This teammate can use local Tools, MCP, and hep-storm.`,
+          ? `/agentlas-${oneControllerOnlyCommand}는 One만 실행할 수 있습니다. 이 동료에게는 로컬 Tool·MCP와 hep-storm을 사용할 수 있습니다.`
+          : `Only One can run /agentlas-${oneControllerOnlyCommand}. This teammate can use local Tools, MCP, and hep-storm.`,
       },
     });
     return earlyResult();
@@ -3050,7 +2980,7 @@ async function runMcpInvocationInContext(
   }
   let effectiveUserPromptParts: DeclaredPromptPart[] = isTargetAppEdit && targetApp
     ? buildAppEditUserPromptParts(req.userPrompt, targetApp, locale)
-    : req.planMode && !scienceReview
+    : req.planMode
         ? buildPlanUserPromptParts(req.userPrompt, locale)
         : [currentUserRequestPart(req.userPrompt)];
   let effectiveUserPrompt = composeCurrentUserPrompt(effectiveUserPromptParts);
@@ -3125,9 +3055,7 @@ async function runMcpInvocationInContext(
     ];
     effectiveUserPrompt = addEffectiveUserParts(automationBoundary);
   }
-  // Science is its own product with its own roster (Research Director, assistants, specialists): the Work "recruit via
-  // Workforce" policy sent Haiku to workforce_goal_context and the Hub in a research run (live run r1, 2026-10-17).
-  if (req.sessionRouting && executionContext?.source !== "science") {
+  if (req.sessionRouting) {
     const incumbentRoster = [agent.nameEn || agent.name || agent.slug].filter(Boolean);
     // Hub 자동 보강은 프로젝트에서 허용한 slug 로만 제한한다.
     const rentAllowed = invocationProjectId
@@ -3252,7 +3180,7 @@ async function runMcpInvocationInContext(
   // runtimes of the same kind. Pins that can yield to a Library assignment keep the old kind-only probe behavior.
   const exactPinAuthoritativeForRefresh = req.promptOrigin !== "system" && Boolean(explicitRuntimeSelection)
     || Boolean(roomChipSelection) || isUnattendedExecution(executionContext) || req.oneMode === true
-    || Boolean(req.automationId && req.runtimeSelection) || executionContext?.source === "science" || executionContext?.source === "alive"
+    || Boolean(req.automationId && req.runtimeSelection)
     || hostNoticePurpose === "goal-continuation" && Boolean(explicitRuntimeSelection) && !effectObservationTicket(req.runId);
   if (req.runtimeSelection && (!runtimes.some((runtime) => runtime.kind === req.runtimeSelection!.kind)
     || (exactPinAuthoritativeForRefresh && (req.runtimeSelection.kind !== "acp" || Boolean(req.runtimeSelection.acpAgentId))
@@ -3425,22 +3353,6 @@ async function runMcpInvocationInContext(
   // turn a Gemini failure into a Codex answer; show the actual failure so the
   // user can repair the selected runtime or graph.
   const automationRuntimePinned = Boolean(req.automationId && req.runtimeSelection);
-  if (executionContext?.source === "alive" && (req.promptOrigin !== "system" || !req.runtimeSelection?.model)) {
-    sink({ kind: "error", error: { code: "alive-runtime-selection-required",
-      message: "An Alive wake requires its exact selected model and a system-origin prompt." } });
-    return earlyResult();
-  }
-  if (executionContext?.source === "science" && !req.runtimeSelection?.model) {
-    sink({ kind: "error", error: {
-      code: "science-runtime-selection-required",
-      message: locale === "ko" ? "Science에서 연구 모델을 선택한 뒤 다시 시작하세요." : "Select a Science research model before starting this study.",
-    } });
-    return earlyResult();
-  }
-  // Science owns the model for the whole research session, independently of
-  // Library assignments and the Work/One role pools, including error recovery.
-  const scienceRuntimePinned = executionContext?.source === "science" && Boolean(req.runtimeSelection);
-  const aliveRuntimePinned = executionContext?.source === "alive" && Boolean(req.runtimeSelection);
   // Main-only checkpoint dispatch retains its exact producer binding. A model
   // handoff requires a separate validated boundary, not the recovery pool.
   // An effect observation also starts as a goal-continuation run and now carries the Goal's exact runtime (2a85294b),
@@ -3474,7 +3386,7 @@ async function runMcpInvocationInContext(
     pin: req.runtimeSelection,
     // The room chip has the authority the owner's own turn gives it.
     pinIsAuthoritative:
-      directUserRuntimePinRequested || Boolean(roomChipSelection) || isUnattendedExecution(executionContext) || req.oneMode === true || automationRuntimePinned || scienceRuntimePinned || aliveRuntimePinned || continuationRuntimePinned,
+      directUserRuntimePinRequested || Boolean(roomChipSelection) || isUnattendedExecution(executionContext) || req.oneMode === true || automationRuntimePinned || continuationRuntimePinned,
     agentAppMode: req.agentAppMode === true,
     // An ordinary agent's one-to-one chat with nothing chosen for the agent follows the Worker order; every other chat keeps the Orchestrator's.
     unsetRole: defaultRoleForChat(req.chatId),
@@ -3490,7 +3402,7 @@ async function runMcpInvocationInContext(
   // Workforce leader turns run under this run's configured permission on the selected runtime, pinned or not
   // (workforceLeaderRunnerBoundary); whether the pin was honored no longer decides their authority.
   let runtimeChoice = runtimeResolution.choice;
-  if ((scienceRuntimePinned || aliveRuntimePinned || continuationRuntimePinned) && runtimeChoice) {
+  if (continuationRuntimePinned && runtimeChoice) {
     // The selection policy knows which model lists can prove an exact pin is
     // absent. CLI picker catalogs can omit valid aliases or hidden models.
     if (pinnedRuntimeCredentialOrModelUnavailable(runtimeChoice.active)) {
@@ -3587,7 +3499,7 @@ async function runMcpInvocationInContext(
    * unavailable Library assignment.
    */
   if (runtimeChoice && !runtimeChoice.picked && !runtimeResolution.pinHonored
-    && !aliveRuntimePinned && !scienceRuntimePinned && !continuationRuntimePinned) {
+    && !continuationRuntimePinned) {
     const next = nextRunnableRuntime(runtimes, runtimeChoice.active);
     const nextPicked = next ? pickRunner(next) : null;
     if (req.runId) tryRecordRunEvent({ runId: req.runId, chatId: req.chatId, kind: "runtime_selection_fallback",
@@ -3601,14 +3513,14 @@ async function runMcpInvocationInContext(
   // One answer for "the runtime this turn must use cannot run": the owner's pinned runtime is named, anything else is the
   // plain "no connected model" sentence (never the internal combination text).
   const runtimeUnavailableError = (): { code: string; message: string } => ({
-    code: aliveRuntimePinned ? "alive-runtime-unavailable" : scienceRuntimePinned ? "science-runtime-unavailable" : continuationRuntimePinned
+    code: continuationRuntimePinned
       ? "goal-runtime-unavailable" : req.oneMode
       ? "one-runtime-unavailable"
       : runtimeResolution.pinHonored
         ? "pinned-runtime-unavailable"
         : "no-runtime",
     message: runtimeResolution.pinHonored && req.runtimeSelection
-      ? `Pinned ${aliveRuntimePinned ? "Alive" : scienceRuntimePinned ? "Science" : continuationRuntimePinned ? "Goal checkpoint" : "automation"} runtime is unavailable: ${req.runtimeSelection.kind}${req.runtimeSelection.model ? ` · ${req.runtimeSelection.model}` : ""}`
+      ? `Pinned ${continuationRuntimePinned ? "Goal checkpoint" : "automation"} runtime is unavailable: ${req.runtimeSelection.kind}${req.runtimeSelection.model ? ` · ${req.runtimeSelection.model}` : ""}`
       : tStatus(locale, "errNoRuntime"),
   });
   if (!runtimeChoice) {
@@ -3653,11 +3565,6 @@ async function runMcpInvocationInContext(
 
   let active = runtimeChoice.active;
   let picked = runtimeChoice.picked;
-  if (scienceCollectionCurrent) {
-    scienceCollectionCurrent();
-    assertScienceCollectionRuntimeSelection(active, req.runtimeSelection);
-    if (chat.kind !== "division" || chat.firmId || agent.kind === "team") throw new Error("science_collection_orchestration_denied");
-  }
   /*
    * The team was confirmed on one runtime and the selection steps above (a cooldown fallback, the orchestrator pool, a
    * Goal's continuation pin) chose another. Stopping here was a dead end: YouTube room 2026-10-28, 00:07Z-13:00Z, every
@@ -3874,7 +3781,7 @@ async function runMcpInvocationInContext(
   const explicitStormbreakerGoal = explicitStormbreakerRequest
     ? req.userPrompt.replace(stormbreakerPrefix, "").trim() || req.userPrompt
     : req.userPrompt;
-  const oneTeamAllowsStorm = !scienceRecovery && !isAliveControllerRun && !scienceCollectionCurrent && executionContext?.source !== "science" && (!oneTeamExecutionPolicy || oneTeamExecutionPolicy === "solo_locked" || oneTeamExecutionPolicy === "native_one_staffing");
+  const oneTeamAllowsStorm = !oneTeamExecutionPolicy || oneTeamExecutionPolicy === "solo_locked" || oneTeamExecutionPolicy === "native_one_staffing";
   // A Main-issued read-only effect observation is one look at the outside world,
   // never a Goal cycle, Stormbreaker loop or multi-pass continuation.
   // A teammate in a One room does its piece of work and answers One. The Goal/Stormbreaker/UltraCode protocol belongs to the
@@ -3939,8 +3846,6 @@ async function runMcpInvocationInContext(
   let mcpAllowedTools: string[] | undefined;
   let mcpCodexConfigArgs: string[] | undefined;
   let mcpRuntimeEnv: Record<string, string> | undefined;
-  // Set when the run's tool authority is a single-use grant (Science): the runner must not keep the process resident.
-  let ephemeralToolGrant = false;
   let isolatedMcpConfig = false;
   let prepareWorkerCapabilities: PrepareWorkerCapabilities | undefined;
   // Selecting an authenticated browser adds a capability; it does not revoke
@@ -3955,14 +3860,12 @@ async function runMcpInvocationInContext(
   // config key ↔ catalog id 대응. 관문 생성이 이 블록 바깥으로 나가면서 필요해졌다.
   let mcpIncludedServers: Array<{ serverId: string; catalogId: string | null; configKey: string }> = [];
   // Goal turns that get goal_wait / goal_complete from agentlas-turn (same turns the wait/completion text is injected on).
-  const turnGoalToolsOffered = Boolean(req.runId) && !scienceRecovery && !req.agentAppMode && chat.kind !== "division"
+  const turnGoalToolsOffered = Boolean(req.runId) && !req.agentAppMode && chat.kind !== "division"
     && !effectObservationRun && !roomMemberTurn && !executionContext && (Boolean(getChatGoalId(chat.id)) || (req.goalMode === true && canWrite));
   // Presentation rows may be hidden divisions; the shared channel determines
   // whether this actor speaks to the owner or reports to its dispatcher.
-  const questionChannel = deriveSessionChannel(getDb(), chat.id, isAliveControllerRun);
+  const questionChannel = deriveSessionChannel(getDb(), chat.id);
   const ownerQuestionEligible = questionChannel.kind === "direct" || questionChannel.kind === "room";
-  // A Science author turn on the shared chain gets ask_form from agentlas-turn like any attended turn; on the old Science
-  // grant path (an older Science build) the catalog stays single and shared ask_user is reached through the Desktop bridge.
   const turnAskToolOffered = Boolean(req.runId) && !unattendedNoAsk
     && !usesMobileDurableDecision(executionContext) && !req.agentAppMode && ownerQuestionEligible;
   // One Team attached to a Work task as a Toolchain consumer: it may search and run, not author.
@@ -3975,58 +3878,6 @@ async function runMcpInvocationInContext(
   // 배우지 못해 cursor·kimi·acp 는 mcpConfigPath 자체를 못 받았다 — 번역기는 고쳤는데
   // 넘겨줄 config 가 없어 여전히 도구 0개로 돌았다.
   const runtimeCanUseMcp = runtimeKindCanUseMcp(active.kind);
-  /*
-   * PLAN S2: a Science author turn on the shared tool chain. Science mints its tool server (science-host/tool-server.ts)
-   * and the turn's config is the ordinary one below (auto-select, approval arbiter, Codex home, lazy menu, code mode,
-   * harness_search) with that server beside the others. Plan mode, criterion review and evidence collection keep their
-   * exact narrow Science grants (the branch further down); a Science build without the mint keeps the grant for every turn.
-   */
-  // The author-turn line of the registered purpose.science.session.scope module (both Science tool paths send it).
-  const SCIENCE_AUTHOR_SESSION_SCOPE = "science: Agentlas Science owns this session; pick tools from the live catalog; claims cite returned source ids or receipts; metadata ≠ full text; disclose partial failure; typed receipt before state claims; respect stale grants/Stop; reply as Agentlas Science (no Hope prefix)";
-  let scienceToolServer: import("../science-host/tool-server").ScienceHostToolServer | null = null;
-  let canonicalGoalWaitSource: ReturnType<(typeof import("../science-host/goal-wait"))["captureCanonicalGoalWaitSource"]> = null;
-  let canonicalGoalWaitSourceReader = null as (typeof import("../science-host/goal-wait"))["currentCanonicalGoalWaitSource"] | null;
-  // Assigned inside bindScienceCanonicalGoalWait: the cast keeps TypeScript from narrowing the later reads to null.
-  let refreshCanonicalGoalWaitSource = null as (() => ReturnType<NonNullable<typeof canonicalGoalWaitSourceReader>>) | null;
-  // A formal Science loop's canonical wait source for this run, on either tool path (shared chain or the old grant).
-  const bindScienceCanonicalGoalWait = async () => {
-    const waitHost = await import("../science-host/goal-wait");
-    canonicalGoalWaitSourceReader = waitHost.currentCanonicalGoalWaitSource;
-    // A formal loop may be joined by a tool later in this same source run.
-    // Refresh its snapshot only under the original invocation lease, before any durable wait proposal.
-    const sourceInvocationOwner = invocationRunOwners.getRunOwner(chat.id, req.runId!);
-    const readWaitSource = () => {
-      if (!sourceInvocationOwner) return null;
-      try { assertInvocationRunOwner(sourceInvocationOwner); } catch { return null; }
-      const current = canonicalGoalWaitSource ? canonicalGoalWaitSourceReader!(canonicalGoalWaitSource) : null;
-      if (current) return current;
-      if (canonicalGoalWaitSource && readGoalWaitProposal({ sourceInvocationId: req.runId!, chatId: chat.id })) return null;
-      canonicalGoalWaitSource = waitHost.captureCanonicalGoalWaitSource(executionContext, req.runId!, chat.id, normalizedPermission);
-      return canonicalGoalWaitSource ? canonicalGoalWaitSourceReader!(canonicalGoalWaitSource) : null;
-    };
-    refreshCanonicalGoalWaitSource = normalizedPermission === "full" ? readWaitSource : null;
-    refreshCanonicalGoalWaitSource?.();
-    return readWaitSource;
-  };
-  let scienceGoalWaitResolver: import("../turn-tools/control-server").TurnScopedGoalWaitResolver | undefined;
-  // Read-permission Science turns (research assistants, referees) keep their exact narrow grant too: their whole catalogue
-  // is a reader or two that Science itself bounds, and the shared arbiter would treat an unannotated tool as an effect.
-  // A Science turn context exists only on Science turns (InvocationExecutionContext.science).
-  if (executionContext?.science && !scienceReview && !planReadOnly
-    && !scienceCollectionCurrent && runtimeCanUseMcp && normalizedPermission !== "read") {
-    if (executionContext.science.invocationRunId !== req.runId || req.chatId !== chat.id)
-      throw new Error("science_desktop_tool_run_binding_mismatch");
-    scienceToolServer = await (await import("../science-host/tool-server")).mintScienceHostToolServer(executionContext.science,
-      { runtimeKind: active.kind, cwd: workingFolder ?? agentRunCwd() });
-    if (scienceToolServer) {
-      const readWaitSource = await bindScienceCanonicalGoalWait();
-      if (refreshCanonicalGoalWaitSource) scienceGoalWaitResolver = async (source, _nowMs) => {
-        const current = readWaitSource();
-        return current && current.ref.chatId === source.chatId && current.ref.sourceInvocationId === source.runId
-          ? { goalId: current.goalId, timer: current.timer } : null;
-      };
-    }
-  }
   const agentAppToolGrant = req.agentAppMode ? req.agentAppRuntimeToolGrant : undefined;
   let acceptedAgentAppInlineMcpConfig: string | undefined;
   const markAgentAppMcpRuntimeUnavailable = () => {
@@ -4114,12 +3965,9 @@ async function runMcpInvocationInContext(
    */
   // ★Site 도 같은 자동 선택을 지난다(오너 결정 2026-08-20). 예전에는 agentAppMode 가
   // 여기서 통째로 빠져 JIT 인라인 grant 밖의 도구를 하나도 못 받았다.
-  // Science has one signed, turn-scoped tool catalog supplied by its execution
-  // owner below. A second generic One/Work MCP config is both redundant and
-  // can fail before the Science grant is even attempted in a headless daemon.
   let unbindRunKeyChallenge: () => void = () => {};
-  if (runtimeCanUseMcp && (executionContext?.source !== "science" || scienceToolServer) && !isAliveControllerRun
-    && !workforceOwnsCapabilityChoice && !explicitWorkforceGoal && !scienceReview) {
+  if (runtimeCanUseMcp
+    && !workforceOwnsCapabilityChoice && !explicitWorkforceGoal) {
     // Which preparation step was running when a failure escaped. A thrown plain Error used to
     // log {stage:"unknown",code:"unknown"} (13x in production 2026-09-23) with no way to tell
     // tool selection from the browser grant from config materialization. Fixed vocabulary only.
@@ -4241,9 +4089,6 @@ async function runMcpInvocationInContext(
         // A domain project's conversation (Agentlas Finance today) carries its domain's plugins on every turn: Main-derived from the
         // stored project binding (invocation/project-domain-binding.ts), never from renderer input.
         ...(projectDomainBinding?.baselinePlugins.length ? { projectBaselinePlugins: projectDomainBinding.baselinePlugins, projectToolMenu: projectDomainBinding.toolMenu } : {}),
-        // The tool menu is the conversation's domain's (mcp-tools/domain-tool-menu.ts): the stored binding's declared menu above, or Science's by the
-        // chat's surface pack. Main-derived, never renderer input.
-        surfacePack: chat.surfacePack ?? null,
         // An installed plugin the agent looked up or opened mid-turn in this
         // conversation's previous run is attached now (never a Hub install).
         requestedPluginSlugs: readMidTurnPluginRequests(chat.id, req.runId),
@@ -4254,13 +4099,13 @@ async function runMcpInvocationInContext(
         // run's other selection receipts are (plugin_route_selection, mcp_selection_undecided), which no retention sweep trims.
         onLateHostChannelNeed: (toolIds: string[]): void => tryRecordRunEvent({ runId: req.runId ?? `chat:${chat.id}`, chatId: chat.id,
           kind: "mcp_selection_late_need", payload: { schemaVersion: 1, toolIds } }),
-        // An unattended run (an automation step, Site Studio, T-Rex, Alive, agent mail) always waits for its own tool judgment: the
+        // An unattended run (an automation step, Site Studio, T-Rex, agent mail) always waits for its own tool judgment: the
         // runs that share its chat are separate jobs (graph steps run in one chat), not follow-up turns of a conversation.
         ...(isUnattendedExecution(executionContext) ? { unattendedRun: true as const } : {}),
       };
       mcpPrepStage = "tool-selection";
       // The run's own prompt name lists (plugins:, connectors:) follow the same menu as its tool selection (mcp-tools/chat-tool-menu.ts).
-      enterRunToolMenu(toolMenuFor({ surfacePack: autoSelectInput.surfacePack, projectToolMenu: autoSelectInput.projectToolMenu }));
+      enterRunToolMenu(toolMenuFor({ projectToolMenu: autoSelectInput.projectToolMenu }));
       captureOnePersonalNativeOriginal();
       const scopedMcpPreflight = createOneScopedMcpPreflight({
         resolveSelection: resolveOnePersonalNativeMcpSelection, isCurrent: isMcpConfigCurrent, runId: req.runId,
@@ -4610,7 +4455,7 @@ async function runMcpInvocationInContext(
       // Captured once: an opaque handle for this run, not something a second build should mint again.
       const osMemoryCuratorRun = captureNativeOsCuratorRun({ runId: req.runId!, model: confirmedRuntime.model ?? "",
         current: isMcpConfigCurrent, signal });
-      // DD (Agentlas 2.0): the personal agent's connected apps that live on the server join this turn's config as ONE host tool server beside Science's. Minted once
+      // DD (Agentlas 2.0): the personal agent's connected apps that live on the server join this turn's config as ONE host tool server. Minted once
       // for the turn (a build made again reuses it; the config's cleanup ends it, and so does every path below that ends without a config). The mint reads who is
       // calling and gives nothing to any other conversation.
       let serverAppsServer: import("../one/server-apps-host").ServerAppsHostToolServer | null = null;
@@ -4621,7 +4466,7 @@ async function runMcpInvocationInContext(
             firstListConnectorIds: new Set(selectedContext.serverAppIds ?? []), admissionCurrent: isMcpConfigCurrent });
         } catch { serverAppsServer = null; }
       }
-      const hostToolServers = [...(scienceToolServer ? [scienceToolServer] : []), ...(serverAppsServer ? [serverAppsServer] : [])];
+      const hostToolServers = serverAppsServer ? [serverAppsServer] : [];
       // A function, so a build that failed because the app's own host was not ready yet can be made again with a fresh sealed config
       // (retryMcpConfigBuild below); everything it reads is already decided.
       const buildConfig = () => buildMcpConfigFile({
@@ -4636,11 +4481,8 @@ async function runMcpInvocationInContext(
         ...(req.runId ? { turnRunId: req.runId } : {}),
         ...(turnGoalToolsOffered ? { turnGoalTools: true as const } : {}),
         ...(turnAskToolOffered ? { turnAskTool: true as const } : {}),
-        ...(scienceToolServer ? { hostToolServers: [scienceToolServer] } : {}),
-        // DD: the same key again when the personal agent also has connected apps of the server (a later key wins; Science and the server apps ride together).
+        // DD: the personal agent's connected apps of the server.
         ...(serverAppsServer ? { hostToolServers } : {}),
-        // A Science formal loop's canonical wait reaches agentlas-turn goal_wait here, as it did through the old bridge.
-        ...(scienceGoalWaitResolver ? { turnGoalWaitOnly: { resolveGoalWait: scienceGoalWaitResolver, alongside: true as const } } : {}),
         admissionCurrent: isMcpConfigCurrent,
         ...(hostVideoCustody ? { hostVideoCustody } : {}),
         ...(nativeBrowserGrant ? { nativeBrowser: nativeBrowserGrant } : {}),
@@ -4664,7 +4506,7 @@ async function runMcpInvocationInContext(
           // prompt section. Every ordinary turn gets it; Site/Agent App runs keep their own closed set.
           ...(!req.agentAppMode ? [AGENTLAS_UI_CATALOG_ID] : []),
           // Typed replacement of the Memory Events text block (memory_ticket, K2b'); same turns that used to get the block.
-          ...(!req.agentAppMode && !isAliveControllerRun ? [AGENTLAS_TURN_CATALOG_ID] : []),
+          ...(!req.agentAppMode ? [AGENTLAS_TURN_CATALOG_ID] : []),
         ])],
         ...(req.requiredToolCatalogIds?.length
           ? { requiredToolCatalogIds: req.requiredToolCatalogIds }
@@ -4712,7 +4554,7 @@ async function runMcpInvocationInContext(
         serverAppsServer?.release();
         const buildCode = mcpConfigFailureCode(buildError);
         if (!mayRunWithoutToolTable({ aborted: signal?.aborted === true, current: isMcpConfigCurrent(), code: buildCode,
-          requiredToolCatalogIds: req.requiredToolCatalogIds?.length ?? 0, scienceToolServer: Boolean(scienceToolServer), workSessionMain,
+          requiredToolCatalogIds: req.requiredToolCatalogIds?.length ?? 0, workSessionMain,
           executionContext: Boolean(executionContext), goalToolsOffered: turnGoalToolsOffered, agentAppMode: Boolean(req.agentAppMode),
           oneMode: Boolean(req.oneMode), toolModeBrowser: browserOnly || selectedContext.effectiveToolMode === "browser" })) throw buildError;
         tryRecordRunEvent({ runId: req.runId ?? `chat:${chat.id}`, chatId: chat.id, kind: "mcp_tool_table_degraded",
@@ -4929,159 +4771,6 @@ async function runMcpInvocationInContext(
         turnDelivery: "not-dispatched",
       } });
       return earlyResult();
-    }
-  }
-
-  // Science computation is a daemon-owned, turn-scoped capability. It is not a
-  // globally installed MCP row and is never selected from prompt text. The
-  // short-lived bridge carries only a loopback endpoint and an opaque grant;
-  // project/turn authority remains in the Science owner and is revalidated by ScienceStore.
-  if (scienceToolServer) {
-    // The shared chain built this turn's config above (Science server beside the others). What stays Science's own here:
-    // whether the CLI that carries the server may stay resident (a session-scoped token serves the next turn too).
-    ephemeralToolGrant = !scienceToolServer.sessionScoped;
-    mcpAutoSelectionPrompt = purposePrompt([{
-      id: "purpose.science.session.scope", revision: 2, stability: "configuration", changeTriggers: ["release", "profile", "permission", "tool-grant"],
-      text: SCIENCE_AUTHOR_SESSION_SCOPE,
-    }]) + (mcpAutoSelectionPrompt ? `\n${mcpAutoSelectionPrompt}` : "");
-  } else if (executionContext?.source === "science") {
-    if (!executionContext.science && !scienceReview) throw new Error("science-execution-context-missing");
-    const { materializeScienceMcpGrant, materializeScienceReviewMcpGrant } = await import("agentlas-science");
-    // Science turns use the daemon-owned catalog as their single tool boundary.
-    // Keeping the auto-selected standalone domain servers in the same config
-    // creates duplicate tools (for example PBDB's low-level occurrence call
-    // beside the host's receipt-producing search_paleontology_occurrences),
-    // so a Research Director can loop on the wrong surface and bypass the
-    // downstream Science receipts. The built-in catalog already contains the
-    // trusted adapters for every installed Science Lab. Other installed
-    // servers are discoverable through the turn-bound lazy Desktop bridge,
-    // never inserted wholesale into the Science session config.
-    // Codex launches with this exact cwd (see the root RunnerRequest below and
-    // codex.ts's agentRunCwd fallback). Science must bind its isolated CODEX_HOME
-    // project-trust entry to that directory, not infer a workspace from the
-    // research project or the model's prompt. Keep the extra argument optional
-    // at the TypeScript boundary while the published Science pin is older.
-    const codexLaunch = { cwd: workingFolder ?? agentRunCwd() };
-    const reviewGrantWithCwd = materializeScienceReviewMcpGrant as unknown as (
-      authority: object, invocationRunId: string, runtimeChatId: string, launch: { cwd: string },
-    ) => ReturnType<typeof materializeScienceReviewMcpGrant>;
-    const turnGrantWithCwd = materializeScienceMcpGrant as unknown as (
-      context: NonNullable<NonNullable<typeof executionContext>["science"]>, baseConfigPath: undefined,
-      testDescriptor: undefined, executionPolicy: { planMode: boolean }, launch: { cwd: string },
-    ) => ReturnType<typeof materializeScienceMcpGrant>;
-    const scienceGrant = scienceReview
-      ? await reviewGrantWithCwd(executionContext.scienceReview!, req.runId!, req.chatId, codexLaunch)
-      : await turnGrantWithCwd(executionContext.science!, undefined, undefined, { planMode: planReadOnly }, codexLaunch);
-    if (!scienceReview && !planReadOnly && !scienceCollectionCurrent && executionContext.science) {
-      if (executionContext.science.invocationRunId !== req.runId || req.chatId !== chat.id)
-        throw new Error("science_desktop_tool_run_binding_mismatch");
-      const readWaitSource = await bindScienceCanonicalGoalWait();
-      const releaseDesktopTools = bindScienceDesktopToolTurn(executionContext.science, {
-        ...(refreshCanonicalGoalWaitSource ? {
-          goalWaitCurrent: () => Boolean(readWaitSource()),
-          goalWaitResolver: async (source: Readonly<{ chatId: string; runId: string }>, _nowMs: number) => {
-            const current = readWaitSource();
-            return current && current.ref.chatId === source.chatId && current.ref.sourceInvocationId === source.runId
-              ? { goalId: current.goalId, timer: current.timer } : null;
-          },
-        } : {}),
-        chatId: req.chatId, agentId: agent.id, runtimeKind: active.kind,
-        permission: normalizedPermission, cwd: workingFolder ?? codexLaunch.cwd,
-        signal, approvalScope: browserApprovalScope, ownerQuestionEligible: ownerQuestionEligible && !unattendedNoAsk,
-      });
-      const previousCleanup = mcpConfigCleanup;
-      mcpConfigCleanup = () => { try { releaseDesktopTools(); } finally { previousCleanup?.(); } };
-    }
-    mcpConfigPath = scienceGrant.configPath;
-    if (scienceCollectionCurrent) scienceCollectionCapability = issueScienceCollectionCapability(mcpConfigPath, scienceCollectionCurrent);
-    mcpAllowedTools = scienceGrant.allowedTools;
-    mcpCodexConfigArgs = scienceGrant.codexConfigArgs;
-    mcpRuntimeEnv = scienceGrant.runtimeEnv;
-    /*
-     * The daemon stays with the project (owner, 2026-09-21: "매번 턴마다 cli 리셋으로 초기화 띄우면 안 됨 … 런타임 변경 때만
-     * 데몬 죽이고, 앱 끄면 죽여야지"). A Science build that returns a SESSION grant keeps one token, config file and
-     * catalogue for the conversation on this runtime kind, so the CLI that carries it serves the next turn too and may
-     * stay resident like any other chat. Authority still ends with the turn: Science refuses calls made between turns.
-     * Plan mode, criterion review and older Science builds keep a per-run grant, and those processes still die with the turn.
-     */
-    ephemeralToolGrant = (scienceGrant as { sessionScoped?: true }).sessionScoped !== true;
-    mcpIncludedServers = [scienceGrant.includedServer];
-    mcpAutoSelectionPrompt = purposePrompt([{
-      id: "purpose.science.session.scope", revision: 2, stability: "configuration", changeTriggers: ["release", "profile", "permission", "tool-grant"],
-      text: scienceReview
-      ? "science review: independent, read-only; only read_criterion_review_input; no research state, no borrowed agents; return the exact requested findings JSON"
-      : planReadOnly
-        ? "science plan: read-only (files, shell, research state); only the granted discovery tools; describe the plan, create no state"
-        : SCIENCE_AUTHOR_SESSION_SCOPE,
-    }]);
-  }
-
-  // Alive is a separate actor: its attachment, not its hidden Work chat or
-  // prompt text, authorizes Science. A reserved wake may prepare this bridge;
-  // the Science endpoint admits calls only after that same wake is running.
-  if (isAliveControllerRun && executionContext?.aliveScience) {
-    const authority = executionContext.aliveScience;
-    if (authority.wakeId !== req.runId) throw new Error("alive-science-wake-run-mismatch");
-    const science = await import("agentlas-science") as unknown as {
-      materializeAliveScienceMcpGrant?: (authority: NonNullable<InvocationExecutionContext["aliveScience"]>,
-        launch: { cwd: string }) => Promise<{ configPath: string; allowedTools: string[];
-          codexConfigArgs: string[]; runtimeEnv: Record<string, string>;
-          includedServer: { serverId: string; catalogId: string; configKey: string }; sessionScoped?: true }>;
-      revokeAliveScienceMcpGrant?: (wakeId: string) => boolean;
-    };
-    if (typeof science.materializeAliveScienceMcpGrant !== "function"
-      || typeof science.revokeAliveScienceMcpGrant !== "function") {
-      // An older installed Science pin must not stop the Alive actor's other
-      // branches. It receives no Science tools and is told so explicitly.
-      mcpAutoSelectionPrompt = "science bridge: unavailable in this build; no Science tools, claim no Science call or receipt; reason about observed state and propose only host-validated actions";
-    } else {
-      const aliveGrant = await science.materializeAliveScienceMcpGrant(authority, { cwd: workingFolder ?? agentRunCwd() });
-      let releaseAliveDesktopTools: (() => void) | undefined;
-      try {
-      const store = (await import("agentlas-science")).scienceStore();
-      const principal = store.aliveLifetime().preparedToolPrincipal({ ...authority, domain: "science" }, Date.now());
-      const projectId = principal.scope.projectId;
-      const conversationId = principal.scope.conversationId;
-      if (typeof projectId !== "string" || typeof conversationId !== "string"
-        || principal.agentId !== store.scienceAliveAgentId(projectId))
-        throw new Error("alive_desktop_tool_wake_binding_invalid");
-      const policy = store.aliveResearchContinuationAuthority(projectId, conversationId);
-      if (policy.stopped || !policy.fullAutonomyStanding) throw new Error("alive_desktop_tool_policy_stale");
-      const desktopScope: ScienceAliveDesktopToolScope = { projectId, conversationId,
-        agentId: authority.agentId, wakeId: authority.wakeId, controlEpoch: authority.controlEpoch,
-        attachmentId: authority.attachmentId, attachmentGeneration: principal.attachmentGeneration,
-        scopeSha256: createHash("sha256").update(JSON.stringify(principal.scope)).digest("hex"),
-        conversationStopEpoch: policy.conversationStopEpoch,
-        approvalPolicySha256: policy.approvalPolicySha256 };
-      releaseAliveDesktopTools = bindScienceAliveDesktopToolWake(desktopScope, {
-        chatId: req.chatId, agentId: authority.agentId, runtimeKind: active.kind,
-        permission: normalizedPermission, cwd: workingFolder ?? agentRunCwd(),
-        signal, approvalScope: browserApprovalScope,
-      });
-      mcpConfigPath = aliveGrant.configPath;
-      mcpAllowedTools = aliveGrant.allowedTools;
-      mcpCodexConfigArgs = aliveGrant.codexConfigArgs;
-      mcpRuntimeEnv = aliveGrant.runtimeEnv;
-      mcpIncludedServers = [aliveGrant.includedServer];
-      const canProposeAliveHypothesis = aliveGrant.allowedTools.some((tool) => tool.endsWith("__alive_propose_research_hypothesis"));
-      mcpAutoSelectionPrompt = "science bridge: current grant only, separate from Alive identity; read project state; honor expiry/Stop; exact receipt before action claims"
-        + (canProposeAliveHypothesis
-          ? "; alive_propose_research_hypothesis: evidence-bound proposal, copy wake_id exactly, Science may refuse, a proposal is not approval or a result"
-          : "; no Alive Science write tool in this build");
-      ephemeralToolGrant = aliveGrant.sessionScoped !== true;
-      const previousCleanup = mcpConfigCleanup;
-      mcpConfigCleanup = () => {
-        try { releaseAliveDesktopTools?.(); }
-        finally {
-          try { science.revokeAliveScienceMcpGrant?.(authority.wakeId); }
-          finally { previousCleanup?.(); }
-        }
-      };
-      } catch (error) {
-        releaseAliveDesktopTools?.();
-        science.revokeAliveScienceMcpGrant?.(authority.wakeId);
-        throw error;
-      }
     }
   }
 
@@ -5321,7 +5010,7 @@ async function runMcpInvocationInContext(
   // next explicit "bring an expert" confirmation to local-only, so the run
   // falsely claimed no PDF/file tools were available without invoking the
   // selected Workforce at all.
-  if (!workSessionMain && !scienceCollectionCurrent && oneTeamExecutionPolicy !== "confirmed_external_workforce") {
+  if (!workSessionMain && oneTeamExecutionPolicy !== "confirmed_external_workforce") {
     try {
       const durableContext = await loadDesktopWorkforceGoal(workforceProjectDir, durableWorkforceGoalId);
       const goal = durableContext.goals[0];
@@ -6143,7 +5832,7 @@ async function runMcpInvocationInContext(
   const checkinTurn = hostNoticePurpose === "one-checkin" && req.runId && !req.agentAppMode && !executionContext && !chat.goalId && !effectObservationRun
     ? checkinTurnFacts(getDb(), req.runId) : null;
   const persistentAgentContext = Boolean(req.runId && agent.id === chat.agentId && !req.agentAppMode
-    && !scienceCollectionCurrent && !effectObservationRun && !checkinTurn);
+    && !effectObservationRun && !checkinTurn);
   // Agent instructions are stable; task-selected host context is transported per turn.
   let systemPrompt = effectivePromptFor(agent);
   const systemContextParts: DeclaredPromptPart[] = [mainHostSystemPart("agent-definition", "versioned-content",
@@ -6180,15 +5869,6 @@ async function runMcpInvocationInContext(
   let goalContractInContext: { objective: string; criteria: readonly string[] } | null = null;
   // The typed goal_complete / goal_wait tools replaced the marker text on this run (set where the Goal turn context is built).
   let goalTypedToolsReplaceText = false;
-  if (refreshCanonicalGoalWaitSource) {
-    const source = refreshCanonicalGoalWaitSource();
-    if (source) {
-      placeGoalWaitProtocol(source.timer.ok ? null : "finite");
-      if (source.deadlineAt) {
-        placeGoalDeadlineContext(goalDeadlineWaitClause(source.deadlineAt));
-      }
-    }
-  }
   // The language rule lives once, in the system text (prompt-modules core.locale): a resumed Codex thread keeps its first
   // developer instructions and Claude re-reads the same system file every spawn, so a turn-context copy only repeated it.
   // Removed 2026-10-14 after a real-model A/B: Korean → English → Korean turns followed the user's language 3/3 on Codex
@@ -6228,7 +5908,7 @@ async function runMcpInvocationInContext(
   // A ruleset copy this build cannot read leaves the switch off (the rules are then off, as before 1.7.0).
   const workspaceRulesSwitch = workspaceRulesOn() && memoryClassificationRules() !== null;
   const workspaceTurnFacts: WorkspaceTurnFacts = workspaceRulesSwitch ? { chatId: chat.id, agentAppMode: req.agentAppMode === true, companionFrontTurn, checkIn: Boolean(checkinTurn),
-    effectObservation: effectObservationRun, executionSource: executionContext?.source ?? null, surfacePack: chat.surfacePack ?? null, projectDomain: projectDomainBinding?.domain ?? null } : { chatId: chat.id };
+    effectObservation: effectObservationRun, surfacePack: chat.surfacePack ?? null, projectDomain: projectDomainBinding?.domain ?? null } : { chatId: chat.id };
   if (workspaceRulesSwitch) {
     try {
       if (loadsWorkspaceRules(getDb(), workspaceTurnFacts, true)) {
@@ -6367,7 +6047,6 @@ async function runMcpInvocationInContext(
    * 목표·제약·완료기준. 두 표면이 같은 것을 보고 판정해야 사용자가 같은 기준을 만난다. */
   if (
     !req.agentAppMode &&
-    executionContext?.source !== "science" &&
     getInterviewMode() === "smart" &&
     chat.kind !== "division" &&
     // "ask once" is an ask instruction; an unattended run has nobody to answer it (its final boundary forbids asking).
@@ -6469,7 +6148,7 @@ async function runMcpInvocationInContext(
   // gets a map, never someone else's memory.
   let activePath: string | null = null;
   // A group room's own scratch folder (agent-cwd/<room id>) is not a project: it gets no `.agentlas` map and no project memory.
-  if (!req.agentAppMode && workingFolder && executionContext?.source !== "science" && !isRoomMemberCwd(workingFolder)) {
+  if (!req.agentAppMode && workingFolder && !isRoomMemberCwd(workingFolder)) {
     try {
       if (canWrite) {
         const visit = await recordFolderVisit(workingFolder, undefined, {
@@ -6503,14 +6182,8 @@ async function runMcpInvocationInContext(
   )
     ? workingFolder
     : null;
-  const assignedTargetMemory = captureAssignedTargetMemoryBoundary(getDb(), { chatId: chat.id, agentId: agent.id,
-    ...(scienceReview ? { review: { projectId: scienceReview.projectId, assertCurrent() {
-      const current = (require("../science-host/criterion-review") as typeof import("../science-host/criterion-review"))
-        .resolveScienceReviewAuthority(executionContext!.scienceReview!, req.runId!, chat.id);
-      if (current.projectId !== scienceReview.projectId) throw new Error("assigned_target_memory_scope_changed");
-    } } } : {}) });
-  const memoryScope = invocationMemoryScope(executionContext, agent.id, invocationProjectId,
-    scienceReview ? { projectId: scienceReview.projectId } : undefined, assignedTargetMemory);
+  const assignedTargetMemory = captureAssignedTargetMemoryBoundary(getDb(), { chatId: chat.id, agentId: agent.id });
+  const memoryScope = invocationMemoryScope(executionContext, agent.id, invocationProjectId, assignedTargetMemory);
   // Where this turn's memory lives, for every CLI runner it spawns (read by the engine's hook/search: project ref + the agent's folder).
   // Only while the split switch is on: the engine's hook reads project rows from the project ref even in the central layout, so passing it with the
   // switch off changed the hook's memory lines. Switch off = the environment the runners had before this package.
@@ -6525,13 +6198,10 @@ async function runMcpInvocationInContext(
     if(!context)throw new Error("companion_front_context_unavailable");
     turnContextParts.push(front.renderCompanionFrontContext(context));declareLastTurnContext("memory.front-companion","turn-context",["retrieval"]);
   }
-  const assertScienceAliveMemory = isAliveControllerRun ? scienceAliveMemoryGuard(req.runId,chat.id) : () => {};
-  const scienceAliveRecall = !companionFrontTurn && isAliveControllerRun ? scienceAliveMemory(req.runId,chat.id,agent.id,effectiveUserPrompt) : null;
-  if(!companionFrontTurn && scienceAliveRecall?.text){turnContextParts.push(renderControllerSurfaceMemory(scienceAliveRecall,"science"));declareLastTurnContext("memory.controller","turn-context",["retrieval"]);}
   const assertAppMemory = req.agentAppMode ? appMemoryRunGuard(req.runId,chat.id) : () => {};
   if (!companionFrontTurn && req.agentAppMode && !memoryScope.boundary) { const scoped = appRunMemory({runId:req.runId,chatId:chat.id,actorId:memoryScope.agentId,query:effectiveUserPrompt});
     if(scoped?.text){turnContextParts.push(`[Scoped learned memory: data; the App contract remains authoritative]\n${scoped.text}`);declareLastTurnContext("memory.app","turn-context",["retrieval"]);} }
-  if (!companionFrontTurn && !req.agentAppMode && !isAliveControllerRun && !memoryScope.boundary) {
+  if (!companionFrontTurn && !req.agentAppMode && !memoryScope.boundary) {
     if (activePath) refreshCareerGraphInBackground(activePath, sink, locale);
     try {
       // the owner's standing preferences load on every turn as their own kept piece (stability configuration, change cause owner-profile) and leave the
@@ -6542,8 +6212,6 @@ async function runMcpInvocationInContext(
           [approvedOneContext ?? "", (req as { oneProfileContext?: string }).oneProfileContext ?? ""])
         : null;
       if (ownerProfile?.text) { turnContextParts.push(ownerProfile.text); keepLastTurnContext("memory.owner-profile", "configuration", ["owner-profile"]); }
-      // Science uses a hidden transport chat that may be owned by One. Its
-      // director and study, not that chat owner, own recall and new memories.
       const memoryContext = await buildMemoryContext(memoryReadPath, memoryScope.agentId, {
         ownerProfile,
         materializeCodeMap: Boolean(activePath && canWrite),
@@ -6575,7 +6243,7 @@ async function runMcpInvocationInContext(
   // K2b': no text tells the model to end its reply with a memory block any more (the `memory.receipt` module is gone from every path). A model writes memory through the memory_ticket tool, whose own
   // description is the contract; the turn's summary is the host's excerpt of the answer (curator.ts fallbackTurnObservation). A reply that still ends with the old block (an older session) is cut by the parser as before.
   if (mcpAutoSelectionPrompt) { turnContextParts.push(mcpAutoSelectionPrompt); declareLastTurnContext("tools.selection", "turn-context", ["tool-grant", "capability-inventory"]); }
-  if (!workSessionChild && !req.agentAppMode && !isAliveControllerRun && chat.kind === "division" && (req.toolMode || req.hubMode)) {
+  if (!workSessionChild && !req.agentAppMode && chat.kind === "division" && (req.toolMode || req.hubMode)) {
     const supervisor = assembleSystemPrompt(
       AUTOMATION_SUPERVISOR_SYSTEM_AGENT,
       [effectiveUserPrompt, req.toolMode ?? "", req.hubMode ?? ""].join("\n"),
@@ -6639,13 +6307,11 @@ async function runMcpInvocationInContext(
     // 모델이 스스로 판단해 ## Automation 블록을 낼지 결정한다. 단어장 판정은 없다.
     // Fresh/sessionless requests already merge this into the system prompt;
     // resumed sessions receive it with their turn. Do not inject it twice.
-    if (executionContext?.source !== "science") {
-      const automationProtocol = automationProtocolFor(mcpIncludedServers.some(server => server.catalogId === "one-team"), mcpToolchainConsumer);
-      turnContextParts.push(automationProtocol); keepLastTurnContext("automation.contract", "configuration", ["capability-inventory"]);
-    }
+    const automationProtocol = automationProtocolFor(mcpIncludedServers.some(server => server.catalogId === "one-team"), mcpToolchainConsumer);
+    turnContextParts.push(automationProtocol); keepLastTurnContext("automation.contract", "configuration", ["capability-inventory"]);
   }
   // A read turn cannot register a schedule (host gate below), so it is told that instead of getting no automation text at all.
-  if ((chat.kind !== "division" || isRoomMemberSession(chat)) && !canWrite && executionContext?.source !== "science" && executionContext?.source !== "automation") {
+  if ((chat.kind !== "division" || isRoomMemberSession(chat)) && !canWrite && executionContext?.source !== "automation") {
     turnContextParts.push(AUTOMATION_READ_ONLY_NOTE); keepLastTurnContext("automation.contract", "configuration", ["capability-inventory"]);
   }
   // One 실행 경계의 태스크 Surface 레시피 — 선택은 판정기(LLM) 경유. 경계 블록 조립은
@@ -6659,8 +6325,7 @@ async function runMcpInvocationInContext(
     );
     if (judgedTaskSurfaceRecipe) { turnContextParts.push(judgedTaskSurfaceRecipe); declareLastTurnContext("surface.recipe", "task-context", ["task"]); }
   }
-  // 일반 무인 실행은 질문을 받을 사람이 없다. Alive의 질문은 별도 작업공간 도구로
-  // 연결되어야 하므로 이 Work 지침을 상속하지 않는다. ASK_PROTOCOL보다 뒤에 오는 최종
+  // 일반 무인 실행은 질문을 받을 사람이 없다. ASK_PROTOCOL보다 뒤에 오는 최종
   // 지침으로 질문 fence를 금지하고, 안전한 기본값이 없으면 "NEEDS-INPUT:"으로 명시적 실패를
   // 유도한다. automation-result.ts 분류기가 이 계약을 짝으로 감지한다(조용한 가짜 성공 방지).
   if (unattendedNoAsk) {
@@ -6740,7 +6405,7 @@ async function runMcpInvocationInContext(
     let activeGoal: GoalLedgerSnapshot | null = null;
     let activeGoalRevision: number | null = null;
     let goalPlanContextSlot: { index: number; goalId: string; revision: number; reservedDecisionIds: Set<string> | null } | null = null;
-    if (!scienceRecovery && !req.agentAppMode && chat.kind !== "division" && !effectObservationRun) {
+    if (!req.agentAppMode && chat.kind !== "division" && !effectObservationRun) {
       activeGoalId = getChatGoalId(chat.id);
       if (!activeGoalId && req.goalMode && canWrite) {
         activeGoalId = freshGoalIdForChat(durableWorkforceGoalId, chat.id);
@@ -6829,10 +6494,10 @@ async function runMcpInvocationInContext(
     // no decider, and a missing decider, a failure, a timeout, an invalid answer or low confidence is `model-self`: nothing below changes
     // and the prompt and tools are byte for byte what they were (system `ui:` line + read_ui_schema).
     // Only the ordinary attended chat turn is asked: a host-written prompt, an automation, a Goal, an observation, a check-in and the
-    // restricted/Science profiles keep the system line. The agentlas-ui server (read_ui_schema) stays bound: it also serves
+    // restricted profile keeps the system line. The agentlas-ui server (read_ui_schema) stays bound: it also serves
     // read_automation_protocol and others, and narrowing one tool of a bound server is not a small change at its binding point.
     const uiPresentation = hasUiPresentationDecider() && !req.agentAppMode && !executionContext && req.promptOrigin !== "system"
-      && !effectObservationRun && !isAliveControllerRun && !scienceCollectionCurrent && !scienceReview && !checkinTurn && !activeGoalId
+      && !effectObservationRun && !checkinTurn && !activeGoalId
       && !restrictedReadBoundary && !unattendedNoAsk && !autoRoute && !routerAgent && typeof req.userPrompt === "string"
       ? await (async () => {
         const surface = presentationSurfaceFor({ financeDomain: projectDomainBinding?.domain === "finance", oneMode: req.oneMode === true,
@@ -6877,7 +6542,6 @@ async function runMcpInvocationInContext(
     const runnerReq = {
       beforeMcpToolResult,
       ...(canonicalWorkRecovery ? { canonicalWorkRecovery } : {}),
-      ...(executionContext?.source === "science" ? { sciencePromptProfile: true as const } : {}),
       systemPrompt: sessionCapableRuntime || persistentAgentContext || !turnContext
         ? `${systemPrompt}${canonicalWorkPacket ? `\n\n${canonicalWorkPacket}` : ""}`
         : `${systemPrompt}\n\n${turnContext}${canonicalWorkPacket ? `\n\n${canonicalWorkPacket}` : ""}`,
@@ -6886,16 +6550,13 @@ async function runMcpInvocationInContext(
       // the whole chat into a fresh native session is neither recovery nor state.
       // The no-checkpoint fallback above is intentionally bounded and only
       // covers the period before a Goal checkpoint can carry that state.
-      history: scienceCollectionCurrent || isAliveControllerRun || (activeGoalId && goalCheckpoint) || checkinTurn ? [] : history,
+      history: (activeGoalId && goalCheckpoint) || checkinTurn ? [] : history,
       // A Main-issued effect observation is one look, not a turn of this conversation. Resuming the
       // chat's native session carried its whole accumulated context into every look (measured
       // 2026-09-24: 79k-500k input tokens per observation, growing with each retry). Its own isolated
       // session owner starts fresh and never replaces the conversation's stored session.
       ...(effectObservationRun && req.runId ? { runtimeSessionOwnerId: `effect-observation:${req.runId}` } : {}),
       ...(checkinTurn ? { runtimeSessionOwnerId: checkinTurn.owner } : {}),
-      // Alive decisions continue this controller's context. Work/run identity
-      // stays in the existing effect/Goal ledgers, separate from native session identity.
-      ...(isAliveControllerRun ? { runtimeSessionOwnerId: `alive-controller:${chat.id}:${agent.id}` } : {}),
       // A checkpoint successor is seeded from host-owned neutral state. Its
       // native owner is assigned only after the exact checkpoint is validated
       // for the selected runtime below.
@@ -6903,10 +6564,8 @@ async function runMcpInvocationInContext(
       surfaceUserPrompt: req.oneUserAuthoredPrompt ?? req.userPrompt,
       images: req.images,
       backendLabel: picked.label,
-      ...(scienceCollectionCapability ? { scienceCollectionCapability, unattended: true as const, noSynchronousAsk: true as const } : {}),
       model: active.model ?? undefined,
       runtimeSource: active.source ?? undefined,
-      ...(isAliveControllerRun ? { outputSchema: { name: "agentlas_alive_decision_v2", schema: ALIVE_DECISION_OUTPUT_SCHEMA } } : {}),
       longContext: active.longContextEnabled ?? false,
       effort: req.oneMode && req.fastMode === true && active.kind === "codex"
         ? effortForSelectedModel(active, active.model, "minimal") ?? undefined
@@ -6916,7 +6575,7 @@ async function runMcpInvocationInContext(
       // the user's selected runtime and open its ordinary write+sandbox tool
       // mode for this trusted, Main-authorized review invocation. Other
       // runtimes keep the review's original read permission.
-      permission: scienceReview && active.kind === "antigravity" ? "write" : req.permissions,
+      permission: req.permissions,
       ...(planReadOnly ? { planMode: true as const } : {}),
       ...(req.simulation === true ? { simulation: true as const } : {}),
       ...(browserOnly ? { browserOnly: true as const } : {}),
@@ -6924,7 +6583,7 @@ async function runMcpInvocationInContext(
       // runtime's own desktop-control plugins (codex-desktop-surface.ts).
       ...(req.toolMode === "computer-use" ? { desktopControlGrant: true as const } : {}),
       ...(restrictedReadBoundary ? { restrictedReadBoundary: true as const } : {}),
-      ...(!restrictedReadBoundary && !scienceReview && personalSupervisorChatInDb(getDb(), chat.id) ? { readOutsideWorkingFolder: true as const } : {}),
+      ...(!restrictedReadBoundary && personalSupervisorChatInDb(getDb(), chat.id) ? { readOutsideWorkingFolder: true as const } : {}),
       ...(isUnattendedExecution(executionContext) ? { unattended: true as const } : {}),
       ...(unattendedNoAsk ? { unattendedNoAsk: true as const } : {}),
       // The decider chose for this message: the system `ui:` line is left out, the choice rides in the `ui.presentation` turn line above.
@@ -6939,14 +6598,7 @@ async function runMcpInvocationInContext(
         : {
             sessionFingerprintSeed: JSON.stringify(
               isUnattendedExecution(executionContext)
-                ? executionContext?.source === "alive"
-                  ? {
-                    v: "agentlas.alive-session-seed.v1",
-                    chatId: chat.id,
-                    agentId: agent.id,
-                    locale,
-                  }
-                  : {
+                ? {
                     agentId: agent.id,
                     agentSystemPrompt: agent.systemPrompt,
                     permission: req.permissions,
@@ -6990,12 +6642,6 @@ async function runMcpInvocationInContext(
       agentId: agent.id,
       mcpConfigPath,
       ...(isolatedMcpConfig ? { isolatedMcpConfig: true as const } : {}),
-      ...(ephemeralToolGrant ? { ephemeralToolGrant: true as const } : {}),
-      ...(executionContext?.source === "science" && !scienceReview ? { scienceController: true as const } : {}),
-      // Science / Alive-Science grants are the whole catalog; a generic One/Work config is not.
-      ...(mcpConfigPath && !scienceToolServer && (executionContext?.source === "science" || scienceReview
-        || (isAliveControllerRun && executionContext?.aliveScience))
-        ? { mcpGrantCatalogOnly: true as const } : {}),
       mcpAllowedTools,
       mcpCodexConfigArgs,
       // C38 — 관문을 실제로 건 것은 **이 경로**뿐이다. 관문 파일이 여기 실리는 순간에만
@@ -7032,8 +6678,7 @@ async function runMcpInvocationInContext(
     const persistentRunnerRequest = (request: RunnerRequest): RunnerRequest => {
       if (!persistentAgentContext || !req.runId || request.minimalObservation || request.judgmentOnly || request.untrustedNoTools) return request;
       const bound = bindInvocationAgentContext(request, { chatId: chat.id, agentId: agent.id, runId: req.runId,
-        workingScopeRequired: executionContext?.science?.workingSessionScope === true,
-        attempt: ++agentContextAttempt, aliveController: isAliveControllerRun, hostAuthored: hostAuthoredNext, assertCurrent() {
+        attempt: ++agentContextAttempt, hostAuthored: hostAuthoredNext, assertCurrent() {
           assertMcpGoalSelectionCurrent();
           if (activeGoalId && activeGoalRevision !== null) {
             const revision = getChatGoalRevision(activeGoalId);
@@ -7042,7 +6687,6 @@ async function runMcpInvocationInContext(
             }
           }
         } });
-      if (scienceRecovery) bindScienceRecoveryGeneration(bound, scienceRecovery);
       lastJournalTurnId = agentContextHostBinding(bound.agentContext as AgentContextCapability).turnId;
       markAgentContextContinuationHandle(lastJournalTurnId, continuationHandleNext);
       return bound;
@@ -7055,19 +6699,6 @@ async function runMcpInvocationInContext(
       runtimePicked: { runner: Runner; label: string },
       userPrompt = runtimeUserPrompt,
     ) => {
-      if (scienceRecovery) {
-        if (signal?.aborted) throw new Error("science_recovery_dispatch_cancelled");
-        resolveScienceRecoveryAuthority(executionContext, req.runId!, req.chatId, runtime);
-        return persistentRunnerRequest(freshScienceRecoveryRequest({ ...runnerReq, backendLabel: runtimePicked.label,
-          runtimeSource: runtime.source ?? undefined,
-          model: runtime.model ?? undefined, effort: runtime.effort ?? undefined }, scienceRecovery));
-      }
-      assertSpecialistCurrent?.();
-      if (scienceCollectionCurrent) {
-        scienceCollectionCurrent();
-        assertScienceCollectionRuntimeSelection(runtime, req.runtimeSelection);
-        if (!scienceCollectionCapability) throw new Error("science_collection_transport_unsupported");
-      }
       // Runners that place req.turnContext themselves after their wrapped system text: the session runners, plus grok,
       // cursor and ACP (grok appends it after the wrapper and frames it on resume, cursor's print path follows the wrapper,
       // ACP frames and dedupes it). Gluing it onto systemPrompt put per-turn blocks inside the agent slot, which the
@@ -7532,7 +7163,6 @@ async function runMcpInvocationInContext(
       attempt: number;
     }>();
     let runnerEventGeneration = 0;
-    let aliveUsageAttemptOrdinal = 0;
     // Paid fallback cannot replay effects from any earlier attempt in this
     // invocation, even if the last candidate rejects before producing output.
     let creditRetryBlocked = false;
@@ -7658,7 +7288,6 @@ async function runMcpInvocationInContext(
       !req.agentAppMode
       && !isUnattendedExecution(executionContext)
       && !automationRuntimePinned
-      && !scienceRuntimePinned
       && !continuationRuntimePinned;
     let directRuntimeDispatched = false;
     let goalResultOrdinal = 0;
@@ -7685,7 +7314,7 @@ async function runMcpInvocationInContext(
         history: request.history,
         runtimeSessionId: request.runtimeSessionId,
         ownerControlInbox,
-        images: scienceRecovery ? undefined : request.images,
+        images: request.images,
       });
       const emitTerminalRecoveryFailure = (
         result: Awaited<ReturnType<Runner>>,
@@ -7793,12 +7422,10 @@ async function runMcpInvocationInContext(
        * "database is locked" ×5 became runner-failed). Nothing reached the provider and another runtime would meet the
        * same store, so the settlement's short bounded retry runs the same request on the same runtime, on every lane
        * whose runtime choice is pinned too (a retry changes nothing about the choice). A graph worker attempt is left to
-       * its graph, which retries the step itself. An Alive wake is left as it was: each attempt opens a provider-usage
-       * marker its wake total must close (alive-runtime.ts measuredWakeUsage), so a second attempt would turn a known
-       * total unknown. True when the caller should run the attempt again.
+       * its graph, which retries the step itself. True when the caller should run the attempt again.
        */
       const retryStoreBusyBeforeDispatch = async (failure: unknown): Promise<boolean> => {
-        if (signal?.aborted || executionContext?.graphWorkerAttempt || executionContext?.source === "alive"
+        if (signal?.aborted || executionContext?.graphWorkerAttempt
           || innermostTypedCode(failure) !== STORE_BUSY_CODE) return false;
         const settlement = decideTurnSettlement({ outcome: "failed", delivery: "not-dispatched", providerCode: STORE_BUSY_CODE,
           unattended: isUnattendedExecution(executionContext), attempt: storeBusyRetries, resumeBudget: 0, fallbackAvailable: false });
@@ -7820,8 +7447,8 @@ async function runMcpInvocationInContext(
        * A host loop's model (local models, BYOK, Agentlas serving) that ended its turn with no text and no tool call, with no tool
        * dispatched in the whole turn, produced nothing: no tool ran, so nothing can repeat. The same request goes out once more on
        * the same runtime before the owner is told the model had no answer (shared/turn-settlement.ts decideTurnSettlement, kind
-       * "empty" with an EMPTY_NO_TOOL_RAN_CODES code). A graph step is left to its graph and an Alive wake keeps its single
-       * provider-usage marker, as for the store lock above. True when the caller should run the attempt again.
+       * "empty" with an EMPTY_NO_TOOL_RAN_CODES code). A graph step is left to its graph, as for the store lock above. True when
+       * the caller should run the attempt again.
        */
       let emptyReplyRetries = 0;
       // A tools-free read answer that came back empty with nothing having acted (READ_ANSWER_ONLY_EMPTY_CODE) is sent once more to the
@@ -7830,7 +7457,7 @@ async function runMcpInvocationInContext(
       const resendEmptyReadAnswer = (failure: RunnerFailure | undefined): boolean =>
         failure?.providerCode === READ_ANSWER_ONLY_EMPTY_CODE && signal?.aborted !== true && readAnswerResends < 1 && (readAnswerResends += 1) > 0;
       const retryEmptyReply = async (failure: RunnerFailure | undefined): Promise<boolean> => {
-        if (!failure || signal?.aborted || executionContext?.graphWorkerAttempt || executionContext?.source === "alive") return false;
+        if (!failure || signal?.aborted || executionContext?.graphWorkerAttempt) return false;
         const settlement = decideTurnSettlement({ outcome: "failed", kind: failure.kind, providerCode: failure.providerCode,
           unattended: isUnattendedExecution(executionContext), attempt: emptyReplyRetries, resumeBudget: 0, effectsObserved: false });
         if (settlement.action !== "retry" || settlement.reason !== "empty_reply") return false;
@@ -7875,18 +7502,10 @@ async function runMcpInvocationInContext(
         // new policy for revoking an already-running provider or recovery pass.
         if (!directRuntimeDispatched) assertMcpGoalSelectionCurrent();
         const goalBudget = activeGoalId ? getLongRunByGoalId(activeGoalId) : null;
-        const monetaryRefusal = goalBudget && goalBudget.surface !== "science" ? longRunMonetaryRefusal(goalBudget) : null;
+        const monetaryRefusal = goalBudget ? longRunMonetaryRefusal(goalBudget) : null;
         if (monetaryRefusal) throw new Error(monetaryRefusal);
         // A missing runner is a known pre-dispatch failure, not an unknown
         // provider charge. Begin coverage only for a selected provider.
-        const aliveUsageAttempt = executionContext?.source === "alive" && picked ? ++aliveUsageAttemptOrdinal : null;
-        if (aliveUsageAttempt !== null && req.runId) {
-          // Required coverage marker: a missing terminal pair for any provider
-          // attempt makes the bounded Alive wake's total unknown.
-          recordRunEvent({ runId: req.runId, chatId: chat.id, kind: "alive_provider_attempt_started",
-            sourceEventId: `alive-provider-attempt:${aliveUsageAttempt}`,
-            payload: { schemaVersion: "agentlas.alive-provider-usage.v1", attempt: aliveUsageAttempt } });
-        }
         const attemptEvents = createAttemptRunnerEvents();
         let runnerInvoked = false;
         /** This attempt provably sent nothing (runner never entered, or its typed pre-dispatch refusal). */
@@ -7907,21 +7526,12 @@ async function runMcpInvocationInContext(
           attemptUsageRecorded = true;
           invocationUsageAttempt?.complete(usage);
           automationAccounting?.complete(usage, outcome);
-          // Persist only the complete runner scope. An early native receipt
-          // cannot stand for a later retry whose usage is missing.
-          if (aliveUsageAttempt !== null && req.runId && usage) {
-            tryRecordRunEvent({ runId: req.runId, chatId: chat.id, kind: "alive_provider_usage_observed",
-              sourceEventId: `alive-provider-usage:${aliveUsageAttempt}`,
-              payload: { schemaVersion: "agentlas.alive-provider-usage.v1", attempt: aliveUsageAttempt,
-                observedInputTokens: usage.inputTokens, observedOutputTokens: usage.outputTokens,
-                ...(usage.cachedInputTokens !== undefined ? { observedCachedInputTokens: usage.cachedInputTokens } : {}) } });
-          }
         };
         const persistGoalUsage = (observedUsage?: LongRunUsageInput["observedUsage"]): void => {
           // Automated calls use the captured schedule owner and its single
           // accounting receipt, even if a legacy worker chat is Goal-bound.
           if (executionContext?.source === "automation"
-            || !activeGoalId || !goalBudget || goalBudget.surface === "science" || req.agentAppMode) return;
+            || !activeGoalId || !goalBudget || req.agentAppMode) return;
           lastGoalUsage = { sourceId: usageSourceId, invocationRunId: goalUsageInvocationId, observedUsage };
           recordLongRunUsage(activeGoalId, lastGoalUsage);
         };
@@ -7939,14 +7549,14 @@ async function runMcpInvocationInContext(
           noteGraphWorkerDispatch(executionContext?.graphWorkerAttempt, selectionForRuntime(selectedRuntime));
           currentHistoryRuntimeFence()?.assertRuntimeCoverage(selectedRuntime.kind);
           // Binding the agent context is a host check: a refusal here is pre-dispatch, never an unsettled turn.
-          const boundRequest = bindAssignedTargetMemoryRequest(bindAppMemoryRequest(bindSurfaceMemoryRequest(persistentRunnerRequest(requestForRuntime),scienceAliveRecall),
+          const boundRequest = bindAssignedTargetMemoryRequest(bindAppMemoryRequest(persistentRunnerRequest(requestForRuntime),
             {runId:req.runId,chatId:chat.id,actorId:memoryScope.agentId}), memoryScope.boundary);
           runnerInvoked = true;
           result = await withCurrentHistoryProvider(async()=>{
             // these guards run before the runner is called (runnerInvoked is already set): a refusal sent nothing, so it is
             // typed "not-dispatched", never an unsettled turn. The same guards after the runner returned stay untyped.
-            try{assertAppMemory();assertScienceAliveMemory();}catch(refused){throw markRefusedBeforeDispatch(refused);}
-            const returned=await selected.runner(boundRequest, attemptEvents.events);historyReturnedUsage=returned.observedUsage;assertAppMemory();assertScienceAliveMemory();return assertCurrentHistoryRunnerResult(returned);});
+            try{assertAppMemory();}catch(refused){throw markRefusedBeforeDispatch(refused);}
+            const returned=await selected.runner(boundRequest, attemptEvents.events);historyReturnedUsage=returned.observedUsage;assertAppMemory();return assertCurrentHistoryRunnerResult(returned);});
           runtimeTerminalEvidence.closedHttpRefusal = runtimeFailureIsClosedHttpRefusal(result.failure, {
             text: result.text, nativeActivity: attemptEvents.nativeActivity(), aborted: signal?.aborted === true,
             observedUsage: result.observedUsage,
@@ -8196,10 +7806,10 @@ async function runMcpInvocationInContext(
     // persistent goal이 바인딩된 채팅은 goal이 미달인 동안 같은 채팅에서 라이브 루프를 이어간다(사실상 무제한, 안전 상한만) —
     // "goal 명령은 완성될 때까지 계속 도는 루프가 기본"(오너 요구). 정지 판단은 모델이 아니라
     // goal 원장(예산·무진전·명시 종료)이 내린다. 저장된 chat.continuousMode 값은 읽지 않는다: Goal 없이 그 값만으로는
-    // 아무것도 켜지지 않는다(오너 "계속 라이브로" 단독 기능 제거).
-    const continuousMode = !scienceRecovery && !req.agentAppMode && !projectReadOnlyBoundary && chat.kind !== "division" && !effectObservationRun &&
+    // 아무것도 켜지지 않는다(오너 2026-11-12, "계속 라이브로" 단독 기능 제거).
+    const continuousMode = !req.agentAppMode && !projectReadOnlyBoundary && chat.kind !== "division" && !effectObservationRun &&
       activeGoalId != null;
-    const maxPasses = effectObservationRun || req.agentAppMode || (req.oneMode && req.fastMode === true) || scienceRecovery
+    const maxPasses = effectObservationRun || req.agentAppMode || (req.oneMode && req.fastMode === true)
       ? 1
       : continuousMode
         ? CONTINUOUS_MODE_MAX_PASSES
@@ -8222,7 +7832,7 @@ async function runMcpInvocationInContext(
       // goal_wait / goal_complete calls of this pass re-enter as the exact text blocks the unchanged parsers read.
       // When the typed tools replace the marker teaching, a completion marker the model wrote into its reply is not a
       // completion (docs native-harness 07 G02): only the goal_complete tool call closes the Goal on that run.
-      const withGoalSignals = (turnGoalToolsOffered || Boolean(refreshCanonicalGoalWaitSource)) && req.chatId && req.runId
+      const withGoalSignals = turnGoalToolsOffered && req.chatId && req.runId
         ? settled.then((res) => ({ ...res, text: applyGoalSignalsToText(
           goalTypedToolsReplaceText ? stripGoalCompleteMarker(res.text).text : res.text,
           takeGoalSignals(turnNotesKey(req.chatId!, req.runId!))) }))
@@ -8258,7 +7868,7 @@ async function runMcpInvocationInContext(
             unsettledContinuationCarriesRequest(delivery) ? {} : { images: undefined });
           return carryRunnerTurnContext(next, { ...next, runtimeSessionId: sessionId });
         },
-        eligible: !isAliveControllerRun && !scienceRecovery && !request.minimalObservation && !request.judgmentOnly && !request.untrustedNoTools,
+        eligible: !request.minimalObservation && !request.judgmentOnly && !request.untrustedNoTools,
         aborted: () => signal?.aborted === true,
         noModelWork: () => runtimeTerminalEvidence.closedHttpRefusal || runtimeTerminalEvidence.locallyRejected,
         leftBehind: () => (lastJournalTurnId ? agentContextUnsettledTurn(lastJournalTurnId) : null),
@@ -8805,7 +8415,7 @@ async function runMcpInvocationInContext(
      */
     if (endedWithoutAnswerAfterUnusableTools({ text: result.text, reportedToolCalls: result.toolCalls, outcomes: modelToolOutcomes.summary() })
       && !executionContext && !hostNoticePurpose && !promptIsSystemAuthored && !activeGoalId && !continuousMode && !roomMemberTurn
-      && !scienceRecovery && !effectObservationRun && !req.agentAppMode && chat.kind !== "division"
+      && !effectObservationRun && !req.agentAppMode && chat.kind !== "division"
       && !signal?.aborted) {
       const failure: RunnerFailure = { kind: "empty", source: "marker", runtime: active.kind, providerCode: EMPTY_AFTER_UNUSABLE_TOOLS_CODE,
         message: "The model ended the turn without a reply after every tool call it made failed or came back empty." };
@@ -8813,14 +8423,8 @@ async function runMcpInvocationInContext(
         turnDelivery: result.turnDelivery });
     }
     const automationHandoff = needsAutomationRegistration(result.text);
-    const currentCanonicalGoalWaitSource = refreshCanonicalGoalWaitSource?.() ?? null;
-    const waitProposal = currentCanonicalGoalWaitSource || !executionContext && activeGoalId ? parseGoalWaitIntent(result.text) : { text: result.text, request: null };
+    const waitProposal = !executionContext && activeGoalId ? parseGoalWaitIntent(result.text) : { text: result.text, request: null };
     const goalWaitRequest = waitProposal.request;
-    // Commit the authority-free proposal before final publication, so a crash
-    // between the terminal event and the settled listener cannot lose the wait.
-    if (currentCanonicalGoalWaitSource && goalWaitRequest && req.runId && !signal?.aborted) {
-      recordGoalWaitProposal({ sourceInvocationId: req.runId, chatId: chat.id, proposal: goalWaitRequest });
-    }
     // Fast/single-pass Goal turns need the same terminal custody as live passes.
     if (nativeGoalEpisode && !goalEpisodeYield && !goalWaitRequest && !automationHandoff
       && !signal?.aborted && !turnAsksOwner(result.text)) {

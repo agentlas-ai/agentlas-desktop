@@ -46,4 +46,3 @@ export function consumeLoopApproval(serverKey: string, tool: string, args: unkno
   }
   return false;
 }
-export function loopApprovalNoteCount(): number { return notes.size; }

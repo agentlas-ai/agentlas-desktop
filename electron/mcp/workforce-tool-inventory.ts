@@ -1,4 +1,4 @@
-import { composeDeclaredPrompt, type DeclaredPromptPart } from "../runtime/prompt-order";
+import type { DeclaredPromptPart } from "../runtime/prompt-order";
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import type { InstalledMcpServer, RuntimeStatus } from "../../shared/types";
@@ -441,10 +441,6 @@ export function workforceToolMenuPromptParts(menu: PreparedWorkforceToolMenu): D
       entries: publicRows,
     }) }
   ];
-}
-
-export function workforceToolMenuPrompt(menu: PreparedWorkforceToolMenu): string {
-  return composeDeclaredPrompt(workforceToolMenuPromptParts(menu), "\n\n");
 }
 
 function validatePlannerBindings(input: {

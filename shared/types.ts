@@ -28,7 +28,6 @@ import type {
 import type { BrowserProfileImportAPI } from "./browser-profile-import";
 import type { BrowserSessionProbeResult } from "./browser-session-probe";
 export type { BrowserSessionProbeResult } from "./browser-session-probe";
-import type { OberonTitleSpec } from "./oberon-titles";
 import type { OneSurfaceManifestV1 } from "./one-surface";
 import type { DurableOneSurfaceResult } from "./one-surface-durable";
 import type { OneFriendlyFollowupPlanV1 } from "./one-friendly-followups";
@@ -169,15 +168,6 @@ import type {
   PluginInstallReceipt,
   PluginProofReceipt,
 } from "./plugin-builder";
-import type {
-  ProductExtensionInstallReceipt,
-  ProductExtensionStatus,
-  ProductExtensionUninstallReceipt,
-  ProductExtensionViewBounds,
-  ProductExtensionViewStatus,
-  ScienceSuiteInstallReceipt,
-  ScienceSuiteStatus,
-} from "./product-extension";
 import type {
   GetOneHubDerivativeDraftInput,
   OneHubDerivativeDraft,
@@ -459,16 +449,6 @@ export type {
   PluginProofReceipt,
 } from "./plugin-builder";
 export type {
-  ProductExtensionInstallReceipt,
-  ProductExtensionStatus,
-  ProductExtensionUninstallReceipt,
-  ProductExtensionViewBounds,
-  ProductExtensionViewStatus,
-  ScienceSuiteInstallProgress,
-  ScienceSuiteInstallReceipt,
-  ScienceSuiteStatus,
-} from "./product-extension";
-export type {
   CreateOneValueClosureInput,
   OneOriginalPreservationStatus,
   OneTrustedOutcomeEvidence,
@@ -700,13 +680,6 @@ export type {
   PortableExperiencePack,
   PortableExperienceVisibility,
 } from "./experience";
-export type {
-  OberonLowerThird,
-  OberonSubtitleCue,
-  OberonTextStyle,
-  OberonTitleCard,
-  OberonTitleSpec,
-} from "./oberon-titles";
 export type {
   MultimodalModality,
   MultimodalProvider,
@@ -1989,7 +1962,7 @@ export interface Chat {
   /** Exact chat-scoped orchestrator pin. null means follow the role default. */
   runtimeSelection?: RuntimeSelection | null;
   /**
-   * The screen pack that shows this chat (PLAN Science S6): "science" for a Science conversation's common record. Its own
+   * The screen pack that shows this chat (legacy rows only: an earlier build tagged its screen-pack conversations). Its own
    * screen lists it; Work lists never do (they list `user` chats), and One and the phone label it with the pack. Absent on
    * ordinary Work/One chats and on older hosts.
    */
@@ -2940,7 +2913,7 @@ export interface ComputerUsePreview {
 export interface BrowserApprovalRequestEvent {
   requestId: string;
   /** Main-minted execution ownership, never inferred from the visible page. */
-  owner: { surface: "one" | "work" | "science"; chatId: string | null; sessionKey: string; context?: "build" } | null;
+  owner: { surface: "one" | "work"; chatId: string | null; sessionKey: string; context?: "build" } | null;
   site: string;
   actionType: string;
   summary: string;
@@ -5575,7 +5548,7 @@ export type UsageProviderErrorCode =
   | "local_estimate";
 
 /** 사용량을 기계 판독할 수 있고 명시 재시도를 지원하는 Provider allowlist. */
-export type UsageRetryProviderId = "claude-code" | "codex" | "kimi" | "grok";
+export type UsageRetryProviderId = "claude-code" | "codex" | "kimi";
 
 /** Provider-owned purchased credits, in the provider's own credit units. */
 export interface ProviderUsageCredits {
@@ -5956,170 +5929,7 @@ export interface MigrationResult {
   warnings: string[];
 }
 
-// ── Oberon real render jobs ───────────────────────────────────
-export type OberonRenderProvider = "google-gemini-veo" | "google-enterprise-veo" | "grok-cli-video";
-export type OberonRenderJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-export type OberonRenderFileKind =
-  | "clip_mp4"
-  | "master_mp4"
-  | "master_mov"
-  | "master_wav"
-  | "titled_mp4"
-  | "titled_mov";
-export type OberonRenderClipStatus = "queued" | "generating" | "ready" | "failed";
-
-export interface OberonRenderShotInput {
-  shotId: string;
-  index: number;
-  durationSec: number;
-  aspectRatio: string;
-  prompt: string;
-  negativePrompt?: string;
-  providerId?: string;
-  providerMode?: string;
-  firstFrame?: {
-    absPath?: string;
-    imageBytes?: string;
-    mimeType: string;
-  };
-  /** END 프레임 — Veo가 이 이미지로 정확히 끝나도록 보간(START/END 체이닝). firstFrame이 있을 때만 적용. */
-  lastFrame?: {
-    absPath?: string;
-    imageBytes?: string;
-    mimeType: string;
-  };
-  /** 이 샷의 첫 프레임이 직전 샷(id)의 END 프레임에서 이어짐 — 프롬프트에 연속성 지시로 반영. */
-  chainedFromShotId?: string;
-}
-
-export interface OberonRenderRequest {
-  productionId: string;
-  title: string;
-  aspectRatio: string;
-  shots: OberonRenderShotInput[];
-  /** Live renders are capped by default to avoid surprise spend. */
-  maxShots?: number;
-  takesPerShot?: number;
-  provider?: OberonRenderProvider;
-  model?: string;
-  resolution?: "720p" | "1080p" | "4k";
-  /** 타이틀/로어서드/자막 결정적 번인 스펙 (있으면 *_titled.mp4 추가 생성). */
-  titles?: OberonTitleSpec;
-}
-
-export interface OberonRenderFile {
-  id: string;
-  kind: OberonRenderFileKind;
-  name: string;
-  label: string;
-  absPath: string;
-  url: string;
-  mime: string;
-  sizeBytes: number;
-}
-
-export interface OberonRenderClip {
-  shotId: string;
-  takeId: string;
-  attempt: number;
-  status: OberonRenderClipStatus;
-  provider: OberonRenderProvider;
-  model: string;
-  prompt: string;
-  absPath?: string;
-  url?: string;
-  mime?: string;
-  sizeBytes?: number;
-  error?: string;
-  createdAtMs: number;
-}
-
-export interface OberonRenderProgress {
-  phase: "queued" | "generating" | "assembling" | "complete" | "failed" | "cancelled";
-  totalClips: number;
-  completedClips: number;
-  currentShotId?: string;
-  percent: number;
-}
-
-export interface OberonRenderJob {
-  id: string;
-  productionId: string;
-  title: string;
-  provider: OberonRenderProvider;
-  model: string;
-  status: OberonRenderJobStatus;
-  outputDir: string;
-  progress: OberonRenderProgress;
-  clips: OberonRenderClip[];
-  files: OberonRenderFile[];
-  message: string;
-  error?: string;
-  warnings: string[];
-  createdAtMs: number;
-  updatedAtMs: number;
-}
-
-// ── Oberon local motion graphics jobs ─────────────────────────
-export type OberonMotionAdJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-export type OberonMotionAdFileKind = "motion_mp4" | "html_preview" | "prompt_pack" | "manifest_json";
-
-export interface OberonMotionAdRequest {
-  productionId?: string;
-  title?: string;
-  brand?: string;
-  concept?: string;
-  aspectRatio?: "16:9" | "9:16";
-  durationSec?: number;
-  fps?: number;
-  width?: number;
-  height?: number;
-  /** 고객 로고 — 이미지 URL/로컬 절대경로/data-uri. 없으면 브랜드 이니셜 모노그램. */
-  logoSource?: string;
-  /** 브랜드 강조색 #hex. 없으면 브랜드명에서 결정적으로 선택. */
-  accentColor?: string;
-  outputDir?: string;
-}
-
-export interface OberonMotionAdFile {
-  id: string;
-  kind: OberonMotionAdFileKind;
-  name: string;
-  label: string;
-  absPath: string;
-  url: string;
-  mime: string;
-  sizeBytes: number;
-}
-
-export interface OberonMotionAdProgress {
-  phase: "queued" | "rendering_frames" | "encoding" | "complete" | "failed" | "cancelled";
-  totalFrames: number;
-  completedFrames: number;
-  percent: number;
-}
-
-export interface OberonMotionAdJob {
-  id: string;
-  productionId?: string;
-  title: string;
-  brand: string;
-  status: OberonMotionAdJobStatus;
-  outputDir: string;
-  progress: OberonMotionAdProgress;
-  files: OberonMotionAdFile[];
-  message: string;
-  error?: string;
-  warnings: string[];
-  durationSec: number;
-  fps: number;
-  width: number;
-  height: number;
-  createdAtMs: number;
-  updatedAtMs: number;
-}
-
-// ── Oberon image-to-video (애니메이션 스튜디오) ──────────────
+// ── Multimodal image-to-video ──────────────────────────────
 export type MultimodalVideoProvider = "runway" | "luma" | "veo" | "seedance" | "kling" | "grok";
 export type MultimodalVideoJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
@@ -6151,7 +5961,7 @@ export interface MultimodalVideoFile {
   verification?: import("./media-output").MediaOutputVerification;
 }
 
-export interface OberonAnimateProgress {
+export interface MultimodalVideoProgress {
   phase: "queued" | "submitting" | "generating" | "downloading" | "verifying" | "complete" | "failed" | "cancelled";
   percent: number;
 }
@@ -6169,7 +5979,7 @@ export interface MultimodalVideoJob {
     version: number;
   };
   outputDir: string;
-  progress: OberonAnimateProgress;
+  progress: MultimodalVideoProgress;
   files: MultimodalVideoFile[];
   message: string;
   error?: string;
@@ -6200,9 +6010,6 @@ export interface MultimodalVideoKeyStatus {
   grokApi?: boolean;
 }
 
-// ── Oberon text planning jobs ──────────────────────────────────
-export type OberonPlanRuntime = "claude-code" | "codex" | "antigravity";
-
 /** Optional, main-process-owned OpenCrab ontology enrichment. No endpoint or result body crosses IPC. */
 export interface OpenCrabReadiness {
   state: "absent" | "needs-credential" | "disabled" | "ready" | "unreachable";
@@ -6211,138 +6018,6 @@ export interface OpenCrabReadiness {
   configured: boolean;
   connected: boolean;
   reason?: string;
-}
-
-export interface OpenCrabEnrichment {
-  requested: boolean;
-  used: boolean;
-  reason?: string;
-  /** Main-owned safe projection. No ontology result text crosses IPC. */
-  evidenceCount?: number;
-  matchedQueryTerms?: string[];
-}
-
-export interface OberonPlanRequest {
-  productionId?: string;
-  brief: JsonObject;
-  runtime?: OberonPlanRuntime | string;
-  runtimeLabel?: string;
-  premium?: boolean;
-  /** Explicit per-run consent. False/omitted preserves the current local-only planning flow. */
-  useOpenCrab?: boolean;
-}
-
-export interface OberonPlanResult {
-  ok: boolean;
-  runtime: OberonPlanRuntime | string;
-  runtimeLabel: string;
-  patch?: JsonObject;
-  rawText?: string;
-  error?: string;
-  warnings: string[];
-  createdAtMs: number;
-  openCrab?: OpenCrabEnrichment;
-}
-
-// ── Oberon keyframe image jobs ─────────────────────────────────
-export type OberonKeyframeProvider = "codex-imagegen-cli" | "google-imagen" | "grok-cli-image";
-export type OberonKeyframeJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-
-export type OberonKeyframeAssetKind = "first_frame" | "last_frame" | "master_sheet" | "storyboard_sheet";
-
-export interface OberonKeyframeShotInput {
-  shotId: string;
-  index: number;
-  aspectRatio: string;
-  prompt: string;
-  negativePrompt?: string;
-  cameraSize?: string;
-  continuityRefs?: string[];
-  /** START/END 프레임 체이닝 — "last"면 샷의 END 프레임을 생성(파일명·자산 kind 반영). 기본 "first". */
-  frameRole?: "first" | "last";
-  /** 자산 종류 오버라이드 — 마스터 시트/콘티 시트 생성 시 사용. */
-  assetKind?: OberonKeyframeAssetKind;
-}
-
-export interface OberonKeyframeRequest {
-  productionId: string;
-  title: string;
-  aspectRatio: string;
-  shots: OberonKeyframeShotInput[];
-  maxShots?: number;
-  provider?: OberonKeyframeProvider;
-  model?: string;
-  imageSize?: "1K" | "2K";
-}
-
-export interface OberonKeyframeAsset {
-  id: string;
-  shotId: string;
-  kind: OberonKeyframeAssetKind;
-  provider: OberonKeyframeProvider;
-  model: string;
-  prompt: string;
-  absPath: string;
-  url: string;
-  mime: string;
-  sizeBytes: number;
-  createdAtMs: number;
-}
-
-export interface OberonKeyframeProgress {
-  phase: "queued" | "generating" | "complete" | "failed" | "cancelled";
-  totalImages: number;
-  completedImages: number;
-  currentShotId?: string;
-  percent: number;
-}
-
-export interface OberonKeyframeJob {
-  id: string;
-  productionId: string;
-  title: string;
-  provider: OberonKeyframeProvider;
-  model: string;
-  status: OberonKeyframeJobStatus;
-  outputDir: string;
-  progress: OberonKeyframeProgress;
-  assets: OberonKeyframeAsset[];
-  message: string;
-  error?: string;
-  warnings: string[];
-  createdAtMs: number;
-  updatedAtMs: number;
-}
-
-// ── Oberon 시트 생성 (마스터 시트 · 콘티 시트 · 컷 분해 시트) ──
-// 프롬프트는 shared/oberon-sheets.ts 빌더로 만들고, 생성은 키프레임 엔진을 재사용한다.
-export type OberonSheetKindInput =
-  | "master_sheet_v1"
-  | "master_sheet_v2"
-  | "storyboard_overview"
-  | "cut_breakdown"
-  // 커버리지 워크플로우: 3x3 그리드 / 4단 스택 / 스토리보드 시퀀스.
-  | "scene_grid_3x3"
-  | "scene_stack_4"
-  | "storyboard_sequence";
-
-export interface OberonSheetItemInput {
-  /** 시트 id — 캐릭터 시트면 reference id, 콘티면 "storyboard_overview" 등. */
-  id: string;
-  kind: OberonSheetKindInput;
-  /** shared/oberon-sheets 빌더가 만든 완성 프롬프트. */
-  prompt: string;
-  /** normalizeAspect 입력 기준 비율 (기본: kind별 sheetAspect). */
-  aspectRatio?: string;
-}
-
-export interface OberonSheetRequest {
-  productionId: string;
-  title: string;
-  sheets: OberonSheetItemInput[];
-  provider?: OberonKeyframeProvider;
-  model?: string;
-  imageSize?: "1K" | "2K";
 }
 
 // ── Hephaestus 엔진 브리지 ──────────────────────────────────────────────────
@@ -7483,7 +7158,6 @@ export interface AgentlasIpc {
     /** The screen really showed these claim / key ids to the owner; Main refuses unless the window is visible and not minimized. Only this makes the computer say "seen". */
     noticeShown: (input: { ids: string[] }) => Promise<{ ok: boolean; code?: string; sent?: number }>;
     /** Passing power is only REQUESTED here; it runs from the Main-owned confirmation window (`confirm_window_unavailable` until that window exists). */
-    requestTrustPhone: (input: { deviceId: string }) => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     requestRevokeKey: (input: { kid: string }) => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     /** The first move of the personal agent to this computer (contracts/one-home-move.md §5). `not_ready` carries `detail` (the one readiness code); `reauth_required` carries an actionId for oneHome.reauth. */
     startMoveHere: () => Promise<{ ok: boolean; code?: string; detail?: string; actionId?: string }>;
@@ -7523,19 +7197,7 @@ export interface AgentlasIpc {
     /** [Try again] on the line: read the list now and learn only whether it could be read (`server_unreachable` when not); the items are dropped in Main. */
     waitingCheck: () => Promise<{ ok: boolean; code?: string }>;
   };
-  /** First-party product extensions are signed, separately installed products. */
-  productExtensions: {
-    scienceStatus: () => Promise<ProductExtensionStatus>;
-    scienceOutputScope: () => Promise<{ projectId: string; conversationId: string; chatId: string } | null>;
-    scienceSuiteStatus: () => Promise<ScienceSuiteStatus>;
-    installScience: () => Promise<ProductExtensionInstallReceipt>;
-    installScienceSuite: () => Promise<ScienceSuiteInstallReceipt>;
-    setScienceEnabled: (enabled: boolean) => Promise<ProductExtensionStatus>;
-    uninstallScience: () => Promise<ProductExtensionUninstallReceipt>;
-    openScienceView: (bounds: ProductExtensionViewBounds, leaseId: string) => Promise<ProductExtensionViewStatus>;
-    setScienceViewBounds: (bounds: ProductExtensionViewBounds, leaseId: string) => Promise<{ ok: boolean }>;
-    closeScienceView: (leaseId: string) => Promise<{ ok: true }>;
-  };
+
   /**
    * Resident judgment bridge for renderer style/format inference. Narrow and
    * kind-allowlisted in Main; a missing model returns the caller's fallback
@@ -8021,7 +7683,7 @@ export interface AgentlasIpc {
     getSettings: () => Promise<MultimodalSettings>;
     saveSettings: (settings: Partial<MultimodalSettings>) => Promise<MultimodalSettings>;
     status: () => Promise<MultimodalProviderStatus[]>;
-    /** 생성 엔진 — Oberon/T-rex 스튜디오에서 적출(2026-08-21). */
+    /** 생성 엔진. */
     generateImage: (payload: { model?: "codex" | "gemini" | "auto"; prompt: string }) => Promise<MultimodalImageResult>;
     imageProviders: () => Promise<{ codex: boolean; gemini: boolean }>;
     startVideo: (request: MultimodalVideoRequest) => Promise<MultimodalVideoJob>;
@@ -8030,7 +7692,6 @@ export interface AgentlasIpc {
     openVideoOutput: (id: string) => Promise<{ ok: boolean; message: string }>;
     videoKeyStatus: () => Promise<MultimodalVideoKeyStatus>;
   };
-  /** Oberon real render bridge — API keys stay in the Electron main process. */
   team: {
     list: () => Promise<InstalledAgent[]>;
     install: (slug: string) => Promise<InstalledAgent>;
@@ -9468,7 +9129,7 @@ export interface SettledToolApproval {
   decidedAt: string;
   /**
    * Which of the owner's devices answered the card: this desktop's screen or the phone. Absent for an expired card, an automatic approval, an answer given through a path that does not say
-   * (the personal agent relaying the owner's message, the background service's own science switch), and every row written before the ledger kept it (Agentlas 2.0 BB-1a). Never guessed.
+   * (the personal agent relaying the owner's message, a background service switch), and every row written before the ledger kept it (Agentlas 2.0 BB-1a). Never guessed.
    */
   device?: "desktop" | "phone";
   /**
@@ -9728,9 +9389,9 @@ export interface OneHomeStatus {
   } | null;
   readAt: number | null;
   phones: Array<{
-    deviceId: string; name: string; pairedVia: string | null; vouch: "eligible" | "owner_press_needed" | "not_eligible";
-    /** The phone's key id and whether the server has a line for it. The key material and the confirmation number are not given to this window. */
-    kid?: string; keyRegistered?: boolean;
+    deviceId: string; name: string; pairedVia: string | null; vouch: "eligible" | "not_eligible";
+    /** The phone's key id. The key material is not given to this window. */
+    kid?: string;
     /** True when the connected desktop of now vouched for this phone's key (can work on the desktop); the window shows the two lists by it. Absent from an older Main (then `vouch` decides). */
     desktopWork?: boolean;
     /** When this desktop recorded the QR connection (ms), or null. */

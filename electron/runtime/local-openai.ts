@@ -1,6 +1,5 @@
 import { schemaFallbackPromptPart, observationSystemWithSchema } from "../../shared/runtime-capabilities";
 import { trackTurnActivity } from "./turn-activity";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 // OpenAI 호환 로컬 서버(LM Studio / MLX 등) 공용 감지 + 실호출.
 // Ollama(runtime/ollama.ts)와 달리 이들은 "표준 OpenAI" 엔드포인트를 쓴다:
 //   - 모델 목록: GET  {host}/v1/models           → { data: [{ id }] }
@@ -83,7 +82,6 @@ export function makeLocalOpenAiRunner(
   } = {},
 ): Runner {
   const run = async (req: RunnerRequest, events: RunnerEvents): Promise<RunnerResult> => {
-    assertScienceRecoveryRequest(req, runtimeKind);
     const host = hostFn();
     const model = req.model?.trim();
     // No model id: a typed refusal before any request (A4 C6.2), never a throw the host reads as "may have acted".
@@ -91,7 +89,7 @@ export function makeLocalOpenAiRunner(
     // Capture before any callback/await so the optional metadata read cannot
     // silently observe a different selection or invocation halfway through.
     const loadedBinding = { model: req.model, signal: req.signal, capability: req.agentContext,
-      science: req.scienceRecoveryCapability, chatId: req.chatId, agentId: req.agentId,
+      chatId: req.chatId, agentId: req.agentId,
       approvalChatId: req.approvalChatId, permission: req.permission };
 
     events.onStatus(tStatus(req.locale, "callingBackend", { backend: req.backendLabel }));
@@ -99,18 +97,16 @@ export function makeLocalOpenAiRunner(
     // A managed resident reports its exact n_ctx. Generic compatible servers
     // may only have catalog metadata; unknown is explicitly an estimate.
     const contextWindow = await options.contextWindowFn?.();
-    assertScienceRecoveryRequest(req, runtimeKind);
     let loadedContextLength: number | undefined;
     if (contextWindow === undefined && options.loadedInstanceContextLengthFn) {
       const original = loadedBinding;
       const assertCurrent = () => {
         if (req.model !== original.model || req.signal !== original.signal || req.agentContext !== original.capability
-          || req.scienceRecoveryCapability !== original.science || req.chatId !== original.chatId
+          || req.chatId !== original.chatId
           || req.agentId !== original.agentId || req.approvalChatId !== original.approvalChatId || req.permission !== original.permission)
           loadedCapacityFailure("local_loaded_capacity_request_binding_changed");
         original.signal?.throwIfAborted();
         if (original.capability) agentContextHostBinding(original.capability).assertCurrent();
-        assertScienceRecoveryRequest(req, runtimeKind);
       };
       assertCurrent();
       loadedContextLength = await options.loadedInstanceContextLengthFn(Object.freeze({ host, model, signal: original.signal, assertCurrent }));
@@ -138,7 +134,6 @@ export function makeLocalOpenAiRunner(
       contextWindow !== undefined ? "managed-local" : undefined,
       req.surfaceGate === "exclude" ? "exclude" : surfaceGate,
       undefined,
-      req.sciencePromptProfile,
       req.judgmentOnly === true ? "host-judgment" : undefined,
       withSchema && req.outputSchema ? [schemaFallbackPromptPart(req.outputSchema.schema)] : undefined,
       req.systemPromptComposition,
@@ -200,12 +195,11 @@ export function makeLocalOpenAiRunner(
             const original = loadedBinding;
             const assertCurrent = () => {
               if (req.model !== original.model || req.signal !== original.signal || req.agentContext !== original.capability
-                || req.scienceRecoveryCapability !== original.science || req.chatId !== original.chatId
+                || req.chatId !== original.chatId
                 || req.agentId !== original.agentId || req.approvalChatId !== original.approvalChatId || req.permission !== original.permission)
                 loadedCapacityFailure("local_loaded_capacity_request_binding_changed");
               original.signal?.throwIfAborted();
               if (original.capability) agentContextHostBinding(original.capability).assertCurrent();
-              assertScienceRecoveryRequest(req, runtimeKind);
             };
             const value = await options.loadedInstanceContextLengthFn!(Object.freeze({ host, model, signal: original.signal, assertCurrent }));
             return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;

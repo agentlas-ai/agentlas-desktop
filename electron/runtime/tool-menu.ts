@@ -93,7 +93,7 @@ const DIRECT_ENTRY_TOOLS = new Set(["harness_search", "harness_describe", "harne
  * Goal turn guidance goal_* (2026-10-28: an instruction that names a tool the model cannot see makes a small model call it
  * anyway; the provider drops the unlisted call and the turn ends as an empty answer). The private gate
  * test-prompt-named-tools-exposed.cjs fails when a prompt names an app tool that is not listed here.
- * A host tool server's declared first list (host-tool-servers.ts; Science: core tools and the project's Labs) is direct for the
+ * A host tool server's declared first list (host-tool-servers.ts) is direct for the
  * same reason: it is what the turn's prompt and project declare the model works with; only the rest waits behind the menu.
  */
 export const PROMPT_NAMED_APP_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({

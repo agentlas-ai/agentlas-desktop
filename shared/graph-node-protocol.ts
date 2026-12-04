@@ -307,36 +307,6 @@ export function toHumanText(envelope: NodeOutputEnvelope | null | undefined): st
   }
 }
 
-/** 봉투를 읽는다. **모르는 판은 거절한다** — 최선을 다해 읽지 않는다(R4). */
-export function parseNodeEnvelope(raw: unknown): NodeOutputEnvelope | null {
-  if (!raw || typeof raw !== "object") return null;
-  const value = raw as Partial<NodeOutputEnvelope>;
-  // 미지 major = fail-closed. 최선을 다해 읽지 않는다(06 §2.3).
-  if (value.wire !== GRAPH_WIRE || value.kind !== NODE_OUTPUT_KIND) return null;
-  if (typeof value.nodeId !== "string" || !value.nodeId) return null;
-  const result = value.result as NodeResult | undefined;
-  if (!result || typeof result !== "object") return null;
-  const kinds = ["text", "json", "blob", "none"];
-  if (!kinds.includes((result as { kind?: string }).kind ?? "")) return null;
-  return {
-    wire: GRAPH_WIRE,
-    kind: NODE_OUTPUT_KIND,
-    nodeId: value.nodeId,
-    nodeLabel: typeof value.nodeLabel === "string" && value.nodeLabel ? value.nodeLabel : value.nodeId,
-    result,
-    notes: Array.isArray(value.notes)
-      ? value.notes.filter((note): note is NodeNote => !!note && typeof note === "object" && typeof (note as NodeNote).text === "string")
-      : [],
-    meta: {
-      source: value.meta?.source ?? "declared",
-      externalized: value.meta?.externalized === true,
-      ...(value.meta?.runtime ? { runtime: value.meta.runtime } : {}),
-      ...(typeof value.meta?.tokens === "number" ? { tokens: value.meta.tokens } : {}),
-      ...(typeof value.meta?.originalBytes === "number" ? { originalBytes: value.meta.originalBytes } : {}),
-    },
-  };
-}
-
 /**
  * 선언이 없을 때 이 노드가 바깥에 하는 일. **커널과 화면이 같은 답을 써야 한다.**
  *

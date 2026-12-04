@@ -36,12 +36,3 @@ export interface HistoryEvolutionCandidate {
   feedback:PersonalDataWriteReceipt|null; predecessorId:string|null; createdAt:string; reason:string|null;
 }
 export interface HistoryEvolutionSnapshot { schema:typeof ONE_HISTORY_EVOLUTION_SCHEMA; target:PersonalDataTarget; candidates:HistoryEvolutionCandidate[] }
-export interface OneHistoryEvolutionAPI {
-  snapshot(input:{target:PersonalDataTarget}):Promise<HistoryEvolutionSnapshot>;
-  draft(input:{target:PersonalDataTarget;candidateId:string;expectedRevision:number;commandId:string}):Promise<HistoryEvolutionCandidate>;
-  evaluate(input:{target:PersonalDataTarget;candidateId:string;expectedRevision:number}):Promise<HistoryEvolutionCandidate>;
-  accept(input:{target:PersonalDataTarget;candidateId:string;expectedRevision:number;reviewedHash:string;approvalId:string}):Promise<HistoryEvolutionCandidate>;
-  run(input:{target:PersonalDataTarget;candidateId:string;expectedRevision:number;commandId:string}):Promise<HistoryEvolutionCandidate>;
-  control(input:{target:PersonalDataTarget;candidateId:string;expectedRevision:number;action:"pause"|"resume"|"revoke"|"delete";commandId?:string;expectedControlVersion?:string}):Promise<HistoryEvolutionCandidate>;
-  restore(input:{target:PersonalDataTarget;candidateId:string;expectedRevision:number;versionId:string}):Promise<HistoryEvolutionCandidate>;
-}

@@ -6,13 +6,6 @@ import { ipc } from '@/lib/ipc';
 
 export function workStartBridge(): WorkStartAPI | null { return (ipc() as ReturnType<typeof ipc> & { workStart?: WorkStartAPI })?.workStart ?? null; }
 const STORAGE='agentlas.work-start.pending.v1';
-export function persistWorkStart(input: Omit<WorkStartInput,'intentId'>): WorkStartInput {
-  const body=JSON.stringify(input);let prior:WorkStartInput|null=null;
-  try { prior=JSON.parse(window.localStorage.getItem(STORAGE)??'null'); } catch { /* invalid abandoned draft */ }
-  if(prior){const {intentId,...rest}=prior;if(JSON.stringify(rest)===body)return prior;}
-  const result={intentId:crypto.randomUUID(),...input};const serialized=JSON.stringify(result);window.localStorage.setItem(STORAGE,serialized);
-  if(window.localStorage.getItem(STORAGE)!==serialized)throw new Error('work_start_draft_not_saved');return result;
-}
 export function pendingWorkStart(): WorkStartInput | null { try { const item=JSON.parse(window.localStorage.getItem(STORAGE)??'null');return item&&typeof item.intentId==='string'&&typeof item.prompt==='string'?item:null; }catch{return null;} }
 export function clearWorkStart(intentId:string):void { const pending=pendingWorkStart();if(pending?.intentId===intentId)window.localStorage.removeItem(STORAGE); }
 

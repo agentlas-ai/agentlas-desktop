@@ -31,7 +31,7 @@ export type TriggerEventRunFn = (
   hooks: TriggerDeliveryHooks,
 ) => Promise<TriggerDispatchResult>;
 
-const OWNER = `${process.pid}:${process.argv.includes("--headless-automations") ? "headless" : "gui"}:trigger:${randomUUID()}`;
+const OWNER = `${process.pid}:gui:trigger:${randomUUID()}`;
 const CLAIM_RENEW_MS = 30_000;
 const IDLE_PUMP_MS = 30_000;
 const BUSY_RETRY_MS = 5_000;

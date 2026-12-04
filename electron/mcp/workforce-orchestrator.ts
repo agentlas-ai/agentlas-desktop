@@ -2768,13 +2768,11 @@ export function validateExecutionPreparation(
     wrapper.federatedPreparationDigest,
     "federatedPreparationDigest",
   );
-  // Core seals the wrapper without the local grounding (older engines) or, since Agentlas OS re-seals after it has read the project
-  // slice, with it. goalBinding is bound after either seal. Either seal proves the Hub-sealed content is intact.
-  const sealedWithout = (omitted: ReadonlySet<string>): string => sha256Json(Object.fromEntries(
-    Object.entries(receivedWrapper).filter(([key]) => key !== "federatedPreparationDigest" && !omitted.has(key)),
+  // Core re-seals the wrapper after it has read the project slice (the local grounding is inside the seal); goalBinding is bound after it.
+  const sealed = sha256Json(Object.fromEntries(
+    Object.entries(receivedWrapper).filter(([key]) => key !== "federatedPreparationDigest" && key !== "goalBinding"),
   ));
-  if (!equalSha256(declaredWrapperDigest, sealedWithout(PREPARATION_LOCAL_EXTENSION_KEYS)) &&
-      !equalSha256(declaredWrapperDigest, sealedWithout(new Set(["goalBinding"])))) {
+  if (!equalSha256(declaredWrapperDigest, sealed)) {
     throw new Error("Federated preparation wrapper digest mismatch.");
   }
   const selectedPins = requireArray(

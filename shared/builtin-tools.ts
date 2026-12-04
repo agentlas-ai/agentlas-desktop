@@ -1015,19 +1015,6 @@ export function builtinToolsAsOpenAi(permission: ToolPermission, opts: { canAskU
   }));
 }
 
-/** Anthropic 도구 형식. */
-export function builtinToolsAsAnthropic(permission: ToolPermission, opts: { canAskUser?: boolean; canGenerateImage?: boolean; canBrowserDownload?: boolean; historyWorkTools?:readonly string[]; canConfineShell?: boolean; canWebSearch?: boolean } = {}): {
-  name: string;
-  description: string;
-  input_schema: Record<string, unknown>;
-}[] {
-  return allowedBuiltinTools(permission, opts).map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    input_schema: tool.parameters,
-  }));
-}
-
 /**
  * A failed call that also sent a name the tool does not take (read_file {file_path}) says what the tool takes and which
  * declared name is closest. Added to the failure only; the call is never retried with the near name. Silent when the

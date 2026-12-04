@@ -31,5 +31,3 @@ export function takePreparedUserRow<Row>(chatId: string, text: string, clientInt
   claim.consumed = true;
   return claim.row as Row;
 }
-
-export function preparedUserRowClaimCount(): number { return claims.length; }

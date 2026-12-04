@@ -576,9 +576,3 @@ export function authorizeLocalMediaPath(absPath: string): string | null {
   ];
   return approved.some((rule) => ruleAllows(realTarget, rule)) ? realTarget : null;
 }
-
-/** Test-only reset; production code never revokes durable user picker grants. */
-export function resetFsAccessForTests(): void {
-  grants.clear();
-  durableLoaded = false;
-}

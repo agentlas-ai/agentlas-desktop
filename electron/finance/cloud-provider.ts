@@ -12,5 +12,3 @@ export function installManagedFinanceHostPolicy(ports:readonly {operationId:stri
   const safe=wasManagedOneConfigured()&&['finance.search','finance.query','finance.asset.add','finance.query.save'].every(id=>{const port=ports.find(port=>port.operationId===id);return !!port&&port.callTimeoutMs===60000&&(!['finance.search','finance.query'].includes(id)||port.effectFreeRead!==true);});
   hostPolicy=safe?'managed':'ordinary';
 }
-/** True once the latch above found the Managed quotas and timeouts in place. */
-export function managedFinanceHostPolicyReady():boolean{return hostPolicy==='managed';}

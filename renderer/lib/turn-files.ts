@@ -139,7 +139,6 @@ export function unboundTurnFiles(files: readonly TurnFile[], bound: ReadonlyArra
 
 export const TURN_FILES_CHIP_LIMIT = 3;
 export const TURN_FILES_LIST_ROWS = 8;
-export const TURN_FILE_NAME_MAX_PX = 230;
 
 export function turnFilesCounts(files: readonly Pick<TurnFile, "op">[]): { created: number; edited: number } {
   return { created: files.filter((f) => f.op === "created").length, edited: files.filter((f) => f.op === "edited").length };

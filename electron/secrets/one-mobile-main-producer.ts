@@ -1,9 +1,7 @@
-import {OneVaultError,type OneVaultBinding} from '../../shared/one-vault';
-import type {OneActionAuthorityPort} from '../../shared/one-authority';
+import { OneVaultError } from '../../shared/one-vault';
 import type {MobileBridgeConnectionContext} from '../mobile-bridge/server';
 import {oneVaultDigest} from './one-vault-crypto';
-import {OneVaultPersonalAdapter,type OneVaultPersonalAdapterPorts,type OneVaultPersonalConsent,type OneVaultPersonalSource} from './one-vault-personal-adapter';
-import type {OneVaultRuntime,OneVaultRuntimePolicy,OneVaultRecoveryEvidence,OneVaultOwnerWindow} from './one-vault-runtime';
+import type { OneVaultRuntime, OneVaultOwnerWindow } from './one-vault-runtime';
 import {configureOneMobileNativePorts,currentOneMobileNativeComposition,type OneMobileNativeComposition,type OneMobileNativePorts} from './one-mobile-native';
 
 /** Original installed Main lifetime. Epoch detects invalidation; it is never a source grant. */
@@ -11,54 +9,7 @@ export interface OneMobileMainLifetime {
  readonly signal:AbortSignal;ready():boolean;currentEpoch():number;
  onInvalidated(listener:(reason:'session'|'shutdown')=>void):()=>void;
 }
-export interface OneMobileRetainedConsentPort {
- /** Native owner authenticates the ORIGINAL consent receipt/audit and immutable record.
-  * A readonly SQL row, nativeReceiptId string or recomputed digest alone is insufficient. */
- original(evidence:Readonly<OneVaultRecoveryEvidence>):{record:OneVaultPersonalConsent;stillCurrent():boolean}|null;
-}
-export interface OneMobileRetainedSourcePort {
- /** Current retained-resource ACL owner; an allow applies only to this original effect. */
- current(evidence:Readonly<OneVaultRecoveryEvidence>,original:Readonly<OneVaultPersonalConsent>):{
-  decision:'allow'|'deny'|'unknown';source:OneVaultPersonalSource;revision:string;permissionRevision:string;stillCurrent():boolean;
- }|null;
- grant(binding:Readonly<OneVaultBinding>,evidence:Readonly<OneVaultRecoveryEvidence>):ReturnType<NonNullable<OneVaultRuntimePolicy['currentRecoveryGrant']>>;
-}
-function immutable<T>(value:T):T{const v=structuredClone(value);const freeze=(x:unknown)=>{if(x&&typeof x==='object'){Object.values(x).forEach(freeze);Object.freeze(x)}};freeze(v);return v;}
 function denied(code:'authority_unavailable'|'authority_denied'|'revision_changed'|'secure_route_unavailable'='authority_unavailable'):never{throw new OneVaultError(code)}
-/** Policy fragments for installer5100's EXISTING personalVault slot. This factory does not
- * install a policy, create a consent, enroll keys, query grants or activate a runtime. */
-export function createOneMobilePersonalPolicy(runtime:OneVaultRuntime,ports:{
- personal:OneActionAuthorityPort;active:OneVaultPersonalAdapterPorts;
- retainedConsent:OneMobileRetainedConsentPort|null;retainedSource:OneMobileRetainedSourcePort|null;
- invalidateProviderReadiness:OneVaultRuntimePolicy['invalidateProviderReadiness'];
-}){
- const adapter=new OneVaultPersonalAdapter(runtime,ports.active);
- const retained=(e:Readonly<OneVaultRecoveryEvidence>)=>{
-  try{
-   if(!ports.retainedConsent||!ports.retainedSource)return null;
-   const owner=runtime.currentNativeOwner(),original=ports.retainedConsent.original(immutable(e)),record=original?.record,b=e.request.binding;
-   if(!owner||!original?.stillCurrent()||!record||record.revoked||!record.nativeReceiptId||!record.revision||!record.permissionRevision||b.scope!=='personal'||b.organizationId!==null)return null;
-   const i=record.input,s=i.source;
-   if(i.commandId!==e.commandId||i.runId!==e.runId||i.toolId!=='elevenlabs-audio'||i.envKey!=='ELEVENLABS_API_KEY'||i.storage!=='os-vault'||i.cost!==null||oneVaultDigest(i.operations)!==oneVaultDigest(['store'])||i.sourceDigest!==oneVaultDigest(s)
-    ||b.authorityRevision!==record.revision||b.permissionRevision!==record.permissionRevision||b.principalId!==s.principalId||b.sessionId!==s.sessionId||b.workspaceId!==s.workspaceId||b.resourceId!==s.resourceId||b.payerId!==s.payerId||b.providerWorkspace!==s.providerWorkspace||b.region!==s.region||b.purpose!=='store-credential'||oneVaultDigest(b.operations)!==oneVaultDigest(i.operations)
-    ||owner.principalId!==b.principalId||owner.workspaceId!==b.workspaceId||owner.hostId!==b.hostId)return null;
-   const current=ports.retainedSource.current(immutable(e),immutable(record)),source=current?.source;
-   if(!current||current.decision!=='allow'||!current.stillCurrent()||!source||source.scope!=='personal'||source.organizationId!==null||source.principalId!==owner.principalId||source.sessionId!==owner.sessionId||source.workspaceId!==owner.workspaceId
-    ||source.resourceId!==b.resourceId||source.payerId!==b.payerId||source.providerWorkspace!==b.providerWorkspace||source.region!==b.region||!source.sourceRevision||!source.accountLabel||!current.revision||!current.permissionRevision)return null;
-   const originalDigest=oneVaultDigest(record),sourceDigest=oneVaultDigest(source),ownerDigest=oneVaultDigest(owner);
-   const stillCurrent=()=>{try{const latest=ports.retainedConsent!.original(immutable(e)),next=latest&&ports.retainedSource!.current(immutable(e),immutable(latest.record));return original.stillCurrent()&&current.stillCurrent()&&oneVaultDigest(runtime.currentNativeOwner())===ownerDigest&&!!latest&&latest.stillCurrent()&&oneVaultDigest(latest.record)===originalDigest&&!!next&&next.decision==='allow'&&next.stillCurrent()&&next.revision===current.revision&&next.permissionRevision===current.permissionRevision&&oneVaultDigest(next.source)===sourceDigest}catch{return false}};
-   return{decision:'allow' as const,requestDigest:oneVaultDigest(e.request),sourceDigest:oneVaultDigest(e),principalId:owner.principalId,sessionId:owner.sessionId,workspaceId:owner.workspaceId,authorityRevision:current.revision,permissionRevision:current.permissionRevision,accountLabel:source.accountLabel,originalIntentDigest:oneVaultDigest([i,record.nativeReceiptId]),stillCurrent};
-  }catch{return null;}
- };
- const policy:OneVaultRuntimePolicy={personal:ports.personal,currentIntent:adapter.currentIntent,currentGrant:adapter.currentGrant,
-  currentRecovery:retained,currentRecoveryGrant:async(b,e)=>{
-   const proof=retained(e);if(!proof||!ports.retainedSource||proof.authorityRevision!==b.authorityRevision||proof.permissionRevision!==b.permissionRevision)return{decision:'unknown',revision:'',stillCurrent:()=>false};
-   const lease=await ports.retainedSource.grant(immutable(b),immutable(e));
-   if(!proof.stillCurrent()||lease.decision!=='allow'||lease.revision!==b.authorityRevision||!lease.stillCurrent())return{decision:'unknown',revision:'',stillCurrent:()=>false};
-   return{decision:'allow',revision:lease.revision,stillCurrent:()=>proof.stillCurrent()&&lease.stillCurrent()};
-  },invalidateProviderReadiness:(slot,generation)=>ports.invalidateProviderReadiness(slot,generation)};
- return Object.freeze({policy,approveOriginalPending:adapter.approveOriginalPending.bind(adapter),consumerReady:adapter.consumerReady});
-}
 export type OneMobileNativeDelivery=Awaited<ReturnType<OneMobileNativeComposition['admitProjection']>>|Awaited<ReturnType<OneMobileNativeComposition['admitRecoveryProjection']>>;
 export interface OneMobileMainProducerPorts {
  runtime():OneVaultRuntime|null;readonly lifetime:OneMobileMainLifetime;

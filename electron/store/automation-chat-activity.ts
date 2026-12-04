@@ -76,15 +76,6 @@ export function ownerChatIdsForAutomation(automationId: string): string[] {
   return [...ids];
 }
 
-/** Hidden automation session chat (root or node session) → the conversations it works for. */
-export function ownerChatIdsForAutomationSessionChat(ledgerChatId: string): string[] {
-  const rows = getDb().prepare("SELECT automation_id FROM automation_sessions WHERE ledger_chat_id = ?")
-    .all(ledgerChatId) as Array<{ automation_id: string }>;
-  const ids = new Set<string>();
-  for (const row of rows) for (const id of ownerChatIdsForAutomation(row.automation_id)) ids.add(id);
-  return [...ids];
-}
-
 /** Automations with a live (non-simulation) run right now. */
 export function runningAutomationIds(now: Date = new Date()): string[] {
   const rows = getDb().prepare(

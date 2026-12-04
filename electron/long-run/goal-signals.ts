@@ -27,6 +27,7 @@ import type { EffectObservationDispatcher } from "./effect-observation-tickets";
 import { createDueTimer, type DueSource, type DueTimer, type DueWhy } from "../harness/due-timer";
 import { onDesktopStoreChange, type DesktopStoreChange } from "../store/change-bus";
 import { getDb } from "../store/db";
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 import { earliestHarnessDue, pruneDeadHarnessDue } from "../store/harness-due";
 
 /** A look at one chat waits this long after the last signal for it (several rows of one answer arrive together). */
@@ -350,7 +351,7 @@ export function installGoalSignals(ports: GoalSignalsPorts): GoalSignalsHandle {
   // set up with no instruction of the owner's, a pause the host wrote, a transition that did not finish - is seen when it begins, not at the
   // next time something else happens to call. Rate-limited per chat; a chat with a live turn here is skipped (its end is the signal).
   const runChanged = (runId: string): void => {
-    const row = getDb().prepare("SELECT root_chat_id AS chatId, status FROM long_runs WHERE id = ? AND surface IN ('one','work')").get(runId) as { chatId: string | null; status: string } | undefined;
+    const row = getDb().prepare(`SELECT root_chat_id AS chatId, status FROM long_runs WHERE id = ? AND ${KNOWN_LONG_RUN_SURFACE_SQL}`).get(runId) as { chatId: string | null; status: string } | undefined;
     if (!row?.chatId || ["completed", "failed", "cancelled"].includes(row.status)) return;
     if (!withinRate(row.chatId)) return;
     lookIn(row.chatId, GOAL_LOOK_DEBOUNCE_MS);

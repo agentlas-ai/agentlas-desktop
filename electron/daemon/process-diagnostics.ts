@@ -5,7 +5,7 @@ import { redactOperationalSecrets } from "../invocation/event-secret-redaction";
  *
  * Desktop spawns the service with stdio ignored (daemon/app-launcher.ts), and the service had no uncaughtException or
  * unhandledRejection listener: Node's default ended the process on the first one, so every daemon-owned run (Yotube
- * daemon turns, Hope, Alive, local models, Science) died with no stack and no code (W7 2026-10-17: an EPIPE ended the
+ * daemon turns, Hope, Alive, local models) died with no stack and no code (W7 2026-10-17: an EPIPE ended the
  * service and Main only saw "child exited reason=error"). The 10-11..10-13 "database is locked" failures could not be
  * traced for the same reason: agentlasd.log held lifecycle lines only.
  *

@@ -1,6 +1,6 @@
 import {currentOneMobileSecureAdapter} from "../secrets/one-mobile-secure";
 import { MobilePushService } from "./push";
-import { invocationCurrentTurnControl, stopInvocationRunByOwner } from "../runtime/invocation-owner-control";
+import { stopInvocationRunByOwner } from "../runtime/invocation-owner-control";
 import { desktopGoalControlServices } from "./goal-control";
 import { startWithRetainedMobileBridgePort } from "./port-retry";
 import os from "node:os";
@@ -22,7 +22,6 @@ import {
   loadOrCreateMobileBridgeCredential,
   loadOrCreateMobileBridgeHostIdentity,
   readMobileBridgeEndpointManifest,
-  revokeAllStoredMobileBridgeDevices,
   revokeMobileBridgeDevicesForOtherAccounts,
   writeMobileBridgeEndpointManifest,
   type MobileBridgeEndpointManifest,
@@ -42,11 +41,6 @@ import type { ToolApprovalRequestEvent } from "../../shared/types";
 import type { NativeMobileApprovalAuthorizer, NativeMobileApprovalSource, NativeMobileApprovalSelection } from "../invocation/native-gui-controls";
 import type { MobileNativeToolApprovalPort } from "./authority";
 import type { MobileBridgeConnectionContext, MobileBridgeConnectionLease } from "./server";
-import {
-  createDesktopMobileTerminalControl,
-  type DesktopMobileTerminalControl,
-} from "./terminal-control";
-import type { MobileVisualSessionControl } from "./visual-session";
 import { setOneHomePairingProvider } from "../one/home";
 import { getOneProfile, updateOneProfile } from "../store/one-profile";
 import { onDesktopStoreChange } from "../store/change-bus";
@@ -64,7 +58,6 @@ export interface MobileBridgeRuntimeOptions {
   userDataPath: string;
   appVersion: string;
   displayName?: string;
-  visualSessionControl?: MobileVisualSessionControl;
   nativeToolApprovals?: (authorize: NativeMobileApprovalAuthorizer) => NativeMobileApprovalSource | null;
 }
 
@@ -141,7 +134,6 @@ interface RunningBridge {
   push: MobilePushService | null;
   stopPushObserver: () => void;
   manifest: MobileBridgeEndpointManifest;
-  terminalControl: DesktopMobileTerminalControl;
 }
 
 let running: RunningBridge | null = null;
@@ -319,16 +311,13 @@ async function startBridgeInternal(
       // 폐기된 자격으로 무한 재시도하던 것을 막는 것이지, 새 페어링을 막는 게 아니다.
       if (reason === "device-paired") relay?.clearRepairRequiredLatch();
       // Every revocation that goes through the live pairing lands here (owner removal, a phone's own unpair,
-      // account_inactive, a pairing rollback). A revoked phone can never come back to release the terminal it holds.
+      // account_inactive, a pairing rollback). A revoked phone can never answer a phone tool again.
       if (reason === "device-revoked") {
         try {
           for (const device of pairing.listDevices()) {
-            if (device.revokedAt !== null) {
-              authority.revokePhoneToolsForDevice(device.deviceId);
-              releaseTerminalLeasesOfDevice(authority, device.deviceId);
-            }
+            if (device.revokedAt !== null) authority.revokePhoneToolsForDevice(device.deviceId);
           }
-        } catch { console.warn("[mobile-bridge] terminal lease hand-back after a revocation could not read the device store"); }
+        } catch { console.warn("[mobile-bridge] phone tool revocation after a revocation could not read the device store"); }
       }
       try { push?.prune(); } catch { console.warn("[mobile-push] registration store unavailable"); }
       emitMobileBridgeStateChange(reason);
@@ -336,7 +325,6 @@ async function startBridgeInternal(
   });
   const replayStore = new MobileBridgeRequestReplayStore(options.userDataPath);
   const displayName = (options.displayName?.trim() || os.hostname() || "Agentlas Desktop").slice(0, 160);
-  const terminalControl = createDesktopMobileTerminalControl();
   try {
     push = new MobilePushService({ userDataPath: options.userDataPath, hostId: identity.hostId,
       currentWorkspaceId: () => options.hostAuthority ? (options.hostAuthority.sessionActive() ? options.hostAuthority.workspaceId() : null) : getSessionCookieHeader() ? getAuthSession().workspaceId ?? null : null,
@@ -382,7 +370,6 @@ async function startBridgeInternal(
   const authority = createMobileBridgeAuthority({
     ...(nativeToolApprovals ? { nativeToolApprovals } : {}),
     oneSecure: currentOneMobileSecureAdapter,
-    currentTurnControl: invocationCurrentTurnControl,
     cancelInvocationRun: stopInvocationRunByOwner,
     ...(push ? { mobilePush: push } : {}),
     goalControl: options.hostAuthority?.goalControl === false ? undefined : desktopGoalControlServices(),
@@ -401,8 +388,6 @@ async function startBridgeInternal(
       if (!active || !paired) return "unknown";
       return active === paired ? "ok" : "mismatch";
     },
-    terminalControl,
-    visualSessionControl: options.visualSessionControl,
     onError: (error) => console.error("[mobile-bridge-authority]", error.message),
   });
   let server: AgentlasMobileBridgeServer | null = null;
@@ -514,7 +499,7 @@ async function startBridgeInternal(
       });
     }
     { const stopPush = stopPushObserver; stopPushObserver = () => { stopPush(); stopPlaces(); }; }   // one stop for both observers (the place link ends with the bridge)
-    running = { authority, pairing, accountPairing, server, relay, push, stopPushObserver, manifest, terminalControl };
+    running = { authority, pairing, accountPairing, server, relay, push, stopPushObserver, manifest };
     relay.start();
     void push?.flushPending().catch(() => console.warn("[mobile-push] queue flush unavailable")); // a queue that survived a restart
     emitMobileBridgeStateChange("runtime-started");
@@ -526,7 +511,6 @@ async function startBridgeInternal(
     push?.dispose();
     relay?.stop();
     if (server) await server.close().catch(() => {});
-    await terminalControl.dispose();
     pairing.dispose();
     authority.dispose();
     throw error;
@@ -543,7 +527,6 @@ async function stopRunningBridge(emitStopped: boolean): Promise<void> {
     state.relay.stop();
     await state.server.close();
   } finally {
-    await state.terminalControl.dispose();
     state.pairing.dispose();
     state.authority.dispose();
     if (emitStopped) emitMobileBridgeStateChange("runtime-stopped");
@@ -676,21 +659,6 @@ export function revokeMobileBridgeDevice(deviceId: string): { ok: boolean } {
 }
 
 /**
- * Terminal ownership lives in the authority and only its owner can release it, so a phone revoked while holding one
- * (or reinstalled under a new deviceId) would freeze the terminal for every other phone and pause the Desktop agent
- * for good. Idempotent and best effort: the authority retries a refusing controller and finally resets its own lease.
- */
-function releaseTerminalLeasesOfDevice(
-  authority: Pick<MobileBridgeAuthorityHandle, "releaseTerminalLeasesForDevice">,
-  deviceId: string,
-): void {
-  const failed = (error: unknown) => console.warn(
-    `[mobile-bridge] terminal lease hand-back for a revoked device failed: ${error instanceof Error ? error.message : String(error)}`,
-  );
-  try { void authority.releaseTerminalLeasesForDevice(deviceId).catch(failed); } catch (error) { failed(error); }
-}
-
-/**
  * Reconciles pairing credentials against the account now signed in.
  *
  * Only a PROVEN identity change revokes: a credential whose recorded workspace
@@ -737,38 +705,11 @@ export function reconcileMobileBridgeDevicesForAccount(
   try { state.push?.prune(); } catch { console.warn("[mobile-push] registration store unavailable"); }
   for (const deviceId of revoked) {
     state.server.disconnectDevice(deviceId);
-    // revokeMobileBridgeDevicesForOtherAccounts writes the store directly, so no "device-revoked" change reaches onChanged.
-    releaseTerminalLeasesOfDevice(state.authority, deviceId);
   }
   if (revoked.length > 0) {
     console.warn(`[mobile-bridge] revoked ${revoked.length} device(s) bound to a different account`);
   }
   return { revoked: revoked.length };
-}
-
-/**
- * Explicit, user-initiated wipe (Settings → remove every paired phone). This
- * is the ONLY path that may revoke credentials without proof of an account
- * change, because the user asked for it.
- */
-export function revokeAllMobileBridgeDevicesByOwner(
-  fallbackUserDataPath?: string,
-): { revoked: number } {
-  const state = running;
-  if (!state) {
-    const userDataPath = runtimeOptions?.userDataPath ?? fallbackUserDataPath;
-    if (!userDataPath) return { revoked: 0 };
-    return { revoked: revokeAllStoredMobileBridgeDevices(userDataPath).length };
-  }
-  state.pairing.dispose();
-  let revoked = 0;
-  for (const device of state.pairing.listDevices()) {
-    if (device.revokedAt !== null) continue;
-    if (!state.pairing.revokeDevice(device.deviceId, "owner_removed_all")) continue;
-    revoked += 1;
-    state.server.disconnectDevice(device.deviceId);
-  }
-  return { revoked };
 }
 
 export async function stopAgentlasMobileBridge(): Promise<void> {

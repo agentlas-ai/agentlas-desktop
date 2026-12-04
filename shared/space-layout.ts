@@ -23,8 +23,6 @@
  */
 
 export const SPACE_MAX_PANES = 4;
-export const SPACE_MAX_TABS_PER_PANE = 1;
-export const SPACE_MAX_TABS_TOTAL = SPACE_MAX_PANES;
 export const SPACE_WEIGHT_TOTAL = 1000;
 /** The column line never goes closer than this share (of 1000, of the row) to either side by a drag or a keyboard step. */
 export const SPACE_MIN_WEIGHT = 150;
@@ -202,7 +200,6 @@ export function findTab(space: SpaceState, chatId: string): { pane: number; tab:
 }
 
 export const openChatIds = (space: SpaceState): string[] => space.panes.flatMap((pane) => pane.tabs.map((tab) => tab.chatId));
-export const totalTabs = (space: SpaceState): number => space.panes.reduce((count, pane) => count + pane.tabs.length, 0);
 
 /** Drops empty panes, fixes `active` and `focus`, and writes the column weights again. Every operation ends here. */
 function settle(layout: HomeLayout, preferredFocus?: string | null, shareOverride?: number): HomeLayout {
@@ -253,14 +250,6 @@ export function openBlock(source: HomeLayout, ref: OpenRef, how: OpenHow = "repl
   const space = source.space;
   if (!isSafeId(ref.chatId) || space.panes.length === 0 || findTab(space, ref.chatId)) return null;
   return how === "new-pane" ? blockForNewPane(space, limits) : null;
-}
-
-/**
- * The New chat start screen asks for a pane of its own, like a chat opened with `new-pane`: refused for lack of room when no more panes fit. The start is
- * the one request with no chat id yet, so it is asked here instead of through `openBlock`. No pane open = the start fills the Space (never refused).
- */
-export function newChatBlock(source: HomeLayout, limits: SpaceLimits = {}): RoomBlock | null {
-  return source.space.panes.length === 0 ? null : blockForNewPane(source.space, limits);
 }
 
 /** A refusal notice is a statement about the layout as it was: once a pane has closed (or the window grew) so that one more fits, it no longer holds and must go. */

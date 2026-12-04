@@ -56,7 +56,3 @@ export function retainNotification<T extends RetainableNotification>(notificatio
   notification.on("failed", release);
   return notification;
 }
-
-export function liveNotificationCount(): number {
-  return live.size;
-}

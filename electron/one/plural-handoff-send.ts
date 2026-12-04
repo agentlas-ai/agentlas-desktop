@@ -367,8 +367,6 @@ export function startPluralSenderIntake(): { stop(): void; sender: PluralSender 
   if (last) onAnswer(last);
   return { sender, stop: () => off() };
 }
-/** Test hook. */
-export function __resetPluralSenderForTest(): void { own?.stop(); own = null; }
 
 /**
  * The lineage of a conversation: the row id when its Work was started from a hand-off row (a received Work), else null. A received Work never hands on (and has no `hand_off` in its list; this is the second lock).

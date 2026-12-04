@@ -6,7 +6,7 @@
  *
  * Measured before this (isolated app, fake CLI, 2026-09-28):
  * - the update button refused while a turn ran ("현재 작업이 끝나면 업데이트할 수 있어요"); it
- *   counted chat turns only, so automations/Alive/Science never blocked it;
+ *   counted chat turns only, so automations/Alive never blocked it;
  * - the owner's way out was to stop the turn, which cancelled a running Goal outright;
  * - a turn cut by the quit landed as `invoke_failed` / `invoke-threw` with no cause (reads as a
  *   crash), and nothing continued a plain chat turn after the restart.
@@ -27,9 +27,9 @@ export const UPDATE_RESUME_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** Owner brief: cap the checkpoint wait at a few seconds, then proceed with leftovers marked. */
 export const UPDATE_CHECKPOINT_CAP_MS = 5_000;
 
-export type UpdateWorkKind = "chat" | "goal" | "team" | "automation" | "alive" | "science" | "remote";
+export type UpdateWorkKind = "chat" | "goal" | "team" | "automation" | "remote";
 /** Which recovery path continues this item after the restart. Only "update-resume" is dispatched here. */
-export type UpdateWorkOwner = "update-resume" | "goal-checkpoint" | "automation" | "alive" | "science" | "mobile-recovery" | "none";
+export type UpdateWorkOwner = "update-resume" | "goal-checkpoint" | "automation" | "mobile-recovery" | "none";
 
 export type UpdateResumeRequest = Pick<McpInvocationRequest,
   "taskIntent" | "permissions" | "onePermissionMode" | "runtimeSelection" | "locale" | "oneMode">;
@@ -73,9 +73,8 @@ export function classifyInvocationWork(fact: InvocationWorkFact, opts: { title: 
   if (opts.leadRoomMember && !fact.automaticGoalId && !fact.executionSource) return { ...base, kind: "team", owner: "none" };
   if (fact.automaticGoalId) return { ...base, kind: "goal", owner: "goal-checkpoint" };
   if (fact.executionSource === "automation") return { ...base, kind: "automation", owner: "automation" };
-  if (fact.executionSource === "alive") return { ...base, kind: "alive", owner: "alive" };
-  if (fact.executionSource === "science" || fact.workspaceSource === "science") return { ...base, kind: "science", owner: "science" };
   if (fact.workspaceSource === "mobile-one") return { ...base, kind: "remote", owner: "mobile-recovery" };
+  // Any other source (a remote surface, or one this app does not know) is not continued by this ledger.
   if (fact.executionSource || fact.workspaceSource) return { ...base, kind: "remote", owner: "none" };
   // A turn a peer message opened is continued once by the peer-turn recovery, inside its chain (a Stop of the chain reaches it); this ledger would
   // continue it as an ordinary turn with the chain mark dropped. A teammate's session is continued by the team recovery 15 s after the
@@ -86,39 +85,6 @@ export function classifyInvocationWork(fact: InvocationWorkFact, opts: { title: 
   // made two continuations of one cut (G4).
   if (opts.goalBound) return { ...base, kind: "goal", owner: "goal-checkpoint" };
   return { ...base, kind: "chat", owner: "update-resume", request: fact.request };
-}
-
-const KIND_LABEL: Record<UpdateWorkKind, { ko: string; en: string }> = {
-  chat: { ko: "대화", en: "Chat" },
-  goal: { ko: "목표 작업", en: "Goal" },
-  team: { ko: "팀원 작업", en: "Teammate task" },
-  automation: { ko: "자동화", en: "Automation" },
-  alive: { ko: "Alive", en: "Alive" },
-  science: { ko: "Science 연구", en: "Science research" },
-  remote: { ko: "원격 대화", en: "Remote chat" },
-};
-
-function clip(title: string): string {
-  const flat = title.replace(/\s+/g, " ").trim();
-  return flat.length > 24 ? `${flat.slice(0, 23)}…` : flat;
-}
-
-/** One plain line naming what is running, e.g. "대화 ‘주간 보고서’ · 자동화 2개". No prompts, no ids. */
-export function describeUpdateWork(items: readonly UpdateWorkItem[], locale: "ko" | "en"): string {
-  const order: UpdateWorkKind[] = ["chat", "goal", "team", "automation", "alive", "science", "remote"];
-  const parts: string[] = [];
-  for (const kind of order) {
-    const ofKind = items.filter((item) => item.kind === kind);
-    if (!ofKind.length) continue;
-    const label = KIND_LABEL[kind][locale];
-    const titles = [...new Set(ofKind.map((item) => item.title?.trim()).filter((t): t is string => Boolean(t)))];
-    if (ofKind.length === 1 && titles.length === 1) {
-      parts.push(locale === "ko" ? `${label} ‘${clip(titles[0])}’` : `${label} “${clip(titles[0])}”`);
-    } else {
-      parts.push(locale === "ko" ? `${label} ${ofKind.length}개` : `${ofKind.length} ${label}${ofKind.length > 1 ? "s" : ""}`);
-    }
-  }
-  return parts.join(" · ");
 }
 
 // ── ledger (userData/updater/update-resume.v1.json) ─────────────────────────

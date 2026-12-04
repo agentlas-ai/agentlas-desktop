@@ -12,7 +12,7 @@ import { GOAL_WAKE_DAILY_BUDGET, goalWakeWindow } from "./wake-arbiter";
 
 export function goalNextWake(goalId: string, now = Date.now()): GoalNextWake | null {
   const run = getLongRunByGoalId(goalId);
-  if (!run?.rootChatId || run.surface === "science") return null;
+  if (!run?.rootChatId) return null;
   if (["completed", "cancelled", "cancelling"].includes(run.status)) return null;
   const window = goalWakeWindow(run.id, run.rootChatId, now);
   const base = { wakesToday: window.count, budget: GOAL_WAKE_DAILY_BUDGET };

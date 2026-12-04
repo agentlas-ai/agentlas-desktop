@@ -185,13 +185,6 @@ export function ownerActivityText(raw: string | null | undefined, ctx: OwnerActi
   return cleaned || null;
 }
 
-/** 같은 줄이 이어서 반복되면 하나로 합친다(앞뒤 비교). */
-export function collapseOwnerActivityLines(lines: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const line of lines) if (out.at(-1) !== line) out.push(line);
-  return out;
-}
-
 /* ───────────────────────── 그래프 노드 실패 문구 ─────────────────────────
  *
  * 실측 2026-10-15~16(운영 1.3.44): 노드가 실패하면 화면이 `invocation_chat_owned_by_other_run` 같은 기계 코드와

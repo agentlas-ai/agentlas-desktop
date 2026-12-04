@@ -6,9 +6,6 @@ import { runtimeEngineLabel, runtimeModelDisplayLabel } from "@/components/dashb
 import { effortOptions } from "@/lib/effort-label";
 import { diffLines } from "./line-diff";
 
-/** The Science research director has no model popover (Science picks its own model). */
-export const SCIENCE_AGENT_SLUG = "agentlas-science-research-director";
-
 /** "11/9" in both languages (the pictures use month/day). */
 export function shortDate(value: string): string {
   const date = new Date(value);

@@ -925,10 +925,6 @@ export function explainMalformedGoalMarker(kind: "goal_plan_op" | "goal_tactic",
   }
 }
 
-export function stripGoalPlanMarkers(text: string): string {
-  return extractGoalPlanMarkers(text).text;
-}
-
 /**
  * 계획 연산을 검증한다(적용은 저장소가 한다). 거절 사유는 유한 코드.
  * 트리의 전략 접기는 관찰 기간(timebox) 전에는 금지(뒤집기 방지), 근거 필수. 전략 추가는 KR 인용·상한 6.

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
 import { intellectUiToolText } from "../../shared/intellect-ui-prompt";
 import { SURFACE_PROTOCOL } from "../surface-emitter";
 import { AUTOMATION_PROTOCOL } from "../automation-emitter";
@@ -68,13 +68,6 @@ const LAUNCH = defineBuiltinMcpLaunch("agentlas-ui", SOURCE);
 export function uiSchemaMcpLaunchArgs(): string[] {
   return LAUNCH.launchArgs();
 }
-
-/** Gate assertion only (not part of authenticity): the launch is a fixed loader and a path, whatever the source size. */
-export function uiSchemaMcpLaunchWithinBudget(): boolean {
-  return JSON.stringify(uiSchemaMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS;
-}
-
-export function uiSchemaMcpSourceDigest(): string { return LAUNCH.sourceSha256; }
 
 /** This executable, the pinned loader, and the canonical source file holding exactly the audited source. */
 export function isAuthenticUiSchemaMcpLaunch(command: string | null, args: readonly string[]): boolean {

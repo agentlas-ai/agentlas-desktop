@@ -170,9 +170,3 @@ export function parseShellCommand(command: string): ParsedShellSegment[] {
   }
   return parsed;
 }
-
-/** True when the whole command line is reading/listing/searching. */
-export function isExploratoryShellCommand(command: string): boolean {
-  const parsed = parseShellCommand(command);
-  return parsed.length > 0 && parsed.every((segment) => segment.op !== "run");
-}

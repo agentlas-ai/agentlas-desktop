@@ -118,8 +118,3 @@ export function managedOneAuthenticationEpoch(purpose: ManagedOnePurpose): strin
   const value = managedOneAuthentication();
   return value ? createHash("sha256").update(value.credentials[purpose]).digest("hex") : null;
 }
-export function clearManagedOneAuthentication(): void {
-  if (!current) return;
-  current = undefined;
-  notifyOwnershipChanged();
-}

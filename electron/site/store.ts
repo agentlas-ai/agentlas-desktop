@@ -1,7 +1,6 @@
 // Site design studio — project/screen persistence.
 //
-// Layout on disk (all under userData, same convention as trex-images /
-// oberon-motion):
+// Layout on disk (all under userData, same convention as trex-images):
 //   <userData>/site-projects/<projectId>/project.json
 //   <userData>/site-projects/<projectId>/screens/<screenId>.html
 // project.json is the source of truth for screen metadata; screen HTML lives

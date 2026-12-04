@@ -69,12 +69,6 @@ export const ONE_RECOVERY_BOUNDARY_LABELS = [
   "needs_person_purpose",
 ] as const;
 
-export type OneRecoveryBoundaryLabel = (typeof ONE_RECOVERY_BOUNDARY_LABELS)[number];
-
-export function isOneRecoveryBoundaryLabel(label: string): label is OneRecoveryBoundaryLabel {
-  return (ONE_RECOVERY_BOUNDARY_LABELS as readonly string[]).includes(label);
-}
-
 /** What the judge may conclude about a run that did not finish. */
 export const ONE_RECOVERY_LABELS = [
   "retry_different_approach",
@@ -94,14 +88,6 @@ export const ONE_RECOVERY_OUTCOME_LABELS = [
 ] as const;
 
 export type OneRecoveryOutcomeLabel = (typeof ONE_RECOVERY_OUTCOME_LABELS)[number];
-
-/**
- * Legacy label-mapping default, kept so older callers that still hand in the bare label map to the same stop.
- * Main no longer uses it as a default: an unavailable judge is decided from host facts
- * (`oneRecoveryHostFactDecision`), and a bare "needs_person" without a boundary name is downgraded the same
- * way (2026-09-24, P0-6). Before that change this default handed every judge outage to the person.
- */
-export const ONE_RECOVERY_UNAVAILABLE_DECISION = "needs_person" as const;
 
 /**
  * Host facts, not a judge, decide when no semantic verdict names a boundary. Only reached after the form gate

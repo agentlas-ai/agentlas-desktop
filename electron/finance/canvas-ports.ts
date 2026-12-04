@@ -9,7 +9,6 @@ import { presentCanvasCard } from './canvas-present';
 import { canvasDomainForGuide, canvasDomains, canvasGuideTopics, type CanvasSeriesRequest } from '../canvas/registry';
 import { canvasGuideReadInTurn, canvasRefusedInTurn, canvasSeriesReadInTurn, canvasTurnKey } from '../canvas/turn-state';
 import { assetCatalogInputJsonSchema, readAssetCatalog } from '../canvas/catalog';
-import { cardPlace } from '../canvas/place';
 import { callCanvasImage, canvasImageDeps, canvasImageInputJsonSchema } from '../canvas/export';
 import { readRetainedCard } from './canvas-retained-card';
 
@@ -48,8 +47,7 @@ export async function callCanvasPort(raw: Record<string, unknown>, ctx: HarnessC
     const card = await buildCanvasCard(args, { guide, named, first, layouts: guide ? domain?.guides(guide) : undefined, warningPrefix: domain?.id ?? 'canvas', reads: canvasSeriesReadInTurn.get(key), refusedBefore: canvasRefusedInTurn.has(key), readSeries, signal: ctx.signal });
     const nativeUi = await presentCanvasCard(card, raw, ctx);
     if (nativeUi?.status !== 'presented') return { status: 'unavailable', reason: 'canvas_ui_not_presented', next: 'The card could not be shown. Give the same findings in the answer text.' };
-    const where = await cardPlace(ctx.chatId) === 'panel' ? 'in the results panel beside this conversation' : 'under your answer';
-    return { status: 'ok', nativeUi, data: { shown: true, warnings: card.warnings, next: `The card is shown ${where}. The answer text is the conclusion in one or two sentences; the card carries the figures and sources.` } };
+    return { status: 'ok', nativeUi, data: { shown: true, warnings: card.warnings, next: `The card is shown under your answer. The answer text is the conclusion in one or two sentences; the card carries the figures and sources.` } };
   } catch (error) {
     if (error instanceof z.ZodError) {
       if (ctx.runId) { canvasRefusedInTurn.add(canvasTurnKey(ctx)); if (canvasRefusedInTurn.size > 200) canvasRefusedInTurn.delete(canvasRefusedInTurn.values().next().value!); }

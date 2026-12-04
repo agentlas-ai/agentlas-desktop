@@ -6,7 +6,7 @@
  * 깨어남에도 닿지 않았다 — 목표는 사람이 다시 말을 걸 때까지 서 있었다.
  *
  * 규칙(지속 정책 shared/persistence-policy.ts 가 고른다):
- *  - 한도 → 리셋+15초(최소 30초)에 다시(Science 규칙과 같다). 힌트가 없으면 30분→2시간→6시간 탐침. pause 가 아니다.
+ *  - 한도 → 리셋+15초(최소 30초)에 다시. 힌트가 없으면 30분→2시간→6시간 탐침. pause 가 아니다.
  *  - 인증 → 다른 런타임으로(러너가 이미 인증 실패 런타임을 쿨다운에 올려 둔다 — 재개 턴이 다른 연결 모델로 간다).
  *    넘어갈 런타임이 하나도 없을 때만 자격증명을 한 번 묻고, 그동안에도 긴 휴식 뒤 다시 본다.
  *  - 거절·미지원 → 재계획(같은 요청은 같은 거절을 받는다). 재개 턴이 대화에서 거절 사실을 본다.
@@ -106,7 +106,7 @@ export function parkGoalAfterPassStop(input: {
 }): ParkGoalResult {
   const nowMs = input.nowMs ?? Date.now();
   const run = getLongRunByGoalId(input.stop.goalId);
-  if (!run || run.surface === "science") return { status: "skipped", detail: "goal_run_missing" };
+  if (!run) return { status: "skipped", detail: "goal_run_missing" };
   if (run.status !== "running") return { status: "skipped", detail: `goal_run_${run.status}` };
   if (input.stop.retryBudgetExhausted) {
     // The connection kept failing: rest on the host schedule until the retry store admits one probe, never give up, never

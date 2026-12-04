@@ -15,7 +15,7 @@ import type { McpInvocationEvent } from "../../shared/types";
 import { registrableDomain } from "../../shared/registrable-domain";
 import type { NativeBrowserRelayGrant } from "./native-cdp-relay";
 import type { BrowserCookieSurface, CookieMetadata } from "./login-wall";
-import { automaticRecoveryDestination, detectLoginWall, recoveryCookieDomains, sessionCookieNamesFor } from "./login-wall";
+import { automaticRecoveryDestination, recoveryCookieDomains, sessionCookieNamesFor } from "./login-wall";
 import { productionVaultSource, vaultFillSignIn } from "./vault-login";
 import { reportHostAlertToOne } from "../one/host-alerts";
 import {
@@ -133,21 +133,6 @@ function assertLoginImportCurrent(scope?: LoginImportScope): void {
   if (scope.control.signal.aborted) throw scope.control.signal.reason ?? new Error("login-import-cancelled");
   scope.control.assertCurrent();
   if (scope.consentCurrent && !scope.consentCurrent()) throw new Error("login-import-consent-changed");
-}
-/** Guarded direct lane only; existing observer/maintenance callers keep their contracts. */
-export async function guardedLoginTargetedImport(input: { domains: string[]; surface: BrowserCookieSurface }, control: LoginImportControl): Promise<GuardedLoginImportReport> {
-  const scope: LoginImportScope = { control, effect: "not-started", acknowledgedWritten: 0 };
-  try {
-    assertLoginImportCurrent(scope);
-    const report = await targetedImport(input, scope);
-    assertLoginImportCurrent(scope);
-    return { state: scope.effect === "unknown" ? "unknown" : report.state, effect: scope.effect, acknowledgedWritten: scope.acknowledgedWritten };
-  } catch {
-    let cancelled = false;
-    try { assertLoginImportCurrent(scope); } catch { cancelled = true; }
-    return { state: scope.effect === "unknown" ? "unknown" : cancelled ? "cancelled" : "unknown",
-      effect: scope.effect, acknowledgedWritten: scope.acknowledgedWritten };
-  }
 }
 
 /** One CDP session: send commands, optionally wait for one event, then close. */
@@ -664,11 +649,6 @@ let ladder: LoginRecoveryLadder | null = null;
 function sharedLadder(): LoginRecoveryLadder {
   ladder ??= createLoginRecoveryLadder(productionLoginRecoveryDeps());
   return ladder;
-}
-
-/** Called when the invocation/node settles, independently of login success. */
-export function releaseLoginRecoveryScope(scope: { runId: string; nodeId?: string }): void {
-  ladder?.releaseScope(scope);
 }
 
 type RecoveryBrowserGrant = Pick<NativeBrowserRelayGrant, "pages" | "health"> & {

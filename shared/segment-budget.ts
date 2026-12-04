@@ -6,9 +6,7 @@
  * Time the run spends waiting on the host (a scheduling hold, not work) does not count: the clock stops while a host wait is
  * open and the deadline moves out by the waited time when it closes.
  *
- * This file is pure and has no imports. Agentlas Science keeps a byte-identical vendored copy (src/segment-budget.ts, pinned
- * by scripts/research-goal-shared-origin.json), so Desktop goals and Science research decide "spent" with the same code.
- * Runs without a segment budget never reach any of it.
+ * This file is pure and has no imports. Runs without a segment budget never reach any of it.
  */
 
 export const SEGMENT_BUDGET_SCHEMA = "agentlas.segment-budget.v1" as const;
@@ -47,7 +45,7 @@ export interface SegmentBudgetState {
   exhaustedAt: string | null;
   /**
    * Counters of the run when the segment began, for hosts whose cycle and cost figures are run-wide totals: usage in the segment
-   * is the total minus this. Absent when the reporter already counts per segment (Science).
+   * is the total minus this. Absent when the reporter already counts per segment.
    */
   baseline?: { cycles: number; costUsd: number } | null;
 }
@@ -130,20 +128,6 @@ export function evaluateSegmentBudget(state: SegmentBudgetState, nowMs: number):
   const reason = segmentBudgetExhaustion({ deadlineAt: state.deadlineAt, hostWaitStartedAt: state.hostWait?.startedAt ?? null,
     limits: state.limits, usage: state.usage }, nowMs);
   return reason ? { ...state, status: "exhausted", exhaustedReason: reason, exhaustedAt: new Date(nowMs).toISOString() } : state;
-}
-
-/** Usage figures only grow within a segment; a lower number is a bug in the reporter, not a refund. */
-export function observeSegmentUsage(state: SegmentBudgetState, usage: Partial<SegmentBudgetUsage>, nowMs: number): SegmentBudgetState {
-  if (state.status !== "active") return state;
-  const next = { ...state.usage };
-  for (const [key, value] of Object.entries(usage) as Array<[keyof SegmentBudgetUsage, number | null | undefined]>) {
-    if (!(key in next)) throw new Error("segment_budget_usage_invalid");
-    if (value === undefined || value === null) continue;
-    if (!Number.isFinite(value) || value < 0 || (key !== "costUsd" && !Number.isSafeInteger(value))) throw new Error("segment_budget_usage_invalid");
-    if (next[key] !== null && value < next[key]!) throw new Error("segment_budget_usage_regressed");
-    next[key] = value;
-  }
-  return evaluateSegmentBudget({ ...state, usage: next }, nowMs);
 }
 
 export function suspendSegmentHostWait(state: SegmentBudgetState, nowMs: number): SegmentBudgetState {

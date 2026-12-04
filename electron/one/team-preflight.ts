@@ -861,44 +861,6 @@ function isInternalProposal(value: unknown): value is InternalOneTeamPreflight {
     && typeof reservation.reservedAt === "string" && Number.isFinite(Date.parse(reservation.reservedAt));
 }
 
-const LEGACY_PROPOSAL_KEYS_WITHOUT_WORKFORCE_CONFIRMATION = [
-  "binding",
-  "canConfirmTeam",
-  "complexityReasons",
-  "contractVersion",
-  "cost",
-  "createdAt",
-  "expiresAt",
-  "goalSummary",
-  "limitation",
-  "proposalId",
-  "reservedRun",
-  "roles",
-  "selectionBoundary",
-  "startedRun",
-  "status",
-  "updatedAt",
-  "version",
-].join(",");
-
-function migrateKnownLegacyProposal(value: unknown): { proposal: unknown; migrated: boolean } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return { proposal: value, migrated: false };
-  const proposal = value as Record<string, unknown>;
-  if (Object.keys(proposal).sort().join(",") !== LEGACY_PROPOSAL_KEYS_WITHOUT_WORKFORCE_CONFIRMATION) {
-    return { proposal: value, migrated: false };
-  }
-  if (!["existing_exact_installed_roster_only", "external_selection_requires_work_review"].includes(String(proposal.selectionBoundary))) {
-    return { proposal: value, migrated: false };
-  }
-  const migrated = {
-    ...proposal,
-    canConfirmWorkforce: proposal.selectionBoundary === "external_selection_requires_work_review",
-  };
-  return isOneTeamPreflightProposal(migrated)
-    ? { proposal: migrated, migrated: true }
-    : { proposal: value, migrated: false };
-}
-
 function parseStore(raw: string): { state: OneTeamPreflightStoreV1; migratedProposalCount: number } {
   let value: unknown;
   try {
@@ -916,16 +878,6 @@ function parseStore(raw: string): { state: OneTeamPreflightStoreV1; migratedProp
     || item.proposals.length > MAX_STORED_PROPOSALS
   ) throw new Error("One team preflight store is corrupt; it was not overwritten");
 
-  let migratedProposalCount = 0;
-  const proposals = item.proposals.map((record) => {
-    if (!record || typeof record !== "object" || Array.isArray(record)) return record;
-    const internal = record as Record<string, unknown>;
-    if (Object.keys(internal).sort().join(",") !== "main,proposal,reservation") return record;
-    const migration = migrateKnownLegacyProposal(internal.proposal);
-    if (!migration.migrated) return record;
-    migratedProposalCount += 1;
-    return { ...internal, proposal: migration.proposal };
-  });
   /*
    * 읽을 수 없는 제안 하나가 편성 기능 전체를 죽이던 자리.
    *
@@ -939,7 +891,7 @@ function parseStore(raw: string): { state: OneTeamPreflightStoreV1; migratedProp
    */
   const usable: unknown[] = [];
   const dropped: string[] = [];
-  for (const record of proposals) {
+  for (const record of item.proposals) {
     if (isInternalProposal(record)) { usable.push(record); continue; }
     // 왜 버렸는지까지 남긴다. 개수만 세던 동안, 팀 대상을 못 읽는 결함이
     // 조용한 삭제 뒤에 숨어 있었다(감사 2026-08-25).
@@ -951,7 +903,7 @@ function parseStore(raw: string): { state: OneTeamPreflightStoreV1; migratedProp
   }
   return {
     state: { ...item, proposals: usable } as unknown as OneTeamPreflightStoreV1,
-    migratedProposalCount: migratedProposalCount + droppedProposalCount,
+    migratedProposalCount: droppedProposalCount,
   };
 }
 
@@ -970,7 +922,7 @@ function readStore(db = getDb()): { state: OneTeamPreflightStoreV1; raw: string 
       `INSERT INTO meta (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     ).run(ONE_TEAM_PREFLIGHT_REPAIR_META_KEY, JSON.stringify({
-      repair: "add-derived-can-confirm-workforce",
+      repair: "drop-unreadable-proposals",
       repairedAt: new Date().toISOString(),
       migratedProposalCount: parsed.migratedProposalCount,
       schemaVersion: STORE_VERSION,

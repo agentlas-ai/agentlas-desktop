@@ -12,7 +12,6 @@ export interface DockRect { x: number; y: number; width: number; height: number 
 
 /** Mirrors ONE_WINDOW_MIN_WIDTH / ONE_WINDOW_MIN_HEIGHT; scripts/test-supervisor-right-dock.cjs asserts they are equal. */
 export const SUPERVISOR_DOCK_ONE_MIN_WIDTH = 380;
-export const SUPERVISOR_DOCK_ONE_MIN_HEIGHT = 560;
 export const SUPERVISOR_DOCK_ONE_MAX_WIDTH = 440;
 /** Below this the operated app would be unusable beside the panel; the layout is skipped and the windows stay put. */
 export const SUPERVISOR_DOCK_TARGET_MIN_WIDTH = 360;

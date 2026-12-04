@@ -18,7 +18,7 @@ export interface UnsettledMoveFacts {
   /** What the runner's proof read found for the turn: its status, and the action items codex's own record holds. Unread = no move. */
   proofStatus?: string;
   actionItems?: number;
-  /** The owner (or an automation, a Science run, a Goal checkpoint) fixed the runtime. */
+  /** The owner (or an automation, a Goal checkpoint) fixed the runtime. */
   runtimeFixed: boolean;
   /** The role pool holds an untried candidate. */
   candidateAvailable: boolean;

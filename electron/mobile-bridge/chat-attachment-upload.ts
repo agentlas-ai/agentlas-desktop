@@ -23,8 +23,8 @@ const PICTURE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/we
 export type MobileAttachmentScope = "chat" | "build";
 
 /**
- * A refusal the owner can act on reaches a `refusal.specific.v1` phone with its own code and this plain message
- * (shared/mobile-bridge-refusal.ts); every other phone keeps `authority_error`. Malformed requests stay plain errors.
+ * A refusal the owner can act on reaches the phone with its own code and this plain message (shared/mobile-bridge-refusal.ts).
+ * Malformed requests stay plain errors.
  */
 const OWNER_ACTIONABLE = new Set<string>(["attachment_disk_full", "attachment_file_too_large_for_store", "attachment_upload_busy", "build_attachments_unavailable"]);
 export class MobileAttachmentUploadError extends Error {

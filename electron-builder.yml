@@ -65,11 +65,7 @@ files:
   - package.json
   - "!**/*.map"
   - "!**/node_modules/**/{.editorconfig,.eslintrc*,.travis*,.release-please*}"
-  - "!dist/plugins/agentlas-science-skills/skills/timesfm-forecasting/examples/**"
-  - "!dist/plugins/agentlas-science-skills/skills/relsa-severity-assessment/assets/example_cohort.csv"
-  - "!dist/plugins/agentlas-science-skills/skills/{markdown-mermaid-writing,venue-templates}/assets/examples/**"
 
-  - "!**/node_modules/molstar/lib/{examples,commonjs/examples}/**"
   - "!**/node_modules/@modelcontextprotocol/sdk/dist/{cjs,esm}/examples/**"
   - "!**/node_modules/comlink/docs/**"
   - "!**/node_modules/complex-esm/dist/examples/**"
@@ -94,8 +90,6 @@ files:
   - "!**/node_modules/@maplibre/maplibre-gl-style-spec/src/**/*.test-d.ts"
   - "!**/node_modules/gaxios/build/{cjs,esm}/{browser-test,system-test}/**"
   - "!**/node_modules/{buffer-equal-constant-time,expand-template,isarray}/test.js"
-  - "!**/node_modules/molstar/lib/{examples/domain-annotation-server,servers/model}/test.js"
-  - "!**/node_modules/molstar/lib/commonjs/{examples/domain-annotation-server,servers/model}/test.js"
   - "!**/node_modules/protobufjs/ext/descriptor/test.js"
   - "!**/node_modules/safer-buffer/tests.js"
   - "!**/node_modules/**/__tests__/**"
@@ -123,13 +117,10 @@ asarUnpack:
   - "**/node_modules/quickjs-emscripten-core/**/*"
   - "**/node_modules/@jitl/quickjs-ffi-types/**/*"
   - "**/node_modules/@jitl/quickjs-wasmfile-release-sync/**/*"
-  # Research verification starts a Node worker from a real filesystem path.
-  - "**/node_modules/agentlas-science/dist/workers/**/*"
   - "**/node_modules/better-sqlite3/**/*"
   - "**/node_modules/keytar/**/*"
-  # Science image rendering needs the native addon and its adjacent libvips libraries.
+  # sharp (electron/media/image-fit.ts) needs its native addon and the adjacent libvips libraries.
   - "**/node_modules/@img/sharp-*/**/*"
-  - "**/node_modules/@napi-rs/canvas-*/**/*"
   # node-pty loads its native addon and spawn-helper at runtime. Keep the
   # complete package outside app.asar so both POSIX forkpty and Windows
   # ConPTY assets remain executable in the packaged app.
@@ -176,10 +167,6 @@ extraResources:
   #   시스템에 설치하지도, 시스템 PATH 에 올리지도 않는다 — 앱이 자기 자식에게만 쓴다.
   - from: build-resources/node-runtime
     to: node-runtime
-  # Release-owned public keys only. beforePack materializes this canonical file
-  # from CI/environment policy; packaging fails closed when the policy is absent.
-  - from: dist/product-extension-signing-policy.json
-    to: product-extension-signing-policy.json
   # Playwright-pinned Chrome for Testing. This separate app identity prevents
   # headless automation from becoming the user's Chrome instance in Dock or
   # the Windows shell. Runtime code refuses to fall back to system browsers.

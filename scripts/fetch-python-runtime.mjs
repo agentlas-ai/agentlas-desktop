@@ -253,8 +253,8 @@ const BUNDLED_PYTHON_PACKAGES = [
   "rpds-py==2026.6.3",
   "attrs==26.1.0",
   "typing-extensions==4.16.0",
-  // Science Math must run from the signed, offline Desktop runtime rather
-  // than depending on a researcher's separate Python installation.
+  // First bundled for the math tools of the Science extension (now its own product); kept so the
+  // bundled runtime's package set does not change under existing installs.
   "sympy==1.14.0",
   "mpmath==1.3.0",
 ];

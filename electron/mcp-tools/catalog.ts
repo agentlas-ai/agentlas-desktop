@@ -302,7 +302,7 @@ export const MCP_TOOL_CATALOG: McpToolCatalogEntry[] = [
     // Connector card facts (; web placement vocabulary), from the README env lines: no env; a local program
     auth: "none",
     needs: ["process"],
-    command: "~/.agentlas/runtime/current/bin/hephaestus",
+    command: "~/.agentlas/os-runtime/current/bin/hephaestus",
     args: ["mcp", "serve"],
     trust: "official",
     docsUrl: "https://github.com/agentlas-ai/hephaestus",
@@ -423,10 +423,6 @@ export function refreshDedicatedPluginToolCatalog(): {
   }
   MCP_TOOL_CATALOG.push(...accepted);
   return { installed: accepted.map((entry) => entry.id), failures: [...dedicatedPluginFailures] };
-}
-
-export function dedicatedPluginToolCatalogFailures(): DedicatedPluginToolFailure[] {
-  return [...dedicatedPluginFailures];
 }
 
 export function getCatalogEntry(id: string): McpToolCatalogEntry | null {

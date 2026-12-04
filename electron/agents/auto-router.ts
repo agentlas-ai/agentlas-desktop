@@ -1,5 +1,5 @@
 import type { AutomationHubMode, InstalledAgent, RuntimeSelection } from "../../shared/types";
-import { APP_BUILDER_SLUG, GLOBAL_ORCHESTRATOR_SLUG } from "../architecture/manifest";
+import { APP_BUILDER_SLUG } from "../architecture/manifest";
 import type { RuntimeLocale } from "../runtime/status-i18n";
 import { judgeRequired, peekJudgment } from "../system-agents/judgment";
 
@@ -26,10 +26,6 @@ export interface AutoRouteOptions {
 }
 
 export const AUTO_ROUTE_JUDGMENT_KIND = "installed-agent-route";
-
-export function isGlobalOrchestrator(agent: InstalledAgent | null | undefined): boolean {
-  return agent?.slug === GLOBAL_ORCHESTRATOR_SLUG;
-}
 
 export function autoRouteJudgmentInput(userPrompt: string, pool: readonly InstalledAgent[]): string {
   // Composition order: fixed → variable (docs/PROMPT-COMPOSITION-POLICY.md, ledger desktop.agents.auto-router.judge-input, desktop.judgment.kind.installed-agent-route.user).

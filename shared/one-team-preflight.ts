@@ -39,7 +39,6 @@ export const ONE_TEAM_PREFLIGHT_EXPIRABLE_STATUSES = [
 export const ONE_TEAM_PREFLIGHT_TERMINAL_STATUSES = ["expired", "cancelled"] as const;
 
 export type OneTeamPreflightPendingStatus = typeof ONE_TEAM_PREFLIGHT_PENDING_STATUSES[number];
-export type OneTeamPreflightExpirableStatus = typeof ONE_TEAM_PREFLIGHT_EXPIRABLE_STATUSES[number];
 export type OneTeamPreflightTerminalStatus = typeof ONE_TEAM_PREFLIGHT_TERMINAL_STATUSES[number];
 
 export function isOneTeamPreflightPendingStatus(value: unknown): value is OneTeamPreflightPendingStatus {

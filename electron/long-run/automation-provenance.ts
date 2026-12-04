@@ -124,7 +124,7 @@ function currentGoal(goalId: string, expectedGoalRevision: number, chatId: strin
   // Association remains readable after pause/deadline for Stop and audit. Execution has its own barrier.
   const finite = goal?.lifecycle === "finite";
   if (!goal || goal.revision !== expectedGoalRevision || (goal.lifecycle !== "ongoing" && !finite)
-    || goal.chatId !== chatId || (!finite && contract?.status !== "active") || !run || run.surface === "science"
+    || goal.chatId !== chatId || (!finite && contract?.status !== "active") || !run
     || run.rootChatId !== chatId || getLongRunGoalRevisionBinding(run.id)?.revision !== expectedGoalRevision
     || !chat || chat.goal_id !== goalId || chat.origin_surface !== run.surface
     || !invocationMatchesGoalRevision(invocationRunId, goalId, invocationGoalRevision ?? expectedGoalRevision)) return null;
@@ -181,7 +181,7 @@ function currentGoalForAmendment(input: {
     .get(input.amendmentMessageId) as { chat_id: string; role: string; text: string } | undefined;
   const amendment = goal?.amendment;
   if (!goal || goal.revision !== input.expectedGoalRevision || goal.lifecycle !== "ongoing"
-    || goal.chatId !== input.chatId || contract?.status !== "active" || !run || run.surface === "science"
+    || goal.chatId !== input.chatId || contract?.status !== "active" || !run
     || run.rootChatId !== input.chatId || getLongRunGoalRevisionBinding(run.id)?.revision !== input.expectedGoalRevision
     || !chat || chat.goal_id !== input.goalId || chat.origin_surface !== run.surface
     || goal.sourceMessage.messageId !== input.amendmentMessageId
@@ -240,12 +240,6 @@ export function bindCreatedAutomationToGoal(input: {
     appendLongRunEvent({ runId: owner.runId, kind: BINDING_KIND, actorKind: "host", payload: receipt });
     return receipt;
   })();
-}
-
-/** Historical API stays ongoing-only; finite creation uses the explicit general Main binder. */
-export function bindCreatedAutomationToOngoingGoal(input: Parameters<typeof bindCreatedAutomationToGoal>[0]): BindingReceipt {
-  if (getChatGoalRevision(input.goalId)?.lifecycle !== "ongoing") throw new Error("goal_automation_binding_source_unverified");
-  return bindCreatedAutomationToGoal(input);
 }
 
 function parseBinding(raw: string): BindingReceipt | null {

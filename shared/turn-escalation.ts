@@ -109,10 +109,6 @@ export function decideProjectRosterTaskForce(input: {
 export const HEAVY_TOOL_CALLS = 5;
 export const HEAVY_SECONDS = 334;
 
-/** 실행 중 승급을 검토할 지점. 직전 턴이 없을 때 쓰는 유일한 근거다. */
-export const MIDRUN_TOOL_CALLS = 3;
-export const MIDRUN_SECONDS = 60;
-
 export function observedTurnWasHeavy(turn: ObservedTurn): boolean {
   return turn.ranAsTeam || turn.toolCalls >= HEAVY_TOOL_CALLS || turn.seconds >= HEAVY_SECONDS;
 }
@@ -133,16 +129,6 @@ export function classifyTurnEscalation(input: TurnEscalationInput): TurnEscalati
     return { level: "team", reasonCode: "previous-turn-heavy", basis: previous };
   }
   return { level: "solo", reasonCode: "previous-turn-light", basis: previous };
-}
-
-/**
- * 실행 도중 올릴 것인가. 첫 턴에는 이것이 유일한 근거다.
- *
- * 늦게 아는 것은 결함이 아니다 — 일은 이미 진행 중이고, 커진 뒤에 사람을 더 붙이는
- * 것이 시작 전에 못 맞히는 것보다 낫다.
- */
-export function shouldEscalateMidRun(live: { toolCalls: number; seconds: number; hadTrouble: boolean }): boolean {
-  return live.hadTrouble || live.toolCalls >= MIDRUN_TOOL_CALLS || live.seconds >= MIDRUN_SECONDS;
 }
 
 export function describeTurnEscalation(verdict: TurnEscalationVerdict): string {

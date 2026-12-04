@@ -2489,110 +2489,11 @@ export interface AutomationNodeApproval {
   decidedBy: string;
 }
 
-/** 이 occurrence에 대한 결정(매번 승인 모드). */
-export function getNodeApproval(
-  automationId: string,
-  occurrenceId: string,
-  nodeId: string,
-): AutomationNodeApproval | null {
-  const row = getDb().prepare(
-    `SELECT automation_id, occurrence_id, node_id, decision, decided_at, decided_by
-       FROM automation_node_approvals
-      WHERE automation_id = ? AND occurrence_id = ? AND node_id = ?`,
-  ).get(automationId, occurrenceId, nodeId) as
-    | { automation_id: string; occurrence_id: string; node_id: string; decision: string; decided_at: string; decided_by: string }
-    | undefined;
-  if (!row) return null;
-  return {
-    automationId: row.automation_id,
-    occurrenceId: row.occurrence_id,
-    nodeId: row.node_id,
-    decision: row.decision === "rejected" ? "rejected" : "approved",
-    decidedAt: row.decided_at,
-    decidedBy: row.decided_by,
-  };
-}
-
-/** 이 노드에 대한 가장 최근 승인(첫 1회만 승인 모드). 거절은 재사용하지 않는다. */
-export function getLatestNodeApproval(
-  automationId: string,
-  nodeId: string,
-): AutomationNodeApproval | null {
-  const row = getDb().prepare(
-    `SELECT automation_id, occurrence_id, node_id, decision, decided_at, decided_by
-       FROM automation_node_approvals
-      WHERE automation_id = ? AND node_id = ? AND decision = 'approved'
-      ORDER BY decided_at DESC LIMIT 1`,
-  ).get(automationId, nodeId) as
-    | { automation_id: string; occurrence_id: string; node_id: string; decision: string; decided_at: string; decided_by: string }
-    | undefined;
-  if (!row) return null;
-  return {
-    automationId: row.automation_id,
-    occurrenceId: row.occurrence_id,
-    nodeId: row.node_id,
-    decision: "approved",
-    decidedAt: row.decided_at,
-    decidedBy: row.decided_by,
-  };
-}
-
-/**
- * 이 단계의 승인을 **언제부터** 기다렸는가 (커넥터 C43).
- * 처음 물어본 시각을 남기고, 이미 있으면 그대로 둔다 — 매 실행마다 시계를 되감으면
- * 아무리 기다려도 만료가 오지 않는다.
- */
-export function markApprovalWaitStarted(automationId: string, nodeId: string): string {
-  const now = new Date().toISOString();
-  getDb().prepare(
-    `INSERT INTO automation_approval_waits (automation_id, node_id, first_requested_at)
-     VALUES (?, ?, ?)
-     ON CONFLICT(automation_id, node_id) DO NOTHING`,
-  ).run(automationId, nodeId, now);
-  const row = getDb().prepare(
-    "SELECT first_requested_at FROM automation_approval_waits WHERE automation_id = ? AND node_id = ?",
-  ).get(automationId, nodeId) as { first_requested_at?: string } | undefined;
-  return row?.first_requested_at ?? now;
-}
-
 /** 결정이 오면 시계를 지운다 — 다음에 다시 물을 때는 그때부터 센다. */
 export function clearApprovalWait(automationId: string, nodeId: string): void {
   getDb().prepare(
     "DELETE FROM automation_approval_waits WHERE automation_id = ? AND node_id = ?",
   ).run(automationId, nodeId);
-}
-
-/**
- * ★이 노드에 "항상 허용"이 걸려 있는가. 그래프가 아니라 **승인 기록**에서 읽는다
- *   (그래프를 바꾸면 digest가 달라져 멈춘 실행의 재개가 거부되기 때문 — db.ts 주석 참조).
- *   거부가 나중에 오면 항상 허용은 무효다: 사람이 마음을 바꾼 것이 최신 결정이다.
- */
-export function getAlwaysAllowApproval(
-  automationId: string,
-  nodeId: string,
-): AutomationNodeApproval | null {
-  const row = getDb().prepare(
-    `SELECT automation_id, occurrence_id, node_id, decision, decided_at, decided_by
-       FROM automation_node_approvals
-      WHERE automation_id = ? AND node_id = ?
-      ORDER BY decided_at DESC LIMIT 1`,
-  ).get(automationId, nodeId) as
-    | { automation_id: string; occurrence_id: string; node_id: string; decision: string; decided_at: string; decided_by: string }
-    | undefined;
-  if (!row || row.decision !== "approved") return null;
-  const scoped = getDb().prepare(
-    `SELECT 1 FROM automation_node_approvals
-      WHERE automation_id = ? AND node_id = ? AND occurrence_id = ? AND scope = 'always'`,
-  ).get(automationId, nodeId, row.occurrence_id);
-  if (!scoped) return null;
-  return {
-    automationId: row.automation_id,
-    occurrenceId: row.occurrence_id,
-    nodeId: row.node_id,
-    decision: row.decision as AutomationNodeApprovalDecision,
-    decidedAt: row.decided_at,
-    decidedBy: row.decided_by,
-  };
 }
 
 export interface AutomationEvalCorrection {
@@ -2864,7 +2765,6 @@ export function consumeGraphResumeCoordinate(checkpointRunId: string): boolean {
 // 값은 한 번만 쓰인다 — 예약이 여러 번 돌 때 옛 입력이 다시 실행되면
 // 사용자가 요청한 적 없는 실행이 된다. 소비는 조건부 UPDATE로 한쪽만 이긴다.
 
-export const RUN_INPUT_MAX_BYTES = 256 * 1024;
 /**
  * 대기열의 값은 이 시간 안에 쓰이지 않으면 버려진다. Run now 의 값은 이제 큐를 거치지 않고 실행에 직접 묶이지만,
  * 이전 빌드가 접수 거절 뒤에도 남겨 둔 행이 채워진 DB 에 있을 수 있다 — 그 값이 한참 뒤의 예약·이벤트 실행에
@@ -2878,24 +2778,6 @@ export interface PendingRunInput {
   payload: Record<string, unknown>;
   requestedBy: string;
   createdAt: string;
-}
-
-/** 실행 요청과 함께 들어온 값을 대기시킨다. 다음 실행 1회가 이 값을 집어간다. */
-export function enqueueRunInput(
-  automationId: string,
-  payload: Record<string, unknown>,
-  requestedBy: string,
-): string {
-  const json = JSON.stringify(payload ?? {});
-  if (Buffer.byteLength(json, "utf8") > RUN_INPUT_MAX_BYTES) {
-    throw new Error("automation_run_input_too_large");
-  }
-  const id = randomUUID();
-  getDb().prepare(
-    `INSERT INTO automation_run_inputs (id, automation_id, payload_json, requested_by, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(id, automationId, json, requestedBy, new Date().toISOString());
-  return id;
 }
 
 /** 대기 중인 입력이 있는가. 화면이 "값 대기 중"이라고 말하려면 필요하다. */
@@ -2988,19 +2870,4 @@ export function listGraphJournal(runId: string, limit = 500): GraphJournalEntry[
     }
     return { seq: row.seq, ts: row.ts, kind: row.kind as GraphJournalKind, nodeId: row.node_id, payload };
   });
-}
-
-/**
- * 실행 의도만 남고 정산이 없는 노드 — 바깥에 반영됐는지 알 수 없는 지점.
- * 재개할 때 "그냥 다시 실행"과 "사람에게 물어봄"을 가르는 근거다.
- */
-export function unsettledJournalNodes(runId: string): string[] {
-  const entries = listGraphJournal(runId);
-  const intent = new Set<string>();
-  for (const entry of entries) {
-    if (!entry.nodeId) continue;
-    if (entry.kind === "node_intent") intent.add(entry.nodeId);
-    if (entry.kind === "node_settled" || entry.kind === "node_failed") intent.delete(entry.nodeId);
-  }
-  return [...intent].sort();
 }

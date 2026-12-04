@@ -6,7 +6,7 @@ import {
   recordAutomationEffectItem, type AutomationEffectItem, type AutomationEffectKind,
 } from "../store/automation-effect-items";
 import { composeDeclaredPrompt } from "../runtime/prompt-order";
-import { liveGraphTeamGrantForChat, liveGraphTeamGrantForOwner, type GraphTeamGrant } from "./graph-team-grant";
+import { liveGraphTeamGrantForOwner, type GraphTeamGrant } from "./graph-team-grant";
 
 /*
  * "Already published" is a host fact of the automation occurrence, not something the model rediscovers.
@@ -99,12 +99,6 @@ export function graphEffectScopeForTeammate(chatId: string | null | undefined): 
     // Teammates a step hands work to run with full delegated access (team-dispatch ONE_DELEGATION_PERMISSION).
     return { automationId: run.automation_id, occurrenceId: run.occurrence_id, runId, nodeId, sessionChatId: chatId, permission: "write" };
   } catch { return null; }
-}
-
-/** The step's own chat (live grant) or a teammate session of a graph-owned dispatch. */
-export function graphEffectScopeForSession(chatId: string | null | undefined): GraphEffectScope | null {
-  const grant = liveGraphTeamGrantForChat(chatId);
-  return grant ? graphEffectScopeForGrant(grant) : graphEffectScopeForTeammate(chatId);
 }
 
 // ── Record lookups ───────────────────────────────────────────────────────────────────────────────
@@ -315,10 +309,4 @@ export function graphEffectItemsHeldSummary(automationId: string, occurrenceId: 
     const done = graphEffectItemsDone(automationId, occurrenceId);
     return { count: done.length, keys: done.slice(0, 5).map((item) => item.itemKey) };
   } catch { return { count: 0, keys: [] }; }
-}
-
-/** Test seam (contract gates only): the in-process claim of a session. */
-export function graphEffectClaimForTest(chatId: string): { itemKey: string; done: boolean; attempted: boolean } | null {
-  const claim = claims.get(chatId);
-  return claim ? { itemKey: claim.itemKey, done: claim.done, attempted: claim.attempted } : null;
 }

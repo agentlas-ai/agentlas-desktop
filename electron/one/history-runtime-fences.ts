@@ -75,12 +75,6 @@ export function createHistoryRuntimeFences(ports:HistoryRuntimeFencePorts){
   return {capture,withInvocation,current,assertFence,withCurrentTool,withCurrentProvider};
 }
 
-/** Composition with actual current native owner runtime; constructor performs no profile/source/provider read. */
-export async function createDefaultHistoryRuntimeFences(canonicalToolReference:HistoryRuntimeFencePorts['canonicalToolReference']){
-  const runtime=await import('./personal-integrations-runtime');
-  return createHistoryRuntimeFences({bindRun:runtime.bindOneHistoryNativeRun,execution:runtime.currentOneHistoryExecution,canonicalToolReference});
-}
-
 /** Deep actual clients/loops use the original ALS scope; ordinary callers keep existing behavior. */
 export function currentHistoryRuntimeFence():HistoryRuntimeFence|null{const scope=scopes.getStore();if(!scope)return null;if(seals.get(scope.fence)!==scope)fail('history_native_runtime_capability_required');scope.fence.assertCurrent();return scope.fence;}
 export function assertHistoryRuntimeFence(fence:HistoryRuntimeFence):void{if(!seals.has(fence))fail('history_native_runtime_capability_required');fence.assertCurrent();}

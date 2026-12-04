@@ -342,8 +342,6 @@ export function noteExternalRun(externalRunId: string, buildId: string): void {
   while (externalRuns.size > EXTERNAL_RUN_MAX) externalRuns.delete(externalRuns.keys().next().value as string);
 }
 export function buildIdOfExternalRun(externalRunId: string): string | null { return externalRuns.get(externalRunId) ?? null; }
-/** Only for gates. */
-export function forgetExternalRuns(): void { externalRuns.clear(); }
 
 // The deps the app registered (ipc.ts, with the window's `hephaestus:build`): the phone's Build turn runs with the same ones. null in a process that did not register them (the background service).
 let registeredDeps: TrackedBuildDeps | null = null;

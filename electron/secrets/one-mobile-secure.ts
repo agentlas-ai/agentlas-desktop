@@ -127,10 +127,6 @@ export class OneMobileSecureAdapter {
 }
 
 let configured:OneMobileSecureAdapter|null=null;
-/** Main composition only. Never called by RPC, enrollment discovery or renderer. */
-export function configureOneMobileSecurePorts(ports:OneMobileSecurePorts|null):OneMobileSecureAdapter|null {
- return installOneMobileSecureAdapter(ports?new OneMobileSecureAdapter(ports):null);
-}
 export function currentOneMobileSecureAdapter():OneMobileSecureAdapter|null{return configured}
 
 /** Main lifecycle composition only. Existing sockets must reconnect after replacement. */

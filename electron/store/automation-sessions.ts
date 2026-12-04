@@ -3,7 +3,6 @@ import type { Chat, RuntimeSelection } from "../../shared/types";
 import { emitDesktopStoreChange } from "./change-bus";
 import { createChat, getChat, normalizeChatRuntimeSelection, setChatRuntimeSelection } from "./chats";
 import { getDb } from "./db";
-import { purgeOrphanChatMarks } from "../runtime/session-scope";
 
 export type AutomationSessionTarget =
   | { kind: "host"; id: "default" }
@@ -164,17 +163,4 @@ export function getOrCreateAutomationSession(input: {
   ).run(id, input.automationId, target.kind, target.id, chat.id, now, now);
   emitDesktopStoreChange({ entity: "automation", id: input.automationId });
   return { id, automationId: input.automationId, target, chat: syncedChat, createdAt: now, updatedAt: now };
-}
-
-export function removeAutomationSessions(automationId: string): void {
-  const db = getDb();
-  const rows = db.prepare(
-    "SELECT ledger_chat_id FROM automation_sessions WHERE automation_id = ? OR automation_id LIKE ?",
-  ).all(automationId, `${automationId}::%`) as Array<{ ledger_chat_id: string }>;
-  db.prepare("DELETE FROM automation_sessions WHERE automation_id = ? OR automation_id LIKE ?")
-    .run(automationId, `${automationId}::%`);
-  const removeLedger = db.prepare("DELETE FROM chats WHERE id = ?");
-  for (const row of rows) removeLedger.run(row.ledger_chat_id);
-  purgeOrphanChatMarks(db);
-  emitDesktopStoreChange({ entity: "automation", id: automationId });
 }

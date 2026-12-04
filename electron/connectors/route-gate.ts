@@ -49,7 +49,6 @@ export interface RouteGateDeps {
 let gate: RouteGateDeps | null = null;
 /** Main installs the gate when the switch is on; null removes it (and forgets the counters). */
 export function installRouteGate(deps: RouteGateDeps | null): void { gate = deps; counters.clear(); failures.clear(); screenGrants.clear(); }
-export const routeGateInstalled = (): boolean => gate !== null;
 
 const counters = new Map<string, number>();
 const failures = new Map<string, Set<string>>();
@@ -80,12 +79,6 @@ export function noteScreenGrant(chatId: string, on: boolean): void {
   if (on) { screenGrants.add(chatId); while (screenGrants.size > MEMORY_ENTRIES) screenGrants.delete(screenGrants.values().next().value as string); }
 }
 export const screenGranted = (chatId: string): boolean => screenGrants.has(chatId);
-/** The turn ended: its failures and refusal counters are forgotten. */
-export function forgetRouteSession(sessionKey: string): void {
-  failures.delete(sessionKey);
-  screenGrants.delete(sessionKey);
-  for (const key of [...counters.keys()]) if (key.startsWith(`${sessionKey}\u0000`)) counters.delete(key);
-}
 
 /** The slice of a tool ask this file reads (tool-approval.ts RuntimeToolPermissionAsk). */
 export interface RouteAsk { tool: string; kind: string; mutating: boolean; sessionKey: string; chatId?: string; catalogId?: string | null; arguments?: unknown; unattended?: boolean }

@@ -43,8 +43,6 @@ export function financeReportFinancialData(section:FinanceReportSection):{kind:'
  if((kind==='portfolio_values'||kind==='rebalance')&&(!Number.isFinite(total)||total<=0))return null;
  return {kind,currency,rows:p.rows.map(row=>({period:row[0] as string|number,value:row[1] as number}))};
 }
-/** Compatibility export for planning-only callers. */
-export function financeReportPlanningData(section:FinanceReportSection){const data=financeReportFinancialData(section);return data?.kind==='portfolio_values'?null:data;}
 const COMPOSITION_COPY:Record<string,readonly string[]>={
  portfolio:['Portfolio allocation','포트폴리오 비중','ポートフォリオ配分','投资组合占比','توزيع المحفظة'],
  targets:['Target invested-asset allocation','목표 투자자산 비중','目標投資資産配分','目标投资资产占比','توزيع الأصول المستثمرة المستهدف'],

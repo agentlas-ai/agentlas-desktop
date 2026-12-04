@@ -2,9 +2,8 @@ import type { InstalledMcpServer } from "../../shared/types";
 
 /*
  * Host tool servers: a tool server a product domain mints for one turn and the shared config builder carries beside the
- * installed servers (PLAN S2 docs/2026-10-28-science-harness-unify). Science is the first: its tools used to replace the
- * turn's whole MCP config, with their own approval, Codex home, search and first list. Now the domain hands Main a launch,
- * declarations and the tools to list first, and everything else is the shared path every Work turn takes:
+ * installed servers. The domain hands Main a launch, declarations and the tools to list first, and everything else is the
+ * shared path every Work turn takes:
  *   - mcp-config.ts serializes it like any keyed stdio server (secret aliases, the Main proxy gate, Codex flags, the
  *     prepared-transport seal), so the approval arbiter and the codex-desktop-surface home are the same as Work's;
  *   - the first list is a tool surface (hephaestus-tool-surface.ts) whose other tools stay reachable: deferred behind the
@@ -19,7 +18,7 @@ export interface HostToolDeclaration {
   /** Raw MCP tool name, as the server lists it. */
   readonly name: string;
   readonly description: string;
-  /** The tool's group inside the server (a Science Lab), shown and ranked with the tool. */
+  /** The tool's group inside the server, shown and ranked with the tool. */
   readonly group: { readonly id: string; readonly label: string };
   readonly fields: readonly string[];
   readonly artifactKinds: readonly string[];

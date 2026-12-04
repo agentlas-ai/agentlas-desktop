@@ -916,10 +916,6 @@ export function reconcileBrowserCdpOwnerWithRetry(
   return flight;
 }
 
-export async function browserCdpOwnerIsLive(): Promise<boolean> {
-  return (await reconcileBrowserCdpOwnerWithRetry()).state === "owned";
-}
-
 export interface BrowserCdpIdleCloseResult {
   closed: boolean;
   reason: "closed" | "not-owned" | "active-leases" | "close-failed" | "cancelled" | "close-unknown";
@@ -4289,11 +4285,6 @@ function resolveLauncherContext(): LauncherRuntimeContext {
     source: createLauncherSource(CURRENT_BROWSER_RUNTIME),
     isPackaged: CURRENT_BROWSER_RUNTIME?.source === "packaged",
   };
-}
-
-/** Regression-only source view; does not materialize or launch Chrome. */
-export function browserCdpLauncherSourceForTest(): string {
-  return resolveLauncherContext().source;
 }
 
 /**

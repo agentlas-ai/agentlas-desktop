@@ -132,11 +132,6 @@ export function getSeatForChat(chatId: string): OneSeatRecord | null {
   return seat && row.inheritedFromParent === 1 ? { ...seat, inheritedFromParent: true } : seat;
 }
 
-export function listSeats(): OneSeatRecord[] {
-  const rows = getDb().prepare("SELECT * FROM one_seats ORDER BY updated_at DESC").all() as SeatRow[];
-  return rows.map(toSeat);
-}
-
 /** "그때 누가 있었나" 재구성용 — append-only 이력 전체(닫힌 행 포함). */
 export function listSeatOccupantHistory(seatId: string): OneSeatOccupant[] {
   const rows = getDb()
@@ -359,16 +354,6 @@ export function syncGroupSeatOccupants(seatId: string, memberAgentIds: string[])
     insert.run(seatId, slot, agentId, agentDisplayName(agentId), nextOccupancySince(seatId, slot, now));
   }
   db.prepare("UPDATE one_seats SET updated_at = ? WHERE id = ?").run(now, seatId);
-  applySeatSnapshotToChats(seatId);
-}
-
-export function renameSeat(seatId: string, title: string): void {
-  const db = getDb();
-  db.prepare("UPDATE one_seats SET title = ?, updated_at = ? WHERE id = ?").run(
-    title,
-    new Date().toISOString(),
-    seatId,
-  );
   applySeatSnapshotToChats(seatId);
 }
 

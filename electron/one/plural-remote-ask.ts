@@ -41,14 +41,10 @@ export function setPluralRowAsker(next: PluralRowAsker | null): void { asker = n
 export function pluralRowAsker(): PluralRowAsker | null { return asker; }
 
 const cache = new Map<string, RemoteAsk>();
-/** Test hook. */
-export function __resetRemoteAskCacheForTest(): void { cache.clear(); }
 
 interface DbLike { prepare(sql: string): { get(...args: unknown[]): unknown } }
 type DbSource = () => DbLike;
 let dbSource: DbSource | null = null;
-/** The store's database, read lazily so this module loads in any process (a gate's fake store may be set). */
-export function setRemoteAskDbSource(source: DbSource | null): void { dbSource = source; cache.clear(); }
 function db(): DbLike {
   if (dbSource) return dbSource();
   // eslint-disable-next-line @typescript-eslint/no-require-imports

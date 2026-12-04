@@ -25,8 +25,3 @@ export function shortenLocalPaths(chunk: string): string {
     .replace(LOCAL_LINK, "$1")
     .replace(LOCAL_PATH, (match) => match.split(/[\\/]/).filter(Boolean).at(-1) ?? "");
 }
-
-/** The last name in a local path, whichever separator the OS used (`C:\a\b` and `/a/b` both give `b`). */
-export function localPathBaseName(value: string): string {
-  return value.split(/[\\/]/).filter(Boolean).at(-1) ?? value;
-}

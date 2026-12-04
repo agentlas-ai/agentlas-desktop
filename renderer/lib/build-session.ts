@@ -706,13 +706,6 @@ export function setRuntime(v: RuntimeSelection | null) {
   commit();
 }
 
-export function setBuildMcpSelection(ids: string[]): void {
-  if (state.phase !== "mcp-review" || !state.mcpPlan) return;
-  const allowed = new Set(state.mcpPlan.candidates.map((candidate) => candidate.id));
-  state.mcpSelectedCandidateIds = [...new Set(ids)].filter((id) => allowed.has(id));
-  commit();
-}
-
 function pushLog(kind: HephaestusBuildEvent["kind"], text: string) {
   // A row identical to the one just above it says nothing new. Long model output collapses to one fixed sentence in
   // safeBuildProgressText, so a streaming turn used to stack that same sentence once per line (review 2026-10-16 H5).

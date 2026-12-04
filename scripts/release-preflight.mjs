@@ -23,6 +23,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import runtimeReleasePin from "../build-resources/runtime-release-pin.cjs";
+import embeddedCoreContract from "../build-resources/embedded-core-contract.cjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -221,7 +222,8 @@ function verifyExactWorkforceContract(tools) {
   }
   const expectedDigest = desktopContract.WORKFORCE_EXPECTED_PROTOCOL_DIGEST;
   const expectedMetadataKeys = [...Object.keys(metadataAuthority), "protocolDigest"];
-  for (const name of requiredNames) {
+  // The tools Desktop reads the protocol metadata from at run time (workforceMcpContractIssues); Core carries it only there.
+  for (const name of [searchAuthority.name, validateAuthority.name, prepareAuthority.name]) {
     const meta = record(record(byName.get(name)._meta, `${name} _meta`)["agentlas/workforce-protocol"], `${name} Workforce metadata`);
     exactStringSet(Object.keys(meta), expectedMetadataKeys, `${name} Workforce metadata keys`);
     for (const [key, expected] of Object.entries(metadataAuthority)) {
@@ -301,9 +303,11 @@ function checkoutIsPinned(dir) {
   return capture("git", ["-C", dir, "rev-parse", "HEAD^{commit}"]) === source.commit;
 }
 
+// Clean = tracked files unchanged and, besides them, only the generated plugin engine copies (embedded-core-contract).
 function checkoutIsClean(dir) {
-  const result = spawnSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" });
-  return result.status === 0 && String(result.stdout).trim() === "";
+  const result = spawnSync("git", ["-C", dir, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" });
+  if (result.status !== 0 || String(result.stdout).trim() !== "") return false;
+  try { embeddedCoreContract.sourceCheckoutFiles(dir); return true; } catch { return false; }
 }
 
 function releaseSection(sourceText, marker, nextMarker, label) {
@@ -328,7 +332,6 @@ function verifyReleaseSourceContract(runtimeRoot, manifestVersion) {
     for (const required of [
       "from: dist/embedded-core",
       "from: build-resources/python-runtime",
-      "from: dist/product-extension-signing-policy.json",
     ]) {
       if (!config.includes(required)) throw new Error(`${configName} is missing ${required}`);
     }
@@ -343,18 +346,7 @@ function verifyReleaseSourceContract(runtimeRoot, manifestVersion) {
 
   const releaseWorkflow = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
   const signedWorkflow = readFileSync(join(root, ".github", "workflows", "release-signed-mac.yml"), "utf8");
-  const signingPolicyText = String(process.env.AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON || "").trim();
-  if (signingPolicyText) {
-    const require = createRequire(import.meta.url);
-    const { parsePolicyEnvironment } = require(join(root, "build-resources", "product-extension-signing-policy.cjs"));
-    parsePolicyEnvironment(signingPolicyText, "AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON");
-  } else if (process.env.AGENTLAS_PUBLIC_RELEASE === "1" || process.env.GITHUB_ACTIONS === "true") {
-    throw new Error("AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON is required for a release preflight");
-  }
   for (const [name, workflow] of [["release.yml", releaseWorkflow], ["release-signed-mac.yml", signedWorkflow]]) {
-    if (!workflow.includes("AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON")) {
-      throw new Error(`${name} does not provide the release-owned product-extension public-key policy`);
-    }
     const refs = [...workflow.matchAll(/HEPHAESTUS_REF:\s*([^\s]+)/g)].map((match) => match[1]);
     const commits = [...workflow.matchAll(/HEPHAESTUS_COMMIT:\s*([^\s]+)/g)].map((match) => match[1]);
     const assets = [...workflow.matchAll(/HEPHAESTUS_ASSET_NAME:\s*([^\s]+)/g)].map((match) => match[1]);
@@ -433,13 +425,6 @@ function verifyReleaseSourceContract(runtimeRoot, manifestVersion) {
   }
 }
 
-// Desktop and Science ship together: the pinned Science SDK must be the
-// current agentlas-science main. Checked first because it is cheap and a stale
-// pin invalidates every later Science gate.
-if (!run(process.execPath, [join(root, "scripts", "check-science-pin-latest.mjs")], { cwd: root })) {
-  fail("Science SDK pin is not the current agentlas-science main; Desktop and Science must ship together.");
-}
-
 let runtimeRoot = null;
 
 // Fast path: the developer's own checkout already sits exactly on the pin, so
@@ -480,15 +465,6 @@ if (
 // The contract gate imports from dist/, so a stale build would test stale code.
 if (!run("npm", ["run", "build:electron"], { cwd: root })) {
   fail("build:electron failed; the release contract reads dist/.");
-}
-
-// Science is delivered through a separately versioned catalog. A green
-// Desktop build is not enough: the catalog may still point at an older base
-// archive that lacks the current lab descriptor or host-compatibility contract.
-// Verify the actual catalog archives at promotion time, after dist/ has been
-// rebuilt, so this gate cannot accidentally attest to stale validation code.
-if (!run(process.execPath, [releaseVerificationFile("science-release-catalog-archive-gate.mjs")], { cwd: root })) {
-  fail("Science release catalog failed archive, descriptor, or host-compatibility verification");
 }
 
 const preparedRuntimeRoot = join(root, "dist", "embedded-core");

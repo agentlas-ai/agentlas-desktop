@@ -2,7 +2,7 @@
  * First launch after an update the person confirmed with "업데이트하고 이어하기": continue exactly
  * the turns that update interrupted, once.
  *
- * Goals, automations, Alive and Science already continue after any restart through their own
+ * Goals, automations and Alive already continue after any restart through their own
  * recovery (startup checkpoints, the scheduler, host-lost reconciliation, loop resume); their ledger
  * rows are kept for the record only. What had no path at all was a plain One/Work turn (and a
  * teammate's session): this dispatches one system-authored continuation per such turn, marked with

@@ -11,10 +11,9 @@ import { MOBILE_BRIDGE_PROTOCOL_VERSION } from "../../shared/mobile-bridge";
 import { ONE_SUPERVISOR_JOURNAL_SCHEMA, ONE_SUPERVISOR_RUNTIME_PROTOCOL, ONE_SUPERVISOR_EXTENSIONS_SCHEMA, sameSupervisorRuntimeCompatibility } from "../../shared/one-supervisor-runtime";
 import { getInvocationAdmission } from "../store/invocation-admissions";
 import { invocationRunOwners } from "../store/invocation-run-owners";
-import type { ScienceDaemonClient } from "../science-host/daemon-client";
 import type { OneSupervisorService } from "../one/supervisor-service";
 
-const METHODS = new Set(["snapshot", "send", "startWork", "startScience", "control", "stopReply", "appearance", "journal", "receipt", "stopTask", "checkin", "followUp", "sendToChat", "assertConversation", "ownerTurn", "assertAutomaticWriteAllowed", "scienceAllowedForReply", "budgets", "budgetConfigure"]);
+const METHODS = new Set(["snapshot", "send", "startWork", "control", "stopReply", "appearance", "journal", "receipt", "stopTask", "checkin", "followUp", "sendToChat", "assertConversation", "ownerTurn", "assertAutomaticWriteAllowed", "budgets", "budgetConfigure"]);
 function fail(code: string): never { throw Object.assign(new Error(code),{code}); }
 function exact(value: unknown, required: string[], optional: string[] = []): value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -22,7 +21,7 @@ function exact(value: unknown, required: string[], optional: string[] = []): val
 }
 /** Constructed only by the enrolled native daemon. The public control socket
  * cannot adopt this domain or dispatch an original command. */
-export function createDaemonOneSupervisorHost(options: { bootId: string; assertOwner(): void; science?:Pick<ScienceDaemonClient,"commandObserved">; restartForOwner?(): void }) {
+export function createDaemonOneSupervisorHost(options: { bootId: string; assertOwner(): void; restartForOwner?(): void }) {
   let service: OneSupervisorService | undefined;
   let identity: { oneId: string; actor: string } | undefined;
   let adopting:Promise<unknown>|undefined;
@@ -85,7 +84,6 @@ export function createDaemonOneSupervisorHost(options: { bootId: string; assertO
           .run(oneId,actor,lease.ownerEpoch,lease.generation,JSON.stringify(compatibility));
       }).immediate();
       host.configureOneSupervisorDaemonHost({ownerKind:"work-daemon",ownerEpoch:options.bootId,assertAuthority:authority});
-      if(options.science)host.configureOneSupervisorScience(options.science);
       // Host-authored check-in instructions are known before the first command can reach the store.
       await (await import("../one/checkin-admission")).loadCheckinGates().catch(()=>undefined);
       service=host.oneSupervisor();closeHost=host.closeOneSupervisorHostAdmission;

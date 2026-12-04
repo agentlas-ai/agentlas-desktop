@@ -5,9 +5,8 @@
  *
  * Not a new system: authority is the same Main-owned One Feature Intro state
  * (oneFeatureIntro IPC, per account). This component only presents the deck for
- * ONE_FEATURE_INTRO_CURRENT_VERSION. The card look follows the Science promo
- * (ScienceInstallExperience): artwork on top, kicker + title + short body, one
- * black pill action, close button over the artwork.
+ * ONE_FEATURE_INTRO_CURRENT_VERSION. The card look: artwork on top, kicker +
+ * title + short body, one black pill action, close button over the artwork.
  *
  * Who sees it:
  *   - existing accounts, once per version, when nothing more important is on screen;

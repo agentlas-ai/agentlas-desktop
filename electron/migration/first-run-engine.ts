@@ -29,8 +29,6 @@ export const WAIT_PAUSE_MS = 5_000;
 export const AGAIN_REASONS: ReadonlySet<string> = new Set(["budget", "more_to_move", "empty_turns_pending"]);
 /** `remaining` reasons of a store another process holds for a moment. */
 export const WAIT_REASONS: ReadonlySet<string> = new Set(["busy", "locked"]);
-/** `remaining` reasons that end this run's calls (G-12); a `failed` answer and any code not listed here end them too. */
-export const STOP_REASONS: ReadonlySet<string> = new Set(["no_progress", "partial", "engines_not_confirmed", "disk_low", "quick_check_failed", "layout_unknown", "homes_not_ready"]);
 
 export interface EngineCall {
   /** `classify` = the commands (`reclassify`, `label_candidates`, `apply_labels`, `llm_state`): the same launcher and owner binding as `steps`. */

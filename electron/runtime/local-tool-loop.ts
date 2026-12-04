@@ -7,7 +7,6 @@ import { openAiChatWireFamily, openAiReasoningEffort, outputLimitField, rejectsO
 import { GENERATION_CONTEXT_RATIO } from "./session-generation";
 import { assertCurrentHistoryRunnerResult } from "./observed-runner";
 import { withCurrentHistoryTool, withCurrentHistoryProducer, withCurrentHistoryApplication, currentHistoryRuntimeFence, withCurrentHistoryProvider } from "../one/history-runtime-fences";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 import { boundedLocalOutputTokens, localContextFailure, localHttpFailureClass, measureLocalContext } from "./local-context";
 import { compactHistoryToBudget, estimateTransportTokens } from "./compact";
 import { openStatelessGeneration, statelessHistoryTokens, type StatelessWindow } from "./stateless-generation";
@@ -15,7 +14,6 @@ import { ownerControlHistoryImages } from "./owner-control-pump";
 import { estimateRequestPromptTokens, ollamaMemoryCeiling, ollamaNativeFetch, planOllamaContext, probeOllamaContextLimits, remeasureOllamaWindow } from "./ollama-native";
 import { browserDownloadAvailable, beginBrowserDownloadProof } from "../long-run/download-proof";
 import { beginBuiltinFileProof, beginNativeFileProof, mcpFileProofCandidate } from "../long-run/file-proof";
-import { assertScienceCollectionCapability, assertScienceCollectionTool, SCIENCE_COLLECTION_TOOLS } from "./science-collection-boundary";
 // OpenAI 호환 로컬/자체호스트 러너(Ollama, LM Studio, MLX) 공용 채팅+도구호출 루프.
 //
 // claude-code/codex는 CLI 서브프로세스가 자체 tool-calling 루프를 갖고 있어서 우리는
@@ -44,7 +42,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createRuntimeUsageCollector, type ObservedTokenUsage } from "../../shared/observed-usage";
 import { createNoProgressGuard, noteNoProgressEvent } from "../automation-progress-guard";
 import type { RunnerEvents, RunnerFailure, RunnerRequest, RunnerResult } from "./runner";
-import { PreDispatchRefusalError, RuntimeNoProgressError, RuntimeTurnUnsettledError, markRefusedBeforeDispatch, preDispatchRefusal, refusalCode, runtimeHttpFailure, workforceNativeToolEnforcement, workforceZeroToolsEnforcement } from "./runner";
+import { PreDispatchRefusalError, RuntimeNoProgressError, RuntimeTurnUnsettledError, preDispatchRefusal, refusalCode, runtimeHttpFailure, workforceNativeToolEnforcement, workforceZeroToolsEnforcement } from "./runner";
 import {
   MainWorkforceBroker,
   workforceBrokerDigest,
@@ -138,7 +136,7 @@ export interface MainToolDispatchCall {
 export interface MainToolDispatchResult {
   /** Host canonical reference, independent of provider transport correlation. */
   canonicalWorkAction?: { action_id:string; step_id:string };
-  /** Main-owned Science result preservation; never a new dispatch authority. */
+  /** Main-owned raw MCP result preservation; never a new dispatch authority. */
   rawMcpResult?: Record<string, unknown>;
   artifactPaths?: readonly string[];
   content: string;
@@ -303,11 +301,9 @@ export async function loadMainToolInventory(
   signal?: AbortSignal,
   browserOnly = false,
   canBrowserDownload = false,
-  scienceCollectionCapability?: object,
   /** List the host web tools (web_search, web_read): see runOffersWebTools. */
   webTools = false,
 ): Promise<{ tools: OpenAiToolDef[]; byName: Map<string, ResolvedTool> }> {
-  const collectionBinding = scienceCollectionCapability ? assertScienceCollectionCapability(scienceCollectionCapability, mcpConfigPath) : undefined;
   const tools: OpenAiToolDef[] = [];
   const byName = new Map<string, ResolvedTool>();
   // These imports deliberately live inside the tool-admission path. An
@@ -322,11 +318,11 @@ export async function loadMainToolInventory(
   // 한다. 권한 칩보다 위의 도구는 목록에 **아예 없다** — "있는데 거절"이 아니라 "없다".
   const historyWorkTools=currentHistoryRuntimeFence()?(await import("../one/personal-integrations-runtime")).currentOneHistoryWorkTools():[];
   // ask_user touches no file: it asks the owner. The system `ask:` line names it on every attended run, so an attended run
-  // lists it with or without a working folder (2026-10-28: a Work chat with no project folder and a Science turn listed it
+  // lists it with or without a working folder (2026-10-28: a Work chat with no project folder listed it
   // nowhere; qwen3:1.7b called the named ask_user, Ollama dropped the unlisted call, the turn ended as an empty answer).
   // A browser-only run (Agentlas browser MCP only) and a history-work run keep their closed tool sets.
   const askUserListed = canAskUser && !browserOnly && !historyWorkTools.length;
-  if (!collectionBinding && ((workspaceRoot && !browserOnly) || canBrowserDownload || historyWorkTools.length || askUserListed || webTools)) {
+  if ((workspaceRoot && !browserOnly) || canBrowserDownload || historyWorkTools.length || askUserListed || webTools) {
     // A write run gets `bash` only inside the working-folder sandbox (confined-shell.ts); where none exists it has no shell.
     const canConfineShell = permission === "write" && !!workspaceRoot && !browserOnly
       && (await (await import("./confined-shell")).writeConfinedShell(workspaceRoot)) !== null;
@@ -347,7 +343,6 @@ export async function loadMainToolInventory(
   if (historyWorkTools.length || !mcpConfigPath) return { tools, byName };
   const admitted = preparedMcpBindings(mcpConfigPath);
   for (const prepared of admitted) {
-    if (collectionBinding && prepared !== collectionBinding) throw new Error("science_collection_server_identity_changed");
     signal?.throwIfAborted();
     const key = prepared.configKey;
     const server = prepared.server;
@@ -372,7 +367,6 @@ export async function loadMainToolInventory(
     if (!status.connected) continue;
     if (new Set(status.tools.map(tool => tool.name)).size !== status.tools.length) throw new Error("mcp_tool_inventory_duplicate_name");
     for (const tool of status.tools) {
-      if (collectionBinding && !SCIENCE_COLLECTION_TOOLS.includes(tool.name)) continue;
       // The same ordinary-Work surface Codex, Claude Code and the proxied runtimes carry (hephaestus-tool-surface.ts):
       // this loop connects to the server itself, so it narrows the inventory instead of a proxy list.
       if (mcpToolSurfaceHides(mcpConfigPath, key, tool.name)) continue;
@@ -460,13 +454,12 @@ export interface LocalToolApprovalContext {
   readOutsideWorkingFolder?: true;
   /** Main's journal context, or (agentlas-local in the daemon) the relay port answered by it: its answers may be promises. */
   canonicalWorkRecovery?: MainWorkRecoveryPort;
-  /** Science bridge only: project the exact response envelope after this approved dispatch. */
+  /** Raw MCP caller only (workflow/mcp-call.ts): project the exact response envelope after this approved dispatch. */
   retainMcpToolResult?: true;
   deferEffectDelivery?: true;
   beforeMcpToolResult?: RunnerRequest["beforeMcpToolResult"];
   /** Shared by nested code-mode approval clones; a delivery rejection is terminal. */
   mcpResultDeliveryState?: { blocked: boolean; reason?: unknown; pending: Set<Promise<void>> };
-  scienceCollectionCapability?: object;
   /** Main-owned dynamic authority checked again after an asynchronous approval. */
   assertCurrent?: () => void;
   planMode?: true;
@@ -524,32 +517,32 @@ export function runCanAskOwnerSynchronously(req: Pick<RunnerRequest, "unattended
  * apply. One function so Main and the gate that compares host prompts with listed tools read the same surface.
  */
 export function mainToolSurface(eagerTools: OpenAiToolDef[], byName: Map<string, ResolvedTool>, shape: {
-  runtimeKind: string; collection: boolean; catalogMcpOnly: boolean; workforceRuntimeToolGrant: boolean;
+  runtimeKind: string; catalogMcpOnly: boolean; workforceRuntimeToolGrant: boolean;
   untrustedNoTools: boolean; minimalObservation: boolean;
 }): OpenAiToolDef[] {
   // Small local models (managed Local, Ollama, LM Studio, MLX) get their tools directly: behind agentlas_code they
   // reached for it first and then flailed (gpt-oss on Ollama, 2026-10-11, measured in the captured requests).
   const smallLocalModel = shape.runtimeKind === "agentlas-local" || shape.runtimeKind === "ollama" || shape.runtimeKind === "lmstudio" || shape.runtimeKind === "mlx";
-  const indirectToolSurface = !shape.collection && !shape.catalogMcpOnly && !shape.workforceRuntimeToolGrant && !shape.untrustedNoTools && !smallLocalModel
+  const indirectToolSurface = !shape.catalogMcpOnly && !shape.workforceRuntimeToolGrant && !shape.untrustedNoTools && !smallLocalModel
     && !shape.minimalObservation;
   // Small managed local models keep their ordinary Browser/file/shell tools
   // direct. A single large MCP contract still needs on-demand schema discovery:
   // the statistics server alone has 180 alternatives (>300 KB).
   // A server's deferred tools (a first list: host-tool-servers.ts) are behind the menu for every runtime class, small local
   // models included: their first list is what they get directly, the rest is found through the menu or harness_search.
-  const menuAllowed = !shape.collection && !shape.catalogMcpOnly && !shape.workforceRuntimeToolGrant && !shape.untrustedNoTools && !shape.minimalObservation;
+  const menuAllowed = !shape.catalogMcpOnly && !shape.workforceRuntimeToolGrant && !shape.untrustedNoTools && !shape.minimalObservation;
   return installLazyToolMenu(installMainCodeMode(eagerTools, byName, indirectToolSurface), byName, menuAllowed,
     shape.runtimeKind === "agentlas-local", shape.runtimeKind === "byok" || shape.runtimeKind === "agentlas");
 }
 
 /**
  * Whether this run lists the host web tools. API and local-model runtimes (shared/web-tool-runtimes.ts) get them on every
- * ordinary turn, with or without a working folder or MCP config; a Science collection grant, a browser-only run and a host
+ * ordinary turn, with or without a working folder or MCP config; a browser-only run and a host
  * purpose call (judgment, structured output, effect observation) keep their closed tool sets.
  */
-export function runOffersWebTools(req: Pick<RunnerRequest, "scienceCollectionCapability" | "untrustedNoTools" | "browserOnly"
+export function runOffersWebTools(req: Pick<RunnerRequest, "untrustedNoTools" | "browserOnly"
   | "mcpGrantCatalogOnly" | "mcpConfigPath" | "judgmentOnly" | "outputSchema" | "minimalObservation">, runtimeKind: string): boolean {
-  return runtimeGetsWebTools(runtimeKind) && !req.scienceCollectionCapability && req.untrustedNoTools !== true && req.browserOnly !== true
+  return runtimeGetsWebTools(runtimeKind) && req.untrustedNoTools !== true && req.browserOnly !== true
     && !(req.mcpConfigPath && req.mcpGrantCatalogOnly === true) && req.judgmentOnly !== true && !req.outputSchema && !req.minimalObservation;
 }
 
@@ -557,28 +550,12 @@ export async function prepareMainToolLoop(
   req: RunnerRequest,
   runtimeKind: string,
 ): Promise<MainToolLoopContext> {
-  const collection = req.scienceCollectionCapability;
-  // Under a Science / Alive-Science grant the server-side model must see that
-  // grant's catalog only (it already bridges the Desktop tools it admits). An
-  // ordinary One/Work run gets the same builtins as every host-loop runtime —
-  // before 2026-09-24 serving in Work had no file/shell tools at all.
-  // BYOK adapters use this same Main loop. A signed Science catalog is the
-  // complete grant there too; API delivery must not add file/shell/download tools. ask_user is none of those: an attended
-  // Science turn lists it as every attended run does (the question reaches the Science view through the shared ask host).
+  // Under an owner-issued catalog grant (mcpGrantCatalogOnly) the server-side model sees that grant's catalog only (it
+  // already bridges the Desktop tools it admits). An ordinary One/Work run gets the same builtins as every host-loop
+  // runtime — before 2026-09-24 serving in Work had no file/shell tools at all. BYOK adapters use this same Main loop.
   const catalogMcpOnly = Boolean(req.mcpConfigPath) && req.mcpGrantCatalogOnly === true;
-  if (collection) {
-    assertScienceCollectionCapability(collection, req.mcpConfigPath);
-    if (!["byok", "ollama", "lmstudio", "mlx", "agentlas-local", "agentlas"].includes(runtimeKind)) {
-      // host checks before the tool inventory and any request: typed "not-dispatched" (its own code kept).
-      throw markRefusedBeforeDispatch(new Error("science_collection_transport_unsupported"));
-    }
-    if (req.history.length || req.planMode || req.workforceRuntimeToolGrant || req.untrustedNoTools) {
-      throw markRefusedBeforeDispatch(new Error("science_collection_isolated_request_required"));
-    }
-  }
   const inventoryLoad = req.untrustedNoTools
     ? { tools: [] as OpenAiToolDef[], byName: new Map<string, ResolvedTool>() }
-    : collection ? loadMainToolInventory(req.mcpConfigPath, undefined, "read", false, false, req.signal, false, false, collection)
     : (async () => {
         // Tool-surface discovery lives inside this branch so the Main-authored
         // untrusted boundary cannot initialize tool implementations or MCP.
@@ -593,12 +570,11 @@ export async function prepareMainToolLoop(
           req.signal,
           req.browserOnly === true,
           catalogMcpOnly ? false : await browserDownloadAvailable(req.approvalChatId ?? req.chatId, req.agentId),
-          undefined,
           runOffersWebTools(req, runtimeKind),
         );
       })();
-  // the inventory is built before the first request, so a throw from it (mcp_tool_inventory_duplicate_name, a
-  // name collision, a changed collection server) sent nothing: typed "not-dispatched", its message-as-code kept. Untyped,
+  // 2026-11-04: the inventory is built before the first request, so a throw from it (mcp_tool_inventory_duplicate_name, a
+  // name collision) sent nothing: typed "not-dispatched", its message-as-code kept. Untyped,
   // mcp/client.ts read it as a dispatched turn with no receipt. A Stop keeps its own abort.
   const { signal: stopSignal } = req;
   const { tools: eagerTools, byName } = await Promise.resolve(inventoryLoad).catch((error: unknown) => {
@@ -610,7 +586,7 @@ export async function prepareMainToolLoop(
   //   직접 주면 브라우저·파일·셸 4/4 정확(엔진 직결 실측).
   // A Main-issued effect observation looks only: read built-ins and Main's browser server, offered directly (no code
   // mode or lazy menu). Every other server's schemas are context the look does not need (routed 2026-09-25).
-  if (req.minimalObservation && !collection) {
+  if (req.minimalObservation) {
     for (let index = eagerTools.length - 1; index >= 0; index -= 1) {
       const resolved = byName.get(eagerTools[index].function.name);
       if (resolved?.kind === "mcp" && resolved.serverConfigKey !== "agentlas-browser") {
@@ -621,21 +597,13 @@ export async function prepareMainToolLoop(
   }
   const sessionKey = toolApprovalSessionKey(runtimeKind, req.sessionFingerprintSeed, req.cwd);
   const tools = installToolResultContext(
-    mainToolSurface(eagerTools, byName, { runtimeKind, collection: Boolean(collection), catalogMcpOnly,
+    mainToolSurface(eagerTools, byName, { runtimeKind, catalogMcpOnly,
       workforceRuntimeToolGrant: Boolean(req.workforceRuntimeToolGrant), untrustedNoTools: req.untrustedNoTools === true,
       minimalObservation: Boolean(req.minimalObservation) }),
     byName, { runtimeKind, sessionKey, cwd: req.cwd || undefined,
       chatId: (req.approvalChatId ?? req.chatId) || undefined, agentId: req.agentId || undefined },
-    !collection && !req.mcpGrantCatalogOnly && !req.workforceRuntimeToolGrant && !req.untrustedNoTools && !req.minimalObservation,
+    !req.mcpGrantCatalogOnly && !req.workforceRuntimeToolGrant && !req.untrustedNoTools && !req.minimalObservation,
   );
-  if (collection) {
-    const admitted = [...byName.values()].filter((tool) => tool.kind === "mcp")
-      .map((tool) => tool.serverToolName);
-    if (admitted.length !== SCIENCE_COLLECTION_TOOLS.length
-      || SCIENCE_COLLECTION_TOOLS.some((name) => !admitted.includes(name))) {
-      throw new Error("science_collection_tool_inventory_incomplete");
-    }
-  }
   // One MCP connection per server for this run (see createMcpToolCallSession):
   // a stateful server — the Agentlas browser's page above all — keeps its state
   // between this loop's tool calls exactly as it does under a CLI runtime.
@@ -652,7 +620,6 @@ export async function prepareMainToolLoop(
     approval: {
       ...(req.canonicalWorkRecovery ? {canonicalWorkRecovery:req.canonicalWorkRecovery} : {}),
       ...(req.beforeMcpToolResult ? { beforeMcpToolResult: req.beforeMcpToolResult } : {}),
-      ...(collection ? { scienceCollectionCapability: collection } : {}),
       ...(req.planMode ? { planMode: true as const } : {}),
       runtimeKind,
       sessionKey,
@@ -923,7 +890,7 @@ async function dispatchMainToolRawUnchecked(
   }
   try {
     if (call.toolName === TOOL_RESULT_READ && hasToolResultContext(byName)) {
-      if (broker || approval.scienceCollectionCapability) throw new Error("tool_result_read_not_admitted");
+      if (broker) throw new Error("tool_result_read_not_admitted");
       const request = toolResultReadRequest(byName, approval, call.arguments);
       const decision = await approveLocalToolCall(approval, call.toolName,
         { kind: "tool-result-range", ...request }, call.toolName, true);
@@ -934,7 +901,6 @@ async function dispatchMainToolRawUnchecked(
       (currentHistoryRuntimeFence()?.assertCurrent(), events.onTool?.(call.toolName, call.arguments, content, call.providerCallId ?? undefined, false, undefined, undefined, agentlasDispatchedOrigin(call.toolName)));
       return { content, visionMessage: null, isError: false };
     }
-    if (approval.scienceCollectionCapability) assertScienceCollectionTool(approval.scienceCollectionCapability, byName.get(call.toolName));
     if (call.toolName === CODE_MODE_TOOL) {
       if (broker) throw new Error("code_mode_broker_not_supported");
       // Start receipt for the host-owned wrapper operation (see the dispatch start below).
@@ -1070,17 +1036,13 @@ async function dispatchMainToolRawUnchecked(
     ? { tool: call.toolName, target: preparedMcpConsentResource(resolved.prepared, resolved.server),
         schema: resolved.schemaDigest, arguments: args }
     : { tool: call.toolName, builtin: resolved.builtinName, arguments: args };
-  // The Main-issued collection grant is already exact, unattended consent for
-  // these three Science actions, including the bounded source-record write.
-  const collectionDecision = approval.scienceCollectionCapability ? "allow_once" as const : null;
-  if (collectionDecision) actionApproval.onApprovalDecision?.(collectionDecision);
   const admittedMcpRead = resolved.kind === "mcp" && !mcpToolIsMutating({
     catalogId: resolved.server.catalogId, toolName: resolved.serverToolName, args,
   }) && (resolved.server.catalogId !== "agentlas-browser"
     || !readOnlyBrowserToolIsMutating({ toolName: resolved.serverToolName, args }));
   // A connected app on the server: a tool the stored list marked as a read is one (harness/host-call-ticket.ts); every other is a change.
   const hostRead = resolved.kind === "mcp" && hostToolIsRead(resolved.serverConfigKey, resolved.serverToolName);
-  if ((collectionDecision ?? await approveLocalToolCall(actionApproval, call.toolName, consentMaterial, downloadOrigin, admittedMcpRead || hostRead, approvalOrigin)) === "deny") {
+  if (await approveLocalToolCall(actionApproval, call.toolName, consentMaterial, downloadOrigin, admittedMcpRead || hostRead, approvalOrigin) === "deny") {
     if (actionId) broker?.finishAction(actionId, "denied");
     // A refusal caused by a fault in the approval path says so, in machine form (the classification above still reads it as declined).
     const denied = `Error: tool call denied — "${call.toolName}" was not approved for this run.${approvalFault ? ` [approval_fault:${approvalFault}]` : ""}${approvalRefusal ? `\n${approvalRefusal}` : ""}`;
@@ -1094,10 +1056,9 @@ async function dispatchMainToolRawUnchecked(
   // The approval window answered "go" for this exact call of a connected app on the server: the bridge may send it as a change (harness/host-call-ticket.ts).
   if (resolved.kind === "mcp" && !admittedMcpRead && !hostRead) grantHostCall(resolved.serverConfigKey, resolved.serverToolName, args);
   // This window asked the owner for the change: the Main proxy that fronts the server does not ask the same card again (harness/loop-approval-note.ts). A call this window did not ask about gets no note.
-  if (resolved.kind === "mcp" && !admittedMcpRead && !hostRead && !collectionDecision) noteLoopApproval(resolved.serverConfigKey, resolved.serverToolName, args, Date.now(), currentSlotLease());
+  if (resolved.kind === "mcp" && !admittedMcpRead && !hostRead) noteLoopApproval(resolved.serverConfigKey, resolved.serverToolName, args, Date.now(), currentSlotLease());
   approval.signal?.throwIfAborted();
   approval.assertCurrent?.();
-  if (approval.scienceCollectionCapability) assertScienceCollectionTool(approval.scienceCollectionCapability, resolved);
   if (resolved.kind === "mcp") preparedMcpTransport(resolved.prepared, resolved.server);
   // Start receipt: the call passed admission and approval and is about to leave Main.
   // The effect-boundary reader requires start+result per operation (codex emits
@@ -1318,7 +1279,7 @@ async function dispatchMainToolRawUnchecked(
     if (!result) throw new Error("mcp_tool_result_unavailable");
     mcpEnd = "returned";
     const text = result?.text ?? "";
-    const images = result.isError || approval.scienceCollectionCapability ? [] : result.images;
+    const images = result.isError ? [] : result.images;
     // ★도구가 돌려준 이미지는 모델만 보고 끝나면 안 된다 — 디스크에 정본을 남기고
     // 산출물 경로로 알려야 사용자의 결과 레일과 채팅에 실물로 뜬다.
     // (2026-09-03 실측: 저장하는 곳이 없어 스크린샷 요청이 산출물 0건으로 끝났다.)
@@ -1686,7 +1647,7 @@ export interface RunLocalOpenAiChatOptions {
   req: RunnerRequest;
   events: RunnerEvents;
   runtimeKind: string;
-  /** Exact adapter identity for Main-owned BYOK recovery; never a display label. */
+  /** Exact adapter identity (the BYOK backend); never a display label. */
   recoveryBackend?: string;
   /** 예: "http://localhost:1234" — chatEndpoint는 항상 "/v1/chat/completions" */
   host: string;
@@ -1774,7 +1735,6 @@ async function runLocalOpenAiChatInner(
     }
     events.onStatus(tStatus(req.locale, "schemaInPromptOnly"));
   }
-  const recovery = assertScienceRecoveryRequest(req, runtimeKind, opts.recoveryBackend);
   const chatEndpoint = opts.chatEndpoint ?? `${host}/v1/chat/completions`;
   const providerLabel = opts.providerLabel ?? host;
   // Typed dialect of this endpoint (openai-wire-family.ts): OpenAI's platform takes max_completion_tokens and
@@ -1803,7 +1763,7 @@ async function runLocalOpenAiChatInner(
         .update(req.sessionFingerprintSeed ?? req.systemPrompt ?? "")
         .digest("hex")
     : null;
-  if (!recovery && req.chatId && sessionFingerprint) {
+  if (req.chatId && sessionFingerprint) {
     // OpenAI-compatible local servers have no provider conversation ID. The
     // durable Agentlas chat history is the source of truth, while this
     // logical session record makes continuity visible and detects model/host
@@ -2292,7 +2252,6 @@ async function runLocalOpenAiChatInner(
         return assertCurrentHistoryRunnerResult({text:"",failure:localContextFailure("local_context_measurement_unavailable",runtimeKind,req.locale)});
       }
     }
-    assertScienceRecoveryRequest(req, runtimeKind, opts.recoveryBackend);
     if (opts.beforeProviderCall) await opts.beforeProviderCall();
     let resp: Response;
     // Once the run did work, a server that is unreachable for a moment is waited out (reconnecting-fetch.ts); the first request is refused at once.
@@ -2368,7 +2327,6 @@ async function runLocalOpenAiChatInner(
         if (rejected === "stream_options") streamUsageUnsupported = true;
         else effortRejected = true;
         delete requestBody[rejected];
-        assertScienceRecoveryRequest(req, runtimeKind, opts.recoveryBackend);
         reportModelPayload(() => ledgerFromApiBody(requestBody, { ledgerHints: req.ledgerHints, imageCount: req.images?.length ?? 0 }));
         reportModelEffort(effortApplication());
         usageAttempt = usage.start();
@@ -2428,11 +2386,9 @@ async function runLocalOpenAiChatInner(
           // A host-broker receipt must describe the inventory admitted to the
           // provider invocation. Retrying this Workforce turn without that
           // inventory would make a later success receipt false.
-          if (approvalContext.scienceCollectionCapability) throw new Error("science_collection_tool_protocol_unsupported");
           if (broker) throw new Error("workforce_broker_tool_protocol_unsupported");
           sawUnsupportedToolCallAttempt = true;
           events.onStatus(tStatus(req.locale, "mcpToolCallUnsupported"));
-          assertScienceRecoveryRequest(req, runtimeKind, opts.recoveryBackend);
           reportModelPayload(() => ledgerFromApiBody(Object.fromEntries(Object.entries(requestBody).filter(([key]) => key !== "tools")),
             { ledgerHints: req.ledgerHints, imageCount: req.images?.length ?? 0 }));
           usageAttempt = usage.start();
@@ -2552,25 +2508,6 @@ async function runLocalOpenAiChatInner(
     if (failure) return failure;
     observeOwnerControlResponse(result);
     if (opts.contextWindow !== undefined && result.finishReason === "length") return assertCurrentHistoryRunnerResult({text:"",failure:localContextFailure("local_output_limit_exceeded",runtimeKind,req.locale)});
-    if (approvalContext.scienceCollectionCapability && (result.missingToolCallIds || result.incompleteToolCalls
-      || result.finishReason === "tool_calls" && result.toolCalls.length === 0)) {
-      throw new Error("science_collection_tool_frame_invalid");
-    }
-    if (approvalContext.scienceCollectionCapability && result.toolCalls.length > 0) {
-      const ids = new Set<string>();
-      for (const call of result.toolCalls) {
-        if (ids.has(call.id)) throw new Error("science_collection_tool_frame_invalid");
-        ids.add(call.id);
-        try {
-          const args: unknown = JSON.parse(call.function.arguments);
-          if (!args || typeof args !== "object" || Array.isArray(args)) {
-            throw new Error("science_collection_tool_frame_invalid");
-          }
-        } catch {
-          throw new Error("science_collection_tool_frame_invalid");
-        }
-      }
-    }
     if (deliveryProof && !req.signal?.aborted) {
       await waitForAbort(req.signal, confirmEffectDelivery(deliveryProof, deliveryBody, true, req.signal, async (ref) => {
         const ledger = await import("../harness/effect-ledger");
@@ -2604,7 +2541,6 @@ async function runLocalOpenAiChatInner(
     messages.push({ role: "assistant", content: result.text, tool_calls: result.toolCalls });
     const visionMessages: ChatMessage[] = [];
     for (const [partIndex, call] of result.toolCalls.entries()) {
-      assertScienceRecoveryRequest(req, runtimeKind, opts.recoveryBackend);
       const outcome = await runOneToolCall(byName, call, progress.events, approvalContext, broker,
         result.synthesizedCallIds?.has(call.id) ? { responseIndex: turn, partIndex } : undefined);
       progress.assertProgress();

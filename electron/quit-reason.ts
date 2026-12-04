@@ -30,7 +30,7 @@ export type QuitReasonCode =
   | "startup-refused" // 신원·런타임 봉인 등으로 시작 거부
   | "yield-to-native-update" // macOS ShipIt 이 설치 중일 때 뜬 옛 버전 복사본이 양보하며 종료
   | "startup-failed" // 시작 실패
-  | "headless-done" // --graph-surface / --headless-automations 작업 종료
+  | "headless-done" // --graph-surface 작업 종료
   | "cleanup-deadline" // 정리 시한 초과로 강제 종료
   | "os-shutdown" // powerMonitor shutdown(재부팅·전원 끄기)
   | "os-quit-request"; // 앱 밖에서 온 종료 요청(Dock 메뉴의 종료, osascript quit, 로그아웃 AppleEvent)

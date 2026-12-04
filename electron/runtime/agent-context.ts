@@ -267,6 +267,17 @@ export function bootstrapAgentContextHistory(capability: AgentContextCapability,
 export const SHARED_IMPORT_MAX_ROWS = 80;
 export const SHARED_IMPORT_MAX_CHARS = 60_000;
 /**
+ * One replayed message carries at most SHARED_IMPORT_MAX_CHARS of text, the bound a late joiner's whole import has. A longer one (a
+ * pasted log, a long report) keeps its start and its end (40/60, as the task force's clip) and says how much of the middle is not
+ * carried. A new native session is seeded from this replay; the full text stays in the journal. Pictures keep their own budget.
+ */
+function boundedReplayText(text: string): string {
+  if (text.length <= SHARED_IMPORT_MAX_CHARS) return text;
+  const note = (omitted: number) => `\n[cut: ${omitted} of ${text.length} characters of the middle not carried]\n`;
+  const room = SHARED_IMPORT_MAX_CHARS - note(text.length).length, head = Math.floor(room * 0.4);
+  return `${text.slice(0, head)}${note(text.length - room)}${text.slice(text.length - (room - head))}`;
+}
+/**
  * A conversation that joins a journal shared with other conversations (runtime/session-scope.ts) after that journal has begun was
  * never bootstrapped into it: bootstrapAgentContextHistory seeds an EMPTY journal only, so the first conversation's history is in
  * and the later ones' is not. Without this a one-to-one conversation the owner reopens (its text is on the seat's screen) would
@@ -616,7 +627,7 @@ export function materializeAgentContextHistory(snapshot: Pick<AgentContextSnapsh
     const compact=purpose&&purpose!==AUTOMATION_REPORT_PURPOSE?COMPACT_HOST_PURPOSES.get(purpose):undefined;
     const text=compact?`[host: ${compact}]`:role==="assistant"?replayVisibleAssistantText(p.text):role==="user"?stripStaffGuidance(p.text):p.text;
     if(!text && role==="assistant")continue;
-    rows.push({row:{id:entry.eventId,durableMessageId:entry.eventId,role,text,
+    rows.push({row:{id:entry.eventId,durableMessageId:entry.eventId,role,text:boundedReplayText(text),
       createdAt:typeof p.createdAt==="string"?p.createdAt:"",...(typeof p.speakerAgentId==="string"?{speakerAgentId:p.speakerAgentId}:{}),
       ...(Array.isArray(p.imageDataUrls)?{imageDataUrls:p.imageDataUrls.filter((v):v is string=>typeof v==="string")}: {})}});
   }

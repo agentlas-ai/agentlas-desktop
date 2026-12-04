@@ -443,24 +443,6 @@ function importBlock(block: OneDurableBlock, prepared: PreparedImport): void {
   }
 }
 
-/**
- * One 소울 파일의 durable 블록을 `memory_entries` 로 반입한다.
- * 몇 번 호출해도 같은 결과이며, 실패는 건수로 보고한다.
- *
- * Synchronous: it holds the calling thread for the whole backlog. Main must use
- * `runOneImportInBackground` instead (see there for the measured cost).
- */
-export function importOneDurableMemory(rootOverride?: string): OneImportResult {
-  const root = rootOverride ?? oneWorkspaceRoot();
-  if (!oneIsOn(root)) return { scanned: 0, imported: 0, skipped: 0, failed: 0, reason: "one_off" };
-  let text: string | null = null;
-  try { text = fs.readFileSync(path.join(root, ONE_SOUL_RELATIVE), "utf8"); } catch { text = null; }
-  const prepared = prepareImport(root, text);
-  if (!("pending" in prepared)) return prepared;
-  for (const block of prepared.pending) importBlock(block, prepared);
-  return prepared.result;
-}
-
 export interface OneImportProgress {
   done: number;
   total: number;

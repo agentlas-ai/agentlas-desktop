@@ -248,8 +248,6 @@ export interface FirstRunHooks {
   relocate?: (options: { signal?: AbortSignal; limit: number }) => Promise<{ state: string; done: boolean; remaining: number; failed: number }>;
 }
 let hooks: FirstRunHooks = {};
-/** Test seam: replaces the engine runner, the engine probe, the notice sink and the clock. `{}` restores the real ones. */
-export function setFirstRunHooksForTests(next: FirstRunHooks): void { hooks = next; }
 const now = (): number => (hooks.now ?? Date.now)();
 const runner = (): EngineRunner => hooks.runner ?? (hooks.runner = createEngineRunner());
 const probe = (): EngineProbe => {
@@ -1387,11 +1385,6 @@ export function retryFirstRun(): FirstRunRetryAnswer {
   } catch { return { ok: false, code: "unavailable" }; }
 }
 
-/** Test seam: one pass without the idle job's waiting. */
-export const passForTests = (): Promise<boolean> => pass();
-/** Test seam: the time the idle job's one timer would be aimed at (`dueAt`). */
-export const dueAtForTests = (): number | null => dueAt();
-
 export function resetFirstRunForTests(): void {
   void stopFirstRunMigration();
   run = null;
@@ -1425,16 +1418,6 @@ export async function runFirstRunVacuumAtQuit(): Promise<{ state: string; reason
     if (!json) return { state: "failed", reason: "no_answer" };
     return { state: String(json.state ?? "failed"), ...(typeof json.reason === "string" ? { reason: json.reason } : {}) };
   } catch { return null; }
-}
-
-/** Read by tests and the quit log only. */
-export function firstRunSnapshot(): { calls: number; stopped: Record<string, string>; done: string[]; counts: { folders: number; rows: number; turns: number }; wrote: boolean;
-  labels: { batches: number; applied: number; kept: number; modelCalls: number }; harnessLongestUnitMs: number } | null {
-  const account = run?.account;
-  if (!run || !account) return null;
-  return { calls: run.calls, stopped: { ...Object.fromEntries([...account.stopped].map(([step, info]) => [step, info.code])), ...(run.index.stop ? { index: run.index.stop } : {}) },
-    done: [...account.done, ...(run.index.done ? ["index"] : [])], counts: { ...account.counts }, wrote: account.wrote,
-    labels: { ...account.labels }, harnessLongestUnitMs };
 }
 
 export { AGAIN_PAUSE_MS, WAIT_PAUSE_MS, HARNESS_ORPHAN_TABLES };

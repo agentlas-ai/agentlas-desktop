@@ -11,14 +11,13 @@
  *  - The only call before the server has answered the pointer GET with 200 is that GET. No other one-home path, ever, before a 200.
  *  - A pointer answer that is not 200 (404 on an old server, 5xx, 401, 403, 429, timeout, a body that is not a pointer) changes nothing.
  *  - A 503 `device_proof_unavailable` (the server's write switch is closed) ends all writes for the rest of this run.
- *  - No timer and no polling: a read happens on a signal (sign-in restored, owner sign-in, wake, the phone's `check`, the screen's refresh).
+ *  - No timer and no polling: a read happens on a signal (sign-in restored, owner sign-in, wake, the screen's refresh).
  *  - The private key is NOT in the app database (which is copied whole by backups and snapshots): it lives in a host-only file wrapped with
  *    safeStorage (home-key-store.ts). Without safeStorage there is no key and nothing is written in the clear. `meta` holds state, hostId, pub, kid.
- *    The key is never logged, never in an IPC answer, never in a bridge answer. A phone's key and signature are never written anywhere:
- *    memory only, 8 of them, 15 minutes.
- *  - Every `oneHome:*` IPC checks its sender (the owner window's main frame, not an app-control call). The two that pass power (trust a phone, cut a key
- *    off) only REQUEST: they run from the Main-owned confirmation window's own IPC (home-confirm.ts). The confirmation number and the phone's key
- *    material are never given to the owner window.
+ *    The key is never logged, never in an IPC answer, never in a bridge answer. A phone's key and signature are never written anywhere.
+ *  - Every `oneHome:*` IPC checks its sender (the owner window's main frame, not an app-control call). The ones that pass power (cut a key off, move
+ *    or approve the home) only REQUEST: they run from the Main-owned confirmation window's own IPC (home-confirm.ts). The confirmation number and the
+ *    phone's key material are never given to the owner window.
  *  - `seen` is sent only after the screen says a notice was really put in front of the owner (`oneHome:noticeShown`), never on a read.
  *  - A device or computer `label` from the pointer is untrusted text. This file and its IPC answers are the only readers; it never reaches a
  *    model prompt, a tool result, a notification or a log line (gate: source assertion on who imports this file).
@@ -31,7 +30,7 @@ import { emitDesktopStoreChange } from "../store/change-bus";
 import { homeCauseEnded, onHomeCauseEnded } from "./home-signal";
 import { noteServiceReach } from "./companion-delivery-signals";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign as edSign, verify as edVerify } from "node:crypto";
-import { screenControlActive, SCREEN_CONTROL_WINDOW_MS } from "./screen-control";
+import { screenControlActive } from "./screen-control";
 import { createHomeKeyStore, type HomeKeyStore } from "./home-key-store";
 import { createConfirmGate, NO_CONFIRM_HOST, type ConfirmHost } from "./home-confirm";
 import { createHomeLeftover, type HomeLeftover } from "./home-leftover";
@@ -93,8 +92,6 @@ export type OneHomeLocalState = HomeState;
 export type OneHomeRecord = HomeRecordView;
 /** The record plus the private key read from the key store (PKCS8 DER, base64url). Lives in memory for the signing call only. */
 type KeyedRecord = OneHomeRecord & { privateKey: string; pub: string; kid: string };
-/** Marker line: the moment this version first ran. A pairing record without `pairedVia` older than it is an "old record"; a newer one is not. */
-const LEGACY_CUTOFF_KEY = "one_home:legacy_cutoff";
 const RECORD_KEY = (userId: string): string => `one_home:v1:${userId}`;
 /** Has shared memory had its first merge in this account's memory store (the mark the recall reads)? An unreadable store is not open: the mirror then keeps its old answer. */
 function sharedMemoryOpenHere(): boolean {
@@ -109,7 +106,7 @@ export { readPointer, cleanLabel, MOVE_ID_RE };
 const withoutNonce = (line: Record<string, unknown>): Record<string, unknown> => { const { nonce: _nonce, ...rest } = line; return rest; };
 /**
  * A trusted-device line for the owner window: no nonce, and the server's `viaHome` becomes the closed value `desktopWork` (true = the connected desktop of NOW vouched for this key: "can work on the desktop"; false = it did not).
- * A line the server did not say it for gets no value: the screen then keeps what this computer knows of it (`desktopWorkOf`). The window is the owner's own IPC; the phone's `one.home.status` builds its own answer and never carries this.
+ * A line the server did not say it for gets no value: the screen then keeps what this computer knows of it (`desktopWorkOf`). The window is the owner's own IPC.
  */
 const deviceView = (line: Record<string, unknown>): Record<string, unknown> => {
   const { nonce: _nonce, viaHome, ...rest } = line;
@@ -120,7 +117,7 @@ const deviceView = (line: Record<string, unknown>): Record<string, unknown> => {
  * without it (an older server, or a phone this window paired that has no server line yet) this computer's own record decides, and only while this computer IS the connected desktop: a phone
  * this desktop vouched for earlier is not vouched for by whichever desktop is connected now (a change of connection leaves it in the lower list until it pairs by QR again).
  */
-export function desktopWorkOf(vouch: "eligible" | "owner_press_needed" | "not_eligible", viaHome: unknown, livingHome: boolean): boolean {
+export function desktopWorkOf(vouch: "eligible" | "not_eligible", viaHome: unknown, livingHome: boolean): boolean {
   if (typeof viaHome === "boolean") return viaHome;
   return vouch === "eligible" && livingHome;
 }
@@ -131,12 +128,9 @@ const revoking = (line: Record<string, unknown>, owed: ReadonlySet<string>): Rec
 // ───────────────────────── dependencies ─────────────────────────
 
 export interface OneHomePairingPort {
-  /** `keyKid`: the key line this computer has seen the phone prove (pairing.ts `rememberPhoneKeyKid`); absent / null = none seen yet. */
+  /** `keyKid`: the key line this computer has seen the phone prove (written by builds that still served `one.home.deviceKey`); absent / null = none seen. */
   listPhoneTrust(): Array<{ deviceId: string; name: string; pairedVia: string | null; issuedAt: string; keyKid?: string | null }>;
   phoneTrustRecord(deviceId: string): { deviceId: string; name: string; pairedVia: string | null; issuedAt: string; keyKid?: string | null } | null;
-  confirmOwnerTrust(deviceId: string, legacyCutoffIso: string): "confirmed" | "already" | "not_found" | "not_eligible";
-  /** Remember (once per key, on the live record) which key line is this phone's. Returns whether the record carries it now. */
-  rememberPhoneKeyKid?(deviceId: string, kid: string): boolean;
 }
 
 export interface OneHomeDeps {
@@ -151,7 +145,7 @@ export interface OneHomeDeps {
   /** The owner's browser sign-in with `reauth=1`. Only ever called from the owner's [sign in again] press. */
   signInAgain(): Promise<{ signedIn: boolean }>;
   hostId(): string | null;
-  /** Something the phone should re-read (the existing snapshot.updated). Called after the owner's trust press and after a phone was disconnected. */
+  /** Something the phone should re-read (the existing snapshot.updated). Called after a phone was disconnected. */
   pairingChanged(): void;
   /** the wait between the reads that follow a decision whose answer never came (default 3 s). A gate sets it small. */
   settleGapMs?: number;
@@ -175,13 +169,10 @@ export interface OneHomeDeps {
   serverAppsExtras?(own: { files(): MirrorFilesPorts extends never ? never : ReturnType<typeof createMirrorFiles> | null }): Pick<ServerAppsPorts, "computerHas" | "files" | "attach"> | null;
 }
 
-const PHONE_KEY_MEMORY_MS = 15 * 60_000;
-const PHONE_KEY_MEMORY_MAX = 8;
 const HELD_ACTION_MS = 15 * 60_000;
 const REQUEST_TIMEOUT_MS = 8_000;
 const MIN_GAP_AUTOMATIC_MS = 60_000;
 const MIN_GAP_SIGNAL_MS = 10_000;
-const POSSESSION_WINDOW_MS = 5 * 60_000;
 const SEEN_IDS_PER_REQUEST = 6;
 const STALE_READ_MS = 10 * 60_000;
 /** Under this a difference between the two clocks is the round trip, not a wrong clock. */
@@ -193,16 +184,13 @@ const CLOCK_TRUST_MS = 2 * 60_000;
  */
 export const STANDING_READ_WINDOW_MS = STALE_READ_MS;
 
-export type OneHomeSignal = "screen" | "phone" | "login" | "restore" | "wake" | "turn" | "sweep" | "request";
+export type OneHomeSignal = "screen" | "login" | "restore" | "wake" | "turn" | "sweep" | "request";
 
 interface HeldAction { actionId: string; kind: "register" | "move"; userId: string; createdAt: number; retried: boolean; /** The held move step to run again after the owner signed in again. */ retry?: () => Promise<{ ok: boolean; code?: string }> }
-interface PhoneKeyMemory { pub: string; kid: string; at: number }
 
 /** `kid`: signed by a device key (`kid` in the body). `intro`: names its own key (no host id). `host`: `{ hostId, ts, nonce, sig, ...}` signed by this computer's key (every `move/*` route, `claim/receive`). */
 type WriteMode = "kid" | "intro" | "host";
 type WriteOutcome = CallOut;
-
-export type BridgeRefusal = { ok: false; code: string; [key: string]: unknown };
 
 // ───────────────────────── the home ─────────────────────────
 
@@ -246,8 +234,6 @@ export function createOneHome(deps: OneHomeDeps) {
   function noteOwnerAnswer(kind: "restored" | "declined"): void { ownerAnswer = { id: ++ownerAnswerSeq, kind }; }
   /** The web account page (where [Sign out of all devices] is): this deployment's own web address, no account id, token or query. Absent when the address cannot be read. */
   function accountUrl(): string | undefined { try { const base = deps.baseUrl(); return /^https?:\/\//.test(base) ? `${base.replace(/\/$/, "")}/account` : undefined; } catch { return undefined; } }
-  const phoneKeys = new Map<string, PhoneKeyMemory>();
-  const checkSeenAt = new Map<string, number>();
   const confirm = createConfirmGate({ now: () => deps.now(), host: () => deps.confirmHost(), screenControl: (now) => deps.screenControl(now) });
 
   /** Sign-out and a change of account (desktop C item 6): the plaintext copies a receiving machine unpacked for the account that LEFT go (they are fetched again by design; the record, the keys and the sender's pack folder stay). Best effort, never throws. */
@@ -264,7 +250,7 @@ export function createOneHome(deps: OneHomeDeps) {
     clearResponseWait();
     clearDeadline();
     cache = null; cacheUser = null; homeSig = null; lastAttemptAt = 0; writesClosed = false; pointerGone = false; held = null; reauthRunning = false; lastGoodReadAt = deps.now(); lastReadStatus = 0; clockOffsetMs = 0;
-    sentSeen.clear(); handledClaims.clear(); blocked = []; ownerAnswer = null; phoneKeys.clear(); checkSeenAt.clear(); keyCache.clear(); confirm.reset(); review = null; waitingFailed = null;
+    sentSeen.clear(); handledClaims.clear(); blocked = []; ownerAnswer = null; keyCache.clear(); confirm.reset(); review = null; waitingFailed = null;
     try { mirror.reset(); } catch { /* the mirror is built after this function; nothing to reset before it exists */ }
     try { serverApps?.reset(); } catch { /* built after this function too */ }
   }
@@ -274,7 +260,7 @@ export function createOneHome(deps: OneHomeDeps) {
     const session = deps.session();
     // Audit 61 (desktop 9): a session that reads as null ONCE (a cookie read that failed for a moment, a token being renewed) is not a sign-out: the plaintext copies stay (the server hands an old record out only a few times, so a copy removed on a flicker may
     // not come again). They go on a real sign-out (`signedOut`, from auth.ts's `signOut`) and when another account is seen (below). The memory state (pointer cache, held actions) is dropped as before: it is read again.
-    if (!session) { if (cacheUser !== null || held || phoneKeys.size) reset(); return null; }
+    if (!session) { if (cacheUser !== null || held) reset(); return null; }
     if (cacheUser !== null && cacheUser !== session.userId) { leaveAccount(cacheUser); leaveAccountOwed(cacheUser); reset(); }
     return session;
   }
@@ -718,94 +704,18 @@ export function createOneHome(deps: OneHomeDeps) {
   }
 
   // ── phones ──
-  /** The moment this version first ran (written once, at start-up by Main, or the first time it is needed). Read by vouchOf and the owner's press. */
-  function legacyCutoff(): string {
-    try {
-      const existing = deps.getMeta(LEGACY_CUTOFF_KEY);
-      if (existing && Number.isFinite(Date.parse(existing))) return existing;
-      const stamp = new Date(deps.now()).toISOString();
-      deps.setMeta(LEGACY_CUTOFF_KEY, stamp);
-      return stamp;
-    } catch { return new Date(0).toISOString(); } // no marker readable: nothing counts as an old record
-  }
-  /** F4: "no value" is only an OLD record — one a build from before pairedVia wrote, older than the cutoff. Any newer record has a value ("unstamped" at worst). */
-  const isOldRecord = (r: { pairedVia: string | null; issuedAt: string }): boolean => !r.pairedVia && Date.parse(r.issuedAt) < Date.parse(legacyCutoff());
-  function vouchOf(r: { pairedVia: string | null; issuedAt: string } | null | undefined): "eligible" | "owner_press_needed" | "not_eligible" {
-    if (!r) return "not_eligible";
-    if (r.pairedVia === "screen-qr" || r.pairedVia === "owner-confirmed") return "eligible";
-    return !r.pairedVia && isOldRecord(r) ? "owner_press_needed" : "not_eligible";
+  /** A phone may vouch when a screen QR paired it (or, on a record from before, the owner's press confirmed it). Every other record pairs by QR again. */
+  function vouchOf(r: { pairedVia: string | null; issuedAt: string } | null | undefined): "eligible" | "not_eligible" {
+    return r && (r.pairedVia === "screen-qr" || r.pairedVia === "owner-confirmed") ? "eligible" : "not_eligible";
   }
 
-  function pruneMemory(): void {
-    const now = deps.now();
-    for (const [id, m] of phoneKeys) if (now - m.at > PHONE_KEY_MEMORY_MS) phoneKeys.delete(id);
-    for (const [id, at] of checkSeenAt) if (now - at > MIN_GAP_SIGNAL_MS) checkSeenAt.delete(id);
-  }
-
-  /** The server's line for a phone key (the nonce the confirmation number is built from), or null when the key is not registered. */
-  function lineFor(kid: string): { nonce: string } | null {
-    const pointer = cache?.pointer;
-    if (!pointer) return null;
-    const line = [...pointer.pendingDevices, ...pointer.devices].find((d) => d.kid === kid);
-    return line && typeof line.nonce === "string" && line.nonce ? { nonce: line.nonce } : null;
-  }
-
-  /** The key line of a phone: the key it presented in the last 15 minutes, else the one its pairing record remembers. Closed values only (a `kid`); never a name. */
+  /** The key line of a phone, as its pairing record remembers it. Closed values only (a `kid`); never a name. */
   function phoneKidOf(phone: { deviceId: string; keyKid?: string | null }): string | null {
-    return phoneKeys.get(phone.deviceId)?.kid ?? (typeof phone.keyKid === "string" && KID_RE.test(phone.keyKid) ? phone.keyKid : null);
+    return typeof phone.keyKid === "string" && KID_RE.test(phone.keyKid) ? phone.keyKid : null;
   }
   /** The live pairing record that carries this key line, or null (the server line is then a device this computer did not pair). */
   function phoneOfKid(kid: string): { deviceId: string; name: string } | null {
     return (deps.pairing()?.listPhoneTrust() ?? []).find((phone) => phoneKidOf(phone) === kid) ?? null;
-  }
-
-  function stashPhoneKey(deviceId: string, pub: string): void {
-    pruneMemory();
-    if (!phoneKeys.has(deviceId) && phoneKeys.size >= PHONE_KEY_MEMORY_MAX) {
-      const oldest = [...phoneKeys.entries()].sort((a, b) => a[1].at - b[1].at)[0];
-      if (oldest) phoneKeys.delete(oldest[0]);
-    }
-    phoneKeys.set(deviceId, { pub, kid: kidOf(pub), at: deps.now() });
-  }
-
-  /**
-   * Can the owner be asked to trust this phone, and what would the confirmation window show? No state changes here. The number is computed
-   * from the server's nonce for the phone's key and the key itself; it goes to the confirmation window only.
-   */
-  function prepareTrust(deviceId: string): { ok: true; confirmCode: string; name: string; alreadyEligible: boolean } | { ok: false; code: string } {
-    const session = account();
-    if (!session) return { ok: false, code: "sign_in_required" };
-    const port = deps.pairing();
-    const record = port?.phoneTrustRecord(deviceId) ?? null;
-    if (!port || !record) return { ok: false, code: "not_found" };
-    const vouch = vouchOf(record);
-    if (vouch === "not_eligible") return { ok: false, code: "not_eligible" };
-    if (deps.screenControl(deps.now()).active) return { ok: false, code: "screen_control_active" };
-    pruneMemory();
-    const key = phoneKeys.get(deviceId);
-    const line = key ? lineFor(key.kid) : null;
-    if (!key || !line) return { ok: false, code: "register_first" };
-    return { ok: true, confirmCode: confirmCode(line.nonce, key.pub), name: record.name, alreadyEligible: vouch === "eligible" };
-  }
-
-  /** The owner pressed "trust" in the confirmation window. Runs from there only (home-confirm.ts). No server call: the phone's proof is five minutes old at most. */
-  function commitTrust(deviceId: string, shownCode: string): { ok: boolean; code?: string; confirmCode?: string } {
-    const again = prepareTrust(deviceId); // everything is checked again: the screen, the record, the key the number was made from
-    if (!again.ok) return { ok: false, code: again.code };
-    if (again.confirmCode !== shownCode) return { ok: false, code: "request_changed" };
-    if (again.alreadyEligible) return { ok: true, confirmCode: again.confirmCode };
-    const outcome = deps.pairing()!.confirmOwnerTrust(deviceId, legacyCutoff());
-    if (outcome === "not_found") return { ok: false, code: "not_found" };
-    if (outcome === "not_eligible") return { ok: false, code: "not_eligible" };
-    try { deps.pairingChanged(); } catch { /* a notice never changes the answer */ }
-    return { ok: true, confirmCode: again.confirmCode };
-  }
-
-  /** The owner window's request. It checks and asks for the confirmation window; it never runs the press. */
-  function requestTrustPhone(deviceId: string): { ok: boolean; code?: string; requestId?: string } {
-    const first = prepareTrust(deviceId);
-    if (!first.ok) return first;
-    return confirm.request("trustPhone", { deviceId, name: first.name, confirmCode: first.confirmCode }, () => commitTrust(deviceId, first.confirmCode));
   }
 
   /** One signed cut of a key line on the server. The answer carries what `cutVerdict` reads (status, unreachable, retryable), so a wait is told from a refusal by closed values, never by a sentence. */
@@ -882,7 +792,6 @@ export function createOneHome(deps: OneHomeDeps) {
     if (withPairing) {
       const cut = deps.revokePhone!(deviceId as string) === true;
       if (!cut && deps.pairing()?.phoneTrustRecord(deviceId as string)) return { ok: false, code: "phone_cut_failed", retry: true };   // still live: nothing was done, the owner may press again in the same window
-      phoneKeys.delete(deviceId as string);
       try { deps.pairingChanged(); } catch { /* a notice never changes the answer */ }
     }
     const session = account();
@@ -937,7 +846,6 @@ export function createOneHome(deps: OneHomeDeps) {
     const session = account();
     const userId = session?.userId ?? null;
     const record = userId ? loadRecord(userId) : null;
-    pruneMemory();
     const pointer = cache && cache.userId === userId ? cache.pointer : null;
     const livingHome = !!record && !!pointer && isLivingHome(record, pointer);
     const owedKids = new Set((record?.revokeOwed ?? []).map((o) => o.kid));   // read with the record the status already reads: no extra read
@@ -950,7 +858,7 @@ export function createOneHome(deps: OneHomeDeps) {
         deviceId: phone.deviceId, name: phone.name, pairedVia: phone.pairedVia, vouch,
         desktopWork: desktopWorkOf(vouch, line?.viaHome, livingHome),
         pairedAt: Date.parse(phone.issuedAt) > 0 ? Date.parse(phone.issuedAt) : null,
-        ...(kid ? { kid, keyRegistered: lineFor(kid) !== null } : {}),
+        ...(kid ? { kid } : {}),
       };
     });
     const mv = isRecord(pointer?.move) ? pointer!.move as Record<string, unknown> : null;
@@ -1004,77 +912,6 @@ export function createOneHome(deps: OneHomeDeps) {
     };
   }
   function safe<T>(fn: () => T): T | null { try { return fn(); } catch { return null; } }
-
-  // ── the phone's three methods (bridge) ──
-  type Verdict = "ok" | "signed-out" | "mismatch" | "unknown";
-  const accountRefusal = (verdict: Verdict): BridgeRefusal | null =>
-    verdict === "ok" ? null : { ok: false, code: verdict === "signed-out" ? "sign_in_required" : "account_mismatch" };
-
-  async function bridge(method: "one.home.status" | "one.home.check" | "one.home.deviceKey", params: Record<string, unknown>, ctx: { deviceId: string; devBootstrap: boolean; verdict: Verdict }): Promise<Record<string, unknown>> {
-    const refused = accountRefusal(ctx.verdict);
-    if (refused) return refused;
-    const session = account();
-    if (!session) return { ok: false, code: "sign_in_required" };
-    const current = cache && cache.userId === session.userId ? cache : null;
-    const available = !!current && !writesClosed;
-
-    if (method === "one.home.status") {
-      if (!available) return { ok: false, code: "one_home_unavailable" };
-      const record = loadRecord(session.userId);
-      const phone = deps.pairing()?.phoneTrustRecord(ctx.deviceId) ?? null;
-      return {
-        ok: true, schemaVersion: 1, hostId: record?.hostId ?? deps.hostId() ?? "", state: record?.state ?? "legacy", epoch: current!.pointer.epoch,
-        thisPhone: { vouch: ctx.devBootstrap ? "not_eligible" : vouchOf(phone) },
-      };
-    }
-
-    if (method === "one.home.check") {
-      pruneMemory();
-      const reason = params.reason;
-      if (reason !== "phone_approved" && reason !== "pointer_changed") return { ok: false, code: "invalid_params" };
-      const last = checkSeenAt.get(ctx.deviceId);
-      if (last !== undefined && deps.now() - last < MIN_GAP_SIGNAL_MS) return { ok: true, result: "coalesced" };
-      checkSeenAt.set(ctx.deviceId, deps.now());
-      const neverRead = !lastAttemptAt;
-      // The answer is the state as known now; the read itself runs on this signal either way (one GET, never retried).
-      void refresh("phone").catch(() => undefined);
-      return available || neverRead ? { ok: true, result: "scheduled" } : { ok: false, code: "one_home_unavailable" };
-    }
-
-    // one.home.deviceKey — checks in the contract's order (§2): home, connection, record, shape.
-    if (!available) return { ok: false, code: "one_home_unavailable" };
-    const record = keyed(session.userId);
-    const pointer = current!.pointer;
-    if (!record || record.state !== "home" || pointer.home.kind !== "desktop" || pointer.home.hostId !== record.hostId || pointer.pub !== record.pub) return { ok: false, code: "not_home" };
-    if (pointer.homeTrust === "unconfirmed") return { ok: false, code: "home_unconfirmed" };
-    if (ctx.devBootstrap) return { ok: false, code: "not_eligible" };
-    const phone = deps.pairing()?.phoneTrustRecord(ctx.deviceId) ?? null;
-    if (!phone) return { ok: false, code: "not_eligible" };
-    const vouch = vouchOf(phone);
-    if (vouch === "not_eligible") return { ok: false, code: "not_eligible" };
-    const pub = String(params.pub), possession = String(params.possession), possessionTs = Number(params.possessionTs);
-    // MB-1 (contracts/trust-root.md §13): the possession may NAME the computer it was signed for (`possessionHost`, and `hostId` in the signed text). It then counts only for THIS computer, which is the home right now (checked above: `record.hostId` is the pointer's
-    // home). The refusal word is the one a proof that does not verify already has - the server answers a host that is not the home with the same `device_proof_invalid`. Without the field the text is what it always was.
-    const named = typeof params.possessionHost === "string" ? params.possessionHost : undefined;
-    if (named !== undefined && named !== record.hostId) return { ok: false, code: "endorse_refused", serverCode: "device_proof_invalid" };
-    // The phone must prove it holds the key (server contract §9): checked here too, so nothing unproven is kept in memory or forwarded.
-    const proofOk = Math.abs(deps.now() - possessionTs) <= POSSESSION_WINDOW_MS
-      && verifyEd25519(pub, signedText(origin(), "device/possession", session.userId, { pub, kind: "phone", ts: possessionTs, ...(named !== undefined ? { hostId: named } : {}) }), possession);
-    if (!proofOk) return { ok: false, code: "endorse_refused", serverCode: "device_proof_invalid" };
-    // The phone proved it holds this key: its pairing record remembers which key line is its (once; the same value writes nothing). A failed write never changes the answer.
-    try { deps.pairing()?.rememberPhoneKeyKid?.(ctx.deviceId, kidOf(pub)); } catch { /* the link is a convenience of the unified [Disconnect]; the endorse goes on */ }
-    if (vouch === "owner_press_needed") {
-      stashPhoneKey(ctx.deviceId, pub);
-      return lineFor(kidOf(pub)) ? { ok: false, code: "owner_press_needed" } : { ok: false, code: "register_first" };
-    }
-    const label = typeof params.label === "string" && params.label ? params.label : undefined;
-    const out = await post("device/endorse", "kid", { kind: "phone", pub, ...(label ? { label } : {}), possession, possessionTs, ...(named !== undefined ? { possessionHost: named } : {}) }, session, record);
-    if (out.ok) return { ok: true, result: out.result === "already" ? "already" : "vouched", kid: kidOf(pub) };
-    if (out.code === "one_home_unavailable") return { ok: false, code: "one_home_unavailable" };
-    if (out.unreachable) return { ok: false, code: "server_unreachable", retryable: true };
-    return { ok: false, code: "endorse_refused", serverCode: out.code };
-  }
-
 
   /** `move/bundle-put`: the locked bytes are the body; the proof (host, time, nonce, signature over the route, move id, sha-256, byte count) is the base64url JSON header `x-one-home-proof`. */
   async function putBundle(session: { cookie: string; userId: string }, record: KeyedRecord, fields: { moveId: string; sha256: string; bytes: number }, body: Buffer | { file: string }): Promise<CallOut> {
@@ -1662,19 +1499,19 @@ export function createOneHome(deps: OneHomeDeps) {
   /** TR-desktop 4: how long no pointer has been read (the account change or this process's start counts as the beginning). A taken Work whose computer could not read it for a whole day ends like one that is not the home (`startWaitEnded`). */
   const pointerUnreadMs = (): number => Math.max(0, deps.now() - lastGoodReadAt);
   /** TR-desktop: may THIS pairing record vouch (a screen-QR pairing or the owner's own press)? Read from the record on disk each time, so a revoked pairing is gone at once. */
-  const phoneVouch = (deviceId: string): "eligible" | "owner_press_needed" | "not_eligible" => vouchOf(deps.pairing()?.phoneTrustRecord(deviceId) ?? null);
+  const phoneVouch = (deviceId: string): "eligible" | "not_eligible" => vouchOf(deps.pairing()?.phoneTrustRecord(deviceId) ?? null);
 
   return {
     workStanding, phoneVouch, standingReadDue, pointerAgeMs, pointerUnreadMs,
     mover, leftover, hasMove: () => !!deps.move, writeRefusal, staleKick, requestStartHere, requestClaimDecision, requestHomeDecision, requestShowCode, waitingList, waitingItem, requestWaitingReview, reviewList, reviewItem, reviewDecide, waitingCheck, moveUnavailable: MOVE_UNAVAILABLE,
-    causeEnded, mirror, serverApps: (): ServerApps | null => serverApps, mirrorSignal: (kind: MirrorSignal) => mirror.signal(kind), refresh, register, afterInteractiveSignIn, reauth, requestTrustPhone, requestRevokeKey, requestRevokePhone, noticeShown, status, bridge, reset, forgetAccountSlot, legacyCutoff, confirm,
+    causeEnded, mirror, serverApps: (): ServerApps | null => serverApps, mirrorSignal: (kind: MirrorSignal) => mirror.signal(kind), refresh, register, afterInteractiveSignIn, reauth, requestRevokeKey, requestRevokePhone, noticeShown, status, reset, forgetAccountSlot, confirm,
     /** Test and Main hook: the session may have changed (a sign-out, a renewal, another account). Memory state follows; plaintext copies go only for another account. */
     accountChanged: (): void => { account(); },
     /** Audit 61 (desktop 9): the owner SIGNED OUT (auth.ts `signOut`, before the session is cleared): the decrypted copies of a receiving move and of an old record that were not given to the engine yet are removed (fetched again by design). `userId` = the account that
      * is leaving (from the session itself); without it the account this memory belongs to. Another account's record is never touched. */
     signedOut: (userId?: string | null): void => { leaveAccount(userId ?? cacheUser); },
     /** Test hook: what the memory holds. Never used by product code. */
-    _peek: () => ({ responseWait: responseWaitState(), deadlineAt, deadlineArmed: deadlineTimer !== null, writesClosed, held, sentSeen: [...sentSeen], handledClaims: [...handledClaims], phoneKeys: [...phoneKeys.keys()], cacheUser, hasCache: cache !== null }),
+    _peek: () => ({ responseWait: responseWaitState(), deadlineAt, deadlineArmed: deadlineTimer !== null, writesClosed, held, sentSeen: [...sentSeen], handledClaims: [...handledClaims], cacheUser, hasCache: cache !== null }),
   };
 }
 
@@ -1768,12 +1605,11 @@ export interface OneHomeIpcHost {
 
 /**
  * The channels of contracts/one-home-desktop.md §8, and the signals that drive a read. Called once from Main. Every owner channel refuses any other sender
- * (throws, like the other owner IPC). `oneHome:requestTrustPhone` and `oneHome:requestRevokeKey` only ask for a confirmation; the three `oneHome:confirm*`
+ * (throws, like the other owner IPC). `oneHome:requestRevokeKey` only asks for a confirmation; the three `oneHome:confirm*`
  * channels answer the Main-owned confirmation window and nobody else. The app-control policy denies `oneHome.*` and leaves it out of the model's catalog.
  */
 export function registerOneHomeIpc(ipc: IpcLike, host: OneHomeIpcHost): void {
   const home = oneHome();
-  home.legacyCutoff(); // the marker that tells an old pairing record from a new one is written at the first start of this version
   const owner = (event: unknown): void => { if (!host.isOwnerSender(event)) throw new Error("untrusted-one-home-sender"); };
   ipc.handle("oneHome:status", (event) => { owner(event); return home.status(); });
   ipc.handle("oneHome:refresh", async (event, input: unknown) => {
@@ -1796,11 +1632,6 @@ export function registerOneHomeIpc(ipc: IpcLike, host: OneHomeIpcHost): void {
     if (!host.ownerWindowShown(event)) return { ok: false, code: "window_not_shown" };
     if (!onlyKeys(input, ["ids"])) return { ok: false, code: "invalid_args" };
     return home.noticeShown(input.ids);
-  });
-  ipc.handle("oneHome:requestTrustPhone", (event, input: unknown) => {
-    owner(event);
-    if (!onlyKeys(input, ["deviceId"]) || typeof input.deviceId !== "string" || !/^device_[a-f0-9]{32}$/.test(input.deviceId)) return { ok: false, code: "invalid_args" };
-    return home.requestTrustPhone(input.deviceId);
   });
   ipc.handle("oneHome:requestRevokeKey", (event, input: unknown) => {
     owner(event);
@@ -1947,6 +1778,3 @@ function startOneHomeSignals(home: OneHome): void {
     power?.on("resume", () => { void home.refresh("wake").catch(() => undefined); });
   } catch { /* not an Electron process */ }
 }
-
-/** The window of "something operated the screen" (re-exported so a gate can assert it is the computer-use scope's own value). */
-export const ONE_HOME_SCREEN_CONTROL_WINDOW_MS = SCREEN_CONTROL_WINDOW_MS;

@@ -216,10 +216,6 @@ function decodeIntakeRows(rows: PendingIntakeRow[]): GoalIntakeForward[] {
   return out;
 }
 
-export function pendingGoalIntakes(now: number = Date.now()): GoalIntakeForward[] {
-  return decodeIntakeRows(pendingIntakeRows(now, 0, Number.MAX_SAFE_INTEGER));
-}
-
 /** A runtime-change wake waits for already admitted classification and durable cooldowns; this read never calls a model. */
 export function pendingGoalIntakeRetryDelay(now: number = Date.now()): number {
   if (inFlight.size) return INTAKE_RETRY_COOLDOWN_MS;

@@ -10,14 +10,6 @@ function runtimeName(selection: Pick<RuntimeSelection, "kind" | "label">): strin
   return runtimeProviderLabel(selection.kind, selection.label) ?? selection.kind;
 }
 
-/** Codes Main raises for a cause outside the app (runtime-handoff.ts goalRuntimeSelectionError). */
-export const EXTERNAL_RUNTIME_REFUSAL_CODES = [
-  "goal_runtime_sign_in_required",
-  "goal_runtime_selection_unavailable",
-  "goal_runtime_credential_unavailable",
-  "goal_runtime_model_unverified",
-] as const;
-
 /** The sentence for a refusal that is not the app's doing, or null when the failure is not one (retry or settle silently). */
 export function goalRuntimeRefusalNotice(
   code: string | undefined,

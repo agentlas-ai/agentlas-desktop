@@ -160,7 +160,7 @@ const DEVELOPMENT_LOCAL_IPC_CHANNELS = new Set([
   "fs:unwatchFile", "oneArtifacts:revokePreview", "site:stopAgentApp", "multimodal:cancelVideo",
   "marketplace:closeProfileView", "telegram:stop", "browser:stopLiveView", "automations:stopRun",
   "appFactory:stopLivePreview", "workLiveView:close", "invoke:cancel", "hephaestus:cancelBuild",
-  "hephaestus:stopStudio", "productExtensions:closeScienceView", "science:composer:cancel", "science:renderers:dispose", "science:manuscripts:cancelRenderJob",
+  "hephaestus:stopStudio",
   "browserAnnotation:stop", "browserUi:stopFind",
   "oneSupervisor:stopTask", "oneSupervisor:stopReply",
   // Local store only: the owner takes a personal agent's room back.

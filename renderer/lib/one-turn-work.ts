@@ -687,8 +687,8 @@ export function buildOneWorkPresentation(
     if (label) cell.agent = label;
     else delete cell.agent;
   }
-  // 연속된 헤드라인 없는 생각은 한 칸으로 합쳐 시간을 누적한다(공용 규칙 shared/turn-activity-rows.ts —
-  // Science 작업 블록과 같은 함수). Codex 처럼 헤드라인이 있는 생각은 각자 남는다.
+  // 연속된 헤드라인 없는 생각은 한 칸으로 합쳐 시간을 누적한다(공용 규칙 shared/turn-activity-rows.ts).
+  // Codex 처럼 헤드라인이 있는 생각은 각자 남는다.
   const merged = mergeConsecutiveThoughts(
     cells,
     (cell) => cell.kind === "thought" && !cell.headline && !cell.body && cell.status !== "running",

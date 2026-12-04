@@ -936,10 +936,6 @@ import type {
   McpTransport,
   MigrationOptions,
   MultimodalSettings,
-  OberonKeyframeRequest,
-  OberonPlanRequest,
-  OberonRenderRequest,
-  OberonSheetRequest,
   Project,
   ProjectAgentPoolMember,
   RuntimeBackend,
@@ -1903,18 +1899,6 @@ export function registerIpcHandlers(): void {
   // and its own deterministic fallback. No model → the fallback verdict comes
   // back labeled source:"fallback", never silently lexical.
   const RENDERER_JUDGE_KINDS: Record<string, { question: string; guidance: string; maxTimeoutMs?: number }> = {
-    "oberon-brief-format": {
-      question: "Which film/video FORMAT does this production brief ask for? Pick exactly one listed format id.",
-      guidance: "Judge the meaning in any language. A passing mention of a platform is not a format request.",
-    },
-    "oberon-brief-genre": {
-      question: "Which GENRE best fits this film/video brief? Pick exactly one listed genre id.",
-      guidance: "Judge the story/content the brief describes, not incidental words.",
-    },
-    "oberon-brief-setting": {
-      question: "Which of the listed settings/locations does this brief primarily take place in? Answer 'none' when none fits.",
-      guidance: "Only pick a location the brief genuinely uses as its setting.",
-    },
     "trex-style-route": {
       question: "Which slide-deck visual style family best fits this presentation topic? Answer 'none' to keep the default look.",
       guidance: "Judge the audience and subject matter in any language; 'none' is a common correct answer.",
@@ -1967,10 +1951,6 @@ export function registerIpcHandlers(): void {
     },
   };
   const RENDERER_SUBSET_KINDS: Record<string, { question: string; guidance: string; maxInputChars?: number; maxTimeoutMs?: number }> = {
-    "oberon-brief-tone": {
-      question: "Which of the listed tone/mood attributes genuinely fit this film/video brief? Choose zero or more.",
-      guidance: "Never pad the list; an empty selection is valid.",
-    },
     [PROJECT_HUB_RECOMMENDATION_JUDGMENT.kind]: {
       question: PROJECT_HUB_RECOMMENDATION_JUDGMENT.question,
       guidance: PROJECT_HUB_RECOMMENDATION_JUDGMENT.guidance,
@@ -3654,7 +3634,7 @@ export function registerIpcHandlers(): void {
   );
   registerAppControlDomainIpc(ipcMain, "multimodal:status", () => getMultimodalStatus());
 
-  // ── Oberon real generation bridges ─────────────────────────
+  // ── multimodal video generation ─────────────────────────
   registerAppControlDomainIpc(ipcMain, "multimodal:startVideo", (request) => startVideoJob(request));
   registerAppControlDomainIpc(ipcMain, "multimodal:getVideoJob", (id: string) => getVideoJob(id));
   registerAppControlDomainIpc(ipcMain, "multimodal:cancelVideo", (id: string) => cancelVideoJob(id));
@@ -4833,7 +4813,7 @@ export function registerIpcHandlers(): void {
     // with it, instead of a paused Goal with no room (Youtube launch, deleted 2026-10-11).
     const goalId = getChat(id)?.goalId;
     const goalRun = goalId ? getLongRunByGoalId(goalId) : null;
-    if (goalId && goalRun && goalRun.rootChatId === id && goalRun.surface !== "science"
+    if (goalId && goalRun && goalRun.rootChatId === id
       && !["completed", "failed", "cancelled"].includes(goalRun.status)) stopInvocationGoal(id, goalId, "delete");
     removeChat(id);
     try { releaseIdleAgentResidencyForChat(id); } catch { /* the chat is already gone */ }
@@ -5454,7 +5434,7 @@ export function registerIpcHandlers(): void {
           diagnosis: oneRecoveryChainFullDiagnosis(currentUiLocale()), decidedBy: "form" as const };
       }
       const result = await withInvocationAccounting({ runId, chatId,
-        readOwner: () => scope.longRun && scope.longRun.surface !== "science"
+        readOwner: () => scope.longRun
           ? { goalId: scope.longRun.goalId, attemptId: null } : null }, () => judgeOneAutoRecovery({
         receipt: scope.receipt,
         runtimeSelection: scope.runtimeSelection,

@@ -87,6 +87,3 @@ export async function checkComputerUseWindowScope(input: { route: "observe" | "a
   }
   return null;
 }
-
-/** Test seam. */
-export function resetComputerUseWindowScopes(): void { grants.clear(); }

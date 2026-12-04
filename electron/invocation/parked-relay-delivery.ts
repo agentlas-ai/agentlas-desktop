@@ -80,7 +80,7 @@ export type PullForwardOutcome =
 export function pullGoalRetryForward(chatId: string, ports: GoalRetryPorts = productionGoalPorts(), now: number = Date.now()): PullForwardOutcome {
   try {
     const run = ports.goalRun(chatId);
-    if (!run || run.surface === "science" || run.rootChatId !== chatId) return { pulled: false, reason: "no_goal" };
+    if (!run || run.rootChatId !== chatId) return { pulled: false, reason: "no_goal" };
     if (run.status !== "waiting_tool") return { pulled: false, reason: "goal_not_waiting" };
     if (ports.ownerHold(run.id)) return { pulled: false, reason: "owner_hold" };
     const retry = ports.pendingRetry(run.id);
@@ -270,7 +270,7 @@ export function scanParkedRelays(ports: ParkedRelayScanPorts = productionScanPor
     if (now - item.oldest > PARKED_RELAY_MAX_AGE_MS) { out.push({ chatId: item.chatId, action: "skipped", detail: "stale" }); continue; }
     let run: GoalRunView | null = null;
     try { run = ports.goal.goalRun(item.chatId); } catch { out.push({ chatId: item.chatId, action: "skipped", detail: "goal_unreadable" }); continue; }
-    const ended = !run || run.surface === "science" || run.rootChatId !== item.chatId || ["completed", "cancelled", "failed"].includes(run.status);
+    const ended = !run || run.rootChatId !== item.chatId || ["completed", "cancelled", "failed"].includes(run.status);
     if (!ended) {
       // A Goal owns the room's next turn. Only a Goal that rests on its own retry can be hurried; every other state is the Goal's
       // own business (running, queued: the turn that carries the relays is coming; owner holds: only the owner wakes it).
@@ -335,6 +335,3 @@ export function runParkedRelayScan(ports?: ParkedRelayScanPorts): void {
     if (acted.length) console.info("[parked-relay] scan", JSON.stringify(acted));
   } catch (error) { console.warn("[parked-relay] scan failed:", error instanceof Error ? error.message : error); }
 }
-
-/** Test seam: forget the per-room wake series. */
-export function resetParkedRelayWakeState(): void { nudgeSeries.clear(); }

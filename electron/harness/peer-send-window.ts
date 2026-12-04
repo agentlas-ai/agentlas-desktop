@@ -261,6 +261,3 @@ export function closeOrphanPeerSendCards(chatId: string): number {
   try { n += (require("../runtime/tool-approval") as typeof import("../runtime/tool-approval")).closePendingToolApprovalsOf({ chatId, tool: "message_send" }); } catch { /* none */ } // eslint-disable-line @typescript-eslint/no-require-imports
   return n;
 }
-
-/** Gate-only. */
-export function resetPeerSendWindowForTests(): void { for (const intent of open.values()) { try { intent.controller.abort(new Error("reset")); } catch { /* */ } } open.clear(); finished.clear(); }

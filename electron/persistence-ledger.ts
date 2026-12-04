@@ -5,7 +5,7 @@
  * 원인은 기계 표식으로만 고른다: 판정 reasonCode, 호스트가 센 도구 호출(run_events), 러너가 남긴
  * runtimeFailureKind. 모델 산문은 읽지 않는다.
  */
-import type { Automation, RuntimeSelection } from "../shared/types";
+import type { Automation } from "../shared/types";
 import { getDb } from "./store/db";
 import { listPersistenceDecisionEvents, recordPersistenceDecisionEvent } from "./store/run-events";
 import { automationRunToolCounts, recentAutomationRunFacts } from "./automation-progress-facts";
@@ -134,38 +134,4 @@ export function automationRunOutwardEffects(runId: string): number | null {
   } catch {
     return null;
   }
-}
-
-/**
- * 실패한 실행의 런타임 원인 — 러너가 남긴 타입 표식(runtimeFailureKind)만 본다.
- * 한도·인증·가용성처럼 "런타임을 바꾸면 나아지는" 원인만 돌려준다. 그 밖은 null.
- */
-export function automationRuntimeFailureCause(runId: string): FailureCause | null {
-  try {
-    const rows = getDb().prepare(
-      `SELECT payload_json FROM run_events WHERE run_id = ? AND payload_json LIKE '%runtimeFailureKind%'
-        ORDER BY seq DESC LIMIT 20`,
-    ).all(runId) as Array<{ payload_json: string | null }>;
-    for (const row of rows) {
-      let payload: Record<string, unknown> | null = null;
-      try { payload = row.payload_json ? JSON.parse(row.payload_json) as Record<string, unknown> : null; } catch { payload = null; }
-      const kind = typeof payload?.runtimeFailureKind === "string" ? payload.runtimeFailureKind : null;
-      if (!kind) continue;
-      if (kind === "quota") {
-        const at = typeof payload?.runtimeFailureRetryAfterAt === "string" ? payload.runtimeFailureRetryAfterAt : null;
-        return { kind: "quota", retryAfterAt: at };
-      }
-      if (kind === "auth") return { kind: "auth" };
-      if (["timeout", "unavailable", "empty", "exit", "rate_limit"].includes(kind)) return { kind: "runtime_unavailable" };
-    }
-  } catch {
-    /* 원장을 못 읽으면 원인을 지어내지 않는다 */
-  }
-  return null;
-}
-
-/** 두 선택이 같은 공급자 좌석인가(모델까지). 복구 런타임을 고를 때 실패한 좌석을 빼는 데만 쓴다. */
-export function sameRuntimeSeat(left: Pick<RuntimeSelection, "kind" | "backend" | "source">, right: Pick<RuntimeSelection, "kind" | "backend" | "source">): boolean {
-  return left.kind === right.kind && (left.backend ?? null) === (right.backend ?? null)
-    && (left.source ?? null) === (right.source ?? null);
 }

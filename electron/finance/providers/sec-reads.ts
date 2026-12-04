@@ -77,5 +77,3 @@ export function readSecSubmissionsText(url: string, load: (signal: AbortSignal) 
 export function readSecCompanyFactsText(url: string, load: (signal: AbortSignal) => Promise<string>, options: ReadOptions = {}): Promise<SecDocument> {
   return facts.get(url, stamped(load), options);
 }
-/** Test seam: drop every kept SEC read. */
-export function clearSecReads(): void { directories.clear(); submissions.clear(); facts.clear(); }

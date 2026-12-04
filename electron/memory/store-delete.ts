@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { accountDir, closeAllStores, closeStoreHandle, closeStoresUnder, layoutOf, listExistingStores, projectKeys, projectRef, storeAgentId } from "./stores";
+import { accountDir, closeStoreHandle, closeStoresUnder, layoutOf, listExistingStores, projectKeys, projectRef, storeAgentId } from "./stores";
 import { dropRecallIndex } from "./forget-stores";
 import { leftToRetry, noteLeftThatEndsHere, readLeftReasons, type LeftReasons } from "./engine-left";
 
@@ -31,8 +31,6 @@ export interface ProjectForgetOutcome {
 interface Pending { id: string; path: string | null; tries: number; at: string; code?: string }
 
 let engineForTests: ((args: string[]) => Promise<{ state: EngineState; left: string[]; leftReasons?: LeftReasons }>) | null = null;
-/** Test seam: replaces the engine call. `null` restores the real one. */
-export function setProjectForgetEngineForTests(fn: typeof engineForTests): void { engineForTests = fn; }
 
 /** `memory_split` 을 한 번 부른다(JSON 한 줄). 엔진이 없거나 끝나지 않으면 `partial` + `engine_*` 코드 — 던지지 않는다. */
 export async function runSplitEngine(args: string[]): Promise<{ state: EngineState; left: string[]; leftReasons?: LeftReasons }> {
@@ -227,8 +225,6 @@ const TRANSIENT_CODES = new Set(["store_locked", "root_locked"]);
 let transientDelays: readonly number[] = [5_000, 30_000, 120_000];
 let transientTimer: ReturnType<typeof setTimeout> | null = null;
 let transientAttempt = 0;
-/** Test seam: the waits of the lock retry. `null` restores them. */
-export function setTransientRetryDelaysForTests(delays: readonly number[] | null): void { transientDelays = delays ?? [5_000, 30_000, 120_000]; transientAttempt = 0; if (transientTimer) { clearTimeout(transientTimer); transientTimer = null; } }
 function armTransientRetry(): void {
   if (transientTimer || transientAttempt >= transientDelays.length) return;
   let waiting = false;
@@ -352,14 +348,6 @@ export function closeAgentStoreHandles(folder: string | null | undefined): numbe
 
 // --- 계정 삭제 ---------------------------------------------------------------------------------------------------------------
 
-export interface AccountDeleteOutcome {
-  state: "deleted" | "incomplete" | "refused";
-  /** 코드만(`agent_store`·`owner_folder`). 같은 코드는 한 번. 경로 원문은 로그에만 — `leftCount` 는 남은 경로 수. */
-  left: string[];
-  leftCount?: number;
-  reason?: string;
-}
-
 function removeOwned(target: string, boundary: string): boolean {
   try {
     const real = path.resolve(target);
@@ -392,53 +380,4 @@ export function purgeAbsorbedAccountMemory(folder: string, accountFolder: string
     else { try { fs.rmdirSync(path.dirname(target)); } catch { /* 다른 계정의 폴더가 남아 있다 */ } }
   }
   return failed;
-}
-
-/**
- * 한 계정의 기억을 이 컴퓨터에서 지운다: 모든 에이전트 폴더 안의 이 계정 폴더(`.agentlas-local/memory/o-<해시>/`와 보존본 `absorbed-*` 안의 같은 폴더) 다음 그 계정의 뿌리 폴더(`owners/<해시>/`: 뿌리 DB·세션 파일·프로젝트 저장소·색인) 전체.
- * 엔진 `delete-account` 는 부르지 않는다 — 그것은 *엔진이 묶인 현재 계정*만 지우는데 여기서 지우는 것은 지금 쓰지 않는 계정이다. 같은 범위를 소유자 이름으로 직접 한다.
- * 에이전트 폴더가 링크(허용된 모양)여도 따라가서 본다. 에이전트 루트 밖에 등록된 폴더는 `extraFolders` 로 받는다. 남은 것이 있으면 `incomplete` + 코드 + 남은 경로 수(원문은 로그).
- * 지금 쓰고 있는 계정(`activeOwner`)이면 거절한다 — 그 뿌리 DB 는 열려 있다(먼저 로그아웃). 모든 연결을 먼저 닫고, 지운 뒤 경로를 다시 읽어 남은 것이 없을 때만 `deleted`.
- * 이 함수를 부르는 화면은 이 묶음에 없다(·계정 삭제 흐름이 부른다).
- */
-export async function deleteAccountMemory(input: { memoryRoot: string; owner: string; activeOwner: string; agentsRoot: string; extraFolders?: readonly string[] }): Promise<AccountDeleteOutcome> {
-  if (input.owner === input.activeOwner) return { state: "refused", left: [], reason: "owner_active" };
-  const { accountDir, agentAccountFolder } = await import("./stores");
-  const base = path.resolve(accountDir(input.memoryRoot, input.owner));
-  if (path.basename(path.dirname(base)) !== "owners" || !base.startsWith(path.resolve(input.memoryRoot) + path.sep)) return { state: "refused", left: [], reason: "path_outside_root" };
-  await retireRetainedAgentRoot(); // 보존된 이전 에이전트 루트에도 이 계정의 기억 폴더가 있다(Agentlas 2.0 #3)
-  closeAllStores();
-  try { (await import("./session-store")).closeSessionStore(); } catch { /* 열려 있지 않다 */ }
-  const left: string[] = [];
-  const remaining: string[] = [];
-  const folders: string[] = [];
-  try { for (const name of fs.readdirSync(input.agentsRoot)) folders.push(path.join(input.agentsRoot, name)); } catch { /* 에이전트 루트 없음 */ }
-  // 예전 위치(`userData/agents`)에 아직 있는 에이전트 폴더: 에이전트 루트 밖이라 폴더 색인은 모르지만 거기에 저장소가 생긴 적이 있을 수 있다 — 보지 않고 "deleted"라고 하지 않는다.
-  try {
-    const legacy = path.resolve((await import("../agents/home")).legacyAgentsRoot());
-    if (legacy !== path.resolve(input.agentsRoot)) for (const name of fs.readdirSync(legacy)) folders.push(path.join(legacy, name));
-  } catch { /* 예전 루트 없음 */ }
-  for (const extra of input.extraFolders ?? []) if (typeof extra === "string" && path.isAbsolute(extra)) folders.push(extra);
-  const account = agentAccountFolder(input.owner);
-  const seen = new Set<string>();
-  for (const folder of folders) {
-    if (seen.has(folder)) continue;
-    seen.add(folder);
-    const store = path.join(folder, ".agentlas-local", "memory", account);
-    // 링크된 에이전트 폴더도 에이전트 폴더다(`stores.ts` 폴더 색인이 링크를 따라간다) — `statSync` 는 따라가고 `lstatSync` 는 건너뛰었다(#7).
-    // 없는 것(ENOENT·ENOTDIR·끊긴 링크)은 건너뛰지만 권한 때문에 못 들여다본 폴더는 남은 것으로 센다 — 그 안에 저장소가 있는지 모른다(#8).
-    try { if (!fs.statSync(folder).isDirectory()) continue; } catch (error) { const code = (error as NodeJS.ErrnoException | undefined)?.code; if (code !== "ENOENT" && code !== "ENOTDIR") remaining.push(folder); continue; }
-    if (present(store)) {
-      if (!removeOwned(store, folder)) remaining.push(store);
-      else { try { fs.rmdirSync(path.dirname(store)); } catch { /* 다른 계정의 폴더가 남아 있다 */ } }
-    }
-    remaining.push(...purgeAbsorbedAccountMemory(folder, account));
-  }
-  if (remaining.length) left.push("agent_store");
-  let ownerLeft = false;
-  try { if (fs.existsSync(base) && fs.lstatSync(base).isSymbolicLink()) { ownerLeft = true; } else if (!removeOwned(base, path.dirname(base))) ownerLeft = true; } catch { ownerLeft = true; }
-  if (fs.existsSync(base)) ownerLeft = true;
-  if (ownerLeft) { left.push("owner_folder"); remaining.push(base); }
-  if (remaining.length) console.warn(`[account-delete] ${remaining.length} path(s) could not be removed:`, remaining.join(" | "));
-  return { state: left.length ? "incomplete" : "deleted", left: [...new Set(left)], ...(remaining.length ? { leftCount: remaining.length } : {}) };
 }

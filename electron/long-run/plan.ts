@@ -1,4 +1,3 @@
-import { ownsHostGoalLoop } from "./host-goal-surface";
 import type { OngoingEpisodeStrategy, OngoingStallReplan, RuntimePlanSnapshot } from "../../shared/runtime-plan";
 import type { CheckpointCriterion, GoalVerificationDisposition } from "../../shared/long-run-checkpoint";
 import { getDb } from "../store/db";
@@ -17,7 +16,7 @@ export function recordRuntimePlan(input: { runId: string; expectedRevision: numb
   episodeStrategy?: OngoingEpisodeStrategy; stallReplan?: OngoingStallReplan }): RuntimePlanSnapshot {
   return getDb().transaction(() => {
     const run = getLongRun(input.runId);
-    if (!run || run.surface === "science") throw new Error("runtime_plan_run_invalid");
+    if (!run) throw new Error("runtime_plan_run_invalid");
     const prior = latestRuntimePlan(run.id);
     if ((prior?.revision ?? null) !== input.expectedRevision) throw new Error("runtime_plan_revision_conflict");
     const goalRevision = getLongRunGoalRevisionBinding(run.id)?.revision ?? null;
@@ -58,7 +57,7 @@ export function recordOngoingStallReplan(runId: string, replan: OngoingStallRepl
     const revision = run ? getChatGoalRevision(run.goalId) : null;
     const checkpoint = run ? latestTaskCheckpoint(run.goalId) : null;
     const binding = run ? getLongRunGoalRevisionBinding(run.id) : null;
-    if (!run || !ownsHostGoalLoop(run.surface) || run.status !== "waiting_tool"
+    if (!run || run.status !== "waiting_tool"
       || revision?.lifecycle !== "ongoing" || revision.revision !== replan.goalRevision
       || binding?.revision !== revision.revision || !checkpoint
       || checkpoint.checkpointId !== replan.sourceCheckpointId
@@ -95,7 +94,7 @@ export function recordOngoingEpisodeStrategy(input: {
   const run = getLongRun(input.runId);
   const boundRevision = getLongRunGoalRevisionBinding(input.runId)?.revision;
   const currentGoalRevision = run ? getChatGoalRevision(run.goalId) : null;
-  if (!run || run.surface === "science" || !run.rootChatId
+  if (!run || !run.rootChatId
     || currentGoalRevision?.lifecycle !== "ongoing"
     || currentGoalRevision.revision !== input.expectedGoalRevision
     || boundRevision !== input.expectedGoalRevision

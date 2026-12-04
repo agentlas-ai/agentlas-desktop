@@ -182,9 +182,6 @@ async function append(rows: Row[]): Promise<void> {
   await sync();
 }
 
-/** Test hook: forget the in-memory fold (the file stays). */
-export function resetUiInstanceStoreCache(): void { folded = null; primedFile = null; }
-
 /**
  * Follow appends made by another process (the daemon runs turns too): poll the file's size and fold new rows, which
  * fires the same listeners. Returns the stop function.

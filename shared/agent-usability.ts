@@ -5,12 +5,9 @@
 // facts, `electron/agents/usability.ts`) and the screens (facts they already hold) decide with the same code. The answer is a CLOSED word, never a sentence
 // read back by code: `not_registered` | `no_folder` | `archived` | `removed`.
 //
-// What is never refused here: the personal agent, the built-in agents (Finance and Science have a folder and no character,; the others have neither) and
+// What is never refused here: the personal agent, the built-in agents (Finance has a folder and no character, O39; the others have neither) and
 // the internal rows a team keeps for its members. Their rules live in `decideUsability`, not at the callers.
 // An agent that was registered before this rule and has no character stays usable: a character is a step of registering, not a condition of using (item 5).
-
-export const AGENT_USABILITY_WHY = ["not_registered", "no_folder", "archived", "removed"] as const;
-export type AgentUsabilityWhy = (typeof AGENT_USABILITY_WHY)[number];
 
 /** The closed result word an agent's tool call (or a graph node) gets when it names an agent that is not registered: "register this first". */
 export const NEEDS_REGISTRATION_CODE = "needs_registration";
@@ -33,7 +30,7 @@ export interface AgentUsabilityFacts {
   row: null | {
     id: string;
     slug: string;
-    /** The personal agent and every built-in agent (orchestrator, curator, Finance, Science ...). */
+    /** The personal agent and every built-in agent (orchestrator, curator, Finance ...). */
     builtin: boolean;
     /** A hidden row a team keeps for its members (visibility background/private or a team parent): it is run through its team, never registered by hand. */
     internal: boolean;

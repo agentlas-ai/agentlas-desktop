@@ -82,21 +82,6 @@ export function selectionForRuntime(runtime: RuntimeLike, choice: RuntimeSelecti
   return out;
 }
 
-/** Apply a model/effort pick to an existing selection. "" removes the key (engine default). */
-export function withSelectionChoice(
-  selection: RuntimeSelection,
-  patch: { model?: string | null; effort?: string | null },
-): RuntimeSelection {
-  const next: RuntimeSelection = { ...selection };
-  for (const key of ["model", "effort"] as const) {
-    if (patch[key] === undefined) continue;
-    const value = selectionText(patch[key]);
-    if (value) next[key] = value;
-    else delete next[key];
-  }
-  return next;
-}
-
 /**
  * Does a detected runtime satisfy a (possibly partial) pin? backend/source are
  * optional narrowing; an ACP pin must name its exact seat.

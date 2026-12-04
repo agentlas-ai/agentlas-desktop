@@ -15,7 +15,7 @@ export const ROUTER_AGENT_ID = "agentlas-router-agent";
 export const ROUTER_CORE = [
   "## Router Agent",
   "role: resolve a routing request the deterministic router could not route",
-  "decide: exactly one of route to best-fit agent | ask ONE clarification | propose new agent via hep-build",
+  "decide: exactly one of route to best-fit agent | ask ONE clarification | propose new agent via /agentlas-build",
   "rank: inferred intent fit, not keyword overlap; specialist > generalist; clarify only when 2+ candidates fit and the choice changes the outcome",
   "run: chosen agent attached to the current project; ids/slugs only from the candidate list; never do the task yourself",
   "output: decision + one-line rationale; policy violation → refusal reason",

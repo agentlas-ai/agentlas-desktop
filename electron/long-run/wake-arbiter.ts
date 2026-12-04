@@ -19,7 +19,7 @@
  * the run version that resume and observation paths fence on.
  */
 import { getDb } from "../store/db";
-import { recordRunEvent, tryRecordRunEvent } from "../store/run-events";
+import { tryRecordRunEvent } from "../store/run-events";
 import { getPendingInvocationAdmissionForChat } from "../store/invocation-admissions";
 import { currentUiLocale } from "../ui-locale";
 import { ownerStopHoldsWriters, writeAssistantUnlessStopped } from "../chat/chat-stop";
@@ -28,9 +28,7 @@ import { decideLastTurn, ladderDelayMs, turnEndFromTerminalEvent, type TurnEnd }
 export const GOAL_WAKE_DAILY_BUDGET = 48;
 export const GOAL_WAKE_EVENT_KIND = "goal_wake_started";
 const BUDGET_EVENT_KIND = "goal_wake_budget_reached";
-export const GOAL_WAKE_DEFERRED_EVENT_KIND = "goal_wake_deferred";
 export const GOAL_WAKE_OWNER_CONTROL_EVENT_KIND = "goal_wake_owner_control";
-export const GOAL_WAKE_CANCELLED_EVENT_KIND = "goal_wake_cancelled";
 const DAY_MS = 24 * 60 * 60_000;
 /** A pending owner admission older than this belongs to a process that died; it must not hold a Goal back. */
 const OWNER_REQUEST_FRESH_MS = 120_000;
@@ -107,20 +105,10 @@ function tellBudgetOnce(runId: string, chatId: string, window: { count: number; 
  * and each invocation's terminal run event (its machine errorCode). Prose is never read. The streak ends at a completed turn,
  * a cancelled or host-stopped turn, a different cause, the owner speaking or using a Goal control (windowFloor), or a new
  * launch of the app (an update or relaunch may have changed what failed: one prompt look is owed, as for retries).
- * Only the paths that replay the Goal's own continuation ask (sweep, a released project, startup). A satisfied wait and
- * Science keep their own rules.
+ * Only the paths that replay the Goal's own continuation ask (sweep, a released project, startup). A satisfied wait keeps its
+ * own rules.
  */
 export const SAME_CAUSE_WAKE_REASON = "same_cause_backoff";
-/** Wait before the same move after the 1st and the 2nd consecutive failure with one cause. */
-export const SAME_CAUSE_RETRY_DELAYS_MS: readonly number[] = [5 * 60_000, 30 * 60_000];
-/** After the same move was made twice for one cause: the Goal waits with that cause and looks again at this spacing. This long
- * wait is for a cause outside the app (the provider's typed quota, rate limit or sign-in failure): nothing the app does shortens it. */
-export const SAME_CAUSE_WAIT_MS = 6 * 60 * 60_000;
-/** A cause inside the app (its own bookkeeping, a team verifier, a runtime-selection check ...) is ours to heal, so after the two
- * steps above it keeps a bounded spacing instead of the external wait. Measured on a real installation: of 480
- * counted Goal wakes only 1 failed on an external cause, yet the Goals sat 6 h at a time on task-force-verification-failed,
- * one-team-runtime-selection-changed and runtime_turn_unsettled (run_2e7c4394 "shorts two a day": 00:57->06:57->13:01->19:05->01:10). */
-export const SAME_CAUSE_INTERNAL_WAIT_MS = 60 * 60_000;
 /** Typed provider failures (marker / exit evidence, never a heuristic guess) that only time or the owner can change. */
 const EXTERNAL_FAILURE_KINDS: ReadonlySet<string> = new Set(["quota", "rate_limit", "auth"]);
 const SAME_CAUSE_SCAN_LIMIT = 12;
@@ -270,79 +258,9 @@ export function decideGoalWake(input: {
   return { start: true };
 }
 
-/**
- * A host path that starts model work for a Goal outside the paths above goes through the same answer: refused with a typed code
- * (goal_wake_budget_reached | goal_wake_owner_request_queued | goal_wake_chat_busy) before anything starts, and recorded once when it
- * did start new work. (Production Yotube room: teammate dispatches by the removed AGI unblocker, 27 on 10-18 and 96 on 10-19, none of
- * them counted against the Goal's wakes.)
- */
-export interface HostGoalWakeInput {
-  runId: string; chatId: string; source: GoalWakeSource; cause?: string | null; now?: number;
-  gate?: GoalWakeGate; invocationRunId?: string | null;
-}
-
-/** A deferred wake is scheduling, not a failed model turn. Domain callers keep
- * their current reservation and retry without manufacturing a terminal result. */
-export function tryHostGoalWake<T>(input: HostGoalWakeInput, start: () => T,
-  startedNew: (result: T) => boolean): { start: true; result: T } | Extract<GoalWakeVerdict, { start: false }> {
-  const verdict = decideGoalWake(input);
-  if (!verdict.start) {
-    if (!input.invocationRunId) return verdict;
-    const retryAt = verdict.retryAt ?? new Date((input.now ?? Date.now()) + 1_000).toISOString();
-    recordRunEvent({ runId: input.invocationRunId, chatId: input.chatId, kind: GOAL_WAKE_DEFERRED_EVENT_KIND,
-      payload: { longRunId: input.runId, source: input.source, cause: input.cause ?? null, reason: verdict.reason, retryAt } });
-    return { ...verdict, retryAt };
-  }
-  const result = start();
-  if (startedNew(result)) recordGoalWake({ runId: input.runId, chatId: input.chatId, source: input.source,
-    invocationRunId: input.invocationRunId, cause: input.cause ?? null });
-  return { start: true, result };
-}
-
-export function hostGoalWake<T>(input: HostGoalWakeInput, start: () => T, startedNew: (result: T) => boolean): T {
-  const outcome = tryHostGoalWake(input, start, startedNew);
-  if (!outcome.start) throw new Error(outcome.reason === "wake_budget_reached" ? "goal_wake_budget_reached" : `goal_wake_${outcome.reason}`);
-  return outcome.result;
-}
-
 /** One record per model turn a host path started for a Goal (counted by the budget, shown as "wakes today"). */
 export function recordGoalWake(input: { runId: string; chatId: string; source: GoalWakeSource;
   invocationRunId?: string | null; cause?: string | null }): void {
   tryRecordRunEvent({ runId: input.invocationRunId || `goal-wake:${input.runId}:${Date.now()}`, chatId: input.chatId,
     kind: GOAL_WAKE_EVENT_KIND, payload: { longRunId: input.runId, source: input.source, cause: input.cause ?? null } });
-}
-
-export interface HostGoalWakeDeferral {
-  reason: "chat_busy" | "owner_request_queued" | "owner_stopped" | "wake_budget_reached";
-  retryAt: string;
-  deferredAt: string;
-}
-/** Exact unstarted invocation reservation. The domain revalidates its own
- * queued turn on restore; the shared journal owns the scheduling fact. */
-export function readHostGoalWakeDeferral(input: { runId: string; chatId: string; invocationRunId: string }, now = Date.now()): HostGoalWakeDeferral | null {
-  const row = getDb().prepare(`SELECT kind,ts,payload_json FROM run_events
-    WHERE run_id = ? AND chat_id = ? AND kind IN (?,?,?)
-      AND json_extract(payload_json,'$.longRunId') = ? ORDER BY seq DESC LIMIT 1`)
-    .get(input.invocationRunId, input.chatId, GOAL_WAKE_DEFERRED_EVENT_KIND, GOAL_WAKE_EVENT_KIND, GOAL_WAKE_CANCELLED_EVENT_KIND, input.runId) as { kind: string; ts: string; payload_json: string } | undefined;
-  if (!row || row.kind !== GOAL_WAKE_DEFERRED_EVENT_KIND) return null;
-  let payload: { reason?: unknown; retryAt?: unknown };
-  try { payload = JSON.parse(row.payload_json); } catch { return null; }
-  if (!["chat_busy", "owner_request_queued", "owner_stopped", "wake_budget_reached"].includes(String(payload.reason))
-    || typeof payload.retryAt !== "string" || !Number.isFinite(Date.parse(payload.retryAt))) return null;
-  const floor = windowFloor(input.runId, input.chatId, now);
-  if (!Number.isFinite(Date.parse(row.ts))) return null;
-  return { reason: payload.reason as HostGoalWakeDeferral["reason"], deferredAt: row.ts,
-    retryAt: floor > row.ts ? new Date(now).toISOString() : payload.retryAt };
-}
-
-/** Trusted owner UI control only; callers validate the actual action and scope.
- * The same reset works for every host without inventing a user chat message. */
-export function recordHostGoalOwnerControl(input: { runId: string; chatId: string; cause: string; requestId?: string }): void {
-  recordRunEvent({ runId: `goal-owner-control:${input.runId}`, chatId: input.chatId, kind: GOAL_WAKE_OWNER_CONTROL_EVENT_KIND,
-    payload: { longRunId: input.runId, cause: input.cause }, ...(input.requestId ? { sourceEventId: `owner-control:${input.requestId}` } : {}) });
-}
-
-export function cancelHostGoalWakeDeferral(input: { runId: string; chatId: string; invocationRunId: string }): void {
-  recordRunEvent({ runId: input.invocationRunId, chatId: input.chatId, kind: GOAL_WAKE_CANCELLED_EVENT_KIND,
-    payload: { longRunId: input.runId } });
 }

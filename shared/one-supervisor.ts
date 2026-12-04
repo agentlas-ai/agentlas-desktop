@@ -5,14 +5,24 @@ import type { SupervisorControlProgress, SupervisorJournalInput, SupervisorJourn
 
 /** Personal identity is One's durable oneId; none of these IDs is a provider session. */
 export const ONE_SUPERVISOR_SCHEMA = "agentlas.one-supervisor.v1" as const;
-export type SupervisorSurface = "one" | "work" | "science";
+export type SupervisorSurface = "one" | "work";
 /** Automatic follow-ups One may send to one delegated task since the owner's latest direction (owner-asked ones are not
  * counted). The host enforces it; the overlay and the tool description render this same number (22 O9). */
 export const ONE_SUPERVISOR_FOLLOW_UP_LIMIT = 2;
 export type SupervisorRequestState = "stored" | "dispatching" | "accepted" | "completed" | "cancelled" | "failed" | "held";
+/**
+ * The request kinds this app writes into the One journal. A row of any other kind (an earlier build's or another product's), and
+ * every row of a task such a row delegated, is skipped by every journal reader: not shown, not acted on, not rewritten, never
+ * deleted (one/supervisor-store.ts `known`).
+ */
+export const SUPERVISOR_REQUEST_KINDS = ["reply", "work", "steer", "cancel", "stop-reply", "appearance", "follow-up", "checkin", "chat-send", "reconfirmation"] as const;
+export type SupervisorRequestKind = (typeof SUPERVISOR_REQUEST_KINDS)[number];
+export function isKnownSupervisorRequestKind(value: unknown): value is SupervisorRequestKind {
+  return typeof value === "string" && (SUPERVISOR_REQUEST_KINDS as readonly string[]).includes(value);
+}
 export interface SupervisorCommandReceipt {
   commandId: string;
-  kind: "reply" | "work" | "science" | "steer" | "cancel" | "stop-reply" | "appearance" | "follow-up" | "checkin" | "chat-send" | "reconfirmation";
+  kind: SupervisorRequestKind;
   state: SupervisorRequestState;
   taskId: string | null;
   runId: string | null;
@@ -32,7 +42,7 @@ export interface SupervisorTask {
   state: string;
   controlVersion: string;
   observedAt: string;
-  owner: "desktop-main" | "work-daemon" | "science-daemon";
+  owner: "desktop-main" | "work-daemon";
   controls: Array<"steer" | "cancel">;
   result: string | null;
   resultVerified: boolean;
@@ -67,7 +77,7 @@ export interface SupervisorReplyTurn {
 /** Host-authored handoff provenance. A nearby message or similar title is never an origin. */
 export interface SupervisorDelegation {
   commandId: string;
-  surface: "work" | "science";
+  surface: "work";
   title: string;
   taskId: string | null;
   runId: string | null;
@@ -96,9 +106,6 @@ export interface OneSupervisorSnapshot {
   runtimeOwner?: SupervisorRuntimeOwner | null;
   executor: "desktop-local" | "agentlas-cloud";
   workOwner: "desktop-main" | "work-daemon";
-  scienceAvailable: boolean;
-  scienceError: string | null;
-  scienceProjects: Array<{projectId:string;title:string}>;
   tasks: SupervisorTask[];
   messages: ChatHistoryEntry[];
   requests: SupervisorCommandReceipt[];
@@ -129,7 +136,6 @@ export function withDoneWhen(brief: string, doneWhen: unknown): string {
   const items = supervisorDoneWhen(doneWhen);
   return items ? `${brief}\n\nFinished when:\n${items.map((item) => `- ${item}`).join("\n")}` : brief;
 }
-export interface SupervisorScienceInput { commandId: string; text: string; projectId: string; oneId?:string }
 /**
  * One speaks first only when it matters (dots parity, owner 2026-10-04). A host-started One turn — a finished
  * delegation's review or a check-in the owner asked for — may end with exactly this reply: then nothing is saved to
@@ -247,7 +253,6 @@ export interface OneSupervisorAPI {
   snapshot(): Promise<OneSupervisorSnapshot>;
   send(input: SupervisorSendInput): Promise<SupervisorCommandReceipt>;
   startWork(input: SupervisorWorkInput): Promise<SupervisorCommandReceipt>;
-  startScience(input: SupervisorScienceInput): Promise<SupervisorCommandReceipt>;
   control(input: SupervisorControlInput): Promise<SupervisorCommandReceipt>;
   stopReply(input: { commandId: string; runId: string; oneId?:string }): Promise<SupervisorCommandReceipt>;
   appearance(input:{commandId:string;oneId:string;expectedVersion:number;displayName:string;bubbleColor:OneBubbleColor}):Promise<SupervisorCommandReceipt>;

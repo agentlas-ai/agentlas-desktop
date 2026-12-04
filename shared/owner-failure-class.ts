@@ -156,10 +156,6 @@ export function classifyOwnerFailureDetailed(failure: OwnerFailureFacts): OwnerF
   return { klass: "internal", decidedBy: "default-internal" };
 }
 
-export function classifyOwnerFailure(failure: OwnerFailureFacts): OwnerFailureClass {
-  return classifyOwnerFailureDetailed(failure).klass;
-}
-
 /**
  * The only text an internal failure may show the owner: plain words, no code, no exception name, no path. `plan` is what the app
  * does about it (the caller knows; this file only words it).
@@ -274,22 +270,7 @@ export function internalFailureOwnerLine(locale: "ko" | "en", plan: InternalFail
 function memoryOpening(locale: "ko" | "en"): { app: string; memory: string } {
   return locale === "ko" ? { app: "앱 안쪽 문제로 ", memory: "컴퓨터의 메모리가 부족해 " } : { app: "An app-side problem ", memory: "The computer ran out of memory, which " };
 }
-/**
- * The plans whose line opens with the app-side blame, per locale: exactly the lines a memory kill rewrites. A line that is reworded and stops opening this way
- * would silently stop being rewritten; the gate (dd-source-gate) compares this list with the one it was written against, so such a rewording breaks it.
- */
-export function plansWithAppSideOpening(locale: "ko" | "en"): InternalFailurePlan[] {
-  const open = memoryOpening(locale).app;
-  return (Object.keys(OWNER_LINES[locale]) as InternalFailurePlan[]).filter((plan) => OWNER_LINES[locale][plan].startsWith(open));
-}
 
-/**
- * Raw exception text never leaves the host: `TypeError: x is not a function`, `Cannot read properties of undefined`, a stack, an
- * absolute path. The owner-facing channels (the transcript line, the error event, the phone projection) take the verdict, not
- * the message. A machine-looking or exception-looking message is replaced; a plain provider sentence stays only for an external
- * failure (the caller decides by the verdict above).
- */
-const EXCEPTION_TEXT_RE = /(?:^|\n|\s)(?:[A-Z][A-Za-z]*Error|AggregateError|DOMException)\b[:\s]|\bat\s+(?:[\w$.<>]+\s+)?\(?(?:file:\/\/|\/|[A-Za-z]:\\)[^\s)]*:\d+(?::\d+)?\)?|\bCannot read propert(?:y|ies) of\b|\bis not a function\b|\bis not defined\b|\bis not iterable\b|\bundefined is not\b|\bSQLITE_[A-Z_]+\b|\bERR_[A-Z_]+\b/;
 /** The classes of the app's own bugs. Told by class, never by words (as invocation/host-internal-failure.ts does). */
 const HOST_EXCEPTION_CLASSES: ReadonlySet<string> = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "EvalError", "URIError"]);
 export function isHostExceptionClass(error: unknown): boolean {
@@ -299,7 +280,3 @@ export function isHostExceptionClass(error: unknown): boolean {
 /** The one line a window may show for the app's own exception that crossed the IPC boundary (both languages: this boundary has no locale). */
 export const HOST_EXCEPTION_OWNER_LINE = "앱 안쪽 문제로 이 작업을 처리하지 못했습니다. 문제는 기록으로 남겼습니다. (The app hit an internal problem and could not process this; it is logged.)";
 export const HOST_EXCEPTION_IPC_CODE = "app_internal";
-
-export function looksLikeRawExceptionText(text: unknown): boolean {
-  return typeof text === "string" && EXCEPTION_TEXT_RE.test(text);
-}

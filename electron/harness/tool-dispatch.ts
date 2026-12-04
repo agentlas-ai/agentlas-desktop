@@ -299,7 +299,7 @@ export async function describeConnectorTools(providerRef: string, ctx?: Pick<Har
 > {
   ctx?.signal?.throwIfAborted();
   const installed = await waitForAbort(ctx?.signal, findServer(providerRef));
-  // A host tool server (Science) is no installed row: it exists for this call only as the calling run's sealed binding.
+  // A host tool server is no installed row: it exists for this call only as the calling run's sealed binding.
   const hosted = installed ? null : await waitForAbort(ctx?.signal, hostServerBinding(providerRef, ctx));
   if (hosted && !hosted.ok) return { ok: false, code: hosted.code, next: hosted.next };
   if (!installed && !hosted) return { ok: false, code: "not-installed", next: "connector.search finds installed connectors" };
@@ -633,8 +633,6 @@ export interface McpResourceContents { contents: Array<{ uri: string; mimeType?:
 export type McpResourceReader = (server: InstalledMcpServer, uri: string, options: { signal?: AbortSignal; timeoutMs?: number }) => Promise<McpResourceContents>;
 
 let resourceReaderOverride: McpResourceReader | null = null;
-/** Test seam only. Production resolves `readServerResource` exported by mcp-tools/client (see mcpAppResourceRead). */
-export function setMcpResourceReaderForTest(reader: McpResourceReader | null): void { resourceReaderOverride = reader; }
 
 const MAX_APP_HTML_BYTES = 5 * 1024 * 1024;
 

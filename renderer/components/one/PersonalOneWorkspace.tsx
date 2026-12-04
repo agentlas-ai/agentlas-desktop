@@ -25,7 +25,7 @@ import { mapInlineVisualProse } from "@shared/inline-visual";
 import { InlineUiInstances, useInlineUiInstances, inlineUiForReply } from "@/components/UiInstances";
 import { AnswerCardsForTurns } from "@/components/AnswerCards";
 import { IntellectUiActions } from "@/lib/intellect-ui-actions";
-import { IconArrowUp, IconBrain, IconCheck, IconChevronRight, IconClose, IconMoreHorizontal, IconExpand, IconFileUp, IconLayers, IconMail, IconPanelRight, IconPlus, IconPuzzle, IconSidebar, IconRefresh, IconSettings, IconSparkles } from "@/components/Icon";
+import { IconArrowUp, IconBrain, IconCheck, IconChevronRight, IconClose, IconMoreHorizontal, IconExpand, IconFileUp, IconLayers, IconMail, IconPanelRight, IconPlus, IconPuzzle, IconSidebar, IconRefresh, IconSettings } from "@/components/Icon";
 import type { OneSupervisorSnapshot, SupervisorCommandReceipt, SupervisorTask, SupervisorDelegation, SupervisorReplyTurn } from "../../../shared/one-supervisor";
 import { ONE_BUBBLE_COLORS, type OneBubbleColor, type OneProfile } from "../../../shared/one-profile";
 import { stripAgentControlBlocks, stripAgentIdentityBadges, stripAgentRoutingBanners } from "../../../shared/agent-control-blocks";
@@ -234,7 +234,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
     }catch{}}
   },[snapshot?.oneId,detached]);
   useEffect(()=>{if(draftIdentity.current)try{window.sessionStorage.setItem(draftIdentity.current,text);}catch{}},[text]);
-  const [scienceProject,setScienceProject]=useState(""); const [selected,setSelected]=useState<string|null>(null); const [direction,setDirection]=useState("");
+  const [selected,setSelected]=useState<string|null>(null); const [direction,setDirection]=useState("");
   const [error,setError]=useState(false);const [savedRequestError,setSavedRequestError]=useState(false);const [setAsideRequests,setSetAsideRequests]=useState(0); const [receipt,setReceipt]=useState<SupervisorCommandReceipt|null>(null);
   const [stopPending,setStopPending]=useState<string|null>(null);
   const [workRuntime,setWorkRuntime]=useState<RuntimeSelection|null>(null);
@@ -615,9 +615,9 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   sendRef.current=send;
   useEffect(()=>()=>{settleWait.current?.();settleWait.current=null;},[]);
   useEffect(()=>{settleWait.current?.();settleWait.current=null;setSendWaiting(false);},[historyScope]);
-  const startWork=async(science=false)=>{
-    if(!work.trim()||workPending||science&&!scienceProject||!science&&budgetSelectionUnconfirmed)return;setWorkPending(true);
-    try{showReceipt(await write(science?"startScience":"startWork",{text:work.trim(),...(science?{projectId:scienceProject}:{...(budgetId?{budgetId}:{}),...(workRuntime?{runtimeSelection:workRuntime}:{})})}));setWork("");if(!science)setWorkRuntime(null);void sync();}
+  const startWork=async()=>{
+    if(!work.trim()||workPending||budgetSelectionUnconfirmed)return;setWorkPending(true);
+    try{showReceipt(await write("startWork",{text:work.trim(),...(budgetId?{budgetId}:{}),...(workRuntime?{runtimeSelection:workRuntime}:{})}));setWork("");setWorkRuntime(null);void sync();}
     catch{setError(true);}finally{setWorkPending(false);}
   };
   const control=async(task:SupervisorTask,action:"steer"|"cancel")=>{
@@ -688,7 +688,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   const handoff=snapshot?.delegations?.find(item=>item.commandId===selectedHandoff);
   const exactResult=task?.result && (!handoff || handoff.runId===task.runId) ? task.result : null;
   const openTask=(taskId:string|null,handoffId:string|null=null)=>{setSelected(taskId);setSelectedHandoff(handoffId);setTaskPreviewOnly(true);showTaskDrawer();};
-  const taskRoute=(item:SupervisorTask)=>item.surface==='science'?'/science':'/workspace?open='+encodeURIComponent(item.chatId!);
+  const taskRoute=(item:SupervisorTask)=>'/workspace?open='+encodeURIComponent(item.chatId!);
   const stateLabel=(state:string)=>({stored:copy("접수됨","Received"),dispatching:copy("시작 중","Starting"),accepted:copy("진행 중","In progress"),running:copy("진행 중","In progress"),queued:copy("대기 중","Queued"),cancelling:copy("정리 중","Stopping"),cancelled:copy("취소됨","Cancelled"),completed:copy("실행 종료","Run settled"),failed:copy("확인 필요","Needs review"),held:copy("실행 확인 필요","Checking execution"),interrupted:copy("중단됨","Interrupted"),paused:copy("일시 정지","Paused")} as Record<string,string>)[state] ?? copy("진행 중","In progress"); // an internal state name (waiting_tool…) is never shown
   const receiptCopy=(value:SupervisorCommandReceipt)=>value.reason==="supervisor_reply_target_stale"
     ?copy("이미 끝난 답변이라 멈출 것이 없습니다.","That reply had already ended, so there was nothing to stop.")
@@ -709,8 +709,8 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   const delegation=(item:SupervisorDelegation)=>{
     const owned=snapshot?.tasks.find(task=>task.taskId===item.taskId); const state=owned?.state ?? item.state;
     return <button key={item.commandId} type="button" className={styles.delegation} data-handoff-command={item.commandId} data-state={state} data-hover="own" onClick={()=>openTask(item.taskId,item.commandId)}>
-      <span className={styles.delegationIcon} aria-hidden="true">{item.surface==='science'?<IconSparkles size={15}/>:<IconLayers size={15}/>}</span>
-      <span className={styles.delegationCopy}><strong>{item.title}</strong><small>{item.surface==='science'?'Science':'Work'} · {stateLabel(state)}</small></span>
+      <span className={styles.delegationIcon} aria-hidden="true"><IconLayers size={15}/></span>
+      <span className={styles.delegationCopy}><strong>{item.title}</strong><small>Work · {stateLabel(state)}</small></span>
       <span className={styles.delegationMeta} aria-hidden="true">{state==="completed"&&<IconCheck size={14}/>}<IconChevronRight size={14}/></span>
     </button>;
   };
@@ -857,7 +857,6 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
               <div className={styles.plusDivider}/>
               <div className={styles.plusSection}>{copy("맡기기","Hand off")}</div>
               <button type="button" role="menuitem" data-hover="own" onClick={()=>{setPlusOpen(false);showTaskDrawer();setTaskPreviewOnly(false);setSelected(null);}}><span className={styles.plusIcon}><IconLayers size={15}/></span><strong>{copy("Work에 맡기기","Hand to Work")}</strong></button>
-              {!!snapshot?.scienceProjects?.length&&<button type="button" role="menuitem" data-hover="own" onClick={()=>{setPlusOpen(false);showTaskDrawer();setTaskPreviewOnly(false);setSelected(null);}}><span className={styles.plusIcon}><IconSparkles size={15}/></span><strong>{copy("Science에 맡기기","Hand to Science")}</strong></button>}
               <div className={styles.plusDivider}/>
               <button type="button" role="menuitem" onClick={()=>{setPlusOpen(false);openCapabilities("connections");}}>{copy("연결 도구","Connected tools")}</button>
               <button type="button" role="menuitem" onClick={()=>{setPlusOpen(false);openCapabilities("repeat");}}>{copy("반복 업무","Recurring work")}</button>
@@ -904,20 +903,18 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
       <label>{copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")}<Select aria-label={copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")} value={budgetId} onChange={event=>setBudgetId(event.target.value)}><option value="">{copy("제한 없이 관측만 (기본)","Unrestricted observation (default)")}</option>{budgets.items.filter(item=>item.limitUsd!==null).map(item=><option key={item.budgetId} value={item.budgetId}>{personalOneBudgetName(item,ko?"ko":"en")}</option>)}{budgetSelectionUnconfirmed&&<option value={budgetId}>{copy("선택 예산 확인 필요","Selected budget needs review")}</option>}</Select></label>
       <p className={styles.feedback}>{budgetSelectionUnconfirmed?copy("선택한 예산의 최신 정책을 확인하지 못했습니다. 예산 관측을 확인하거나 기본 관측으로 직접 변경해 주세요.","The selected budget policy is unconfirmed. Review budget observations or explicitly choose the default observation mode."):budgetId?copy("이 업무의 후속 실행도 같은 예산에서 예약합니다. 공급자의 실제 청구 상한을 보장하지 않습니다.","Follow-up runs reserve from the same task budget. Actual provider charges are not capped."):copy("예산을 선택하지 않으면 제한 없이 관측합니다. 실제 청구가 미확정일 수 있습니다.","Without a selected budget, execution is unrestricted observation. Actual billing may remain unconfirmed.")}</p>
       <button type="button" onClick={()=>openSettings("budgets")}>{copy("예산 설정과 비용 관측","Budget settings and billing observations")}</button>
-      <button disabled={workPending||!snapshot||!work.trim()||budgetSelectionUnconfirmed} onClick={()=>void startWork()}>{copy("Work 시작","Start Work")}</button><button onClick={()=>void openMain("/science")}>{copy("Science 열기","Open Science")}</button>
-      {!!snapshot?.scienceProjects?.length&&<><label>{copy("Science 프로젝트","Science project")}<Select value={scienceProject} onChange={event=>setScienceProject(event.target.value)}><option value="">{copy("프로젝트 선택","Choose a project")}</option>{snapshot.scienceProjects.map(project=><option key={project.projectId} value={project.projectId}>{project.title}</option>)}</Select></label><button disabled={workPending||!scienceProject||!work.trim()} onClick={()=>void startWork(true)}>{copy("Science에 맡기기","Hand off to Science")}</button></>}
-      {snapshot?.scienceError&&<p className={styles.feedback}>{copy("Science 관측 연결을 확인할 수 없습니다.","Science observation is unavailable.")}</p>}
+      <button disabled={workPending||!snapshot||!work.trim()||budgetSelectionUnconfirmed} onClick={()=>void startWork()}>{copy("Work 시작","Start Work")}</button>
       {receipt&&receipt.kind!=="reply"&&<p role="status" className={styles.feedback}>{receiptCopy(receipt)}</p>}
-      <div className={styles.taskList}>{snapshot?.tasks.map(item=><button key={item.taskId} data-task-id={item.taskId} data-selected={selected===item.taskId} onClick={()=>{setSelected(item.taskId);setSelectedHandoff(null);setTaskPreviewOnly(true);}}><strong>{item.title}</strong><span>{item.surface==='science'?'Science':item.surface==='one'?'One':'Work'} · {stateLabel(item.state)}</span></button>)}</div>
+      <div className={styles.taskList}>{snapshot?.tasks.map(item=><button key={item.taskId} data-task-id={item.taskId} data-selected={selected===item.taskId} onClick={()=>{setSelected(item.taskId);setSelectedHandoff(null);setTaskPreviewOnly(true);}}><strong>{item.title}</strong><span>{item.surface==='one'?'One':'Work'} · {stateLabel(item.state)}</span></button>)}</div>
       </>}
       {taskPreviewOnly&&!task&&<p role="status">{handoff?stateLabel(handoff.state):copy('작업 관측을 확인하고 있습니다.','Checking the task observation.')}</p>}
-      {task&&<section className={styles.detail}><h3>{task.title}</h3><p>{task.surface==='science'?'Science':task.surface==='one'?'One':'Work'} · {stateLabel(task.state)}</p>
+      {task&&<section className={styles.detail}><h3>{task.title}</h3><p>{task.surface==='one'?'One':'Work'} · {stateLabel(task.state)}</p>
         {task.controls.includes("steer")&&<><textarea aria-label={copy("이 작업에 추가 지시","Direction for this task")} value={direction} onChange={event=>setDirection(event.target.value)} maxLength={8000}/><button disabled={controlPending||!direction.trim()} onClick={()=>void control(task,"steer")}>{copy("이 작업에 지시 전달","Send direction to this task")}</button></>}
         {(!terminal(task.state)||task.controls.includes("cancel"))&&<button disabled={stopPending===task.taskId} onClick={()=>void stopTask(task)}>{copy("이 작업 중지 요청","Request task stop")}</button>}
-        <small>{task.owner==='science-daemon'?'Science':'Work'} · {copy('내 데스크탑','This computer')} · {copy('관측','Observed')} {new Date(task.observedAt).toLocaleTimeString()}</small>
+        <small>Work · {copy('내 데스크탑','This computer')} · {copy('관측','Observed')} {new Date(task.observedAt).toLocaleTimeString()}</small>
         {snapshot&&<PersonalOneTaskResult key={task.taskId} oneId={snapshot.oneId} task={task} requestedRunId={handoff?.runId ?? undefined} locale={ko?"ko":"en"} fallbackText={exactResult} visible={taskDrawerVisible} onOpenLinkedFile={reference=>{if(task.chatId)openFile(reference,task.chatId);}} onRefresh={()=>void sync()}/>}
         {!exactResult&&<p>{handoff&&task.runId!==handoff.runId?copy('이 작업은 새 실행으로 이어졌습니다. 원래 작업에서 확인하세요.','This task has moved to a new attempt. Review its originating work.'):copy('관측된 결과가 나오면 이곳에서 확인할 수 있습니다.','An observed result will appear here.')}</p>}
-        {(task.chatId||task.surface==='science')&&<button className={styles.goToTask} onClick={()=>void openMain(taskRoute(task))}>{task.surface==='science'?copy('Science 열기','Open Science'):copy("원래 대화 열기","Go to chat")}</button>}
+        {task.chatId&&<button className={styles.goToTask} onClick={()=>void openMain(taskRoute(task))}>{copy("원래 대화 열기","Go to chat")}</button>}
       </section>}
     </div>
       </aside>

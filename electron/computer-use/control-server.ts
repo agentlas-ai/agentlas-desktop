@@ -949,5 +949,3 @@ export function stopComputerUseControlServer(): void {
   retiredObservations.clear();
   try { fs.rmSync(computerUseControlInfoPath(), { force: true }); } catch { /* ignore */ }
 }
-
-export const __computerUseTestHooks = { openAppIfNotRunning, findByLabel, withOpenHint, osFailure, whileBusy };

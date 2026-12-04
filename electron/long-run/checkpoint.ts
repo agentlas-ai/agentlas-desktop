@@ -79,7 +79,7 @@ export function recordTaskCheckpoint(input: {
 }): LongRunTaskCheckpoint {
   return getDb().transaction(() => {
     const run = getLongRunByGoalId(input.goalId);
-    if (!run || run.surface === "science") throw new Error("long_run_checkpoint_run_invalid");
+    if (!run) throw new Error("long_run_checkpoint_run_invalid");
     const tasks = listLongRunTasks(run.id);
     const revision = getChatGoalRevision(run.goalId);
     let boundary: ReturnType<typeof readInvocationEffectBoundary> | null = null;
@@ -195,7 +195,7 @@ export function recordTaskCheckpoint(input: {
 
 export function latestTaskCheckpoint(goalId: string): LongRunTaskCheckpoint | null {
   const run = getLongRunByGoalId(goalId);
-  if (!run || run.surface === "science") return null;
+  if (!run) return null;
   const row = getDb().prepare("SELECT seq, payload_json FROM long_run_events WHERE run_id = ? AND kind = 'run.task_checkpoint' ORDER BY seq DESC LIMIT 1")
     .get(run.id) as { seq: number; payload_json: string } | undefined;
   if (!row) return null;

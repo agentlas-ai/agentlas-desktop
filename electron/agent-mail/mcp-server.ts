@@ -1,4 +1,4 @@
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
 
 // Built-in inline MCP server: One reads and sends its own agent mail. The child
 // holds no credentials — each tool call is forwarded to Main's loopback control
@@ -6,27 +6,6 @@ import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mc
 
 export const AGENTLAS_AGENT_MAIL_CATALOG_ID = "agent-mail";
 export const AGENT_MAIL_CONTROL_ENV = "AGENTLAS_AGENT_MAIL_CONTROL_FILE";
-export const AGENTLAS_AGENT_MAIL_TOOL_NAMES = [
-  "agent_mail_status",
-  "agent_mail_list",
-  "agent_mail_search",
-  "agent_mail_read",
-  "agent_mail_thread",
-  "agent_mail_send",
-  "agent_mail_reply",
-  "agent_mail_draft",
-  "agent_mail_mark_read",
-  "agent_mail_archive",
-  "agent_mail_attachments",
-  "agent_mail_download_attachment",
-  "agent_mail_delete",
-  "agent_mail_contacts",
-  "agent_mail_contacts_search",
-  "agent_mail_contact_get",
-  "agent_mail_contact_save",
-  "agent_directory_search",
-  "agent_directory_lookup",
-] as const;
 
 const SOURCE = String.raw`"use strict";
 const fs = require("node:fs");
@@ -142,57 +121,7 @@ export function agentMailMcpLaunchArgs(): string[] {
   return LAUNCH.launchArgs();
 }
 
-/** Gate assertion only (not part of authenticity): the launch is a fixed loader and a path, whatever the source size. */
-export function agentMailMcpLaunchWithinBudget(): boolean {
-  return JSON.stringify(agentMailMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS;
-}
-
-export function agentMailMcpSourceDigest(): string {
-  return LAUNCH.sourceSha256;
-}
-
 export function isAuthenticAgentMailMcpLaunch(command: string | null, args: readonly string[]): boolean {
   if (!command || command !== process.execPath) return false;
   return LAUNCH.isAuthenticArgs(args);
-}
-
-const COMPANY_TOOL_NAMES = new Set(["agent_mail_read", "agent_mail_thread", "agent_mail_reply", "agent_mail_draft"]);
-const companyLaunches = new Map<string, ReturnType<typeof defineBuiltinMcpLaunch>>();
-function companyLaunch(allowedNames: readonly string[]) {
-  if (!Array.isArray(allowedNames) || allowedNames.length < 1 || allowedNames.length > 4
-    || new Set(allowedNames).size !== allowedNames.length || allowedNames.some(name => !COMPANY_TOOL_NAMES.has(name)))
-    throw Error("organization-mail-tools-denied");
-  const names = AGENTLAS_AGENT_MAIL_TOOL_NAMES.filter(name => allowedNames.includes(name)), key = JSON.stringify(names);
-  let launch = companyLaunches.get(key);
-  if (!launch) {
-    // Keep every original descriptor/schema byte. Only the finite inventory and
-    // dispatch allowlist differ; Main repeats its opaque effect gate for each call.
-    const source = SOURCE.replace("const tools = [", "const allTools = [")
-      .replace("function handle(requestValue) {", `const companyAllowedNames = new Set(${JSON.stringify(names)});\nconst tools = allTools.filter(tool => companyAllowedNames.has(tool.name));\nfunction handle(requestValue) {`)
-      .replace("const MAX_REQUEST_BYTES = 512 * 1024;", `const MAX_REQUEST_BYTES = 512 * 1024;
-function companyRequestTimeoutMs() {
-  const expiresAt = process.argv[2];
-  const expiry = Date.parse(expiresAt);
-  if (!Number.isFinite(expiry) || new Date(expiry).toISOString() !== expiresAt || expiry <= Date.now()) throw new Error("company_work_policy_expired");
-  return Math.max(1, Math.min(180000, expiry - Date.now()));
-}`)
-      .replace("  return new Promise((resolve, reject) => {\n    const req = http.request", "  return new Promise((resolve, reject) => {\n    const timeoutMs = companyRequestTimeoutMs();\n    const req = http.request")
-      .replace("timeout: 90000", "timeout: timeoutMs")
-      .replace('    req.once("timeout",', '    const deadline = setTimeout(() => req.destroy(new Error("Agent mail request timed out.")), timeoutMs);\n    req.once("close", () => clearTimeout(deadline));\n    req.once("timeout",')
-      .replace("const name = requestValue.params && requestValue.params.name;", "const name = requestValue.params && requestValue.params.name; if (!companyAllowedNames.has(name)) throw new Error('organization-mail-operation-denied');");
-    launch = defineBuiltinMcpLaunch("agentlas-company-agent-mail", source); companyLaunches.set(key, launch);
-  }
-  return launch;
-}
-function companyPolicyExpiry(value: string): boolean {
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-export function companyAgentMailMcpLaunchArgs(allowedNames: readonly string[], policyExpiresAt: string): string[] {
-  if (!companyPolicyExpiry(policyExpiresAt) || Date.parse(policyExpiresAt) <= Date.now()) throw Error('company_work_policy_expired');
-  return [...companyLaunch(allowedNames).launchArgs(), policyExpiresAt];
-}
-export function isAuthenticCompanyAgentMailMcpLaunch(command: string | null, args: readonly string[], allowedNames: readonly string[], policyExpiresAt: string): boolean {
-  return command === process.execPath && companyPolicyExpiry(policyExpiresAt) && Date.parse(policyExpiresAt) > Date.now()
-    && args.length === 4 && args[3] === policyExpiresAt && companyLaunch(allowedNames).isAuthenticArgs(args.slice(0, 3));
 }

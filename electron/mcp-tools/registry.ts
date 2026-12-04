@@ -3,13 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { getDb } from "../store/db";
 import { getCatalogEntry } from "./catalog";
-import {
-  OPENCRAB_CATALOG_ID,
-  OPENCRAB_CREDENTIAL_PATTERN,
-  OPENCRAB_MCP_URL_KEY,
-  OPENCRAB_MCP_URL_SENTINEL,
-  isOpenCrabCredentialUrl,
-} from "../opencrab/constants";
+import { OPENCRAB_CATALOG_ID, isOpenCrabCredentialUrl } from "../opencrab/constants";
 import type { InstalledMcpServer, McpTransport } from "../../shared/types";
 import { parseCredentialRefs } from "./credential-refs";
 import { signalRoadsMaybeChanged } from "../connectors/road-signal";
@@ -213,85 +207,6 @@ export function installCustomServer(def: {
   })();
   signalRoadsMaybeChanged();
   return getServer(id)!;
-}
-
-/**
- * Older builds allowed path-credential OpenCrab URLs through the generic custom
- * MCP form. Fail closed on startup: overwrite those SQLite cells with the safe
- * vault sentinel and disable the row until the user reconnects via Keychain.
- */
-export function scrubLegacyOpenCrabCredentialUrls(): { scrubbed: number } {
-  const db = getDb();
-  // ★ Never fs.open() the live store or its -wal/-shm here (2026-09-05).
-  // Until this date the function byte-scanned those files in-process for
-  // residual credential bytes. On POSIX, closing *any* descriptor a process
-  // holds on a file releases every fcntl lock that process has on it — including
-  // SQLite's shared "dead-man switch" lock on -shm. The next peer connection
-  // (agentlasd, a headless wake, the terminal follower, a QA instance) then
-  // believed it was alone, truncated/unlinked the wal-index this process still
-  // had mapped, and the next wal-index access died with
-  // EXC_BAD_ACCESS/SIGBUS "FS pagein error" (crash reports 2026-08-28 ×4,
-  // 08-29, 08-30, 09-01, 09-04: walIndexAppend/walFindFrame). Reproduced with
-  // a scratch WAL store: in-process open/close of -shm → peer close → -shm gone;
-  // without the foreign open/close the sidecar stays. The residual-byte branch
-  // it fed only toggled secure_delete + a PASSIVE checkpoint, which cannot
-  // rewrite freelist pages of a live multi-process database anyway; inactive
-  // recovery copies keep their own exclusive scrub path (updater/continuity).
-  const rows = db
-    .prepare("SELECT id, catalog_id, url, enabled, installed_at FROM mcp_servers WHERE url IS NOT NULL ORDER BY installed_at DESC")
-    .all() as Array<{ id: string; catalog_id: string | null; url: string; enabled: number; installed_at: string }>;
-  const legacy = rows.filter((row) => row.url !== OPENCRAB_MCP_URL_SENTINEL && isOpenCrabCredentialUrl(row.url));
-  if (legacy.length === 0) return { scrubbed: 0 };
-
-  // This is a live, multi-process database: Desktop, agentlasd, and a headless
-  // wake can all hold WAL read marks. Never VACUUM, truncate a checkpoint, or
-  // overwrite/remove -wal/-shm here. Resizing a mapped WAL index underneath a
-  // peer caused native walIndexAppend/page-in SIGBUS crashes. The row mutation
-  // remains atomic and secure_delete covers the main database cell; inactive
-  // recovery databases have their own exclusive scrub path.
-  db.pragma("secure_delete = ON");
-  if (legacy.length > 0) {
-    const safeCatalogRows = rows.filter(
-      (row) => row.catalog_id === OPENCRAB_CATALOG_ID && row.url === OPENCRAB_MCP_URL_SENTINEL,
-    );
-    const canonical = safeCatalogRows.find((row) => row.enabled === 1) ?? safeCatalogRows[0] ?? legacy[0];
-    const openCrabRows = [...safeCatalogRows, ...legacy].filter(
-      (row, index, all) => all.findIndex((candidate) => candidate.id === row.id) === index,
-    );
-    db.transaction(() => {
-      db.prepare(
-        `UPDATE mcp_servers
-         SET catalog_id = ?, name = ?, name_en = ?, transport = 'http', command = NULL,
-             args_json = '[]', url = ?, env_keys_json = ?
-         WHERE id = ?`,
-      ).run(
-        OPENCRAB_CATALOG_ID,
-        "OpenCrab 온톨로지",
-        "OpenCrab Ontology",
-        OPENCRAB_MCP_URL_SENTINEL,
-        JSON.stringify([OPENCRAB_MCP_URL_KEY]),
-        canonical.id,
-      );
-      if (!safeCatalogRows.some((row) => row.id === canonical.id)) {
-        db.prepare("UPDATE mcp_servers SET enabled = 0 WHERE id = ?").run(canonical.id);
-      }
-
-      for (const row of openCrabRows) {
-        if (row.id === canonical.id) continue;
-        db.prepare(
-          `INSERT OR IGNORE INTO agent_mcp_servers (agent_id, server_id)
-           SELECT agent_id, ? FROM agent_mcp_servers WHERE server_id = ?`,
-        ).run(canonical.id, row.id);
-        db.prepare("UPDATE agent_tools SET installed_server_id = ? WHERE installed_server_id = ?")
-          .run(canonical.id, row.id);
-        db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(row.id);
-      }
-    }).immediate();
-  }
-  // PASSIVE copies what it safely can and never waits for, truncates, or
-  // invalidates another process's mapped WAL/SHM pages.
-  try { db.pragma("wal_checkpoint(PASSIVE)"); } catch { /* next normal checkpoint retries */ }
-  return { scrubbed: legacy.length };
 }
 
 export function removeServer(id: string): void {

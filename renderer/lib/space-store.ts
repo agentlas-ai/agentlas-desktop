@@ -36,7 +36,6 @@ const emit = () => { for (const listener of listeners) listener(); };
 /** How many panes the window holds right now (Space measures its row and tells the store). */
 let paneCapacityNow = SPACE_MAX_PANES;
 export function setSpacePaneCapacity(count: number): void { paneCapacityNow = Math.max(1, Math.min(SPACE_MAX_PANES, Math.floor(count) || SPACE_MAX_PANES)); }
-export const spacePaneCapacity = (): number => paneCapacityNow;
 const limits = (): SpaceLimits => ({ maxPanes: paneCapacityNow });
 
 /*
@@ -197,14 +196,6 @@ export function placeInSpace(ref: OpenRef, target: MoveTarget): void {
   const block = placeBlock(layout(), ref, target, limits());
   if (block) { setSpaceNotice({ block, replace: () => updateSpaceLayout((source) => placeTab(source, ref, { type: "replace", paneId: block.paneId }, limits())) }); return; }
   updateSpaceLayout((source) => placeTab(source, ref, target, limits()));
-}
-
-/** For tests: forget everything held in memory. */
-export function resetSpaceStoreForTests(): void {
-  if (timer) clearTimeout(timer);
-  timer = null; pending = false; current = null;
-  pendingNotice = null; accountScope = null; scopeRemembered = false; earlyChanges = [];
-  setAppUiPreferenceScope("homeLayout", null);
 }
 
 /** Marks the current layout as changed so it is written (a drag that moved things with `persist:false` calls this when it ends). */

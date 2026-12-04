@@ -26,7 +26,7 @@ export interface ResponsesLoopTurn {
   response_format?: { type: "json_schema"; json_schema: { name: string; schema: unknown; strict: true } };
 }
 export interface ResponsesLoopTransportDependencies {
-  /** The canonical loop owns headers, cancellation, History/Science authority
+  /** The canonical loop owns headers, cancellation, History authority
    * and the actual HTTP call. This transport never calls fetch or dispatches. */
   send(endpoint: string, body: Readonly<ObjectValue>): Promise<Response>;
   assertCurrent(phase: ResponsesGuardPhase): void;

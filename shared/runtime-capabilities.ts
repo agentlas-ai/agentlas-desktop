@@ -137,12 +137,8 @@ export const RUNTIME_CAPABILITIES: Record<RuntimeKind, RuntimeCapabilityDescript
     },
   },
   grok: {
-    systemPrompt: {
-      delivery: "flag",
-      flag: "--system-prompt-override",
-      evidence: "probed 2026-08-18 (grok 1.0.5 help): `--system-prompt-override <PROMPT>` (compat alias --system-prompt)",
-    },
-    resume: { kind: "cli-flag", implemented: true, flag: "--resume", evidence: "electron/runtime/grok.ts resumes with the session id from streaming-json" },
+    systemPrompt: { delivery: "inline", evidence: "routed via ACP (ACP_PREFERRED_KINDS, `grok agent stdio`); acp.ts wraps the system prompt into session prompt" },
+    resume: { kind: "acp-load", implemented: true, evidence: "acp.ts session/load when the agent declares loadSession" },
     image: { kind: "prose-path", evidence: "no image flag in grok 1.0.5 help; prose fallback" },
     commandSurfaces: [],
     transcript: null,
@@ -291,14 +287,14 @@ export const RUNTIME_REQUEST_LIMITS: Record<RuntimeKind, RuntimeRequestLimits> =
     readMechanism: "antigravityPermissionArgs(read): no permission flag, so headless agy auto-denies write_file/command (workspace reads only)",
     evidence: "electron/runtime/antigravity.ts runAntigravity: untrustedNoTools (judgmentOnly or not) throws RuntimeJudgmentRefusal; a read step that offers tools starts on another runtime (selection.ts routeReadStepRuntime) and, with nobody else in the pool, runs answer-only here (antigravityAnswerOnlyRequest: headless agy auto-denies every tool without a permission flag)" },
   grok: { untrustedNoTools: "judgment-only", readWithTools: "supported",
-    readMechanism: "ACP (default): read/plan session mode + host arbiter rejects edit/execute; legacy grok.ts: grokPermissionArgs(read) --deny GROK_READ_ONLY_DENIED_TOOLS",
-    evidence: "electron/runtime/grok.ts runGrok: `untrustedNoTools && !judgmentOnly` throws (judgments run with --deny \"*\")" },
+    readMechanism: "ACP: read/plan session mode + host arbiter rejects edit/execute",
+    evidence: "row kept from the removed grok hand driver (it threw on `untrustedNoTools && !judgmentOnly`); the ACP runner has no such refusal, so runtimeRequestRefusal callers are what enforce it" },
   cursor: { untrustedNoTools: "refused", readWithTools: "supported",
-    readMechanism: "ACP (default): ask/plan session mode + host arbiter rejects edit/execute; legacy cursor.ts: no --force (headless writes are not applied)",
-    evidence: "electron/runtime/cursor.ts: `untrustedNoTools` throws RuntimeJudgmentRefusal" },
+    readMechanism: "ACP: ask/plan session mode + host arbiter rejects edit/execute",
+    evidence: "row kept from the removed cursor hand driver (it threw RuntimeJudgmentRefusal on `untrustedNoTools`); the ACP runner has no such refusal, so runtimeRequestRefusal callers are what enforce it" },
   kimi: { untrustedNoTools: "refused", readWithTools: "supported",
-    readMechanism: "ACP (default): plan session mode + host arbiter rejects edit/execute; legacy kimi.ts has no read flag and says so (permission-not-enforceable notice)",
-    evidence: "electron/runtime/kimi.ts: `untrustedNoTools` throws RuntimeJudgmentRefusal" },
+    readMechanism: "ACP: plan session mode + host arbiter rejects edit/execute",
+    evidence: "row kept from the removed kimi hand driver (it threw RuntimeJudgmentRefusal on `untrustedNoTools`); the ACP runner has no such refusal, so runtimeRequestRefusal callers are what enforce it" },
   acp: { untrustedNoTools: "supported", readWithTools: "supported",
     readMechanism: "chooseAcpModeId(read) plan/ask/read-only session mode + session/request_permission: read/search/fetch/think allowed, edit/execute rejected by the host arbiter",
     evidence: "electron/runtime/acp.ts has no refusal for these shapes (untrustedNoTools withholds the Agentlas tool surface; the agent's native tools are not proved off, see inspectJudgmentCapability)" },
@@ -358,46 +354,6 @@ export function runtimeRequestRefusal(kind: string, shape: RuntimeRequestShape):
 export const COMMAND_SURFACE_RUNTIMES: readonly RuntimeKind[] = (
   Object.keys(RUNTIME_CAPABILITIES) as RuntimeKind[]
 ).filter((kind) => RUNTIME_CAPABILITIES[kind].commandSurfaces.length > 0);
-
-/**
- * 이 런타임이 최종 답의 형태를 **강제**할 수 있는가, 어떤 통로로.
- *
- * 실측 2026-08-19: claude `--json-schema <schema>`, grok `--json-schema <SCHEMA>`,
- * agy `--json-schema`(문자열 또는 파일 경로), codex `--output-schema <FILE>`.
- * ACP 경유(cursor·kimi·copilot)는 프로토콜에 그 칸이 없고, OpenAI 호환 로컬 런타임은
- * 플래그가 아니라 요청 본문의 `response_format` 으로 제약 디코딩을 건다.
- *
- * `null` 은 "강제 못 함" — 러너가 지시문 폴백을 쓰고 그 사실을 상태줄에 남긴다.
- * 조용히 무시하면 소비자는 계약이 지켜진 줄 알고 파싱하다 빈손이 된다.
- */
-export type SchemaOutputDelivery =
-  /** 스키마 JSON 을 인자로 직접 넘긴다. */
-  | { via: "flag-inline"; flag: string }
-  /** 스키마를 파일로 쓰고 그 경로를 넘긴다. */
-  | { via: "flag-file"; flag: string }
-  /** 요청 본문의 response_format(json_schema) — 제약 디코딩. */
-  | { via: "response-format" };
-
-export const RUNTIME_SCHEMA_OUTPUT: Record<RuntimeKind, SchemaOutputDelivery | null> = {
-  "claude-code": { via: "flag-inline", flag: "--json-schema" },
-  grok: { via: "flag-inline", flag: "--json-schema" },
-  antigravity: { via: "flag-inline", flag: "--json-schema" },
-  codex: { via: "flag-file", flag: "--output-schema" },
-  // ACP 에는 구조화 출력 칸이 없다(v1 스키마 확인). 어댑터가 대신 채워 줄 수도 없다.
-  cursor: null,
-  kimi: null,
-  acp: null,
-  // OpenAI 호환 본문을 우리가 직접 만든다 — 여기가 제약 디코딩이 가장 확실한 곳이다.
-  // BYOK Anthropic Messages·Gemini 경로는 스키마를 지시문으로 넣고 상태줄에 남긴다(runtime/byok.ts prepareContext).
-  byok: { via: "response-format" },
-  ollama: { via: "response-format" },
-  lmstudio: { via: "response-format" },
-  mlx: { via: "response-format" },
-  "agentlas-local": { via: "response-format" },
-  // 서빙은 우리 서버가 본문을 만든다 — outputSchema 를 Responses API text.format(json_schema) 로 건다.
-  // 서버가 done.outputFormat 으로 강제를 확인하지 않으면 러너는 지시문 폴백임을 상태줄에 남긴다.
-  agentlas: { via: "response-format" },
-};
 
 /**
  * 스키마를 강제할 수 없는 런타임에 붙이는 지시문 폴백. 계약을 지킬 **의무**를

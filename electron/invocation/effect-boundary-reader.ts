@@ -1,6 +1,4 @@
 import { isPredispatchApprovalRefusal } from "../../shared/tool-failure";
-import { verifyScienceSchemaRejection, type ScienceSchemaRejectionSettlement } from "./science-schema-rejection";
-import type { ScienceNativeFailureObservation } from "./science-native-failure";
 import { isEffectStatusOnlyTool, isSettledPreparationScope, receiptScopeKind } from "./effect-boundary";
 import type { RuntimeEffectBoundaryReceipt } from "./effect-boundary";
 import { createHash } from "node:crypto";
@@ -30,7 +28,7 @@ interface EventRow { id: string; seq: number; kind: string; chat_id: string | nu
 const terminalKinds = new Set(["invoke_completed", "invoke_waiting", "invoke_failed", "invoke_threw", "invoke_cancelled", "invoke_interrupted"]);
 /**
  * Every ledger kind this reader consumes as effect evidence of the invocation's own chat (the start/terminal rows, the sealed
- * effect receipt, tool rows, adapter scopes, Science witnesses, and the audit rows a host-control observation names). A row of one
+ * effect receipt, tool rows, adapter scopes, and the audit rows a host-control observation names). A row of one
  * of these kinds that carries another chat's id is a real binding violation. Any other kind (memory_curation, invoke_result,
  * delegated_authority, workload_allocation, worker_capability_preparation, firm_plan_direct_execution, firm_verification_repair_round,
  * team_step_settlement, runtime_usage_unmeasured) is a note a team member's chat or the curator wrote under the PARENT run id with
@@ -38,8 +36,7 @@ const terminalKinds = new Set(["invoke_completed", "invoke_waiting", "invoke_fai
  * a real installation -29: those 9 kinds in 48 runs; no kind this reader consumes ever carried a foreign chat id.
  */
 const effectEvidenceKinds = new Set([...terminalKinds, "invoke_started", "runtime_effect_boundary", "mcp_tool-use",
-  "runtime_adapter_effect_started", "runtime_adapter_effect_completed", "runtime_science_schema_rejection_verified",
-  "runtime_science_tool_correlation", "runtime_science_native_failure_observed", "workforce_schema_attempt",
+  "runtime_adapter_effect_started", "runtime_adapter_effect_completed", "workforce_schema_attempt",
   "workforce_hub_tool_observation", "workforce_hub_tool_supersession", "workforce_leader_decision_supersession",
   "workforce_work_order_refinement"]);
 function payload(row: EventRow): Record<string, unknown> {
@@ -47,7 +44,7 @@ function payload(row: EventRow): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("runtime_effect_boundary_event_invalid");
   return value as Record<string, unknown>;
 }
-/** Read-only reconciliation. Science owns steering and the only successor writer.
+/** Read-only reconciliation.
  * The anchor names an actual terminal ledger event plus exact effect snapshot,
  * never a fabricated task checkpoint or a model completion claim. */
 export function readInvocationEffectBoundary(input: InvocationEffectBoundaryInput): InvocationEffectBoundary {
@@ -84,34 +81,6 @@ export function readInvocationEffectBoundary(input: InvocationEffectBoundaryInpu
     const scopeProofs = exactBoundary?.adapterScopes as Array<{ rootBound: boolean; chatId: string | null; report: { complete: boolean; settledFailureIds?: string[] } | null }> | undefined;
     const settledFailures = new Set((scopeProofs ?? []).filter(scope => scope.rootBound && scope.chatId === input.expectedChatId && scope.report?.complete)
       .flatMap(scope => scope.report?.settledFailureIds ?? []));
-    // New snapshots must carry their own verified rejection and native witnesses.
-    // Never search for new proof to upgrade an old uncertain boundary.
-    const schemaProofs = (exactBoundary?.scienceSchemaRejections ?? []) as ScienceSchemaRejectionSettlement[];
-    const proofRows = rows.filter(row => row.kind === "runtime_science_schema_rejection_verified");
-    if (schemaProofs.length !== proofRows.length) pending.add("science-schema-rejection-snapshot-mismatch");
-    for (const proof of schemaProofs) {
-      try {
-        const toolId = proof.binding.providerToolId;
-        if (proof.binding.chatId !== input.expectedChatId || schemaProofs.filter(p => p.attemptId === proof.attemptId || p.binding.providerToolId === toolId).length !== 1) throw new Error("binding");
-        const exact = (row: EventRow) => {
-          const { runtimeEvidence: _evidence, ...metadata } = payload(row);
-          return parseEffectMetadata(row.kind, metadata, input.invocationRunId)!;
-        };
-        const verified = proofRows.filter(row => exact(row).attemptId === proof.attemptId);
-        const correlations = rows.filter(row => row.kind === "runtime_science_tool_correlation" && exact(row).providerToolId === toolId);
-        const observations = rows.filter(row => row.kind === "runtime_science_native_failure_observed"
-          && (exact(row).observation as ScienceNativeFailureObservation).binding.providerToolId === toolId);
-        if (verified.length !== 1 || correlations.length !== 1 || observations.length !== 1 || !terminal || !effectRow
-          || observations[0].seq <= correlations[0].seq || observations[0].seq >= terminal.seq
-          || verified[0].seq <= terminal.seq || verified[0].seq >= effectRow.seq
-          || JSON.stringify(exact(verified[0])) !== JSON.stringify(proof)
-          || JSON.stringify(exact(correlations[0])) !== JSON.stringify(proof.binding)) throw new Error("witness");
-        const observation = exact(observations[0]);
-        if (observation.conflictingObservation !== false
-          || JSON.stringify(verifyScienceSchemaRejection(observation.observation as ScienceNativeFailureObservation)) !== JSON.stringify(proof)) throw new Error("receipt");
-        settledFailures.add(toolId);
-      } catch { pending.add("science-schema-rejection-proof-unconfirmed"); }
-    }
     if (!terminal) pending.add(`invocation:${input.invocationRunId}:terminal-pending`);
     if (terminal && !runtimeQuiesced) pending.add(`event:${terminal.id}:effects-unconfirmed`);
     for (const attempt of attempts) if (attempt.state === "running" || attempt.state === "uncertain") pending.add(`attempt:${attempt.id}`);

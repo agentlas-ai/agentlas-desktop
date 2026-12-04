@@ -3,8 +3,6 @@ import type { McpInvocationEvent, InvocationRunReceipt } from "../../shared/type
 import type { InvocationService, InvocationEventEnvelope, InvocationSettledEnvelope } from "./service";
 import type { NativeAuthenticatedIdentity } from "../daemon/native-session-auth";
 export const NATIVE_PUBLIC_EVENT_READY = "invocation.public.ready";
-export const NATIVE_PUBLIC_EVENT_READ = "invocation.public.read";
-export const NATIVE_PUBLIC_EVENT_ACK = "invocation.public.ack";
 export const NATIVE_PUBLIC_EVENT_CHUNK_BYTES = 98304;
 const VERSION = "agentlas.native-public-event.v1";
 const EVENT_KEYS = ["delivery", "kind", "sequence", "observedAt", "durableMessageId", "goalResult", "lifecycle", "status", "activity", "text", "userDecisionRequest", "imageDataUrls", "delta", "textLen", "error", "notice", "surfaceId", "surface", "oneSurface", "oneArtifacts", "oneFriendlyFollowups", "tool", "keyRequest", "tokens", "observedUsage", "reasoning", "plan", "agentId", "runtimeAgentId", "agentName", "role", "modelRole", "tier", "phase", "delegateTo", "done", "model", "observedModel", "runtimeSelection", "agentMessage", "agentLifecycle", "nodeId", "nodeState"] as const satisfies readonly (keyof McpInvocationEvent)[];

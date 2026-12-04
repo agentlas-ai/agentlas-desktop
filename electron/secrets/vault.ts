@@ -630,13 +630,6 @@ export async function ensureApiKeyDescriptor(
   return writeApiKeyDescriptor(backend, key);
 }
 
-/** Focused Main review only: backfill the existing key's descriptor inside its
- * original credential owner without returning or copying the key. */
-export async function ensureExistingApiKeyDescriptor(backend: RuntimeBackend): Promise<ApiKeyDescriptor | null> {
-  const key = await getPassword(byokAccount(backend));
-  return key ? ensureApiKeyDescriptor(backend, key) : null;
-}
-
 // ── 글로벌 env (외부 통합 API 키) ───────────────────────────
 let envConfigurationRevision = 0;
 /** Value-free process-local epoch for optional credential prompt invalidation. */
@@ -765,10 +758,4 @@ export async function readSecret(key: string): Promise<string | null> {
 
 export async function deleteSecret(key: string): Promise<void> {
   await deletePassword(secretAccount(key));
-}
-
-export async function previewSecret(key: string): Promise<string | null> {
-  const v = await readSecret(key);
-  if (typeof v !== "string" || v.length === 0) return null;
-  return maskSecret(v);
 }

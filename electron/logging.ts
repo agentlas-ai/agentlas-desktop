@@ -215,7 +215,7 @@ function launchTraceSnapshot(): Record<string, unknown> {
       ? "1"
       : (process.env.ELECTRON_RUN_AS_NODE ? "other" : "unset"),
     spawnMarker: envKeys.some((key) => key.startsWith("AGENTLAS_SPAWN_MARKER")),
-    headless: process.argv.includes("--headless-automations") || process.argv.includes("--graph-surface"),
+    headless: process.argv.includes("--graph-surface"),
     args: safeLaunchArgs(),
   };
 }

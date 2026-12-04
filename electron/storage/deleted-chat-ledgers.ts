@@ -77,13 +77,6 @@ export function drainDeletedChatLedgersStep(db: Db = getDb(), budgetMs = DRAIN_S
   return { rows, remaining: false };
 }
 
-/** Whether any detached ledger is left (two index reads). */
-export function deletedChatLedgersLeft(db: Db = getDb()): boolean {
-  if (db.prepare("SELECT 1 FROM long_runs WHERE goal_id >= ? AND goal_id < ? LIMIT 1").get(DELETED_GOAL_PREFIX, `${DELETED_GOAL_PREFIX}￿`)) return true;
-  return Boolean(db.prepare("SELECT 1 FROM agent_context_heads WHERE json_valid(identity_json) AND json_extract(identity_json, '$.visibilityDomain') >= ? AND json_extract(identity_json, '$.visibilityDomain') < ? LIMIT 1")
-    .get(DELETED_CHAT_DOMAIN_PREFIX, `${DELETED_CHAT_DOMAIN_PREFIX}￿`));
-}
-
 let draining = false;
 let stopped = false;
 let detachedHint = false;
@@ -120,7 +113,3 @@ export function scheduleDeletedChatLedgerDrain(delayMs = 0): void {
   const first = setTimeout(step, Math.max(0, delayMs));
   first.unref?.();
 }
-
-/** Test/shutdown seam. */
-export function stopDeletedChatLedgerDrain(): void { stopped = true; }
-export function resetDeletedChatLedgerDrain(): void { stopped = false; draining = false; }

@@ -370,14 +370,3 @@ export function validateWorkflow(graph: WorkflowGraph, locale: "ko" | "en" = "ko
 
   return issues;
 }
-
-/** 노드 id → 이슈 배열 맵(편집기가 노드별 배지 렌더에 쓰기 좋게). */
-export function issuesByNode(issues: WorkflowIssue[]): Map<string, WorkflowIssue[]> {
-  const map = new Map<string, WorkflowIssue[]>();
-  for (const iss of issues) {
-    if (!iss.nodeId) continue;
-    if (!map.has(iss.nodeId)) map.set(iss.nodeId, []);
-    map.get(iss.nodeId)!.push(iss);
-  }
-  return map;
-}

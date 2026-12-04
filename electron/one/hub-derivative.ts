@@ -1,4 +1,3 @@
-import { app } from "electron";
 import { decodePackagedContent, hashPackage } from "../cloud-agents/package";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -119,10 +118,6 @@ function readOrCreateState(): { raw: string; state: OneHubDerivativeState } {
   }
   if (!row) throw new Error("Could not initialize One Hub derivative state");
   return { raw: row.value, state: parseState(row.value) };
-}
-
-export function getOneHubDerivativeState(): OneHubDerivativeState {
-  return readOrCreateState().state;
 }
 
 function ensurePrivateDirectory(parent: string, name: string): string {

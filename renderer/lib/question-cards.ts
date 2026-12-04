@@ -173,6 +173,3 @@ export function useClosedQuestionCards(chatId: string | null | undefined): reado
     () => closedQuestionCards(chatId),
   );
 }
-
-/** Test seam: forget the in-memory copy so the next read loads from Main again. */
-export function resetClosedQuestionCardsForTest(): void { cache.clear(); hydrated.clear(); legacyImported = false; }

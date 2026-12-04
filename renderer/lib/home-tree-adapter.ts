@@ -2,7 +2,6 @@ import { homeParticipantName, type HomeLine, type HomeTreeParticipant, type Home
 import type { ConversationListFace, ConversationListGroupFace, ConversationListItem } from "@/components/one/ConversationListButton";
 import { oneSessionChildStatus, type OneSessionTreeChild, type OneSessionTreeMember } from "./one-session-tree";
 import { rowDisplayName } from "./home-tree";
-import { runtimeProviderLabel } from "./runtime-provider-label";
 
 /*
  * The Workspace menu's rows are drawn by the One Session list's own components (ConversationListButton, OneSessionTree). Those
@@ -42,12 +41,6 @@ export function agentChatFaces(row: HomeTreeRow, line: HomeLine | null, org: Rea
   }
   const face = faces[0];
   return { member: face ? { statusKind: statusOf(face.agentId), icon: face.tone, agent: { id: face.agentId, seedName: face.name } } : null, groupMembers: [] };
-}
-
-/** A Work row's title with the runner it started on in front ("Codex · Chart work"); no runner saved, no prefix. */
-export function workRowTitle(title: string, line: HomeLine | null): string {
-  const runner = line?.runner ? runtimeProviderLabel(line.runner, line.runnerLabel) : null;
-  return runner ? `${runner} · ${title}` : title;
 }
 
 /** The rows OneSessionTree takes: a group room is a parent row (its members are read when it opens, so it carries none). */

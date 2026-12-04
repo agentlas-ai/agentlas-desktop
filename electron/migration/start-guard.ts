@@ -20,8 +20,6 @@ export interface StartGuardSeams {
   locations?: () => string[];
 }
 let seams: StartGuardSeams = {};
-/** Test seam. `{}` restores the real ones. */
-export function setStartGuardSeamsForTests(next: StartGuardSeams): void { seams = next; }
 
 function real(p: string): string { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }
 function under(child: string, parent: string): boolean {

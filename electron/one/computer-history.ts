@@ -394,8 +394,6 @@ function noteDraftPrepared(): void {
   } catch { /* measurement never blocks the draft */ }
 }
 
-export function getComputerHistoryConsent(): "off" | "on" { return consent(); }
-
 export function setComputerHistoryConsent(enabled: boolean): ComputerHistoryState {
   setMeta(CONSENT_KEY, enabled ? "on" : "off");
   setMeta(CONSENT_REVISION_KEY, randomUUID());

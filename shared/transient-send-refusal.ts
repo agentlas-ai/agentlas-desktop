@@ -22,8 +22,6 @@ const TRANSIENT_CODES: ReadonlySet<string> = new Set([
   "invocation_admission_chat_pending",
   "invocation_steer_parent_pending",
   "chat_invocation_active",
-  "science-turn-already-active",
-  "science-steering-target-stale",
   // Another run of this same process holds the chat's lease: a graph agent node or a doctor run on that chat (W5). It is
   // busy, not broken; the start waits for the release like invocation_chat_busy (store/invocation-run-owners.ts).
   "invocation_chat_owned_by_other_run",
@@ -111,10 +109,10 @@ const HOST_NOT_READY_RUN_FAILURE_CODES: ReadonlySet<string> = new Set([
  */
 export const OWNER_FIXABLE_RUN_FAILURE_CODES: ReadonlySet<string> = new Set([
   "project_folder_missing", "project_folder_not_directory", "project_folder_unreadable",
-  // The owner's own state, refused before dispatch with a sentence of its own (mcp/client.ts): the agent is archived (Settings restores it), the agent
-  // or the chat is gone, or no runtime was chosen for an Alive turn. The same call fails the same way a moment later, so nothing retries it (fix-desktop-3 T2).
-  "agent_archived", "no-agent", "no-chat", "alive-runtime-selection-required",
-  // Agentlas 2.0 D6: the agent is not registered here / never had a folder / its seat is archived. Registering, reconnecting or restoring is the owner's step; asking again changes nothing.
+  // The owner's own state, refused before dispatch with a sentence of its own (mcp/client.ts): the agent is archived (Settings restores it), or the agent
+  // or the chat is gone. The same call fails the same way a moment later, so nothing retries it (fix-desktop-3 T2).
+  "agent_archived", "no-agent", "no-chat",
+  // Agentlas 2.0 D6 (O78): the agent is not registered here / never had a folder / its seat is archived. Registering, reconnecting or restoring is the owner's step; asking again changes nothing.
   "needs_registration", "agent_no_folder", "seat_archived",
 ]);
 export function isOwnerFixableRunFailureCode(code: string | null | undefined): boolean {

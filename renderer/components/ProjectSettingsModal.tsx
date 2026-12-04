@@ -8,25 +8,9 @@ import { confirmPopup } from "@/lib/popup";
 import { projectAgentLimitMessage } from "@/lib/project-agent-roster";
 import type { NewProjectSource, ProjectSettingsRequest } from "@/lib/project-settings";
 import type { FsPathGrant, Project, ProjectAgentPoolMember } from "@/lib/types";
-import { IconArrowLeft, IconCheck, IconChevronRight, IconFolder, IconGithub, IconPlus } from "./Icon";
+import { IconArrowLeft, IconCheck, IconFolder, IconGithub, IconPlus } from "./Icon";
 import { projectSettingsPatch } from "@/lib/edit-patch";
 import styles from "./ProjectSettingsModal.module.css";
-
-export function ProjectSourceChoices({ onSelect }: { onSelect: (source: NewProjectSource) => void }) {
-  const { locale } = useT();
-  const ko = locale === "ko";
-  const choices = [
-    { id: "local" as const, icon: <IconFolder size={23} />, title: ko ? "로컬 폴더" : "Local folder", detail: ko ? "내 데스크탑의 파일로 시작" : "Work with files on your computer" },
-    { id: "github" as const, icon: <IconGithub size={23} />, title: "GitHub", detail: ko ? "저장소 주소로 연결" : "Connect a repository URL" },
-    { id: "empty" as const, icon: <IconPlus size={23} />, title: ko ? "빈 프로젝트" : "Empty project", detail: ko ? "새 폴더에서 자유롭게 시작" : "Start fresh in a new folder" },
-  ];
-  return <div className={styles.choices}>
-    {choices.map((choice) => <button key={choice.id} type="button" className={styles.choice} onClick={() => onSelect(choice.id)} data-project-source={choice.id}>
-      <span className={styles.choiceIcon}>{choice.icon}</span>
-      <strong>{choice.title}</strong><span>{choice.detail}</span><IconChevronRight size={16} />
-    </button>)}
-  </div>;
-}
 
 /** What the two fields hold. The browser cuts longer input without a word, so a field near its limit says how much it holds (the store keeps a goal of at most 1,200 too). */
 export const PROJECT_NAME_LIMIT = 160;

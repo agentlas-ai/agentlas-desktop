@@ -5,7 +5,6 @@ import { isDirectMenuCommandPath, isClosingPath, isRiskyMenuPath, isSensitiveApp
 import { createNodeHost } from "./host";
 import type { PlatformProvider } from "./provider";
 import {
-  CAPABILITY_TIERS,
   MENU_COMMAND_TRAIT,
   REACH_MAP_SCHEMA,
   type AppCandidate,
@@ -199,10 +198,6 @@ export async function buildReachMap(options: BuildReachMapOptions): Promise<Reac
     },
     capabilities: capabilityByApp,
   };
-}
-
-export function tierRank(tier: CapabilityTier): number {
-  return CAPABILITY_TIERS.indexOf(tier);
 }
 
 function appFileName(key: string): string {

@@ -78,7 +78,6 @@ function skillReferenceText(text) {
 // One reviewed public manual, exact immutable content only. A changed file,
 // other plugin, other path or raw key/container is still rejected by G5.
 const PUBLIC_DOCUMENTATION_HASHES = new Map([
-  ["agentlas-science-skills:skills/modal/references/secrets.md", "fa0718268752bf6d7ed2008b90b8a3adb9b6d52aeedcce1e4afd75663151b113"],
 ]);
 function reviewedPublicDocumentation(slug, relative, absolute) {
   const pin = PUBLIC_DOCUMENTATION_HASHES.get(`${slug}:${relative}`);

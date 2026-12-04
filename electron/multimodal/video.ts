@@ -1,4 +1,4 @@
-// 멀티모달 — image-to-video 엔진 (Oberon 스튜디오에서 적출, 2026-08-21).
+// 멀티모달 — image-to-video 엔진.
 //   키프레임 이미지 1장 + 모션 프롬프트 → 짧은 영상(mp4). BYOK 키(Environment Keys).
 //   provider: runway(로컬 base64) | luma(공개 HTTPS URL만) | veo(@google/genai)
 //            | seedance(ByteDance, fal.ai 경유) | kling(Kuaishou, PiAPI 경유).

@@ -105,16 +105,6 @@ for (const { name, doc } of standalone) {
       failures.push(`${name}: files 에 dist/${top}/** 이 없다 — 근거: ${why}`);
     }
   }
-  const policyResources = asStrings(doc.extraResources);
-  // Built from separate path.posix.join() parts, not one combined quoted
-  // literal: dist/ is a gitignored build output, so verify-gate-freshness's
-  // dead-path scan (which requires every quoted repo-shaped path literal to
-  // exist on disk) would flag this pre-build config-declared artifact as
-  // a dead path.
-  const requiredPolicyEntry = path.posix.join("dist", "product-extension-signing-policy.json");
-  if (!policyResources.some((entry) => entry.includes(requiredPolicyEntry))) {
-    failures.push(`${name}: extraResources 에 product-extension-signing-policy.json 이 없다`);
-  }
 }
 
 // ② 복제본은 베이스의 상위집합이어야 한다
@@ -161,10 +151,6 @@ if (appFlag !== -1) {
   assert.ok(existsSync(asarPath), `패키징된 앱에 app.asar 이 없다: ${asarPath}`);
   const { verifyPackagedTurnMcp } = await import("../build-resources/verify-turn-mcp-archive.cjs");
   console.log(`packaged turn MCP PASS: ${JSON.stringify(verifyPackagedTurnMcp(asarPath))}`);
-  const signingPolicyPath = path.join(appPath, "Contents", "Resources", "product-extension-signing-policy.json");
-  assert.ok(existsSync(signingPolicyPath), `패키징된 앱에 product-extension-signing-policy.json 이 없다: ${signingPolicyPath}`);
-  const { verifyProductExtensionSigningPolicyFile } = await import("../build-resources/product-extension-signing-policy.cjs");
-  verifyProductExtensionSigningPolicyFile(signingPolicyPath);
 
   const { default: asar } = await import("@electron/asar");
   const entries = asar.listPackage(asarPath);

@@ -16,8 +16,6 @@ import type { McpInvocationRequest } from "../../shared/types";
  * earlier-attempt line; permissions granted for "this task only" or "this once" lived in memory and are asked again.
  */
 
-/** The `invocation_steers.recovery_reason` of a started row whose turn was continued (the mark that makes it once). */
-export const PEER_TURN_RESUMED_REASON = "peer-turn-resumed";
 /** A turn cut longer ago than this is not continued (the update ledger's own age limit). */
 export const PEER_TURN_RESUME_MAX_AGE_MS = 24 * 60 * 60_000;
 

@@ -3,23 +3,6 @@
 
 export type OneSafeLocale = "ko" | "en";
 
-/**
- * Runtime progress strings are untrusted operational evidence. One's visible
- * progress uses its structured stage projection, so every non-empty free-form
- * runtime status stays private without inspecting its vocabulary.
- */
-export function isInternalProgressStatus(status: string | null | undefined): boolean {
-  return Boolean(status?.trim());
-}
-
-/**
- * Free-form runtime status never becomes customer copy. The structured One
- * stage remains visible and no semantic fallback is manufactured here.
- */
-export function customerSafeProgressDetail(_status: string | null | undefined): string {
-  return "";
-}
-
 // This is deliberately narrow: it removes transport/runtime envelopes that
 // leaked through a persisted provider reply. It does not classify an answer,
 // invent a replacement sentence, or suppress ordinary technical prose.
@@ -52,6 +35,3 @@ export function withoutRuntimeEnvelopes(
     .join("")
     .trim();
 }
-
-/** The name this function had while it also masked paths. Kept for callers and gates written before; the desktop renderer calls `withoutRuntimeEnvelopes`. */
-export const toCustomerSafeText = withoutRuntimeEnvelopes;

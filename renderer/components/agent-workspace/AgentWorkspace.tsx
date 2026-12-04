@@ -30,7 +30,7 @@ import { AgentSyncTab } from "./AgentSyncTab";
 import { AgentFolderNotes, AgentFolderPopover, useFolderStatus } from "./AgentFolder";
 import { useAgentMemory, AGENT_MEMORY_FIRST_READ } from "./useAgentMemory";
 import { IconHistoryClock } from "./agent-manage-icons";
-import { effortLabel, lineLabels, shortDate, SCIENCE_AGENT_SLUG } from "./agent-manage-model";
+import { effortLabel, lineLabels, shortDate } from "./agent-manage-model";
 import { PopupAction, PopupFacts, PopupFrame, PopupSteps } from "@/components/Popup";
 import { confirmPopup } from "@/lib/popup";
 import styles from "./AgentWorkspace.module.css";
@@ -375,15 +375,13 @@ export function AgentWorkspace({ agent, name, locale, initialView = "timeline", 
   useEffect(() => { if (view !== "changes") lastTab.current = view; }, [view]);
   const memory = useAgentMemory(agent.id, view === "timeline" || view === "memory");
   const folder = useFolderStatus(agent.id);
-  const isScience = agent.slug === SCIENCE_AGENT_SLUG;
-  // The model order is read when an agent opens; a Science agent has none to choose (it picks its own model).
+  // The model order is read when an agent opens.
   useEffect(() => {
     setOrder(null); setModelOpen(false);
-    if (isScience) return;
     let alive = true;
     void Promise.resolve(ipc()?.agentModelOrder?.get(agent.id)).then((answer) => { if (alive && answer?.ok) setOrder(answer.order); }).catch(() => undefined);
     return () => { alive = false; };
-  }, [agent.id, isScience]);
+  }, [agent.id]);
   const localeKey: "ko" | "en" = ko ? "ko" : "en";
   const modelText = (() => {
     const first = order?.effective.first;
@@ -516,7 +514,7 @@ export function AgentWorkspace({ agent, name, locale, initialView = "timeline", 
   };
   return <section ref={root} className={styles.workspace} aria-label={`${name} Agent Workspace`} data-testid="agent-workspace" style={{ "--workspace-tree-width": `${treeWidth}px` } as CSSProperties}>
     <AgentProfileHead agentId={agent.id} name={name} seedName={agentFaceSeedName(agent)} slug={agent.slug} tagline={ko ? agent.tagline : (agent.taglineEn || agent.tagline)} big={view === "timeline"} facts={facts} ko={ko} modelOpen={modelOpen}
-      onModel={isScience || !order ? null : () => setModelOpen((value) => !value)} onFolder={() => setFolderOpen((value) => !value)} onEdit={() => setEditOpen(true)} onChat={() => void chat()} folderOpen={folderOpen} chatBusy={chatBusy}
+      onModel={!order ? null : () => setModelOpen((value) => !value)} onFolder={() => setFolderOpen((value) => !value)} onEdit={() => setEditOpen(true)} onChat={() => void chat()} folderOpen={folderOpen} chatBusy={chatBusy}
       modelPopover={modelOpen && order ? <AgentModelPopover agentId={agent.id} locale={localeKey} runtimes={runtimes} order={order} onOrder={setOrder} onClose={() => setModelOpen(false)} /> : null}>
       {folderOpen && <AgentFolderPopover agentName={name} ko={ko} status={folder.status} working={snapshot?.activation === "run_active"} onClose={() => setFolderOpen(false)}
         onReveal={(target) => void ipc()?.fs.showItemInFolder?.(target)} onChanged={() => void folder.reload()} />}

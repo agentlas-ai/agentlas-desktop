@@ -53,7 +53,7 @@ export function localOneHarness(): OneHarnessService {
       const snapshot = await oneSupervisor().snapshot();
       if (snapshot.oneId !== input.oneId || getOneProfile().oneId !== input.oneId) throw new Error('one_harness_identity_changed');
       const current = snapshot.tasks.find(task => task.taskId === input.taskId);
-      // A Science turn, a conversation One messaged or a teammate it reached has no canonical Work task; its exact
+      // A conversation One messaged or a teammate it reached has no canonical Work task; its exact
       // result comes from the supervisor projection (docs native-harness 22 O5), read-only.
       if (current && !getCanonicalTask(input.taskId)) return projectedResultSource(snapshot.oneId, current, input.runId);
       const task = getCanonicalTask(input.taskId);

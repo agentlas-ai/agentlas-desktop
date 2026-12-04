@@ -315,9 +315,9 @@ const DEFAULT_AUTO_SELECT_DEPS: AutoSelectMcpDependencies = {
   resolveNeeds: resolveMcpNeeds,
   listPluginCandidates: () => {
     const plugins = listInstalledPluginCandidates();
-    // A process that has not run the startup seed (the desktop daemon, which hosts Science turns) holds no dedicated
-    // plugin tool rows until its first MCP config build, so its first turn routed a plugin's skills without the plugin's
-    // tools (real app 2026-10-28, Science + agentlas-structural-biology). Load the installed rows before routing.
+    // A process that has not run the startup seed (the desktop daemon) holds no dedicated plugin tool rows until its first
+    // MCP config build, so its first turn routed a plugin's skills without the plugin's tools (real app 2026-10-28). Load the
+    // installed rows before routing.
     if (plugins.some((plugin) => plugin.toolIds.some((id) => !MCP_TOOL_CATALOG.some((entry) => entry.id === id)))) {
       try { refreshDedicatedPluginToolCatalog(); } catch { /* routing proceeds with the rows it has */ }
     }
@@ -722,11 +722,7 @@ export async function autoSelectMcpTools(input: {
    * capability there, so its router rides every turn without an @finance mention (an ordinary question otherwise never reaches
    * the finance.* operations). Main-derived from the stored project binding (assertFinanceWorkChatOwner), never from renderer input.
    */
-  /**
-   * What decides the tool menu (mcp-tools/domain-tool-menu.ts), both Main-derived: the chat's surface pack (Science) and the menu the
-   * stored project binding declares. Science and a domain project list only theirs; an ordinary One/Work conversation does not list Science's.
-   */
-  surfacePack?: string | null;
+  /** What decides the tool menu (mcp-tools/domain-tool-menu.ts), Main-derived: the menu the stored project binding declares. */
   projectToolMenu?: readonly string[];
   /** Plugins the conversation's project binding attaches on every turn, with their routing reason (Main-derived). */
   projectBaselinePlugins?: readonly { readonly slug: string; readonly reason: string }[];
@@ -806,7 +802,7 @@ export async function autoSelectMcpTools(input: {
   let pluginCandidates: InstalledPluginCandidate[] = [];
   try { pluginCandidates = deps.listPluginCandidates(); } catch { pluginCandidates = []; }
   // The menu is the domain's (domain-tool-menu.ts). An explicit @mention still names a plugin the domain does not list.
-  const toolMenu: ToolMenu = toolMenuFor({ surfacePack: input.surfacePack ?? null, projectToolMenu: input.projectToolMenu ?? null });
+  const toolMenu: ToolMenu = toolMenuFor({ projectToolMenu: input.projectToolMenu ?? null });
   const restrictedMenu = toolMenu.restricted;
   const unfilteredPluginCandidates = pluginCandidates;
   pluginCandidates = pluginCandidates.filter((plugin) => pluginInToolMenu(toolMenu, plugin.slug) || hasExplicitMention(input.userPrompt, plugin.mention));
@@ -1174,7 +1170,7 @@ export async function autoSelectMcpTools(input: {
   // of the browser/computer-use host binding. An unrelated task selects nothing.
   // Coordinator decision 2026-09-29 (soak 1.2.50): an undecided judgment falls back to the
   // baseline set only (below), never to local-relevance guesses — those attached
-  // science-statistics and research-director to a YouTube metrics teammate.
+  // unrelated domain plugins to a YouTube metrics teammate.
   const selectionSource = (reusedPreviousTurn ? "previous-turn" : needs.decided ? "judge" : "none") as NonNullable<AutoSelectedMcpContext["selectionSource"]>;
   const fallbackIds: string[] = [];
   // Reuse only exact prior choices in the same still-active host scope. Inserting

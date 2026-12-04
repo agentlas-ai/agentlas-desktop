@@ -384,17 +384,6 @@ export function chatOfRun(db: { prepare(sql: string): { get(...args: unknown[]):
   return null;
 }
 
-/** The chat a run belonged to (chatOfRun), for a Stop that carries only the run id. */
-export function abandonWaitingRetriesOfRun(
-  db: { prepare(sql: string): { all(...args: unknown[]): unknown[]; get(...args: unknown[]): unknown; run(...args: unknown[]): { changes?: number } } },
-  runId: string,
-): number {
-  try {
-    const chatId = chatOfRun(db, runId);
-    return chatId ? abandonWaitingRetries(db, chatId) : 0;
-  } catch { return 0; }
-}
-
 export function pendingSendPromptHash(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }

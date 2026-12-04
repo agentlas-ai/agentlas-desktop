@@ -15,12 +15,6 @@ export function isInputTriggerNode(node: WorkflowNode | null | undefined): boole
   return kind === "input" || kind === "manual";
 }
 
-/** 이 트리거가 만들어 내는 변수 이름. 프롬프트가 {{이 이름}} 으로 값을 읽는다. */
-export function triggerProducesName(node: WorkflowNode | null | undefined): string {
-  const declared = node?.config?.produces;
-  return typeof declared === "string" && declared.trim() ? declared.trim() : DEFAULT_TRIGGER_INPUT_VAR;
-}
-
 /** 사람에게 보여줄 질문 문구. 없으면 변수 이름을 그대로 쓰지 않고 일반 문구로 묻는다. */
 export function triggerInputLabel(node: WorkflowNode | null | undefined, locale: "ko" | "en" = "ko"): string {
   const declared = node?.config?.promptLabel;

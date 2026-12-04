@@ -133,19 +133,11 @@ export function chatFileItem(file: StoredChatFile, provenance: ChatFileProvenanc
   };
 }
 
-export function previewTabIdentity(preview: WorkspaceFilePreview): string {
-  return `preview:${preview.path || preview.fileUrl || preview.name}`;
-}
-
 export function formatChatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-}
-
-export function isSupportedChatFile(file: ChatFileItem): boolean {
-  return file.kind === "directory" || file.viewer.viewerKind !== "binary";
 }
 
 export function requestChatFileOpen(file: ChatFileItem): void {

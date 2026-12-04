@@ -1,6 +1,5 @@
 // Explicit owner preference and effective login-service state are separate.
-// Historical forced-off values are not owner opt-outs. Main can enable recovery
-// for observed unfinished Science work, but an explicit new opt-out wins.
+// Historical forced-off values are not owner opt-outs. An explicit new opt-out wins.
 import { getMeta, setMeta } from "./meta";
 import { randomUUID } from "node:crypto";
 import { AUTOSTART_READY_KEY } from "../daemon/autostart-manifest";
@@ -13,27 +12,6 @@ export function getDaemonAutostartEnabled(): boolean {
   return getMeta(DAEMON_AUTOSTART_META_KEY) === "1";
 }
 
-export function setDaemonAutostartEnabled(enabled: boolean): void {
-  if (typeof enabled !== "boolean") throw new TypeError("daemon_autostart_preference_invalid");
-  setMeta(DAEMON_AUTOSTART_PREFERENCE_KEY, enabled ? "enabled" : "disabled");
-  setMeta(DAEMON_AUTOSTART_META_KEY, enabled ? "1" : "0");
-}
-
-/** Older builds forced the legacy key to 0 on every boot. Only this new
- * preference key can prove an explicit owner opt-out. The Science owner supplies
- * a read-only recovered-work observation; no second Science DB is opened here. */
-export function resolveDaemonAutostartPolicy(input: { hasRecoverableScienceWork: boolean }): { enabled: boolean; reason: "explicit" | "recoverable-science" | "existing" | "off" } {
-  const preference = getMeta(DAEMON_AUTOSTART_PREFERENCE_KEY);
-  if (preference === "enabled" || preference === "disabled") {
-    const enabled = preference === "enabled"; setMeta(DAEMON_AUTOSTART_META_KEY, enabled ? "1" : "0");
-    return { enabled, reason: "explicit" };
-  }
-  if (input.hasRecoverableScienceWork === true) {
-    setMeta(DAEMON_AUTOSTART_META_KEY, "1");
-    return { enabled: true, reason: "recoverable-science" };
-  }
-  return { enabled: getDaemonAutostartEnabled(), reason: getDaemonAutostartEnabled() ? "existing" : "off" };
-}
 
 export function readDaemonAutostartStoreReady(input: { appVersion: string; requiredSchemaVersion: number }): string | null {
   try {

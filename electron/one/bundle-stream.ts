@@ -39,30 +39,6 @@ export function removePartial(file: string): boolean {
 }
 
 export type StreamedBody = { ok: true; bytes: number; sha256: string } | { ok: false; code: "bundle_too_large" | "bundle_short" | "write_failed" };
-/** Writes a response body to `dest` (mode 0600), counting its sha-256. `declared` = the content-length the server announced (or null). Removes the file on any failure. */
-export async function bodyToFile(body: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null | undefined, dest: string, maxBytes: number, declared: number | null, onProgress?: (got: number, total: number | null) => void): Promise<StreamedBody> {
-  if (!body) return { ok: false, code: "bundle_short" };
-  const hash = crypto.createHash("sha256"); let got = 0;
-  const reader = body.getReader(); let fd: number | null = null;
-  try {
-    fd = fs.openSync(dest, "w", 0o600);
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      got += value.length;
-      if (got > maxBytes || (declared !== null && got > declared)) { await reader.cancel().catch(() => undefined); fs.closeSync(fd); fd = null; removePartial(dest); return { ok: false, code: "bundle_too_large" }; }
-      hash.update(value); fs.writeSync(fd, value); onProgress?.(got, declared);
-    }
-    fs.closeSync(fd); fd = null;
-    if (declared !== null && got !== declared) { removePartial(dest); return { ok: false, code: "bundle_short" }; }
-    return { ok: true, bytes: got, sha256: hash.digest("hex") };
-  } catch {
-    try { if (fd !== null) fs.closeSync(fd); } catch { /* closed */ }
-    removePartial(dest);
-    return { ok: false, code: "write_failed" };
-  }
-}
 
 /** The sha-256 and size of a file, read in 1 MiB pieces (never the whole file in memory); null when it cannot be read. */
 export function fileSha(file: string): { sha256: string; size: number } | null {

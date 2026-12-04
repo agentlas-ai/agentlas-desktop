@@ -27,9 +27,6 @@ let cacheCustody = "";
 const coverageReasons: Record<string, number> = {};
 export function recordMemoryGenerationFallback(reason: string) { coverageReasons[reason] = (coverageReasons[reason] ?? 0) + 1; }
 const counts = { fullScans: 0, fullRankings: 0, queryShiftScans: 0, queryShiftRankings: 0, deltaRankings: 0, dependencyReads: 0, prefixReuse: 0, fallbacks: 0, inputBytes: 0 };
-export function memoryGenerationPackStats() { return { ...counts, coverageReasons: { ...coverageReasons }, cache: cache.stats() }; }
-export function resetMemoryGenerationPackStats() { for (const key of Object.keys(counts) as Array<keyof typeof counts>) counts[key] = 0; }
-export function clearMemoryGenerationPacks() { cache.clear(); }
 const journalReady = new WeakMap<object, { signature: string; complete: boolean; lastPruned: number }>();
 function changes() {
   const db = getMemoryDb();

@@ -22,12 +22,6 @@ export function configureLocalModelHubManager(manager: LocalModelHubManager): vo
     toolProbeAsk: (id, taskId, signal) => manager.toolProbeAsk(id, taskId, signal) } };
 }
 
-export function requireLocalModelHubManager(): LocalModelHubManager {
-  if (!configured) throw new Error("local_model_hub_not_configured");
-  if (!configured.manager) throw new Error("local_model_hub_local_owner_not_configured");
-  return configured.manager;
-}
-
 export async function probeManagedLocalRuntime(): Promise<RuntimeStatus | null> {
   if (!configured) return null;
   try {

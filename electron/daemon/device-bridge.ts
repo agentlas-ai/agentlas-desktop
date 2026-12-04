@@ -21,9 +21,6 @@ export const DEVICE_BRIDGE_DEFAULT_DEADLINE_MS = 15000;
  */
 export const APP_CONTROL_DEADLINE_MS = 8000;
 export const APP_CONTROL_MAIN_BUDGET_MS = 7000;
-/** Shown to the model when a computer-use tool call cannot run because the window process is not there. */
-export const DEVICE_BRIDGE_UNAVAILABLE_MESSAGE = "화면 조작은 Agentlas 앱 창이 켜져 있을 때만 가능합니다";
-export const DEVICE_SESSION_LOCKED_MESSAGE = "화면이 잠겨 있거나 절전 중이라 지금은 화면 조작을 할 수 없습니다";
 export const OS_EXECUTION_UNAVAILABLE_VERSION = "agentlas.one-os-execution-unavailable.v1";
 
 export type DeviceBridgeErrorCode =

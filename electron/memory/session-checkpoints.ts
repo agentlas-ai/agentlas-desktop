@@ -74,8 +74,6 @@ export interface SessionCompactionInput {
 }
 export type SessionCheckpointCompactor = (input: SessionCompactionInput) => Promise<SessionContinuationState | null>;
 let compactor: SessionCheckpointCompactor | null = null;
-/** Host composition only. The compactor receives data and grants no tools. */
-export function setSessionCheckpointCompactor(value: SessionCheckpointCompactor | null): void { compactor = value; }
 const COMPACTOR_MAX_BYTES = 96 * 1024;
 const rowKey = (row: ChatHistoryEntry) => row.durableMessageId ?? row.id;
 const excerpt = (text: string) => text.length <= 800 ? text : `${text.slice(0, 400)}\n[intermediate historical output omitted; original retained by event ref]\n${text.slice(-400)}`;
@@ -129,8 +127,6 @@ function oldestFittingPart(input: SessionCompactionInput, after: number, seqOfRo
 const compactionFailures = new Map<string, { frontier: number; failures: number; wait: number }>();
 const COMPACTION_FAILURES_KEPT = 256;
 const compactionCounts = { full: 0, partial: 0, failed: 0, tooLarge: 0, waited: 0 };
-/** Process-local counters: whole and partial compactions, failed calls, inputs whose first row cannot fit, and turns skipped while waiting after failures. */
-export function sessionCheckpointCompactionStats(): typeof compactionCounts { return { ...compactionCounts }; }
 async function defaultCompactor(input: SessionCompactionInput): Promise<SessionContinuationState | null> {
   const data = compactorData(input);
   // A clipped constraint is not a valid semantic input. The host sends the oldest part that fits; this is the last guard.

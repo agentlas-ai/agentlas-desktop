@@ -19,9 +19,6 @@ export const REFUSAL: Record<string, Pair> = {
   request_changed: { ko: "요청이 변경됐어요. 확인 번호를 다시 비교해 주세요.", en: "The request changed. Check the number again." },
   no_such_move: { ko: "요청이 변경됐어요. 확인 번호를 다시 비교해 주세요.", en: "The request changed. Check the number again." },
   not_found: { ko: "항목을 찾을 수 없어요.", en: "Item not found." },
-  not_eligible: { ko: "QR 코드로 다시 연결해야 등록할 수 있어요.", en: "Pair again with the QR code to register it." },
-  register_first: { ko: "폰에서 다시 로그인하면 확인 번호가 생겨요.", en: "Sign in again on the phone to get a number." },
-  owner_press_needed: { ko: "폰의 확인 번호를 비교한 뒤 이 데스크탑에서 등록해 주세요.", en: "Check the number on the phone, then register here." },
   home_is_server: { ko: "연결된 데스크탑이 없어요. [이 데스크탑에 연결]을 선택해 주세요.", en: "There is no connected desktop. Choose [Connect here]." },
   home_unconfirmed: { ko: "새 데스크탑을 먼저 확정하거나 복원해 주세요.", en: "Confirm or revert the new desktop first." },
   key_storage_unavailable: { ko: "보안 저장소를 사용할 수 없어요. 시스템 키체인을 확인해 주세요.", en: "Secure storage is unavailable. Check the system keychain." },
@@ -167,5 +164,4 @@ const hasFinal = (name: string): boolean => {
   return /[lmnrkcptbg]/i.test(last);
 };
 export const josaIga = (name: string): string => (hasFinal(name) ? "이" : "가");
-export const josaEun = (name: string): string => (hasFinal(name) ? "은" : "는");
 export const josaEul = (name: string): string => (hasFinal(name) ? "을" : "를");

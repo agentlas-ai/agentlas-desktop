@@ -281,16 +281,6 @@ function uniqueStrings(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => cleanText(value, 600)).filter(Boolean))];
 }
 
-function readJsonFile<T>(filePath: string): JsonReadResult<T> {
-  try {
-    if (!fs.existsSync(filePath)) return { value: null };
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
-    return { value: parsed };
-  } catch (error) {
-    return { value: null, error: cleanText((error as Error).message, 800) || "invalid JSON" };
-  }
-}
-
 interface RuntimeProjectIdentity {
   root: string;
   rootStat: fs.BigIntStats;
@@ -1836,84 +1826,6 @@ export function formatProjectOntologyQueryPayload(
     ? full
     : `${full.slice(0, Math.max(0, maxChars - suffix.length - 2)).trimEnd()}…\n${suffix}`;
   return { context, resultCount: chunkLines.length, relationCount: relationLines.length };
-}
-
-/**
- * Read-only, bounded local query for optional pre-turn context. The Core CLI's
- * query command is intentionally invoked without --record-memory.
- */
-export async function queryProjectOntologyContext(
-  projectId: string,
-  query: string,
-  options: ProjectOntologyQueryOptions = {},
-): Promise<ProjectOntologyContextResult> {
-  const question = cleanText(query, MAX_QUERY_CHARS);
-  const requestedScopes = (options.scopes ?? ["public", "internal"])
-    .filter((scope): scope is OntologySourceScope => scope === "public" || scope === "internal" || scope === "private");
-  const scopes = [...new Set(requestedScopes.length ? requestedScopes : ["public", "internal"])] as OntologySourceScope[];
-  const empty = (reason: ProjectOntologyQueryReason, error?: string): ProjectOntologyContextResult => ({
-    used: false,
-    context: "",
-    resultCount: 0,
-    relationCount: 0,
-    scopes,
-    reason,
-    ...(error ? { error: cleanText(error, 1_000) } : {}),
-  });
-  if (!question) return empty("empty_query");
-
-  const status = getProjectOntologyLifecycleStatus(projectId);
-  if (
-    !status.dbPath || !status.projectPath || !fs.existsSync(status.dbPath) ||
-    (status.state !== "ready" && status.state !== "degraded")
-  ) return empty("not_ready", status.error);
-
-  const limit = boundedInteger(options.limit, DEFAULT_QUERY_LIMIT, 1, MAX_QUERY_LIMIT);
-  const timeoutMs = boundedInteger(options.timeoutMs, DEFAULT_QUERY_TIMEOUT_MS, 250, MAX_QUERY_TIMEOUT_MS);
-  const maxContextChars = boundedInteger(
-    options.maxContextChars,
-    DEFAULT_CONTEXT_CHARS,
-    256,
-    MAX_CONTEXT_CHARS,
-  );
-  let queryDbPath = status.dbPath;
-  let snapshotDirectory: string | null = null;
-  if (options.readOnly) {
-    try {
-      const snapshot = await createReadOnlyOntologySnapshot(status.dbPath);
-      queryDbPath = snapshot.dbPath;
-      snapshotDirectory = snapshot.directory;
-    } catch (error) {
-      return empty("not_ready", `Project ontology read-only snapshot failed: ${cleanText((error as Error).message, 800)}`);
-    }
-  }
-  const args = ["--db", queryDbPath, "query", question, "--limit", String(limit)];
-  for (const scope of scopes) args.push("--scope", scope);
-  let result: HephaestusResult<CoreQueryPayload>;
-  try {
-    result = await runHephaestus<CoreQueryPayload>(
-      "ontology",
-      args,
-      { cwd: status.projectPath, timeoutMs, locale: "en" },
-    );
-  } finally {
-    if (snapshotDirectory) fs.rmSync(snapshotDirectory, { recursive: true, force: true });
-  }
-  if (!result.ok) return empty("query_failed", resultError(result, "Core ontology query"));
-  if (!asRecord(result.json)) return empty("invalid_response", "Core ontology query returned no valid JSON object.");
-  const search = asRecord((result.json as CoreQueryPayload).search);
-  if (search?.record_memory !== false) {
-    return empty("invalid_response", "Core ontology query did not confirm read-only mode.");
-  }
-  const formatted = formatProjectOntologyQueryPayload(result.json as CoreQueryPayload, maxContextChars);
-  if (!formatted.context) return empty("no_results");
-  return {
-    used: true,
-    context: formatted.context,
-    resultCount: formatted.resultCount,
-    relationCount: formatted.relationCount,
-    scopes,
-  };
 }
 
 /**

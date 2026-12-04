@@ -229,8 +229,6 @@ function noteVaultAttempt<R extends "vault-sign-in-rejected" | "sign-in-approval
   vaultAttempts.set(site, { at: Date.now(), reason });
   return reason;
 }
-/** Tests only. */
-export function resetVaultAttemptsForTests(): void { vaultAttempts.clear(); }
 function recentVaultAttempt(site: string): "vault-sign-in-rejected" | "sign-in-approval-required" | "second-factor-required" | null {
   const hit = vaultAttempts.get(site);
   if (!hit) return null;

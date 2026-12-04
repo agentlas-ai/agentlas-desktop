@@ -21,7 +21,7 @@
  * ★오너 2026-09-29 "시트 띄우지말고 좌측 메뉴 work one 등 고르는 부분에 파란동그라미 등으로
  *  피드백": 우하단 "도구 승인 대기 N건 · 대화 열기" 칩도 없앴다. 화면에 없는 대화의 요청은
  *  이제 좌측 위 제품 전환기의 파란 점(lib/attention · ProductModeMenu)만 알린다. 칩을 남길
- *  화면이 있는지 쟀다 — 전환기는 Work(SideNav·ProjectSidebar, 접힘 포함)·One·Science 모든
+ *  화면이 있는지 쟀다 — 전환기는 Work(SideNav·ProjectSidebar, 접힘 포함)·One 모든
  *  화면에 있다(scripts/qa-attention-dot.cjs). 그래서 칩을 둘 화면이 없다.
  *
  *  여기 남은 것은 **갈 대화가 없는 요청**(chatId 없음)뿐이고, 그것도 오너가 점 목록의

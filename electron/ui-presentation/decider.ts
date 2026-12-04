@@ -40,11 +40,6 @@ const cache = new Map<string, Promise<UiPresentationDecision>>();
 /** basis: a turn needs only its own decision and a conversation's next turn replaces it; a few dozen live conversations bound the memory. */
 const CACHE_MAX_ENTRIES = 64;
 
-/** Register (or, with null, remove) the decider. A new decider never reuses a decision of the old one. */
-export function setUiPresentationDecider(next: UiPresentationDecider | null): void {
-  decider = next;
-  cache.clear();
-}
 export function hasUiPresentationDecider(): boolean { return decider !== null; }
 
 const modelSelf = (reason: ModelSelfReason): UiPresentationDecision => ({ source: "model-self", reason });

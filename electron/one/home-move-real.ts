@@ -87,7 +87,7 @@ function realSources(): BundleSources {
     // No function plants a seed in a context journal today (searched: none). The imported conversation itself is the continuity; the seed is counted as not planted.
     plantContextSeed: () => false,
     activeWorkCount: () => {
-      try { return Number((db().prepare("SELECT COUNT(*) AS n FROM one_supervisor_requests WHERE kind IN ('work','science') AND state IN ('dispatching','accepted')").get() as { n: number }).n) || 0; } catch { return 0; }
+      try { return Number((db().prepare("SELECT COUNT(*) AS n FROM one_supervisor_requests WHERE kind='work' AND state IN ('dispatching','accepted')").get() as { n: number }).n) || 0; } catch { return 0; }
     },
     // Older versions of Personal lines (replaced by an owner edit): a purge leaves them on this computer ("what stays").
     // Audit 61 N-2: the table the engine writes the original wording of an imported line to; the same DDL function the store itself calls (memory/store.ts), never a second copy of it.

@@ -122,7 +122,7 @@ function emitToQuestionSurfaces(payload: AskUserRequestEvent): boolean {
  * the existing surfaces; it never creates a second pending promise. */
 export function relayAskUserObservation(payload:AskUserRequestEvent):void {
   emitToQuestionSurfaces(payload);
-  if(payload.chatId&&payload.expiresAt>Date.now())reportOwnerAsk({chatId:payload.chatId,source:"ask_user",key:`ask-user:${payload.requestId}`});
+  if(payload.chatId&&payload.expiresAt>Date.now())reportOwnerAsk({chatId:payload.chatId,source:"ask_user",key:`ask-user:${payload.requestId}`,question:payload.question});
 }
 
 /**
@@ -183,7 +183,7 @@ export function askUser(
     // The run is waiting live for this answer, so it will not settle (and ring) until the owner answers: tell the owner now
     // (desktop alert, phone push) so a question asked while they look elsewhere is not silently left to time out
     // (owner 2026-10-20: "묻는건 무조건 카드로 주고 알림 울리게해").
-    if (payload.chatId) reportOwnerAsk({ chatId: payload.chatId, source: "ask_user", key: `ask-user:${requestId}` });
+    if (payload.chatId) reportOwnerAsk({ chatId: payload.chatId, source: "ask_user", key: `ask-user:${requestId}`, question: payload.question });
     if (opts.signal) {
       abortListener = () => {
         settle({ status: "cancelled" });

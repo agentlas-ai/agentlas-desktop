@@ -33,14 +33,12 @@ import { guiLeaseRoadOn } from "./companion-take-roads";
 import { unservedStartEnd } from "./companion-computer-gate";
 import { narrowStartPermission } from "./companion-permission-cap";
 import { createCompanionDaemonLeaseRuntime } from "./companion-daemon-lease-runtime";
-import { SupervisorScienceAdapter } from "./supervisor-science";
 import { supervisorExactResult, supervisorQuietRun, supervisorReplyTurns } from "./supervisor-presentation";
 import { onAskUserLifecycle } from "../confirm/ask-user";
 import { registerOneGraphResultWake, registerOneHostAlertSink, registerOneTeamResultSink } from "./host-alerts";
 import { personalGraphTasks } from "./graph-review";
 import { getAutomationLiveRunId, getAutomationLiveRunState, listAutomations } from "../store/automations";
 import { OneSupervisorLegacyMigration } from './supervisor-migration';
-import type { ScienceDaemonClient } from "../science-host/daemon-client";
 import type { SupervisorTask, SupervisorHostNoticePurpose } from "../../shared/one-supervisor";
 import { OneSupervisorWorkQueue } from "./supervisor-work-queue";
 import { OneSupervisorWorkExecutor, signInCarrier } from "./supervisor-work-executor";
@@ -103,15 +101,11 @@ export function prepareOneSupervisorDaemonHandoff():{oneId:string;ownerEpoch:str
   domainHandedToDaemon=true;
   return {oneId:token.oneId,ownerEpoch:token.ownerEpoch,generation:token.generation};
 }
-let science:SupervisorScienceAdapter|undefined;
 let workExecutor: OneSupervisorWorkExecutor | null = null;
 let nativeWorkQueue: OneSupervisorWorkQueue | null = null;
 let nativeBudget: OneBudgetStore | null = null;
 const nativeBudgetAdmissions = new Map<string,string>();
 let nativeRuntime: ReturnType<typeof createSupervisorNativeRuntime> | null = null;
-export function configureOneSupervisorScience(client:Pick<ScienceDaemonClient,"commandObserved">):void {
-  science=new SupervisorScienceAdapter(client);
-}
 /** An unset working folder becomes the personal output folder; a folder the owner chose stays (21 G2). */
 function bindPersonalFolder(chatId:string):void {
   try {
@@ -357,12 +351,6 @@ export function oneSupervisor():OneSupervisorService {
       steer:(req,runId)=>!hostOptions && invocationRunOwners.getOwnerByRunId(runId)?.ownerKind==='daemon' ? nativeRuntime!.steer(req,runId) : invocationService.steerFromSupervisor(req,runId,admitMainInvocation(req.chatId)),
       steerState:id=>queuedSteerState(id),
       onSettled,
-    },science:{
-      tasks:()=>{if(!science) return Promise.reject(new Error("science_daemon_unavailable"));return science.tasks();},
-      projects:()=>science?.projects() ?? [],
-      turn:input=>{if(!science) return Promise.reject(new Error("science_daemon_unavailable"));return science.turn(input);},
-      start:input=>{if(!science) return Promise.reject(new Error("science_daemon_unavailable"));return science.start(input);},
-      control:(input,task)=>{if(!science) return Promise.reject(new Error("science_daemon_unavailable"));return science.control(input,task);},
     },
   });
   const observeBudget=(runId?:string,nativeReceipt?:ReturnType<typeof receipt>)=>{
@@ -383,9 +371,7 @@ export function oneSupervisor():OneSupervisorService {
     if(budgetTimer)return;
     budgetTimer=setInterval(()=>{observeBudget();keepBudgetTimer();},30_000);budgetTimer.unref?.();
   };
-  // A started Science turn that ends while nobody asks is closed and reported within the minute (no pending turn: no call).
-  const scienceSettleTimer=setInterval(()=>{void supervisor?.settleScienceTurns();},30_000);scienceSettleTimer.unref?.();
-  stopBudgetHost=()=>{if(budgetTimer)clearInterval(budgetTimer);budgetTimer=null;clearInterval(scienceSettleTimer);stopBudgetEvents();};
+  stopBudgetHost=()=>{if(budgetTimer)clearInterval(budgetTimer);budgetTimer=null;stopBudgetEvents();};
   observeBudget();keepBudgetTimer();
   supervisor.recover();
   if (hostsWork) {

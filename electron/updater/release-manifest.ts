@@ -18,8 +18,6 @@ import type { ReleaseTrustRoot } from "./release-trust-roots";
 
 export const RELEASE_MANIFEST_FORMAT = "agentlas.enterprise-release-manifest.v1";
 export const SIGNING_CERT_FORMAT = "agentlas.enterprise-signing-cert.v1";
-/** Feed-relative file name under /updates/desktop/v<version>/ on the company server (API-CONTRACT.md §4.3). */
-export const MIRRORED_RELEASE_MANIFEST_FILE = "agentlas-release-manifest.json";
 
 export type ReleaseManifestFailure =
   | "envelope_invalid"

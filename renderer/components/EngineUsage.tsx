@@ -74,7 +74,7 @@ const ENGINES: EngineDef[] = [
   { id: "openai-api", label: "(API) OpenAI", auth: "apikey", apiBackend: "openai", keyEnv: "OPENAI_API_KEY", logoSrc: "/brand/llm/openai.svg", logoAlt: "OpenAI" },
   { id: "google-api", label: "(API) Gemini", auth: "apikey", apiBackend: "google", keyEnv: "GOOGLE_API_KEY", logoSrc: "/brand/llm/googlegemini.svg", logoAlt: "Google" },
   { id: "deepseek", label: "(API) DeepSeek", auth: "apikey", apiBackend: "deepseek", keyEnv: "DEEPSEEK_API_KEY", logoSrc: "/brand/llm/deepseek.svg", logoAlt: "DeepSeek" },
-  { id: "grok", label: "Grok", auth: "cli", cliKind: "grok", retryProviderId: "grok", keyEnv: "XAI_API_KEY", logoSrc: "/brand/llm/x.svg", logoAlt: "xAI" },
+  { id: "grok", label: "Grok", auth: "cli", cliKind: "grok", keyEnv: "XAI_API_KEY", logoSrc: "/brand/llm/x.svg", logoAlt: "xAI" },
   { id: "glm", label: "(API) GLM", auth: "apikey", apiBackend: "glm", keyEnv: "ZHIPU_API_KEY", logoSrc: "/brand/llm/zhipu.png", logoAlt: "Zhipu GLM" },
   { id: "kimi-api", label: "(API) Kimi", auth: "apikey", apiBackend: "kimi", keyEnv: "MOONSHOT_API_KEY", logoSrc: "/brand/llm/kimi.svg", logoAlt: "Kimi" },
   { id: "minimax-api", label: "(API) MiniMax", auth: "apikey", apiBackend: "minimax", keyEnv: "MINIMAX_API_KEY", logoSrc: "/brand/llm/minimax.svg", logoAlt: "MiniMax" },
@@ -408,22 +408,10 @@ export function EngineUsage() {
     return u?.status === "error" && u.error === "rate_limited";
   }
 
-  function isTerminalProviderError(u: ProviderUsage | undefined): boolean {
-    return u?.status === "error" && ["quota_exhausted", "unsupported_client"].includes(u.error ?? "");
-  }
-
-  function openProviderHelp(e: EngineDef): void {
-    const url = e.id === "grok" ? "https://grok.com" : "https://antigravity.google";
-    void ipc()?.fs.openPath(url).catch(() => undefined);
-  }
-
   function statusText(e: EngineDef, u: ProviderUsage | undefined): string {
     if (e.auth === "apikey") return ko ? "키 과금" : "key-billed";
     if (e.auth === "local") return ko ? "로컬 · 무제한" : "local · unlimited";
     if (u?.status === "error") {
-      if (u.error === "quota_exhausted") {
-        return ko ? "한도 소진(402) · Usage 확인" : "quota exhausted (402) · open usage";
-      }
       if (u.error === "credentials_corrupt") {
         return ko ? "로그인 파일 손상 · 재로그인 필요" : "login file corrupt · re-login required";
       }
@@ -508,9 +496,8 @@ export function EngineUsage() {
     const connected = isConnected(e);
     const isApi = e.auth === "apikey";
     const conn: EngineConnectionState | null = isApi ? null : connectionOf(e);
-    const terminalError = connected && !isApi && isTerminalProviderError(u);
     const retryableError = connected && !isApi && u?.status === "error" && !isRateLimited(u);
-    const problem = connected && !isApi && (terminalError || u?.status === "error" || u?.error === "keychain_blocked");
+    const problem = connected && !isApi && (u?.status === "error" || u?.error === "keychain_blocked");
     // Sign in again: the CLI is there but not signed in (or Main saw a login failure on it that no success has cleared, or its own listing said so), or the sign-in is not confirmed.
     const installedNotSignedIn = conn === "signed-out" || conn === "unverified";
     // The runtime is there and answered that this account may not use it.
@@ -536,8 +523,6 @@ export function EngineUsage() {
     else mid = <span className={s.cstate}>{pick(ko, e.auth === "cli" ? COPY.notInstalled : COPY.notSetUp)}</span>;
     const act = refused ? (
       <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => { setBusy(e.id); void loadConnections(true).finally(() => setBusy(null)); }}>{pick(ko, COPY.checkAgain)}</button>
-    ) : terminalError ? (
-      <button type="button" className={s.cact} onClick={() => openProviderHelp(e)}>{e.id === "grok" ? pick(ko, COPY.openUsage) : "Antigravity"}</button>
     ) : retryableError ? (
       <span className={s.cacts}>
         <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => { if (e.retryProviderId) void retryProviderUsage(e.retryProviderId); }}>{pick(ko, COPY.retry)}</button>

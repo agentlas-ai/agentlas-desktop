@@ -21,11 +21,3 @@ export function OneBrandMark({
     </span>
   );
 }
-
-export function OneBrandLockup({ className = "" }: { className?: string }) {
-  return (
-    <span className={`${styles.lockup} ${className}`.trim()} aria-hidden="true">
-      <img src="/brand/agentlas-one-mark.png" alt="" draggable={false} />
-    </span>
-  );
-}

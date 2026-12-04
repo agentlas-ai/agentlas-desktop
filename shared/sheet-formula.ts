@@ -718,12 +718,3 @@ export function recalculateSheets(sheets: FormulaSheet[]): void {
     }
   }
 }
-
-/** Evaluates one formula against a workbook (tests and tools); undefined when unsupported. */
-export function evaluateFormula(sheets: FormulaSheet[], sheetName: string, formula: string): string | undefined {
-  const book = new Workbook(sheets);
-  const node = book.node(formula.replace(/^=/, ""));
-  if (!node) return undefined;
-  try { return displayOf(book.scalar(book.eval(node, { sheet: sheetName })), undefined); }
-  catch (error) { if ((error as Unsupported).mark === UNSUPPORTED) return undefined; throw error; }
-}

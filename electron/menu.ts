@@ -87,11 +87,11 @@ async function checkUpdatesInteractive(parent: BrowserWindow | null, locale: Men
 /**
  * Zoom is a property of the window as the person sees it, not of one web contents inside it.
  *
- * Product extensions (Science, the Hub profile, the Work live view) are child views of the same
+ * Child views (the Hub profile, the Work live view) are views of the same
  * window, each with its own zoom. Electron's built-in zoom roles act on the *focused* contents,
- * so zooming while the pointer sat over Science and then reaching for "Actual Size" reset the
- * shell and left Science enlarged -- and Chromium persists that factor per origin, so it came
- * back on the next launch with no way to undo it. Measured: shell 1.5 -> 1, Science stuck at 1.5.
+ * so zooming while the pointer sat over a child view and then reaching for "Actual Size" reset the
+ * shell and left the child view enlarged -- and Chromium persists that factor per origin, so it came
+ * back on the next launch with no way to undo it. Measured: shell 1.5 -> 1, child view stuck at 1.5.
  *
  * Applying every zoom command to the window and all of its child views keeps them in step, which
  * is what "the screen is too big" means to the person holding the mouse.

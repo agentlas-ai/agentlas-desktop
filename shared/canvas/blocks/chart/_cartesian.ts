@@ -90,8 +90,6 @@ export function moveColor(from: number, to: number, lowerIsBetter?: boolean): st
   if (to === from) return "#8a959b";
   return (to > from) !== !!lowerIsBetter ? GREEN_D : RED;
 }
-/** Text-safe form of the same colours (a lighter green is unreadable as text). */
-export const moveText = moveColor;
 
 export type Scale = ReturnType<typeof niceScale>;
 const clean = (v: number, step: number) => (Math.abs(v) < step / 1e6 ? 0 : Number(v.toPrecision(12)));

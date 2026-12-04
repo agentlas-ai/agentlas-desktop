@@ -7,8 +7,6 @@ export interface ExplicitOneMemoryIntent {
   basis: Extract<OneMemoryProposalBasis, "explicit_user_statement" | "user_correction">;
 }
 
-/** Retained for older Main, mobile and Telegram callers. No cache is consulted. */
-export const ONE_MEMORY_INTENT_JUDGMENT_KIND = "one-memory-explicit-intent";
 export type JudgedOneMemoryIntent = boolean | "correction" | null;
 
 /**

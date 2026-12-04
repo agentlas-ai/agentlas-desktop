@@ -120,13 +120,6 @@ function defaultDeps(): RootMoveDeps {
 
 let deps: RootMoveDeps | null = null;
 function d(): RootMoveDeps { return deps ?? (deps = defaultDeps()); }
-/** 시험이 제품 상태 대신 가짜를 꽂는다. `null` 이면 기본값. */
-export function setRootMoveDepsForTests(next: Partial<RootMoveDeps> | null): void { deps = next ? { ...defaultDeps(), ...next } : null; recoveredState = null; }
-
-/** 시험 장치: 지정한 지점에서 불린다(시험이 SIGKILL 로 끊는다). 제품은 아무것도 꽂지 않는다. */
-let faultHook: ((point: string) => void) | null = null;
-export function setRootMoveFaultHookForTests(hook: ((point: string) => void) | null): void { faultHook = hook; }
-const fault = (point: string): void => { if (faultHook) faultHook(point); };
 
 // ───────────────────────────── 작은 도구 ─────────────────────────────
 
@@ -418,11 +411,6 @@ export function agentRootMoveActive(): boolean { return active !== null; }
 class Cancelled extends Error { constructor() { super("cancelled"); } }
 
 function listTop(root: string): string[] { try { return fs.readdirSync(root).sort(); } catch { return []; } }
-function ownerIdsOfFolders(root: string, names: readonly string[]): string[] {
-  const ids = new Set<string>();
-  for (const name of names) for (const id of ownerIds(path.join(root, name))) ids.add(id);
-  return [...ids];
-}
 function firstBlocker(root: string, names: readonly string[]): string | null {
   for (const name of names) {
     const folder = path.join(root, name);
@@ -565,7 +553,6 @@ async function run(me: Active, p: Plan): Promise<AgentRootMoveOutcome> {
   // 새 루트에 아무것이든 만들기 전에 저널을 먼저 쓴다: 되돌림이 아무것도 모르는 채 만든 폴더를 남기지 않는다.
   writeJournal(journal);
   activeJournalPhase = "planned";
-  fault("after-planned");
   const bail = (code: AgentRootRefusal, detail?: string): AgentRootMoveOutcome => { rollbackCopy(journal); deleteJournal(); return toOutcomeFailure(code, detail); };
   try {
     let verified: Snapshot | null = null;
@@ -579,7 +566,6 @@ async function run(me: Active, p: Plan): Promise<AgentRootMoveOutcome> {
       journal.phase = "copied";
       writeJournal(journal);
       activeJournalPhase = "copied";
-      fault("after-copied");
     }
     if (me.abort) return bail("cancelled");
     return await commit(me, p, journal, verified);
@@ -622,7 +608,6 @@ async function copyUntilStable(me: Active, p: Plan, journal: Journal): Promise<{
       me.progress.files += 1; me.progress.bytes += entry.kind === "f" ? entry.size : 0;
       yielded += 1;
       if (yielded % 8 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
-      fault("copy-file");
     }
     const after = snapshotFolders(p.from, names);
     // 복사하는 동안 바뀌었다: 잠깐 쉬고(쓰는 쪽이 한 번 쓰고 조용해지는 창을 기다린다 — 끝없이 되풀이하지 않는다: 패스 상한 MAX_CATCH_UP_PASSES, 넘으면 `source_changing`) 다음 패스가 바뀐 것만 다시 복사한다.
@@ -662,11 +647,9 @@ async function commit(me: Active, p: Plan, journal: Journal, verified: Snapshot 
       journal.committedAt = new Date(lockedAt).toISOString(); // 이 시각 뒤에 옛 루트에 쓰인 것만 "늦게 쓰인 것"이다(정리 단계가 읽는다)
       writeJournal(journal);
       activeJournalPhase = "committing";
-      fault("before-commit");
       if (me.abort) throw new Cancelled(); // 취소가 설정 파일을 쓰기 직전까지는 먹힌다(잠금은 finally 가 놓고, 저널은 되돌림이 지운다)
       if (journal.mode === "rename") { try { fs.mkdirSync(path.dirname(p.to), { recursive: true }); } catch { /* the rename below reports it */ } }
       writeSettingsRoot(p.to); // ★ 커밋 시점: 이 교체 한 번 뒤로는 모든 프로세스가 새 루트를 본다(rename 형은 곧바로 아래 rename — 사이의 밀리초는 "쓸 수 없음"으로 물러난다)
-      fault("after-json");
       if (journal.mode === "rename") {
         try { fs.renameSync(p.from, p.to); } catch (error) {
           try { restoreSettings(journal.previousSettings); } catch { /* 다음 시작의 복구가 다시 한다 */ }
@@ -674,14 +657,12 @@ async function commit(me: Active, p: Plan, journal: Journal, verified: Snapshot 
           deleteJournal();
           return toOutcomeFailure("rename_failed", (error as NodeJS.ErrnoException).code ?? "rename");
         }
-        fault("after-rename");
       }
       journal.phase = "committed";
       // (`committedAt` stays what the lock set above: the moment of the last comparison. Writing the time of this line over it lost the lines the old root took in between: defect 12.)
       if (journal.mode === "copy") journal.retireAfter = new Date(d().now() + RETAIN_MS).toISOString();
       writeJournal(journal);
       activeJournalPhase = "committed";
-      fault("after-committed");
       return { ok: true, state: "committed", mode: journal.mode, from: p.from, to: p.to, folders: scan.names.length, bytes: p.bytes, passes: me.progress.pass, ...(journal.retireAfter ? { retireAfter: journal.retireAfter } : {}) };
     });
     if (held && typeof held === "object" && "busy" in held) { lastCode = "agent_busy"; outcome = "retry"; } else outcome = held as AgentRootMoveOutcome | "retry" | "recopy";
@@ -980,7 +961,7 @@ async function retireOldAgentRootOnce(options: { force?: boolean; signal?: Abort
         // 이름을 먼저 앱이 만든 이름으로 바꾼다(같은 폴더 안의 rename 한 번 = 원자적): 지우다 죽어도 반쯤 지워진 폴더가 "소유 표식이 없는 사용자 폴더"처럼 남아 영영 안 지워지지 않는다 — 다음 정리가 `.pre-home-*` 로 알아보고 마저 지운다.
         let target = oldFolder;
         try { const aside = path.join(journal.from, `.pre-home-retire-${journal.id.slice(0, 8)}-${name}`); fs.renameSync(oldFolder, aside); target = aside; } catch { /* 열린 핸들 등: 제자리에서 지운다 */ }
-        fs.rmSync(target, { recursive: true, force: true }); removed += 1; fault("retire-folder");
+        fs.rmSync(target, { recursive: true, force: true }); removed += 1;
       }
     }
     let leftover: string[] = [];
@@ -1089,6 +1070,3 @@ export function rootMoveJournalKnownAbsent(): boolean { return recoveredState !=
 
 /** 이 프로세스가 `retireOldAgentRoot` 를 시도해 볼 만한가(저널이 있을 때만). */
 export function rootMoveRetirementMayBeDue(): boolean { return recoveredState === null || recoveredState.journal === true; }
-
-/** 시험: 모듈 상태를 비운다. */
-export function resetRootMoveForTests(): void { active = null; activeJournalPhase = null; recoveredState = null; faultHook = null; deps = null; lastRecovery = null; lastHeartbeatAt = 0; }

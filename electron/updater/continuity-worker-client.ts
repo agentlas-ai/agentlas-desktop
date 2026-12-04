@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { CONTINUITY_CORE_TABLES, isValidContinuitySnapshot, type ContinuitySnapshot, type ContinuityVerification } from "./controller";
-import { commitCapturedRecoveryCleanProof } from "./continuity";
-import { CONTINUITY_OWNER_FILE, CONTINUITY_WORKER_PROTOCOL, continuityWorkerError,
-  type CaptureInput, type VerifyInput, type ContinuityWorkerRequest, type ContinuityWorkerReply } from "./continuity-worker-protocol";
+import { CONTINUITY_CORE_TABLES, isValidContinuitySnapshot, type ContinuityVerification } from "./controller";
+import {
+  CONTINUITY_WORKER_PROTOCOL,
+  continuityWorkerError,
+  type VerifyInput,
+  type ContinuityWorkerRequest,
+  type ContinuityWorkerReply,
+} from "./continuity-worker-protocol";
 
 type Child = Pick<Electron.UtilityProcess, "once" | "on" | "removeListener" | "postMessage" | "kill" | "pid">;
 type WorkerFactory = () => Child;
@@ -55,9 +59,7 @@ function validReply(value: unknown, request: ContinuityWorkerRequest): value is 
     && snapshot.userDataPath === request.input.userDataPath && snapshot.databasePath === request.input.databasePath
     && snapshot.backupPath === path.join(request.ownedDirectory, "agentlas.sqlite")
     && snapshot.agentsBackupPath === path.join(request.ownedDirectory, "agents")
-    && snapshot.routeBackupPath === (snapshot.routeFilePresent ? path.join(request.ownedDirectory, "agent-routes.json") : null)
-    && (row.cleanProof === null || (typeof row.cleanProof === "object"
-      && ["dev", "ino", "size", "mtimeMs", "ctimeMs"].every(k => Number.isFinite(row.cleanProof?.[k as keyof NonNullable<typeof row.cleanProof>]))));
+    && snapshot.routeBackupPath === (snapshot.routeFilePresent ? path.join(request.ownedDirectory, "agent-routes.json") : null);
 }
 
 /** Settlement always follows exit. No message alone authorizes a journal or cleanup. */
@@ -127,68 +129,6 @@ async function databaseIdentity(databasePath: string): Promise<{ dev: number; in
   const stat = await fs.lstat(databasePath);
   if (!stat.isFile() || stat.isSymbolicLink()) throw continuityWorkerError("continuity_worker_identity_changed");
   return { dev: stat.dev, ino: stat.ino };
-}
-
-export function captureUpdaterContinuityInWorker(input: CaptureInput, signal?: AbortSignal): Promise<ContinuitySnapshot> {
-  return track(capture(input, signal));
-}
-async function capture(input: CaptureInput, signal?: AbortSignal): Promise<ContinuitySnapshot> {
-  if (closing) throw continuityWorkerError("continuity_worker_closed");
-  if (unconfirmedWorkers.size) throw continuityWorkerError("continuity_worker_exit_unconfirmed");
-  const deadline = AbortSignal.timeout(120_000);
-  const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  const nonce = randomUUID();
-  const userDataPath = path.resolve(input.userDataPath), databasePath = path.resolve(input.databasePath);
-  if (await fs.realpath(userDataPath) !== userDataPath) throw continuityWorkerError("continuity_worker_identity_changed");
-  const identity = await databaseIdentity(databasePath);
-  const root = path.join(userDataPath, "updater", "recovery");
-  await fs.mkdir(root, { recursive: true, mode: 0o700 });
-  if (await fs.realpath(root) !== root) throw continuityWorkerError("continuity_worker_identity_changed");
-  bounded.throwIfAborted();
-  const ownedDirectory = path.join(root, `${input.targetVersion.replace(/[^0-9A-Za-z._-]/g, "_")}-${Date.now()}-${nonce}`);
-  await fs.mkdir(ownedDirectory, { mode: 0o700 });
-  const ownerPath = path.join(ownedDirectory, CONTINUITY_OWNER_FILE);
-  let exitUnconfirmed = false, accepted = false, ownerWritten = false;
-  const directoryIdentity = await fs.lstat(ownedDirectory);
-  try {
-    // Durable ownership precedes spawn and every DB/asset copy.
-    const ownerFile = await fs.open(ownerPath, "wx", 0o600);
-    try { await ownerFile.writeFile(JSON.stringify({ protocol: CONTINUITY_WORKER_PROTOCOL, nonce, directory: ownedDirectory,
-      databasePath, createdAt: new Date().toISOString(), parentPid: process.pid,
-      paths: ["agentlas.sqlite", "agentlas.sqlite-wal", "agentlas.sqlite-shm", "agentlas.sqlite-journal",
-        "agents", "agent-routes.json", "continuity.json"].map(name => path.join(ownedDirectory, name)),
-    })); await ownerFile.sync(); } finally { await ownerFile.close(); }
-    ownerWritten = true;
-    const request: ContinuityWorkerRequest = { protocol: CONTINUITY_WORKER_PROTOCOL, nonce, operation: "capture",
-      databaseIdentity: identity, input: { ...input, userDataPath, databasePath }, ownedDirectory };
-    const reply = await runContinuityWorker(request, bounded);
-    bounded.throwIfAborted();
-    const current = await databaseIdentity(databasePath);
-    if (current.dev !== identity.dev || current.ino !== identity.ino) throw continuityWorkerError("continuity_worker_identity_changed");
-    if (!reply.ok || reply.operation !== "capture") throw continuityWorkerError("continuity_worker_protocol_invalid");
-    await commitCapturedRecoveryCleanProof(reply.snapshot.backupPath, reply.cleanProof, bounded);
-    bounded.throwIfAborted();
-    accepted = true;
-    return reply.snapshot;
-  } catch (error) {
-    exitUnconfirmed = (error as { code?: string }).code === "continuity_worker_exit_unconfirmed";
-    throw error;
-  } finally {
-    if (!accepted && !exitUnconfirmed) {
-      try {
-      const stat = await fs.lstat(ownedDirectory);
-      if (stat.isSymbolicLink() || stat.dev !== directoryIdentity.dev || stat.ino !== directoryIdentity.ino
-        || await fs.realpath(ownedDirectory) !== ownedDirectory) throw continuityWorkerError("continuity_worker_cleanup_unconfirmed");
-      if (ownerWritten) {
-        const owner = JSON.parse(await fs.readFile(ownerPath, "utf8"));
-        if (owner.nonce !== nonce || owner.directory !== ownedDirectory) throw continuityWorkerError("continuity_worker_cleanup_unconfirmed");
-      }
-      await fs.rm(ownedDirectory, { recursive: true, force: false });
-      try { await fs.lstat(ownedDirectory); throw continuityWorkerError("continuity_worker_cleanup_unconfirmed"); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      } catch { throw continuityWorkerError("continuity_worker_cleanup_unconfirmed"); }
-    }
-  }
 }
 
 export function verifyUpdaterContinuityInWorker(input: VerifyInput): Promise<ContinuityVerification> {

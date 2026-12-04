@@ -74,8 +74,6 @@ export function createDaemonRunAlerts(ports: DaemonRunAlertPorts) {
 }
 
 let override: ReturnType<typeof createDaemonRunAlerts> | undefined, loaded: Promise<ReturnType<typeof createDaemonRunAlerts>> | undefined;
-/** Test seam: replace the real Electron-backed ports. */
-export function configureDaemonRunAlerts(value: ReturnType<typeof createDaemonRunAlerts> | undefined): void { override = value; loaded = undefined; }
 async function electronAlerts(): Promise<ReturnType<typeof createDaemonRunAlerts>> {
   const [electron, runAlerts, windows, auth, locale, presentation, db, tasks, tray, workSessions, queueRetry] = await Promise.all([
     import("electron"), import("../run-alerts"), import("../one-window-manager"), import("../auth"), import("../ui-locale"),

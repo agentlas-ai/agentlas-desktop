@@ -1,9 +1,9 @@
 // Harness cleanup: the tables the deleted AGI unblocker and the goal strategy episode left without an owner (Agentlas 2.0 N1b, section 11,
 // decision; the list is WORK-PACKAGES item 43). Dropped once by the first-run migration, never by the ordinary start.
 //
-// What this never touches: `agi_bug_report_queue` (the defect report queue still uses it), the Science and Finance tables. The allow-list below is the only thing that can be
+// What this never touches: `agi_bug_report_queue` (the defect report queue still uses it), the Finance tables. The allow-list below is the only thing that can be
 // dropped, and a name that does not match it is refused before any SQL runs. The Alive tables of the deleted One and Work lives are cleaned by the second half of this file
-// (`runAliveCleanupUnit`, / decision): its own allow-list, its own order, and rows of Science lives are never reached.
+// (`runAliveCleanupUnit`, WP-I3 / owner O37): its own allow-list, its own order, and rows of a life of any other domain are never reached.
 //
 // Safe to run twice, to be killed, and to meet a table that is already gone: one transaction per call, `DROP TABLE IF EXISTS`. A table another table still
 // REFERENCES is left (and reported) instead of dropped - SQLite would silently delete rows of the child on a drop with foreign keys on.
@@ -60,7 +60,7 @@ export function runHarnessCleanup(db: Database.Database, options: { limit?: numb
 export const ALIVE_DEDICATED_TABLES: readonly string[] = [
   "alive_light_wakes", "alive_runtime_facts", "alive_owner_intents", "alive_goal_action_receipts", "alive_pending_grants", "alive_domain_owner", "alive_organism_lives",
 ];
-/** Tables Science's Alive still shares: only the rows of the One / Work lives go, children first. Their indexes (`alive_one_active_wake`, `alive_pending_actions`) belong to these tables and stay. */
+/** Shared Alive tables: only the rows of the One / Work lives go, children first (rows of any other domain stay as they are). Their indexes (`alive_one_active_wake`, `alive_pending_actions`) belong to these tables and stay. */
 export const ALIVE_SHARED_TABLES: readonly string[] = ["alive_actions", "alive_wakes", "alive_events", "alive_attachments", "alive_agents"];
 const ALIVE_DOMAINS = "('work','one')";
 const ALIVE_EVENT_TRIGGERS: readonly string[] = ["alive_events_no_update", "alive_events_no_delete"];
@@ -109,7 +109,7 @@ export interface AliveUnitResult {
  * One bounded unit of the Alive cleanup, in this order: the One / Work lives' rows in `alive_actions`, `alive_wakes`, `alive_events` (its two delete-forbidding triggers are
  * dropped and re-created from their own stored text inside the same transaction), then `alive_attachments` and `alive_agents` of up to 100 lives in one transaction, then the dedicated
  * tables one per unit with `alive_organism_lives` last. Every unit is one transaction, derives what to do from the tables themselves (no progress is kept), and is safe to run twice or to be killed:
- * a unit is whole or absent. Rows of any life that is not a One / Work life (Science) are never selected. Never throws.
+ * a unit is whole or absent. Rows of any life that is not a One / Work life are never selected. Never throws.
  */
 export function runAliveCleanupUnit(db: Database.Database, options: { rowsPerUnit?: number; livesPerUnit?: number; now?: () => number } = {}): AliveUnitResult {
   const clock = options.now ?? (() => performance.now());

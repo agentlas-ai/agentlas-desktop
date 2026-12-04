@@ -52,7 +52,7 @@ export function captureMemoryContextGeneration(input: {
     // the journal identity, so a pack made for another domain than the session's would be refused at the wire. Read only.
     let domain = input.visibilityDomain;
     if (domain === undefined) {
-      const scope = resolveSessionScope(db, { chatId, agentId: input.agentId, kind: chat.kind, parentChatId: chat.parent_chat_id, aliveController: false,
+      const scope = resolveSessionScope(db, { chatId, agentId: input.agentId, kind: chat.kind, parentChatId: chat.parent_chat_id,
         ownerScope: owner.ownerScope, persist: false,
         workingScopeRequired: requiresProjectWorkingSessionScope({origin:chat.origin_surface,projectId:chat.project_id,kind:chat.kind,parentChatId:chat.parent_chat_id}) });
       if (scope.unavailable) return { generation: null, reason: "host-session-scope-unavailable" };

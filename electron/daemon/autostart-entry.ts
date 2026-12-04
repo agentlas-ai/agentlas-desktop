@@ -68,9 +68,6 @@ export async function startAutostartDaemon(manifestPath: string): Promise<void> 
   const address = daemonControlSocketPath(m.userDataDir);
   const ping = await callControlSocket(address, "daemon.ping", undefined, 5_000) as { pid?: number; bootId?: string; serviceIdentity?: string };
   if (ping.pid !== process.pid || ping.serviceIdentity !== serviceIdentity || typeof ping.bootId !== "string") permanentRefusal("daemon_autostart_owner_mismatch");
-  // The whole Science host (recovery + Alive clock), not an OS timer that
-  // impersonates a research turn. Disabled extensions remain disabled.
-  await callControlSocket(address, "science.start", { serviceIdentity, bootId: ping.bootId }, 60_000);
   // Started: an earlier failure record no longer describes this login entry.
   try { fs.unlinkSync(`${manifestPath}.failure.json`); } catch { /* absent, or a diagnostic that cannot be removed */ }
 }
@@ -80,7 +77,7 @@ if (require.main === module) {
   void (file && path.isAbsolute(file) ? startAutostartDaemon(file) : Promise.reject(Object.assign(new Error("daemon_autostart_manifest_required"), { code: "daemon_autostart_manifest_required" })))
     .catch(error => {
       // A permanent stale definition/schema refusal must not form a supervisor respawn loop: exit 0. Anything that can pass
-      // (a locked store, a Science start that failed or timed out, a service that did not come up) exits non-zero so launchd/systemd
+      // (a locked store, a service that did not come up) exits non-zero so launchd/systemd
       // start the entry again (throttled: ThrottleInterval 60, StartLimitBurst 3); exiting 0 left the login service gone until the
       // next login, with no supervisor to notice.
       const failure = classifyAutostartFailure(error);

@@ -2,7 +2,7 @@ import { clearRuntimeSession, getRuntimeSession } from "../store/runtime-session
 
 /**
  * Forgets one owner's native session so that its next turn starts cold, whichever way the runtime would have resumed it: the stored row
- * (the ACP kinds keep theirs under `acp:<spec id>`, a different row from the legacy driver of the same CLI), and the resident process that
+ * (the ACP kinds keep theirs under `acp:<spec id>`), and the resident process that
  * still holds the session in memory. A turn that returns a typed failure hands its resident process back to the pool as healthy, and the
  * next turn on that pool key resumes the very thread that failed, so deleting the row alone is not enough: an idle process is closed now,
  * one still checked out is closed when it is released. Antigravity's process key does not name its conversation (the id is stripped from the

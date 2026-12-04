@@ -11,9 +11,7 @@ import { maskPrivateKeyBlocks, SECRET_ASSIGNMENT_SOURCE } from "../../shared/sec
 // phone, the suggestion validator and every Desktop write boundary agree on what a credential assignment is.
 const SECRET_RE = new RegExp(String.raw`(?:\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\b(?:sk|rk|pk|xox[baprs]|gh[pousr])[-_][A-Za-z0-9_=-]{12,}\b|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|${SECRET_ASSIGNMENT_SOURCE}|\bBearer\s+[A-Za-z0-9._~+\/-]{8,})`, "gi");
 export const MOBILE_BRIDGE_POSIX_ROOT_SOURCE = REMOTE_POSIX_ROOT_SOURCE;
-const POSIX_ROOT = MOBILE_BRIDGE_POSIX_ROOT_SOURCE;
-// The path masking itself lives in shared/remote-projection.ts (one function, one mask word, shared by the final, the notification preview, the history page and the surface manifest).
-// The legacy Decision rule below keeps its own copy of the old pattern on purpose (an old phone decodes it atomically).
+// The path masking itself lives in shared/remote-projection.ts (ROOT-R2 R2-I6: one function, one mask word, shared by the final, the notification preview, the history page and the surface manifest).
 const DATA_URL_RE = /\bdata:[^,\s]{1,256},[^\s"'`<>]+/gi;
 const TRUNCATION_SUFFIX = "…[truncated]";
 
@@ -120,31 +118,7 @@ export function stripMobileBridgeControlFences(value: string, locale: "ko" | "en
  * boundary. Ordinary transcript text stays readable; credential material,
  * local absolute paths, and in-memory attachment data URLs never cross.
  */
-/*
- * Phone apps in the field before mobile 3ed08e1 decode the One Decision list atomically with their own copies of the
- * pre-2026-10-17 patterns: one row they reject empties the whole list on that phone. The path boundary and the
- * credential-assignment rule above accept more Decision text than those phones do (measured on the owner's store: 40 of
- * 97,104 assistant lines newly pass, and the old phone decoder rejects all 40). Until a phone tells Desktop it skips a
- * bad row and carries the new patterns, a Decision is sent only when the previous rule also accepts it, so an old phone
- * keeps seeing exactly the list it saw before. Transcript text uses the new rule everywhere (it is display, not a decoded
- * Decision). Retire with the phone capability; the corpus is scripts/fixtures/mobile-text-sanitize-parity.fixtures.json.
- */
-const LEGACY_DECISION_POSIX_ABSOLUTE_RE = new RegExp(
-  "(?:file:\\/\\/)?\\/" + POSIX_ROOT + "(?:\\/[^\\/,\\r\\n\"'`<>|}\\]]+)*\\/[^\\s\\/,\\r\\n\"'`<>|}\\]]+\\/?",
-);
-const LEGACY_DECISION_POSIX_ROOT_RE = new RegExp("(?:file:\\/\\/)?\\/" + POSIX_ROOT + "(?=$|[\\s,;:\"'`<>|}\\]])");
-const LEGACY_DECISION_ASSIGNMENT_RE =
-  /\b(?:api[_-]?key|token|secret|password|passwd|pwd|cookie|session|authorization)\b\s*[:=]\s*["']?[^,\s"'}`\]]{4,}/i;
-
-/** True when Decision text is safe for every phone decoder in the field: the current rule and the previous one. */
-export function mobileBridgeDecisionTextUnchanged(value: string): boolean {
-  if (!mobileBridgeDecisionTextCurrent(value)) return false;
-  return !LEGACY_DECISION_POSIX_ABSOLUTE_RE.test(value) && !LEGACY_DECISION_POSIX_ROOT_RE.test(value)
-    && !LEGACY_DECISION_ASSIGNMENT_RE.test(value);
-}
-
-/** True when the current rule leaves Decision text unchanged: enough for a phone that reported decision.rowSkip.v1
- * and text.sanitize.v3 (shared/mobile-bridge.ts MOBILE_CLIENT_CAPABILITIES). */
+/** True when the sanitizer leaves Decision text unchanged (a Decision is sent only as the exact Main text). */
 export function mobileBridgeDecisionTextCurrent(value: string): boolean {
   return sanitizeMobileBridgeText(value, Buffer.byteLength(value, "utf8") + 64) === value;
 }

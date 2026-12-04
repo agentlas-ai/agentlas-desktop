@@ -1,7 +1,7 @@
-import type { OneBudgetStore, OneBudgetReservation } from './budget-store';
+import type { OneBudgetReservation } from './budget-store';
 import type { SupervisorRequestRow } from './supervisor-store';
 import type { OneBudgetSnapshot } from '../../shared/one-budget';
-import { personalDataHash, personalDataError } from './personal-data-store';
+import { personalDataError } from './personal-data-store';
 export interface NativeHistoryBudgetProof {reservation:Readonly<OneBudgetReservation>;expectedBindingHash:string;policy:OneBudgetSnapshot;assertCurrent():void}
 export interface NativeHistoryBudgetRequest {request:Readonly<SupervisorRequestRow>;budgetId:string;purpose:'execution'|'publication'}
 function fail():never{throw personalDataError('history_native_budget_binding_required');}
@@ -16,18 +16,3 @@ export function assertNativeHistoryBudgetProof(input:NativeHistoryBudgetRequest,
     ||(input.purpose==='execution'?!['attempted','reconciling'].includes(r.state)||!['dispatching','accepted'].includes(q.state)||r.terminal_hash!==null:!['attempted','reconciling'].includes(r.state)||q.state!=='completed'))fail();
   proof.assertCurrent();
 }
-/** Parent supplies the SAME existing budget instance plus original native admission hash/custody.
- * No new store, queue or reservation is constructed here. No JSON caller can issue a proof. */
-export function createHistoryNativeBudgetAuthority(input:{budget:Pick<OneBudgetStore,'forRun'|'snapshot'|'taskBudget'>;
-  currentRequest(commandId:string):SupervisorRequestRow|null;
-  nativeAdmissionBindingHash(request:Readonly<SupervisorRequestRow>):string|null;
-  assertNativeCustody(request:Readonly<SupervisorRequestRow>,purpose:'execution'|'publication'):void;
-  now?():number;
-}):(request:NativeHistoryBudgetRequest)=>NativeHistoryBudgetProof|null{return request=>{
-  const q=request.request,current=input.currentRequest(q.command_id);if(!current||personalDataHash(current)!==personalDataHash(q)||!q.run_id||!q.task_id)fail();
-  const reservation=input.budget.forRun(q.run_id),policy=input.budget.snapshot({oneId:q.one_id,budgetId:request.budgetId})[0],expectedBindingHash=input.nativeAdmissionBindingHash(q);
-  if(!reservation||!policy||!expectedBindingHash||input.budget.taskBudget(q.one_id,q.task_id)!==request.budgetId)fail();
-  const digest=personalDataHash([current,reservation,policy.revision]),proof:NativeHistoryBudgetProof={reservation,policy,expectedBindingHash,assertCurrent(){
-    input.assertNativeCustody(q,request.purpose);const now=input.currentRequest(q.command_id),r=input.budget.forRun(q.run_id!),p=input.budget.snapshot({oneId:q.one_id,budgetId:request.budgetId})[0];
-    if(!now||!r||!p||personalDataHash([now,r,p.revision])!==digest||input.nativeAdmissionBindingHash(q)!==expectedBindingHash||input.budget.taskBudget(q.one_id,q.task_id!)!==request.budgetId)fail();}};
-  assertNativeHistoryBudgetProof(request,proof,input.now?.()??Date.now());return proof;};}

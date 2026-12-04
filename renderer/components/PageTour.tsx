@@ -25,18 +25,6 @@ const TOUR_VERSION = "v2";
 const REPLAY_EVENT = "agentlas:page-tour-replay";
 const CALLOUT_WIDTH = 348;
 
-export const PAGE_TOUR_IDS = [
-  "dashboard",
-  "workspace",
-  "build",
-  "agents",
-  "hub",
-  "automation",
-  "automation-new",
-  "automation-detail",
-  "environment",
-];
-
 export function pageTourStorageKey(id: string): string {
   return `agentlas.pageTour.${id}.dismissed.${TOUR_VERSION}`;
 }

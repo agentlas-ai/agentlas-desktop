@@ -9,7 +9,7 @@ import { readSealedAutomationRunOrigin } from "../automation-run-origin";
  * conversation (automation-delivery.ts). When that origin is One's personal conversation, or a Work session One
  * delegated, the same delivery transaction queues the result in One's review outbox (one_supervisor_notices) with
  * the exact owner message or brief the graph was saved from. One reviews it in a host-started turn like delegated
- * Work, teammate and Science results. Nothing here starts, reruns or controls an automation.
+ * Work and teammate results. Nothing here starts, reruns or controls an automation.
  *
  * No electron import: the scheduler runs in Main or the daemon.
  */

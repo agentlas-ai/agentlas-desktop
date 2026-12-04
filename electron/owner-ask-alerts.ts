@@ -14,6 +14,8 @@ export interface OwnerAskAlert {
   source: "ask_user" | "goal";
   /** Dedupe key for one card (the action that posted it). */
   key: string;
+  /** The sentence the owner is asked, as the model or the host wrote it (the phone's notice shows it; the bridge redacts and bounds it). Optional: a reporter that has none leaves the generic words. */
+  question?: string;
 }
 
 const listeners = new Set<(alert: OwnerAskAlert) => void>();

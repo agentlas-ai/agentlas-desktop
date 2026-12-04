@@ -242,7 +242,7 @@ export function builtinPluginCatalogEntriesIfPresent(ids: readonly string[]): Mc
   return rows;
 }
 
-/** Every built-in plugin tool id, for diagnostics and parity checks. */
+/** Every built-in plugin tool id. The release gate verify-builtin-plugins-degrade.mjs (hash-pinned) reads it. */
 export function builtinPluginToolIds(): string[] {
   return [...index().keys()];
 }

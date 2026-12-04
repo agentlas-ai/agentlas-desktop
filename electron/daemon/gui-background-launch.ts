@@ -99,9 +99,3 @@ export function guiStarting(now: number = Date.now()): boolean {
 export function guiAttached(): void {
   startingUntil = 0;
 }
-
-/** Tests only. */
-export function resetGuiBackgroundLaunchForTests(): void {
-  lastLaunchAt = 0;
-  startingUntil = 0;
-}

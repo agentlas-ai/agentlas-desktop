@@ -235,7 +235,6 @@ function dropHandle(key: string): void {
 }
 /** 열린 연결과 캐시를 전부 닫는다(시험·종료·소유자 전환). */
 export function closeAllStores(): void { for (const key of [...handles.keys()]) dropHandle(key); cachedRows = 0; }
-export function storeCacheStats(): { open: number; cachedRows: number } { return { open: handles.size, cachedRows }; }
 /** 폴더 아래의 저장소 연결을 닫는다(에이전트 삭제·이동·교체 전, Windows 에서 열린 연결이 폴더 삭제를 막는다). 닫은 연결 수. */
 export function closeStoresUnder(folder: string): number {
   const base = path.resolve(folder) + path.sep;
@@ -368,7 +367,6 @@ export function readHomeMirror(rootDb: Database.Database): string | null {
  */
 export const ONE_PACK_STAMP_SOURCE = "one-pack:personal-stamp";
 export const ONE_PACK_STAMP_PREFIX = "one-pack:";
-export function stampIsPersonalOnly(source: unknown): boolean { return typeof source === "string" && source.startsWith(ONE_PACK_STAMP_PREFIX); }
 
 /** 잊은 글(종류+해시) → 그 글을 지울 수 있는 소유 열쇠 집합(K7': 계정 전체인 `null` 은 이제 없다 — 잊기는 그 잊기의 소유 열쇠와 맞는 줄에만 적용된다). */
 type ForgottenHashes = Map<string, ReadonlySet<string> | null>;
@@ -512,7 +510,6 @@ export const RESIDUE_PENDING_KEY = "forget_residue_pending";
  * Read and cleared by the retention pass's memory VACUUM (`storage/db-retention.ts vacuumMemory`), the resting-time signal that already exists; no timer of its own. basis: see `docs/Agentlas2.0/evidence/k7pp/RESULT.md` (VACUUM time by size).
  */
 export const ROOT_RESIDUE_PENDING_KEY = "root_residue_pending";
-export const ROOT_RESIDUE_DONE_KEY = "root_residue_done";
 
 /** VACUUM + TRUNCATE checkpoint on a write connection. True only when both finished and the log was fully written back. Never throws. */
 function vacuumAndCheckpoint(writer: Database.Database): boolean {

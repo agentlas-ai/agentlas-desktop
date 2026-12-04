@@ -29,7 +29,7 @@ import {
   type AutomationStrategyRevisionReceipt,
   type AutomationStrategyV1,
 } from "./automation-strategy-revisions";
-import { desktopStoreTransaction, emitDesktopStoreChange } from "./change-bus";
+import { emitDesktopStoreChange } from "./change-bus";
 import { getDb } from "./db";
 import { getAutomation } from "./automations";
 import {
@@ -1316,11 +1316,6 @@ export function settleAutomationStrategyProposalBacklog(
   return result;
 }
 
-export function getAutomationStrategyProposal(id: string): AutomationStrategyProposalReceipt | null {
-  const row = proposalById(identity(id, "proposal_id"));
-  return row ? parseReceipt(row.receipt_json) : null;
-}
-
 /** Read-only, bounded Main projection for the automation review surface. */
 export function listAutomationStrategyProposals(
   automationId: string,
@@ -1646,7 +1641,7 @@ function applyProposalWithGoalAmendment(
     throw new AutomationStrategyProposalError("proposal_goal_amendment_stale");
   }
   const run = getLongRunByGoalId(current.goalId);
-  if (!run || run.surface === "science" || run.rootChatId !== goal.chatId) {
+  if (!run || run.rootChatId !== goal.chatId) {
     throw new AutomationStrategyProposalError("proposal_goal_amendment_run_unavailable");
   }
   if (run.version !== amendment.expectedRunVersion) {
@@ -2178,29 +2173,6 @@ async function reviewAutomationStrategyProposalOnce(input: {
   });
 }
 
-/** CAS transition used by the approval UI/route. It never mutates a graph. */
-export function transitionAutomationStrategyProposal(input: {
-  proposalId: string;
-  expectedStatus: AutomationStrategyProposalStatus;
-  nextStatus: "approved" | "rejected";
-}): AutomationStrategyProposalReceipt {
-  if (input.expectedStatus !== "pending" || (input.nextStatus !== "approved" && input.nextStatus !== "rejected")) {
-    throw new AutomationStrategyProposalError("proposal_transition_invalid");
-  }
-  const row = proposalById(identity(input.proposalId, "proposal_id"));
-  if (!row) throw new AutomationStrategyProposalError("proposal_missing");
-  assertUnreserved(row.id);
-  const current = parseReceipt(row.receipt_json);
-  if (current.status !== input.expectedStatus) throw new AutomationStrategyProposalError("proposal_transition_conflict");
-  const next = {
-    ...current,
-    status: input.nextStatus,
-    reviewStatus: input.nextStatus === "approved" ? "approved" as const : "rejected" as const,
-    updatedAt: new Date().toISOString(),
-  };
-  return saveReceipt(next, input.expectedStatus);
-}
-
 interface ApplyProposalOptions {
   expectedStatus: AutomationStrategyProposalStatus;
   conflict: Extract<AutomationStrategyProposalConflict, "within_scope" | "needs_user_approval">;
@@ -2312,15 +2284,4 @@ function applyProposalAtomically(
   }).immediate();
   if (options.emitChange !== false) emitDesktopStoreChange({ entity: "automation", id: applied.automationId });
   return applied;
-}
-
-/** Replay a Main-approved within-scope revision with its exact idempotency key. */
-export function applyAutomationStrategyProposal(proposalId: string): AutomationStrategyProposalReceipt {
-  const row = proposalById(identity(proposalId, "proposal_id"));
-  if (!row) throw new AutomationStrategyProposalError("proposal_missing");
-  assertUnreserved(row.id);
-  const current = parseReceipt(row.receipt_json);
-  if (current.status === "applied") return current;
-  if (current.status !== "approved") throw new AutomationStrategyProposalError("proposal_not_approved");
-  return applyProposalAtomically(current, { expectedStatus: "approved", conflict: "within_scope" });
 }

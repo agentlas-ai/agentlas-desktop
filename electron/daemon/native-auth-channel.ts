@@ -5,10 +5,10 @@ import path from "node:path";
 import net from "node:net";
 import { TextDecoder } from "node:util";
 import { createHash, randomBytes } from "node:crypto";
-import type { Readable, Writable } from "node:stream";
+import type { Readable } from "node:stream";
 import { boundedUnixSocketPath, defaultControlSocketPath, sweepStalePrivateSocketDirs, type ControlSocketPeer } from "./control-socket";
 import { canonicalDaemonPath } from "./service-identity";
-import { NATIVE_AUTH_MAX_FRAME_BYTES as MAX_BYTES, assertNativeAuthBinding, nativeAuthCanonical, nativeAuthError, nativeDaemonEnrollment, acceptNativeDaemonEnrollment, type NativeAuthBinding, type NativeCredential, type NativeIngressNoStartObservation, type NativeServiceObservation, validateNativeServiceObservationRequest, validateNativeIngressNoStartRequest, validateNativeTerminalPreparationRequest } from "./native-auth-credentials";
+import { NATIVE_AUTH_MAX_FRAME_BYTES as MAX_BYTES, assertNativeAuthBinding, nativeAuthCanonical, nativeAuthError, acceptNativeDaemonEnrollment, type NativeAuthBinding, type NativeCredential, type NativeIngressNoStartObservation, type NativeServiceObservation, validateNativeServiceObservationRequest, validateNativeIngressNoStartRequest, validateNativeTerminalPreparationRequest } from "./native-auth-credentials";
 import { createNativeDaemonAuthenticator, createNativeGuiAuthenticator, decodeNativeAuthLine, type NativeAuthenticatedIdentity, type NativeTerminalCheckpointCapability, type NativeIngressNoStartConsumer, type NativeServiceObservationConsumer } from "./native-session-auth";
 const guiChannelIdentities = new WeakMap<object, () => NativeAuthenticatedIdentity | undefined>();
 export function nativeGuiChannelIdentity(channel: unknown): NativeAuthenticatedIdentity | undefined { return channel !== null && typeof channel === "object" ? guiChannelIdentities.get(channel)?.() : undefined; }
@@ -96,10 +96,6 @@ export function nativeAuthSocketPath(userData: string): string {
   // The native filename is longer than daemon.sock. Bound the final published
   // address too, otherwise bind can succeed while clients cannot connect.
   return boundedUnixSocketPath(preferred, name);
-}
-export async function writeNativeEnrollment(pipe: Writable, binding: NativeAuthBinding, gui: NativeCredential): Promise<void> {
-  const wire = await nativeDaemonEnrollment(binding, gui);
-  await new Promise<void>((resolve, reject) => { pipe.once("error", reject); pipe.end(wire, () => { pipe.removeListener("error", reject); resolve(); }); });
 }
 export async function readNativeEnrollment(pipe: Readable, binding: NativeAuthBinding): Promise<NativeCredential> {
   let wire = ""; pipe.setEncoding("utf8");

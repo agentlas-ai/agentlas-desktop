@@ -1,7 +1,7 @@
 import { MOBILE_BRIDGE_POSIX_ROOT_SOURCE, sanitizeMobileBridgeText, stripMobileBridgeControlFences, truncateMobileBridgeUtf8 } from "./sanitize";
 
 /**
- * Local file paths in a stored assistant answer, for a phone that reported `chat.file.v1`.
+ * Local file paths in a stored assistant answer, as file links on a history page.
  *
  * ONE tokenizer serves both sides: the history projection (a path becomes `[name](agentlas-file:<n>)`) and the open request
  * (`chat.file.open {chatId, messageId, ordinal}` re-reads the stored message and takes the n-th token). Tokens are found by

@@ -79,9 +79,8 @@ export interface MobileBridgePairingChallenge {
 /**
  * How a phone's pairing record came to be (Agentlas 2.0 O-M3a, contracts/one-home-desktop.md §5.3). Only "screen-qr" and
  * "owner-confirmed" let this computer vouch for the phone's key. Never sent to the server. A record written by this version ALWAYS has a value:
- * "unstamped" when the challenge carried no usable stamp (it can never be raised by the owner's press; scan the QR again). A record WITHOUT a
- * value is one an older build wrote (and is "old" only if it is older than the legacy cutoff, one/home.ts): only the owner's own press
- * (confirmOwnerTrust) can give it "owner-confirmed".
+ * "unstamped" when the challenge carried no usable stamp (scan the QR again). A record WITHOUT a value is one an older build wrote: it is
+ * paired again by QR. "owner-confirmed" is only read: older builds wrote it when the owner pressed "trust" on such a record.
  */
 export type MobileBridgePairedVia = "screen-qr" | "screen-during-control" | "managed" | "owner-confirmed" | "unstamped";
 export type MobileBridgePairingOrigin = "screen" | "managed";
@@ -89,7 +88,7 @@ const PAIRED_VIA_VALUES: readonly string[] = ["screen-qr", "screen-during-contro
 
 interface StoredMobileBridgeDevice {
   deviceId: string;
-  /** Absent on a record from before 2.0 (not eligible until the owner presses). Read only through pairedViaOfRecord(). */
+  /** Absent on a record from before 2.0 (not eligible: paired again by QR). Read only through pairedViaOfRecord(). */
   pairedVia?: MobileBridgePairedVia;
   tokenHash: string;
   name: string;
@@ -209,13 +208,6 @@ export type MobileBridgeAuthenticationRefusal =
   | "token_malformed"
   /** 문법은 맞지만 살아있는 기기와 안 맞는다 — 폐기됐거나 다른 데스크탑의 것. 재페어링만이 답이다. */
   | "device_unknown_or_revoked";
-
-/** 재페어링 말고는 회복 경로가 없는 사유 — 릴레이가 재시도를 멈춰야 한다. */
-export function isTerminalMobileBridgeRefusal(
-  refusal: MobileBridgeAuthenticationRefusal | null | undefined,
-): boolean {
-  return refusal === "device_unknown_or_revoked" || refusal === "device_repair_required";
-}
 
 /**
  * 폐기(revoke)를 누가 왜 했는가. 폐기는 영구적이고 QR 재스캔을 강제하는 **파괴적**
@@ -525,24 +517,6 @@ export function revokeMobileBridgeDevicesForOtherAccounts(
   return revoked;
 }
 
-export function revokeAllStoredMobileBridgeDevices(
-  userDataPath: string,
-  now: Date = new Date(),
-): string[] {
-  const store = readDevices(userDataPath);
-  const revokedAt = now.toISOString();
-  const revoked: string[] = [];
-  for (const device of store.devices) {
-    if (device.revokedAt !== null) continue;
-    device.revokedAt = revokedAt;
-    revoked.push(device.deviceId);
-  }
-  if (revoked.length > 0) writeDevices(userDataPath, store);
-  // 사용자 지시로 전부 지우는 경로. 예전에는 이 자리가 완전히 조용했다.
-  logMobileBridgeRevocation("owner_removed_all", revoked.length, revoked);
-  return revoked;
-}
-
 /**
  * DESKTOP_MOBILE_BRIDGE: This is the sole durable source for the Desktop host
  * id. Corrupt or shape-expanded files fail closed and are never regenerated in
@@ -602,24 +576,6 @@ export function loadOrCreateMobileBridgeCredential(
     devOnly: true,
   };
   writePrivateJsonAtomic(target, credential);
-  return credential;
-}
-
-export function rotateMobileBridgeCredential(
-  userDataPath: string,
-  now: Date = new Date(),
-  allowDevBootstrap = process.env.AGENTLAS_MOBILE_BRIDGE_DEV_BOOTSTRAP === "1",
-): MobileBridgeCredential {
-  if (!allowDevBootstrap) throw new Error("Mobile Bridge plaintext bootstrap credential is disabled");
-  const identity = loadOrCreateMobileBridgeHostIdentity(userDataPath, now);
-  const credential: MobileBridgeCredential = {
-    version: MOBILE_BRIDGE_PROTOCOL_VERSION,
-    hostId: identity.hostId,
-    token: randomBytes(32).toString("base64url"),
-    createdAt: now.toISOString(),
-    devOnly: true,
-  };
-  writePrivateJsonAtomic(mobileBridgeCredentialPath(userDataPath), credential);
   return credential;
 }
 
@@ -1154,40 +1110,6 @@ export class MobileBridgePairingManager {
   listPhoneTrust(): Array<{ deviceId: string; name: string; pairedVia: MobileBridgePairedVia | null; issuedAt: string; keyKid: string | null }> {
     return readDevices(this.userDataPath).devices.filter((device) => device.revokedAt === null)
       .map((record) => ({ deviceId: record.deviceId, name: record.name, pairedVia: pairedViaOfRecord(record), issuedAt: record.issuedAt, keyKid: keyKidOfRecord(record) }));
-  }
-
-  /**
-   * The phone proved its one-home key to this computer: remember which key line is this phone's. Written once per key (nothing is written when the value is the same).
-   * Only a live record takes it; a malformed `kid` is refused. Returns whether the record now carries exactly this value.
-   */
-  rememberPhoneKeyKid(deviceId: string, kid: string): boolean {
-    if (!KEY_KID_RE.test(kid)) return false;
-    const store = readDevices(this.userDataPath);
-    const record = store.devices.find((device) => device.deviceId === deviceId && device.revokedAt === null);
-    if (!record) return false;
-    if (record.keyKid === kid) return true;
-    record.keyKid = kid;
-    writeDevices(this.userDataPath, store);
-    return true;
-  }
-
-  /**
-   * The owner's press of "trust this phone" on an old record: the one value change that is allowed (no value -> "owner-confirmed").
-   * The caller (one/home.ts) has already refused while screen control is alive and checked the confirmation number.
-   * "screen-during-control" and "managed" never become "owner-confirmed": those phones are paired again by QR.
-   */
-  confirmOwnerTrust(deviceId: string, legacyCutoffIso: string): "confirmed" | "already" | "not_found" | "not_eligible" {
-    const store = readDevices(this.userDataPath);
-    const record = store.devices.find((device) => device.deviceId === deviceId && device.revokedAt === null);
-    if (!record) return "not_found";
-    const current = pairedViaOfRecord(record);
-    if (current === "screen-qr" || current === "owner-confirmed") return "already";
-    if (current) return "not_eligible";
-    // Only a record an older build wrote (no value, issued before this version first ran). A newer record always has a value.
-    if (!(Date.parse(record.issuedAt) < Date.parse(legacyCutoffIso))) return "not_eligible";
-    record.pairedVia = "owner-confirmed";
-    writeDevices(this.userDataPath, store);
-    return "confirmed";
   }
 
   /**

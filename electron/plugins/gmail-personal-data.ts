@@ -74,15 +74,6 @@ export const gmailApiJsonCodecs:GmailPersonalCodecs={
     if(!Array.isArray(p.labelIds))throw new PersonalDataConnectorError("unavailable");
     return {id:providerId(p.id),historyId:p.historyId===undefined?null:providerId(String(p.historyId)),labelIds:p.labelIds.map(providerId),subject:personalDataText(headers.find(h=>String(h.name).toLowerCase()==="subject")?.value??"",1000),body:mimeText(part)};}
 };
-export function decodeGmailApiHistory(result:McpToolContentResult):GmailHistoryPage {
-  const p=payload(result,"history");if(!Array.isArray(p.history)&&p.history!==undefined)throw new PersonalDataConnectorError("unavailable");
-  const changes=new Map<string,{id:string;deleted:boolean}>();
-  for(const h of (p.history??[]) as unknown[]){const row=record(h);
-    for(const field of ["messagesAdded","labelsAdded","labelsRemoved","messagesDeleted"]){const events=row[field];if(events===undefined)continue;if(!Array.isArray(events))throw new PersonalDataConnectorError("unavailable");
-      for(const e of events){const id=providerId(record(record(e).message).id);changes.set(id,{id,deleted:field==="messagesDeleted"});}}
-  }
-  return {historyId:providerId(String(p.historyId)),nextPageToken:token(p.nextPageToken),changes:[...changes.values()]};
-}
 function descriptor(tools:Tool[],name:string,properties:string[]):Tool {
   const found=tools.filter(t=>t.name===name);if(found.length!==1)throw new PersonalDataConnectorError("unavailable");
   const schema=record(found[0].inputSchema),props=schema.properties?record(schema.properties):{};
@@ -182,10 +173,6 @@ export async function createInstalledGmailPersonalSource(options:GmailPersonalSo
     if(!finishedPage&&items.length===0)throw new PersonalDataConnectorError("partial_failure");return validatePersonalDataBatch(batch,input.maxItems);
   }};
   return {port,assertConsent(scopeTarget){binding(scopeTarget);return consentDigest;},native};
-}
-export async function registerInstalledGmailPersonalSource(options:GmailPersonalSourceOptions):Promise<()=>void> {
-  const source=await createInstalledGmailPersonalSource(options);
-  return source.native.registerSource(options.connectorId??"gmail",{label:"Gmail · permitted installed read connector",port:source.port,assertConsent:source.assertConsent});
 }
 
 export interface GmailPersonalIntakeWakePorts {

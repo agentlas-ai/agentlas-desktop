@@ -106,9 +106,3 @@ function bindAuthRestoredOnce(): void {
   authBound = true;
   try { (require("../auth") as typeof import("../auth")).onAuthSessionRestored(() => signalAll()); } catch { /* the fallback timer still wakes */ }
 }
-
-/** The signed-in account is back: wake every waiting chat of every registration (called by a module that owns the auth hook). */
-export function wakeAllIdleRetries(): void { signalAll(); }
-
-/** Names of registrations whose fallback timer is on right now (diagnostics and gates: nothing waiting means an empty list). */
-export function armedIdleRetries(): string[] { return [...registrations].filter((reg) => reg.timer !== null).map((reg) => reg.name); }

@@ -4,7 +4,7 @@
  * one per settled hand-off, 113 reviews in two days).
  *
  * The message is saved and goes to the phone's open conversation as always; only its PUSH waits. Whether work is left is read from the
- * supervisor's own tables, never from text: a work/science request of this One that is not settled (stored, dispatching, accepted,
+ * supervisor's own tables, never from text: a work request of this One that is not settled (stored, dispatching, accepted,
  * held), or a settled result not yet reviewed (pending, or claimed by a review that is still open). The saved words of a review that
  * rang nothing are kept in memory; when nothing is left they ring once as the same oneMessage notice (the last one saved), whether the
  * last review spoke (it rings itself) or ended quiet (this releases the held one). A question for the owner, a direct answer to the
@@ -33,7 +33,7 @@ export function isDelegationReviewRun(runId: string, db: Db = getDb()): boolean 
 
 /** Hand-offs of this One still to be heard from. Throws when the ledger cannot be read (the caller rings as before). `exceptRunId`: the review that is speaking now. */
 export function handOffsLeft(oneId: string, exceptRunId?: string, db: Db = getDb()): number {
-  const open = db.prepare(`SELECT COUNT(*) AS n FROM one_supervisor_requests WHERE one_id=? AND kind IN ('work','science') AND state IN ${OPEN}`).get(oneId) as { n: number };
+  const open = db.prepare(`SELECT COUNT(*) AS n FROM one_supervisor_requests WHERE one_id=? AND kind='work' AND state IN ${OPEN}`).get(oneId) as { n: number };
   const unreviewed = db.prepare(`SELECT COUNT(*) AS n FROM one_supervisor_notices n WHERE n.one_id=? AND n.state<>'scheduled'
     AND (n.review_state='pending' OR (n.review_state='claimed' AND n.review_run_id IS NOT ? AND EXISTS (
       SELECT 1 FROM one_supervisor_requests r WHERE r.run_id=n.review_run_id AND r.state IN ${OPEN})))`).get(oneId, exceptRunId ?? null) as { n: number };

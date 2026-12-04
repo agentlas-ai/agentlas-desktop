@@ -37,7 +37,7 @@ const retryLabel = { ko: "다시 시도", en: "Try again" };
 const COPY: Record<RulesLocale, Words> = {
   ko: {
     title: "내 규칙", pick: "예전 지시에서 고르기", open: "파일 열기", openFailed: "파일을 열지 못했어요.", clear: "비우기", cancel: "취소", later: "나중에",
-    chips: ["작업 세션", "에이전트 대화", "그룹 대화"], notRead: "개인 에이전트 · Finance · Science · Build · 팀 실행은 읽지 않음",
+    chips: ["작업 세션", "에이전트 대화", "그룹 대화"], notRead: "개인 에이전트 · Finance · Build · 팀 실행은 읽지 않음",
     saved: "저장됨", saving: "저장 중…", unsaved: "저장 전", local: "이 데스크탑에만", noAuto: "여기에는 저절로 쌓이지 않아요",
     placeholder: "한 줄에 하나씩 적어요. 예: 답은 짧게.", editorLabel: "내 규칙 글", sidebarRow: "내 규칙",
     loading: "불러오는 중…", loadFailed: "내 규칙을 불러오지 못했어요", retry: retryLabel.ko,
@@ -71,7 +71,7 @@ const COPY: Record<RulesLocale, Words> = {
   },
   en: {
     title: "My rules", pick: "Pick from earlier instructions", open: "Open file", openFailed: "The file could not be opened.", clear: "Clear", cancel: "Cancel", later: "Later",
-    chips: ["Work sessions", "Agent chats", "Group chats"], notRead: "Not read by your personal agent, Finance, Science, Build or team runs",
+    chips: ["Work sessions", "Agent chats", "Group chats"], notRead: "Not read by your personal agent, Finance, Build or team runs",
     saved: "Saved", saving: "Saving…", unsaved: "Not saved yet", local: "on this computer only", noAuto: "Nothing is added here by itself",
     placeholder: "One rule per line. For example: Answer briefly.", editorLabel: "My rules text", sidebarRow: "My rules",
     loading: "Loading…", loadFailed: "Could not load My rules", retry: retryLabel.en,

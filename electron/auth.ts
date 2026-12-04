@@ -154,11 +154,6 @@ export function onAuthSessionInvalidated(
 }
 
 const sessionRenewalListeners = new Set<() => void>();
-/** The same session was reissued with a later end. The owner did not change, so nothing that follows ownership reacts to this. */
-export function onAuthSessionRenewed(listener: () => void): () => void {
-  sessionRenewalListeners.add(listener);
-  return () => sessionRenewalListeners.delete(listener);
-}
 
 /** Main observes explicit restoration/login success without receiving cookies. */
 export function onAuthSessionRestored(listener: (session: AuthSession) => void): () => void {
@@ -1007,10 +1002,9 @@ async function persistSession(value: string): Promise<AuthSession> {
 
 /** 마켓플레이스 fetch에 첨부할 cookie 헤더 값 — 미로그인이면 null. */
 /**
- * The signed-in session, handed by Main to the background daemon (owner 2026-09-25: Science could not use Agentlas
- * serving). Science lists its models and runs its turns in the daemon, a pure-Node process with no safeStorage, so it
- * can never restore the session itself: getSessionCookieHeader() was always null there, Agentlas serving never appeared
- * in the Science model picker, and a serving turn would have had no credential. Main pushes exactly what it holds, over
+ * The signed-in session, handed by Main to the background daemon (owner 2026-09-25: daemon turns could not use Agentlas
+ * serving). The daemon is a pure-Node process with no safeStorage, so it can never restore the session itself:
+ * getSessionCookieHeader() was always null there and a serving turn would have had no credential. Main pushes exactly what it holds, over
  * the daemon's authenticated control socket, whenever the session is restored or invalidated.
  */
 export interface HostSessionHandoff { cookieValue: string; userId?: string; workspaceId?: string; expiresAt?: number }

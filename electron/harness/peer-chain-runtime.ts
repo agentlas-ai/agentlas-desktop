@@ -1,5 +1,5 @@
 import { getDb } from "../store/db";
-import { stopChainsOfRun, stopPeerChain, type PeerChainStopPorts, type PeerChainStopReport } from "./peer-chain-stop";
+import { stopChainsOfRun, type PeerChainStopPorts, type PeerChainStopReport } from "./peer-chain-stop";
 import { cancelQueuedSteersOfChain, countQueuedSteersOfChain } from "../store/invocation-steers";
 import { openLeadRequests } from "../runtime/session-scope";
 
@@ -31,7 +31,4 @@ export function productionPeerChainStopPorts(): PeerChainStopPorts {
 /** The owner's Stop of a run: every chain of messages between conversations that run belongs to stops. Never throws. */
 export function stopPeerChainsOfRun(runId: string): Promise<PeerChainStopReport[]> {
   try { return stopChainsOfRun(runId, productionPeerChainStopPorts()); } catch { return Promise.resolve([]); }
-}
-export function stopPeerChainById(chainId: string): Promise<PeerChainStopReport> {
-  return stopPeerChain(chainId, productionPeerChainStopPorts());
 }

@@ -187,10 +187,3 @@ export function finishCloudUpload(progressId: string, result: CloudUploadResult 
   };
   emit();
 }
-
-/** 테스트/화면 전환용 초기화. 진행 중인 업로드가 있으면 지우지 않는다. */
-export function resetCloudUploadSession(): void {
-  if (state.running) return;
-  state = { ...initial };
-  emit();
-}

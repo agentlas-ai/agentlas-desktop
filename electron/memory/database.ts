@@ -392,5 +392,3 @@ export function purgeLegacyMemoryCopies(memoryIds: readonly string[], ticketIds:
     }
   } finally { for (const guard of guards) product.exec(guard.sql); }
 }
-
-export const memorySqlRouting = { routeSql, statements };

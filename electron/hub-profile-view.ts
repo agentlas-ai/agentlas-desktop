@@ -276,8 +276,3 @@ export async function openHubProfileView(input: {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
 }
-
-/** 임베드가 지금 떠 있는가 — 라우트 이탈 시 정리 판단에 쓴다. */
-export function hubProfileViewSlug(): string | null {
-  return active?.slug ?? null;
-}

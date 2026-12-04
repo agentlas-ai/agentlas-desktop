@@ -15,11 +15,6 @@ export { scopeStampOfChat as scopeOfChat, appWideScopeStamp, setScopeAccountRead
 export { admitScopeView as admitView, admitScopeAnswer as admitAnswer, admitScopeDelivery as admitDeliver, offeredPeerToolNames as offeredPeerTools };
 export type { ScopeStamp, ScopeViewer, ScopeAnswerer, ScopeVerdict, PeerToolFacts };
 
-/** Keeps the objects a viewer may see, in order. The one filter the IPC list, the broadcast and the phone snapshot use. */
-export function filterForViewer<T extends { scope?: ScopeStamp | null }>(items: readonly T[], viewer: ScopeViewer): T[] {
-  return items.filter((item) => admitScopeView(item.scope, viewer).ok);
-}
-
 /**
  * The conversations a message from `fromChatId` may be offered to, and only those: not itself, not archived, a person's own conversation (no hidden
  * member session), no screen pack's - and, by the gate, the SAME project and account as the sender (a candidate is never read out of another project).

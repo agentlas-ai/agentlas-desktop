@@ -11,7 +11,8 @@
  * holds the deletion rule), inside the folder the run works in, which the runtime's own file tools and CLI sandboxes read.
  *
  * Nothing is summarized: the model reads the file itself, in slices. No spill (the input goes as before) when the run has no file-read
- * tool this turn, when the folder cannot take the file, or when the input is a host judgment whose parser needs it inline.
+ * tool this turn, when the folder cannot take the file, when the input is a host judgment whose parser needs it inline, or when a host
+ * loop (API, serving, local models) carries an output schema.
  *
  * The estimate decides alone, once: a runner that refuses the turn for capacity before sending anything is not given a second, forced
  * pass. The first pass already journaled the turn's input, so a different body under the same turn id would be refused by the agent
@@ -55,10 +56,10 @@ export function spillTokenLimit(provider: Provider, req: Pick<RunnerRequest, "mo
  * conversation without a project reads: a secret in a paste is masked in the file there (the existing secret patterns). */
 function readableFolder(req: RunnerRequest, kind: string): { folder: string; narrow: boolean; shared?: true } | null {
   if (req.untrustedNoTools || req.browserOnly || req.mcpGrantCatalogOnly || req.simulation || req.minimalObservation
-    || req.judgmentOnly || req.outputSchema) return null;
-  // A Science recovery turn's prompt is pinned by its single-use grant (recovery-authority.ts assertScienceRecoveryRequest rejects any other
-  // text, and Science builds it bounded by reference): a reference block here would fail the turn as a scope mismatch instead of reaching the model.
-  if (req.scienceRecoveryCapability !== undefined) return null;
+    || req.judgmentOnly) return null;
+  // A CLI runtime's output schema shapes only the final answer, after its own file reads. A host loop (API, serving, local models) may
+  // enforce the schema by constrained decoding on the request that carries the tools: Ollama with a format schema called no tool (0 of 3).
+  if (req.outputSchema && LOCAL_LOOP_RUNTIME_KINDS.has(kind)) return null;
   // A step at read permission on a runtime that cannot read with tools answers in text only (Antigravity): no file to read.
   if (req.permission === "read" && !runtimeReadsWithTools(kind)) return null;
   if (req.cwd && req.cwd.trim()) return { folder: req.cwd, narrow: false };

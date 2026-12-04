@@ -2,7 +2,6 @@ import { goalObjectiveText, type GoalIntakeDecision, type GoalSourceMessage } fr
 import { getChat } from "../store/chats";
 import { getDb } from "../store/db";
 import { getLongRunByGoalId, longRunOwnerHold } from "../store/long-runs";
-import { ownsHostGoalLoop } from "./host-goal-surface";
 import { judgeGoalCadence, type GoalCadenceModelCall } from "./judged-goal-cadence";
 import {
   judgeRequired,
@@ -53,7 +52,7 @@ export async function resolveAutomaticGoalIntent(
         const run = chat?.goalId ? getLongRunByGoalId(chat.goalId) : null;
         const stored = getDb().prepare("SELECT chat_id,role,text FROM chat_messages WHERE id=?")
           .get(source.messageId) as { chat_id: string; role: string; text: string } | undefined;
-        continuesExisting = Boolean(run && ownsHostGoalLoop(run.surface) && run.rootChatId === source.chatId
+        continuesExisting = Boolean(run && run.rootChatId === source.chatId
           && !["completed", "cancelled", "cancelling", "failed", "pausing"].includes(run.status)
           && !longRunOwnerHold(run.id) && stored?.chat_id === source.chatId && stored.role === "user"
           && stored.text === source.text);

@@ -13,13 +13,7 @@
 import * as fs from "node:fs";
 import { installedPluginsRoot } from "./materialize";
 import * as path from "node:path";
-import {
-  autoLocalEmbedding,
-  cosineSimilarity,
-  lexicalOverlap,
-  MODEL2VEC_HYBRID_NAME,
-} from "../memory/local-embedding";
-import { agentlasFirst, isAgentlasPublisher, type AgentlasCapabilityProvider } from "../../shared/capability-priority";
+import { isAgentlasPublisher, type AgentlasCapabilityProvider } from "../../shared/capability-priority";
 
 /** Judge label prefix for a skill/tool plugin — never collides with an MCP catalog id. */
 export const PLUGIN_CANDIDATE_PREFIX = "plugin:";
@@ -160,10 +154,6 @@ export function listInstalledPluginCandidates(root = pluginCandidatesRoot()): In
   return plugins;
 }
 
-export function resetPluginCandidateCache(): void {
-  cache = null;
-}
-
 export function pluginCandidateId(slug: string): string {
   return `${PLUGIN_CANDIDATE_PREFIX}${slug}`;
 }
@@ -174,36 +164,6 @@ export function pluginSlugFromCandidateId(id: string): string | null {
   return SLUG.test(slug) ? slug : null;
 }
 
-export interface RelevanceItem {
-  id: string;
-  text: string;
-  /** Agentlas-published: wins a tie against an equally relevant outside item (capability-priority). */
-  agentlas?: boolean;
-}
-
-export interface RelevanceHit {
-  id: string;
-  score: number;
-  lexical: number;
-  semantic: number;
-}
-
-// Calibration (local, deterministic): lexical overlap is the cosine of the
-// two token sets. A genuine domain hit ("stock portfolio risk" against an
-// investment/portfolio/risk description) scores ~0.12-0.35; unrelated text
-// sharing only a stop-word scores < 0.06. The multilingual Model2Vec asset (when
-// verified on this machine) adds cross-language recall: genuine matches score
-// 0.39-0.50 on the installed catalogue, a near-miss scored 0.352 (measured
-// 2026-09-23 with the pinned multilingual asset), so the floor sits at 0.38.
-const LEXICAL_MIN = 0.1;
-const SEMANTIC_MIN = 0.38;
-const RELATIVE_FLOOR = 0.6;
-const STOP = new Set(["the", "and", "for", "with", "this", "that", "from", "into", "your", "you", "are", "all",
-  "any", "can", "use", "using", "make", "please", "our", "its", "it's", "was", "has", "have", "will", "not"]);
-
-function contentTokens(text: string): string {
-  return text.split(/\s+/u).filter((word) => !STOP.has(word.toLowerCase().replace(/[^a-z']/gu, ""))).join(" ");
-}
 
 
 
@@ -213,49 +173,6 @@ function contentTokens(text: string): string {
 
 
 
-
-
-export function localRelevanceQuery(input: { userPrompt: string; objective?: string | null }): string {
-  return [input.userPrompt, input.objective ?? ""]
-    .map((part) => part.replace(/<!--[\s\S]*?-->/gu, " ").trim())
-    .filter(Boolean)
-    .join("\n");
-}
-
-/**
- * Deterministic relevance ranking used when the resident judge could not answer.
- * It never reads the network, never costs a model call, and returns only items
- * that clear an absolute floor — an unrelated task selects nothing.
- */
-export function rankByLocalRelevance(query: string, items: readonly RelevanceItem[], limit = 3): RelevanceHit[] {
-  const cleanQuery = contentTokens(query).slice(0, 4_000);
-  if (!cleanQuery.trim() || items.length === 0) return [];
-  let queryVector: number[] | null = null;
-  let semanticModel = false;
-  try {
-    const embedding = autoLocalEmbedding(cleanQuery);
-    semanticModel = embedding.model === MODEL2VEC_HYBRID_NAME;
-    queryVector = semanticModel ? embedding.vector : null;
-  } catch {
-    queryVector = null;
-  }
-  const scored = items.map((item) => {
-    const text = contentTokens(item.text);
-    const lexical = lexicalOverlap(cleanQuery, text);
-    let semantic = 0;
-    if (queryVector && semanticModel) {
-      try { semantic = cosineSimilarity(queryVector, autoLocalEmbedding(text).vector); } catch { semantic = 0; }
-    }
-    const score = Math.max(lexical >= LEXICAL_MIN ? lexical : 0, semantic >= SEMANTIC_MIN ? semantic - SEMANTIC_MIN + LEXICAL_MIN : 0);
-    return { id: item.id, score, lexical, semantic, agentlas: item.agentlas === true };
-  }).filter((hit) => hit.score > 0);
-  const best = Math.max(0, ...scored.map((hit) => hit.score));
-  return scored
-    .filter((hit) => hit.score >= best * RELATIVE_FLOOR)
-    .sort((left, right) => right.score - left.score || agentlasFirst(left, right) || left.id.localeCompare(right.id))
-    .slice(0, limit)
-    .map(({ agentlas: _agentlas, ...hit }) => hit);
-}
 
 const PLUGIN_LOOKUP_TOOL = /(resolve[_-]?plugins|tool[_-]?search|search[_-]?plugins|marketplace[_.-]?list[_-]?plugins)/iu;
 

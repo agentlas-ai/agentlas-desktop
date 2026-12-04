@@ -1,5 +1,4 @@
-/* What's New card — same family as the Science promo (ScienceInstallExperience.module.css):
-   blurred backdrop, rounded card, artwork on top, black pill action. Surfaces and ink are
+/* What's New card: blurred backdrop, rounded card, artwork on top, black pill action. Surfaces and ink are
    theme tokens so the card stays readable in dark mode; the pill uses invariant
    --black/--white (a dark object keeps its own ink). */
 

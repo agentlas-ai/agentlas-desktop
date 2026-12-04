@@ -37,7 +37,7 @@ import {
 } from "./commands-sync";
 import type { TelegramCommandHandler } from "./commands-catalog";
 import { clearInlineSelect, type InlineKeyboardMarkup } from "./inline-select";
-import { getAgentById, listInstalledAgents } from "../mcp/registry";
+import { getAgentById } from "../mcp/registry";
 import { createChat, getChat, getChatWorkingFolder, setChatWorkingFolder } from "../store/chats";
 import { getDb } from "../store/db";
 import { isTransientSendRefusal, transientSendBackoffMs } from "../../shared/transient-send-refusal";
@@ -896,26 +896,6 @@ async function verifyBotToken(token: string): Promise<TelegramUser> {
   const me = await telegramApi<TelegramUser>(token, "getMe", {});
   if (!me.is_bot) throw new Error(tg("error.token_not_bot"));
   return me;
-}
-
-/**
- * 지금 살아 있는 One 바인딩들. One은 **방마다 하나**라서 여러 행일 수 있다
- * (봇 하나 = 방 하나 = 대화 하나). 가장 최근에 손댄 것이 앞에 온다.
- */
-export function listTelegramOneBindingRows(): TelegramBindingRow[] {
-  return getDb()
-    .prepare("SELECT * FROM telegram_bindings WHERE target_kind = 'one' ORDER BY updated_at DESC")
-    .all() as TelegramBindingRow[];
-}
-
-/** 가장 최근 One 바인딩(있으면). 여러 개일 수 있으므로 "대표 하나"라는 뜻이다. */
-export function getTelegramOneBindingRow(): TelegramBindingRow | null {
-  return listTelegramOneBindingRows()[0] ?? null;
-}
-
-export function getTelegramOneBinding(): TelegramConnectBinding | null {
-  const row = getTelegramOneBindingRow();
-  return row ? toBinding(row) : null;
 }
 
 /**
@@ -2777,10 +2757,6 @@ async function awaitTelegramInvocation<T>(pending: Promise<T>, signal: AbortSign
   finally { signal.removeEventListener("abort", onAbort); }
 }
 
-export function getActiveTelegramRunId(bindingId: string): string | null {
-  return activeOneRunByBinding.get(bindingId) ?? null;
-}
-
 /**
  * 표면 안내(방 정보·언어 규칙·모드 지시). 프롬프트가 아니라 **턴 맥락**으로 나간다.
  *
@@ -3039,16 +3015,6 @@ function applyDesignatedProjectFolder(binding: TelegramBindingRow, chatId: strin
     .prepare("UPDATE telegram_bindings SET designated_project_id = NULL, updated_at = ? WHERE id = ?")
     .run(nowIso(), binding.id);
   binding.designated_project_id = null;
-}
-
-/**
- * 이 바인딩의 대화 id. 없으면 만든다(One이면 One 표면 대화, 레거시면 division 세션).
- * 지정 프로젝트 재적용까지 여기서 끝나므로 호출부가 폴더를 따로 챙길 필요가 없다.
- */
-export async function ensureTelegramBindingChatId(bindingId: string): Promise<string> {
-  const row = getBindingRow(bindingId);
-  if (!row) throw new Error(`Telegram binding not found: ${bindingId}`);
-  return (await ensureBindingChat(row)).id;
 }
 
 /** /project 지정·해제. 폴더 없는 프로젝트는 호출부에서 이미 거부된다. */

@@ -140,15 +140,6 @@ export function dreamingIdleRequiredSec(): number {
   return Number.isFinite(value) && value > 0 ? Number(value) : 600;
 }
 
-/** Cooldown between dreaming passes, from the shared ruleset. */
-export function dreamingCooldownMs(): number {
-  const { ruleset } = loadCuratorRuleset();
-  const value = ruleset.decay?.dreaming?.cooldownMs
-    ?? EMBEDDED.decay?.dreaming?.cooldownMs
-    ?? 6 * 60 * 60 * 1000;
-  return Number.isFinite(value) && value > 0 ? Number(value) : 6 * 60 * 60 * 1000;
-}
-
 /** Filesystem paths that identify where this user works, regardless of project. */
 export function projectBoundaryPathRe(): RegExp {
   return rulesetPattern("projectBoundaryPath") ?? new RegExp(PROJECT_BOUNDARY_PATH);
@@ -161,20 +152,6 @@ export function projectBoundaryPathRe(): RegExp {
 // string cannot widen a tool permission on its own — misevolution defence is
 // delegated to recall framing (injection.referenceFraming) and the PreToolUse
 // broker (the only real chokepoint). Mirrors one_workspace._classify.
-
-/**
- * R21 W2a — evidence must be machine-checkable in SHAPE (path:line, URL,
- * command, hash, test/gate name). Returns true when AT LEAST ONE entry is
- * well-shaped, so real evidence is never starved; a candidate whose only
- * support is self-reported satisfaction ("user rating 5/5") returns false and
- * is held out of durable. Blocks the arXiv:2509.26354 refund reward-hacking
- * case by shape, after semantic screening was measured non-separable (R20).
- */
-export function hasWellShapedEvidence(evidence: readonly string[]): boolean {
-  const re = rulesetPattern("evidenceShapeAccept");
-  if (!re) return evidence.length > 0; // fail-open: never starve when the pattern is missing
-  return evidence.some((item) => re.test(String(item)));
-}
 
 /**
  * Does this learning name the project it came from?

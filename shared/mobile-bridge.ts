@@ -8,9 +8,9 @@ import type { AgentFace } from "./agent-face";
 import type { OneSurfaceManifestV1 } from "./one-surface";
 import { validateMobileBuildContinuation, validateMobileBuildV2Params } from "./mobile-build-v2";
 import { MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_READ_OPERATIONS, validateMobileWorkspaceV2Args } from "./mobile-workspace-v2";
-import { SUPERVISOR_DONE_WHEN_LIMITS, supervisorIdentifier, supervisorObject, supervisorText } from "./one-supervisor";
+import { supervisorIdentifier, supervisorObject, supervisorText } from "./one-supervisor";
 import type { AgentlasOneTaskProjectionV1 } from "./one-task-projection";
-import type { AutomationRunRecord, InvocationCurrentTurnSteerRequest, InvocationCurrentTurnSteerReceipt } from "./types";
+import type { AutomationRunRecord } from "./types";
 import type { automationRunPresentation } from "./automation-run-presentation";
 import {
   ONE_DECISION_CONTRACT_VERSION,
@@ -54,11 +54,6 @@ export const MOBILE_BRIDGE_PROTOCOL_VERSION = 1 as const;
 // image attachments (5 MiB each, base64 encoded). Metadata snapshots remain
 // separately capped by the projector's much smaller safe-payload budget.
 export const MOBILE_BRIDGE_MAX_MESSAGE_BYTES = 30 * 1024 * 1024;
-/** Binary visual frames stay below the Cloud Relay's independent 8 MiB cap. */
-export const MOBILE_BRIDGE_VISUAL_FRAME_MAX_BYTES = 4 * 1024 * 1024;
-export const MOBILE_BRIDGE_VISUAL_SESSION_VERSION = 2 as const;
-/** `AVF2` followed by a big-endian JSON-header length and the encoded image bytes. */
-export const MOBILE_BRIDGE_VISUAL_FRAME_MAGIC = "AVF2" as const;
 export const MOBILE_BRIDGE_PAIR_EXCHANGE_PATH = "/v1/mobile/pair/exchange";
 export const MOBILE_BRIDGE_PAIR_ASSERTION_AUDIENCE = "agentlas_desktop_mobile_pair" as const;
 
@@ -115,11 +110,7 @@ export const MOBILE_BRIDGE_METHODS = [
   "one.vault.request", "one.vault.submit", "one.vault.status", "one.vault.cancel", "one.provider.remote.read",
   "notifications.register", "notifications.unregister",
   ...MOBILE_GOAL_CONTROL_METHODS,
-  // O-M3a (contracts/one-home-desktop.md §2): the personal agent's home. Phones call these only when bridge.ready carries oneHomeV1.
-  "one.home.status", "one.home.check", "one.home.deviceKey",
   "snapshot.get",
-  "host.status",
-  "team.list",
   "one.org.get",
   "one.supervisor.snapshot",
   "one.supervisor.historyPage",
@@ -128,18 +119,8 @@ export const MOBILE_BRIDGE_METHODS = [
   "one.phoneTool.answer",
   "one.companion.publicKey",
   "one.companion.proof",
-  "one.companion.continuity.request",
-  "one.companion.continuity.status",
-  "one.companion.continuity.cancel",
-  "one.companion.frontTransfer.request",
-  "one.companion.frontTransfer.status",
-  "one.companion.frontTransfer.cancel",
-  "one.companion.work.admit",
-  "one.companion.work.receipt",
   "one.companion.work.fullPart",
   "one.supervisor.send",
-  "one.supervisor.startWork",
-  "one.supervisor.startScience",
   "one.supervisor.control",
   "one.supervisor.stopReply",
   "one.supervisor.appearance",
@@ -148,16 +129,9 @@ export const MOBILE_BRIDGE_METHODS = [
   "one.org.add",
   "one.org.openMember",
   "one.org.markRead",
-  "firms.list",
-  "projects.list",
   "projects.get",
   "projects.filePreview",
   "projects.setAgentPool",
-  "science.chat.list",
-  "science.chat.read",
-  "science.chat.send",
-  "science.chat.cancel",
-  "chats.listRecent",
   "chats.get",
   "chats.rename",
   "chats.archive",
@@ -168,32 +142,10 @@ export const MOBILE_BRIDGE_METHODS = [
   "chats.setRuntimeSelection",
   "tasks.createProject",
   "tasks.latestResult",
-  // Mobile terminal is deliberately a separate, opt-in authority. The
-  // Desktop runtime must inject an existing terminal controller; the bridge
-  // never turns an arbitrary string into a shell command by itself.
-  "terminal.read",
-  "terminal.preview",
-  "terminal.takeover",
-  "terminal.release",
-  "terminal.dispatch",
-  "terminal.cancel",
-  "visualSession.create",
-  "visualSession.get",
-  "visualSession.close",
-  "visualSession.frame",
-  "visualSession.takeover",
-  "visualSession.release",
-  "visualSession.input",
   "one.artifacts.recent",
   "one.artifact.imagePreview",
   "chat.attachment.imagePreview",
   "one.dispatch.resultPage",
-  "science.video.has",
-  "science.video.list",
-  "science.video.open",
-  "science.video.prepare",
-  "science.video.chunk",
-  "science.video.close",
   "one.video.open",
   "one.video.prepare",
   "one.video.chunk",
@@ -221,11 +173,8 @@ export const MOBILE_BRIDGE_METHODS = [
   "workspace.clear",
   "composer.context",
   "plugins.list",
-  "invoke.history",
   "invoke.historyPage",
-  // Read-only context snapshot (docs/2026-10-13-native-harness/20). Appended: older apps never call it.
   "context.inspect",
-  // Harness thread/turn projection (docs/2026-10-13-native-harness/12 F3/F5). Appended: older apps never call them.
   "harness.read",
   "harness.command",
   "finance.read",
@@ -234,16 +183,12 @@ export const MOBILE_BRIDGE_METHODS = [
   "one.invoke.start",
   "invoke.start",
   "invoke.steer",
-  "invoke.currentTurn",
-  "invoke.steerCurrentTurn",
-  "invoke.currentTurnSteerReceipt",
   "invoke.cancel",
   "invoke.attach",
   "invoke.activity",
   "invoke.toolPayload",
   "invoke.receipt",
   "invoke.activeChats",
-  "confirm.listPending",
   "one.decision.retryReview",
   "one.decision.clarify",
   "one.decision.clarifyAnswer",
@@ -254,13 +199,11 @@ export const MOBILE_BRIDGE_METHODS = [
   // 런타임 도구 승인 — 데스크탑의 승인 칩과 같은 결정을 폰에서도 답한다.
   // 투영만 하고 답을 못 하게 두면 "보이는데 누를 수 없는" 반쪽 배선이 된다.
   "runtime.resolveToolApproval",
-  "automations.list",
   "automations.get",
   "automations.toggle",
   "automations.runNow",
   "automations.setRuntime",
   "automations.listRuns",
-  "usage.snapshot",
   "runtime.detect",
   "runtime.setActive",
   "runtime.listRoleMembers",
@@ -273,8 +216,6 @@ export const MOBILE_BRIDGE_METHODS = [
   "billing.credits",
   "hephaestus.engineToggles",
   "hephaestus.routePreview",
-  "ontology.projections.list",
-  "ontology.attach.resolve",
   "agents.cloudFiles",
   "agents.cloudUploadPreview",
   "agents.cloudUploadSave",
@@ -291,94 +232,34 @@ export const MOBILE_BRIDGE_METHODS = [
   // desktop_transport.dart / 웹 PIN 사본(src/one/shared/mobile-bridge.ts + 패치).
   ...MOBILE_BRIDGE_MAIL_METHODS,
   "device.revokeSelf",
-  // 폰 "도구" 화면의 커넥터(electron/mobile-bridge/connectors.ts, 2026-10-17). Appended: older apps never call them.
+  // 폰 "도구" 화면의 커넥터(electron/mobile-bridge/connectors.ts).
   "connectors.list",
   "connectors.setEnabled",
   "connectors.install",
   "connectors.test",
-  // The phone tells this connection what it can decode (2026-10-17). Appended: older apps never call it.
-  "device.capabilities",
-  // Redesigned phone (decision): Workspace list, Agents list and profile, "What I know". Appended: older apps never call
-  // them. Operations are listed in shared/mobile-workspace-v2.ts; bridge.ready advertises them as capability `workspaceV2`.
+  // Redesigned phone (Agentlas 2.0, owner O40): Workspace list, Agents list and profile, "What I know". Operations are listed in
+  // shared/mobile-workspace-v2.ts; bridge.ready advertises them as capability `workspaceV2`.
   "workspace2.read",
   "workspace2.command",
-  // Saved Builds on the phone (redesign backend C, shared/mobile-build-v2.ts), advertised as `workspaceV2.build: true`. Appended: older apps never call them.
+  // Saved Builds on the phone (shared/mobile-build-v2.ts), advertised as `workspaceV2.build: true`.
   "build2.list",
   "build2.open",
   "build2.files",
   "build2.file.read",
-  // PB-D (contracts/phone-build2.md): which Build is my run, and Preview of the agent being built. Advertised as `workspaceV2.buildCommands`. Appended: older apps never call them.
+  // PB-D (contracts/phone-build2.md): which Build is my run, and Preview of the agent being built. Advertised as `workspaceV2.buildCommands`.
   "build2.forRun",
   "build2.preview.send",
   "build2.preview.restart",
   "build2.preview.read",
-  // a question card closed with X on the phone is the conversation's state on this computer (chat/phone-question-close.ts). Appended: older apps never call it.
+  // L4 P4-07: a question card closed with X on the phone is the conversation's state on this computer (chat/phone-question-close.ts).
   "chat.question.close",
   // The personal agent's front (shared/one-front.ts) from the phone's profile page: read it, and turn it off before picking a model.
-  // Params live in MOBILE_ONE_FRONT_PARAM_KEYS; advertised as `oneFrontV1` in bridge.ready. Appended: older apps never call them.
+  // Params live in MOBILE_ONE_FRONT_PARAM_KEYS; advertised as `oneFrontV1` in bridge.ready.
   "one.front.get",
   "one.front.set",
 ] as const;
 
-/**
- * Decoder capabilities a phone may report with device.capabilities. Closed: an unknown name is ignored.
- * - "decision.rowSkip.v1": a Decision row that fails the phone's text or Task check costs only that row
- *   (mobile 3ed08e1), not the whole list.
- * - "text.sanitize.v3": the phone ports mobile-text-sanitize-parity fixture version 3 (relative paths, the
- *   unified credential-assignment rule). With both, the LEGACY_DECISION guard
- *   (mobileBridgeDecisionTextUnchanged) is no longer needed for that phone.
- * - "plan.checklist.v1": the phone draws kind:"plan" invocation events (the runtime's own checklist, 50a63a5d).
- *   Only such a phone receives them; an older one would read the unknown kind as an empty row.
- * - "thread.composition.v1": the phone orders and fills its conversation the way the desktop screen does. Only such a
- *   phone receives (a) `occurredAt` on every one.artifacts.recent row — the shipped decoder refuses a page with a key it
- *   does not know, so the time was withheld (authority.ts mobileRecentOneArtifactRow) and every restored output group
- *   landed at the chat's updatedAt, a pile under the newest messages — and (b) `hostNotice` of purpose
- *   "automation-report" on the system rows of invoke.historyPage, so a scheduled run's report is drawn instead of
- *   hidden as an unmarked system row.
- * - "refusal.specific.v1": the phone has a sentence for the typed refusal codes of shared/mobile-bridge-refusal.ts
- *   (a project with no folder, a runtime whose sign-in ended, a conversation still running). Only such a phone receives
- *   them; every other phone keeps `authority_error`.
- */
-export const MOBILE_CLIENT_CAPABILITIES = [
-  "decision.rowSkip.v1",
-  "text.sanitize.v3",
-  "plan.checklist.v1",
-  "thread.composition.v1",
-  /** Reads the typed refusal codes of shared/mobile-bridge-refusal.ts instead of authority_error. */
-  "refusal.specific.v1",
-  /**
-   * The phone draws `[name](agentlas-file:<n>)` links as file chips and opens one with chat.file.open. Only such a phone receives
-   * them in invoke.historyPage assistant text (electron/mobile-bridge/chat-file-links.ts); every other phone gets the same
-   * bytes as before (`[local-path]`).
-   */
-  "chat.file.v1",
-  /** Knows the one.home.* methods (O-M3a advertises oneHomeV1 to it; nothing reads this value yet). */
-  "oneHome.v1",
-  /**
-   * Long operations (contracts/phone-long-ops.md, Agentlas 2.0 L1): the phone holds a write the Desktop took ("request.accepted") until the Desktop's own
-   * answer for the original request id arrives on its live socket, and reads `longOpsV1.readWaitMs` from bridge.ready for its read waits.
-   * Only such a phone receives `request.accepted` and the late answer; every other phone gets the same answers as before.
-   */
-  "longOps.v1",
-  /**
-   * The phone draws a hand-off card (shared/plural-handoff-card.ts): the system row of a hand-off arrives as the closed card value (marker + JSON) instead of one plain line "[전달] <work> · <state>".
-   * A phone that does not say it (172) is given the line, as a quiet notice, and never a state it cannot update.
-   */
-  "handoff.card.v1",
-  /**
-   * The phone draws a receipt card (shared/receipt-card.ts): the system row of a host receipt (a schedule saved, a message sent, a run that did not finish) arrives as the marker
-   * `<<agentlas-receipt>>` + the closed value with the host's `line` inside. A phone that does not say it (172~) is given one plain `[기록] ...` / `[Record] ...` line.
-   */
-  "receipt.card.v1",
-] as const;
-export type MobileClientCapability = (typeof MOBILE_CLIENT_CAPABILITIES)[number];
-
-/** Accepted only to give installed Mobile clients a terminal retirement response. */
-const MOBILE_BRIDGE_RETIRED_METHODS = ["hub.leasePreview", "cloud.setHubPrices"] as const;
-
-export type MobileBridgeMethod =
-  | (typeof MOBILE_BRIDGE_METHODS)[number]
-  | (typeof MOBILE_BRIDGE_RETIRED_METHODS)[number];
+export type MobileBridgeMethod = (typeof MOBILE_BRIDGE_METHODS)[number];
 
 export interface MobilePushRegistration {
   schemaVersion: 1;
@@ -408,8 +289,6 @@ export function validateMobilePushParams(method: string, params: Record<string, 
  */
 export const ONE_SUPERVISOR_PARAM_KEYS = {
   "one.supervisor.send": ["commandId", "text", "runtimeSelection", "permissions", "oneId", "images", "fileGroupId"],
-  "one.supervisor.startWork": ["commandId", "projectId", "text", "permissions", "runtimeSelection", "oneId", "doneWhen"],
-  "one.supervisor.startScience": ["commandId", "projectId", "text", "oneId"],
   "one.supervisor.control": ["commandId", "taskId", "expectedVersion", "action", "text", "oneId"],
   "one.supervisor.stopReply": ["commandId", "runId", "oneId"],
   "one.supervisor.appearance": ["commandId", "oneId", "expectedVersion", "displayName", "bubbleColor"],
@@ -423,7 +302,6 @@ export const MOBILE_ONE_FRONT_PARAM_KEYS = {
   "one.front.get": [],
   "one.front.set": ["expectedVersion", "front"],
 } as const satisfies Record<string, readonly string[]>;
-export type MobileOneFrontMethod = keyof typeof MOBILE_ONE_FRONT_PARAM_KEYS;
 
 /**
  * What the phone may set the front to. Only the owner's own lane: turning the front ON sends the personal conversation to the
@@ -450,156 +328,21 @@ export function mobileOneModelSource(selections: { front: unknown; chat: unknown
   return selections.front ? "front" : selections.chat ? "chat" : selections.pool ? "pool" : "none";
 }
 
-/** Existing Science author conversations only; the phone cannot create a runtime or change its grants. */
-export const MOBILE_SCIENCE_CHAT_PARAM_KEYS = {
-  "science.chat.list": ["schemaVersion", "projectId", "limit"],
-  "science.chat.read": ["schemaVersion", "projectId", "conversationId", "limit", "supportsQueuedSteering", "ownerRequestId"],
-  "science.chat.send": ["schemaVersion", "projectId", "conversationId", "requestId", "text", "locale", "supportsQueuedSteering"],
-  "science.chat.cancel": ["schemaVersion", "projectId", "conversationId", "turnId"],
-} as const;
-export type MobileScienceChatMethod = keyof typeof MOBILE_SCIENCE_CHAT_PARAM_KEYS;
-
-export interface MobileScienceConversationDto {
-  conversationId: string;
-  projectId: string;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
-}
-export interface MobileScienceMessageDto {
-  messageId: string;
-  projectId: string;
-  conversationId: string;
-  role: "user" | "assistant";
-  content: string;
-  createdAt: string;
-}
-export interface MobileScienceTurnDto {
-  turnId: string;
-  requestId: string;
-  projectId: string;
-  conversationId: string;
-  userMessageId: string;
-  assistantMessageId: string | null;
-  status: "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";
-  lastSequence: number;
-  partialText: string;
-  errorCode: string | null;
-  errorMessage: string | null;
-  startedAt: string | null;
-  finishedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-interface MobileScienceChatIdentityDto {
-  schemaVersion: 1;
-  hostId: string;
-  projectId: string;
-}
-export interface MobileScienceChatListDto extends MobileScienceChatIdentityDto {
-  ok: true;
-  conversations: MobileScienceConversationDto[];
-  hasMore: boolean;
-}
-export interface MobileScienceChatReadDto extends MobileScienceChatIdentityDto {
-  ok: true;
-  conversationId: string;
-  messages: MobileScienceMessageDto[];
-  turn: MobileScienceTurnDto | null;
-  hasMore: boolean;
-  /** Only an opted-in reader receives the capability and exact requested owner receipt. */
-  supportsQueuedSteering?: boolean;
-  ownerRequests?: MobileScienceOwnerRequestDto[];
-}
-export interface MobileScienceSteeringDto {
-  requestId: string;
-  projectId: string;
-  conversationId: string;
-  targetTurnId: string;
-  messageId: string;
-  intent: "steer";
-  contentSha256: string;
-  epoch: number;
-  status: "accepted" | "needs-decision" | "applied" | "superseded" | "cancelled";
-  code: string | null;
-  successorTurnId: string | null;
-  createdAt: string;
-}
-export interface MobileScienceOwnerRequestDto {
-  steering: MobileScienceSteeringDto;
-  userMessage: MobileScienceMessageDto;
-}
-export interface MobileScienceChatQueuedSendDto extends MobileScienceChatIdentityDto, MobileScienceOwnerRequestDto {
-  ok: true;
-  conversationId: string;
-  requestId: string;
-  accepted: true;
-  queued: true;
-}
-export interface MobileScienceChatSendDto extends MobileScienceChatIdentityDto {
-  ok: true;
-  conversationId: string;
-  requestId: string;
-  accepted: true;
-  replayed: boolean;
-  turn: MobileScienceTurnDto;
-  userMessage: MobileScienceMessageDto;
-}
-export interface MobileScienceChatCancelDto extends MobileScienceChatIdentityDto {
-  ok: true;
-  conversationId: string;
-  disposition: "requested" | "already-requested" | "terminal";
-  turn: MobileScienceTurnDto;
-}
-export interface MobileScienceChatRefusalDto {
-  schemaVersion: 1;
-  hostId: string;
-  ok: false;
-  code: string;
-  message: string;
-  outcome: "not-dispatched" | "unknown" | "rejected";
-  retryable: boolean;
-  projectId?: string;
-  conversationId?: string;
-  requestId?: string;
-  turnId?: string;
-}
-export type MobileScienceChatResultDto = MobileScienceChatListDto | MobileScienceChatReadDto
-  | MobileScienceChatSendDto | MobileScienceChatQueuedSendDto | MobileScienceChatCancelDto | MobileScienceChatRefusalDto;
-
-export function validateMobileScienceChatParams(method: MobileScienceChatMethod, params: Record<string, unknown>): string | null {
-  if (!hasOnlyKeys(params, MOBILE_SCIENCE_CHAT_PARAM_KEYS[method]) || params.schemaVersion !== 1) return "science_chat_params_invalid";
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  if (typeof params.projectId !== "string" || !uuid.test(params.projectId)) return "science_chat_project_invalid";
-  if (method !== "science.chat.list" && (typeof params.conversationId !== "string" || !uuid.test(params.conversationId))) return "science_chat_conversation_invalid";
-  if (params.supportsQueuedSteering !== undefined && typeof params.supportsQueuedSteering !== "boolean") return "science_chat_params_invalid";
-  if (params.ownerRequestId !== undefined && (method !== "science.chat.read" || params.supportsQueuedSteering !== true
-    || typeof params.ownerRequestId !== "string" || !uuid.test(params.ownerRequestId))) return "science_chat_request_invalid";
-  if (method === "science.chat.list" || method === "science.chat.read") return optionalInteger(params, "limit", 1, method === "science.chat.list" ? 50 : 200);
-  if (method === "science.chat.cancel") return typeof params.turnId === "string" && uuid.test(params.turnId) ? null : "science_chat_turn_invalid";
-  if (typeof params.requestId !== "string" || !uuid.test(params.requestId)) return "science_chat_request_invalid";
-  if (typeof params.text !== "string" || !params.text.trim() || params.text.length > 20_000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(params.text)) return "science_chat_text_invalid";
-  return params.locale === undefined || params.locale === "ko" || params.locale === "en" ? null : "science_chat_locale_invalid";
-}
-
 /**
  * Write methods whose end state is the same however often they are asked (the owner's authority answers a repeat with the
  * settled state). They keep the authority path of a write but need no ledger entry, so a resend after a lost answer always
  * reaches the authority instead of waiting on an unsettled key.
  */
-export const MOBILE_BRIDGE_SELF_IDEMPOTENT_WRITE_METHODS: ReadonlySet<string> = new Set(["one.home.check", "science.chat.cancel", "one.phoneTool.answer", "one.companion.work.admit", "one.companion.continuity.request", "one.companion.continuity.cancel", "one.companion.frontTransfer.request", "one.companion.frontTransfer.cancel"]);
+export const MOBILE_BRIDGE_SELF_IDEMPOTENT_WRITE_METHODS: ReadonlySet<string> = new Set(["one.phoneTool.answer"]);
 
 /** State-changing methods require durable replay protection in Desktop main. */
 export const MOBILE_BRIDGE_WRITE_METHODS: ReadonlySet<MobileBridgeMethod> = new Set([
   "notifications.register", "notifications.unregister",
-  "one.home.check", "one.home.deviceKey",
   "chat.attachments.begin", "chat.attachments.chunk", "chat.attachments.finish",
-  "one.supervisor.send", "one.supervisor.startWork", "one.supervisor.startScience",
+  "one.supervisor.send",
   "one.supervisor.control", "one.supervisor.stopReply", "one.supervisor.appearance", "one.avatar.set",
   "one.front.set",
   "one.phoneTool.answer",
-  "one.companion.work.admit", "one.companion.continuity.request", "one.companion.continuity.cancel", "one.companion.frontTransfer.request", "one.companion.frontTransfer.cancel",
-  "science.chat.send", "science.chat.cancel",
   ...MOBILE_GOAL_CONTROL_WRITE_METHODS,
   "device.revokeSelf",
   "connectors.setEnabled",
@@ -621,22 +364,12 @@ export const MOBILE_BRIDGE_WRITE_METHODS: ReadonlySet<MobileBridgeMethod> = new 
   "one.org.markRead",
   "tasks.createProject",
   "tasks.acceptResult",
-  "terminal.takeover",
-  "terminal.release",
-  "terminal.dispatch",
-  "terminal.cancel",
-  "visualSession.create",
-  "visualSession.close",
-  "visualSession.takeover",
-  "visualSession.release",
-  "visualSession.input",
   "one.suggestions.act",
   "workspace.setProject",
   "workspace.clear",
   "one.invoke.start",
   "invoke.start",
   "invoke.steer",
-  "invoke.steerCurrentTurn",
   "invoke.cancel",
   "one.decision.clarify",
   "one.decision.clarifyAnswer",
@@ -649,10 +382,8 @@ export const MOBILE_BRIDGE_WRITE_METHODS: ReadonlySet<MobileBridgeMethod> = new 
   "automations.setRuntime",
   "runtime.setActive",
   "runtime.setRoleMembers",
-  "ontology.attach.resolve",
   "agents.cloudUploadSave",
   "agents.cloudPublishHub",
-  "cloud.setHubPrices",
   "agents.cloudDelete",
   "build.start",
   "build.answer",
@@ -676,7 +407,7 @@ export const MOBILE_BRIDGE_EVENT_NAMES = [
   "build.event",
   // 내용 없이 "무엇이 바뀌었나"만 싣는다(changeSeq·대화 id·안읽음 수). 폰은 내용을 다시 묻는다.
   "mail.updated",
-  // 8초 안에 안 끝난 쓰기를 컴퓨터가 받아 두었다는 한 번의 알림 {requestId, maxMs}. `longOps.v1` 을 알린 폰에만 간다(electron/mobile-bridge/long-ops.ts).
+  // 8초 안에 안 끝난 쓰기를 컴퓨터가 받아 두었다는 한 번의 알림 {requestId, maxMs}(electron/mobile-bridge/long-ops.ts).
   "request.accepted",
 ] as const;
 
@@ -692,17 +423,14 @@ export interface MobileBridgeRpcRequest {
   params: MobileBridgeJsonObject;
 }
 
-/** Paired owner input inherits the exact active invocation's authority. */
-export type MobileBridgeCurrentTurnSteerParams = InvocationCurrentTurnSteerRequest;
-export type MobileBridgeCurrentTurnSteerReceipt = InvocationCurrentTurnSteerReceipt;
-export const MOBILE_CURRENT_TURN_PARAM_KEYS = {
+/** The daemon's invocation-owner control channel (electron/daemon/main.ts) validates its current-turn requests with this closed contract. */
+const MOBILE_CURRENT_TURN_PARAM_KEYS = {
   "invoke.currentTurn": ["chatId"],
   "invoke.steerCurrentTurn": ["chatId", "intentId", "expectedRunId", "text"],
   "invoke.currentTurnSteerReceipt": ["chatId", "intentId"],
 } as const;
 export type MobileBridgeCurrentTurnMethod = keyof typeof MOBILE_CURRENT_TURN_PARAM_KEYS;
 
-/** Shared parser and native authority both validate this closed contract. */
 export function validateMobileCurrentTurnParams(method: MobileBridgeCurrentTurnMethod,
   params: Record<string, unknown>): string | null {
   if (!hasOnlyKeys(params, MOBILE_CURRENT_TURN_PARAM_KEYS[method])) return `${method} contains unsupported fields`;
@@ -761,30 +489,6 @@ export type MobileBridgeTurnAgentTargetDto =
   | { source: "local"; entityKind: "agent"; agentId: string }
   | { source: "cloud" | "hub"; entityKind: "agent"; slug: string };
 
-/**
- * Closed first-turn contract for the consumer-facing One surface on Mobile.
- *
- * The phone deliberately cannot select a chat owner, agent, firm,
- * project, runtime, Hub route, durable borrowed target, Task, Profile, or
- * Memory capability. Desktop Main creates the conversation and derives every
- * such authority from its current authenticated host state. Permission is an
- * optional explicit user override; omission leaves the normal One choice to
- * Desktop Main. Goal, Plan, Network, and Live are also optional explicit
- * overrides. Omission means One decides for that turn.
- */
-export interface MobileBridgeOneInvokeStartParams {
-  schemaVersion: 1;
-  userPrompt: string;
-  permissions?: "read" | "write" | "full";
-  planMode?: boolean;
-  goalMode?: boolean;
-  networkMode?: boolean;
-  liveMode?: boolean;
-  taskForceTargets?: MobileBridgeTurnAgentTargetDto[];
-  images?: MobileBridgeImageAttachmentDto[];
-  fileGroupId?: string;
-}
-
 /** Exact accepted start identity. Any later Task is projected by snapshot.updated. */
 export interface MobileBridgeOneInvokeStartReceiptDto {
   schemaVersion: 1;
@@ -793,233 +497,11 @@ export interface MobileBridgeOneInvokeStartReceiptDto {
   runId: string;
 }
 
-/**
- * The Mobile terminal is a capability projection, not a shell transport.
- * Desktop may expose these DTOs only when it already has an authoritative
- * terminal controller. In particular, no cwd, environment, executable path,
- * provider session, or raw process handle crosses this contract.
- */
-export type MobileBridgeTerminalOwner = "agent" | "mobile" | "none";
-export type MobileBridgeTerminalRisk = "safe" | "dangerous";
-export type MobileBridgeTerminalRefusalCode =
-  | "terminal_unavailable"
-  | "terminal_offline"
-  | "terminal_not_found"
-  | "terminal_owner_conflict"
-  | "terminal_epoch_conflict"
-  | "terminal_preview_required"
-  | "terminal_preview_expired"
-  | "terminal_approval_required"
-  | "terminal_request_not_found"
-  | "terminal_control_unavailable";
-
-export interface MobileBridgeTerminalRefusalDto {
-  schemaVersion: 1;
-  status: "refused";
-  code: MobileBridgeTerminalRefusalCode;
-  message: string;
-}
-
-export type MobileBridgeTerminalWriteMethod =
-  | "terminal.takeover"
-  | "terminal.release"
-  | "terminal.dispatch"
-  | "terminal.cancel";
-
-/** Exact negative receipt for one protected terminal write. */
-export interface MobileBridgeTerminalWriteRefusalDto
-  extends MobileBridgeTerminalRefusalDto {
-  method: MobileBridgeTerminalWriteMethod;
-  terminalId: string;
-  idempotencyKey: string;
-}
-
-export interface MobileBridgeTerminalLineDto {
-  seq: number;
-  stream: "stdout" | "stderr" | "system";
-  text: string;
-}
-
-export interface MobileBridgeTerminalReadDto {
-  schemaVersion: 1;
-  terminalId: string;
-  status: "ready" | "busy" | "unavailable";
-  owner: MobileBridgeTerminalOwner;
-  ownerEpoch: number;
-  lines: MobileBridgeTerminalLineDto[];
-  nextSeq: number;
-  truncated: boolean;
-  refusal?: MobileBridgeTerminalRefusalDto;
-  /** Live previews let Mobile resume the same protected intent after remount. */
-  pendingPreviews?: MobileBridgeTerminalPreviewDto[];
-  /** Recent exact requests reconcile response loss and restore cancellation. */
-  requests?: MobileBridgeTerminalRequestDto[];
-}
-
-export interface MobileBridgeTerminalRequestDto {
-  requestId: string;
-  status: "queued" | "running" | "completed" | "cancelled";
-  startedAt: string;
-}
-
-export interface MobileBridgeTerminalPreviewDto {
-  schemaVersion: 1;
-  terminalId: string;
-  previewId: string;
-  /** Present for dangerous commands that have an outstanding live approval. */
-  approvalId?: string;
-  command: string;
-  risk: MobileBridgeTerminalRisk;
-  requiresApproval: boolean;
-  ownerEpoch: number;
-  expiresAt: string;
-}
-
-export interface MobileBridgeTerminalTakeoverDto {
-  schemaVersion: 1;
-  terminalId: string;
-  owner: "mobile";
-  ownerEpoch: number;
-}
-
-export interface MobileBridgeTerminalReleaseDto {
-  schemaVersion: 1;
-  terminalId: string;
-  owner: "agent";
-  ownerEpoch: number;
-}
-
-export interface MobileBridgeTerminalDispatchDto {
-  schemaVersion: 1;
-  terminalId: string;
-  requestId: string;
-  status: "queued" | "running" | "completed" | "cancelled";
-  ownerEpoch: number;
-}
-
-export interface MobileBridgeTerminalCancelDto {
-  schemaVersion: 1;
-  terminalId: string;
-  requestId: string;
-  status: "cancelled";
-  ownerEpoch: number;
-}
-
-export type MobileBridgeVisualInputOwner = "desktop" | "mobile";
-
-export interface MobileBridgeVisualSourceDto {
-  sourceId: "agentlas-main-window";
-  sourceGeneration: string;
-  layoutId: string;
-  width: number;
-  height: number;
-  scaleFactor: number;
-  colorSpace: "srgb";
-}
-
-export interface MobileBridgeVisualSessionDto {
-  schemaVersion: typeof MOBILE_BRIDGE_VISUAL_SESSION_VERSION;
-  visualSessionId: string;
-  sessionEpoch: string;
-  status: "live" | "stale";
-  source: MobileBridgeVisualSourceDto;
-  inputOwner: MobileBridgeVisualInputOwner;
-  ownerEpoch: number;
-  leaseExpiresAt: string | null;
-  nextInputSeq: number;
-  latestFrameId: string | null;
-  latestFrameSeq: number;
-}
-
-export type MobileBridgeVisualSessionRefusalCode =
-  | "visual_unavailable"
-  | "visual_session_not_found"
-  | "visual_session_epoch_conflict"
-  | "visual_source_changed"
-  | "visual_layout_changed"
-  | "visual_frame_stale"
-  | "visual_owner_conflict"
-  | "visual_owner_epoch_conflict"
-  | "visual_lease_expired"
-  | "visual_input_seq_conflict"
-  | "visual_input_unsupported";
-
-export interface MobileBridgeVisualSessionRefusalDto {
-  schemaVersion: typeof MOBILE_BRIDGE_VISUAL_SESSION_VERSION;
-  status: "refused";
-  code: MobileBridgeVisualSessionRefusalCode;
-  message: string;
-  visualSessionId?: string;
-  sessionEpoch?: string;
-  sourceGeneration?: string;
-  layoutId?: string;
-  ownerEpoch?: number;
-  nextInputSeq?: number;
-}
-
-export interface MobileBridgeVisualFrameDto {
-  schemaVersion: typeof MOBILE_BRIDGE_VISUAL_SESSION_VERSION;
-  visualSessionId: string;
-  sessionEpoch: string;
-  frameId: string;
-  frameSeq: number;
-  source: MobileBridgeVisualSourceDto;
-  mimeType: "image/jpeg";
-  byteLength: number;
-  contentSha256: string;
-  capturedAt: string;
-  inputOwner: MobileBridgeVisualInputOwner;
-  ownerEpoch: number;
-  leaseExpiresAt: string | null;
-  nextInputSeq: number;
-}
-
-export type MobileBridgeVisualInputActionDto =
-  | {
-      kind: "pointer";
-      phase: "move" | "click" | "doubleClick";
-      x: number;
-      y: number;
-      button?: "left" | "right" | "middle";
-    }
-  | { kind: "scroll"; x: number; y: number; deltaX: number; deltaY: number }
-  | { kind: "key"; key: string; modifiers?: Array<"alt" | "control" | "meta" | "shift"> }
-  | { kind: "shortcut"; key: string; modifiers: Array<"alt" | "control" | "meta" | "shift"> }
-  | { kind: "composition"; phase: "start" | "update" | "end"; text?: string }
-  | { kind: "commitText"; text: string }
-  | { kind: "focus" };
-
-export interface MobileBridgeVisualInputReceiptDto {
-  schemaVersion: typeof MOBILE_BRIDGE_VISUAL_SESSION_VERSION;
-  status: "accepted";
-  visualSessionId: string;
-  sessionEpoch: string;
-  sourceGeneration: string;
-  layoutId: string;
-  consumedFrameId: string;
-  acceptedInputSeq: number;
-  nextInputSeq: number;
-  ownerEpoch: number;
-  frameInvalidated: boolean;
-  observedAt: string;
-}
-
 export interface MobileBridgeImageAttachmentDto {
   mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
   name?: string;
   /** Pure base64, never a data URL. Desktop decodes and enforces 5 MiB. */
   data: string;
-}
-
-/** Secret-free installed MCP inventory shown in One's Mobile composer. */
-export interface MobileBridgePluginDto {
-  id: string;
-  name: string;
-  nameEn: string;
-  description: string;
-  descriptionEn: string;
-  enabled: boolean;
-  ready: boolean;
 }
 
 /**
@@ -1142,15 +624,12 @@ export interface MobileBridgeRpcErrorBody {
     | "response_too_large"
     | "request_timeout"
     // A write refused before anything ran because the chat was not ready yet (server.ts mobileBridgeNotReadyRefusal):
-    // retryable, never stored as the command's final answer. Old phones read it as an ordinary retryable failure.
+    // retryable, never stored as the command's final answer.
     | "desktop_not_ready"
-    // An owner message into a room the personal agent runs (capability personalAgentRoomsV1). Not retryable: the phone points
-    // the owner at the personal agent. An older phone reads it as an ordinary refusal.
+    // An owner message into a room the personal agent runs (chat field supervisedByPersonalAgent). Not retryable: the phone points
+    // the owner at the personal agent.
     | "supervised_room_read_only"
-    // The personal agent's home is moving (`one_sealed`) or has moved (`one_away`): only to a phone that announced `oneHome.v1`; others keep `authority_error`.
-    | "one_sealed"
-    | "one_away"
-    // A refusal the owner can act on, for a phone that reported refusal.specific.v1 (shared/mobile-bridge-refusal.ts).
+    // A refusal the owner can act on (shared/mobile-bridge-refusal.ts).
     | MobileBridgeSpecificRefusalCode
     | OneVaultErrorCode
     | OneProviderRemoteErrorCode;
@@ -1275,15 +754,6 @@ export interface MobileBridgeToolPayloadPageDto {
   nextOffset: number | null;
 }
 
-export interface MobileBridgeInvocationActivityPageDto {
-  chatId: string;
-  runId: string;
-  source: "retained" | "history-preview" | "unavailable";
-  events: Array<{ id: string; sequence: number; occurredAt?: string; event: MobileBridgeInvocationEventDto }>;
-  nextCursor: string | null;
-  hasMore: boolean;
-}
-
 export interface MobileBridgeInvocationArtifactDto {
   /** Exact Main-owned binding only; never a local path or preview capability. */
   taskId: string;
@@ -1361,7 +831,7 @@ export interface MobileBridgeInvocationEventDto {
   oneArtifacts?: MobileBridgeInvocationArtifactDto[];
   /** Main-sanitized, non-executable semantic result shared with Flutter. */
   surface?: OneSurfaceManifestV1;
-  /** kind:"plan" only, and only to a phone that reported "plan.checklist.v1": the complete bounded checklist. */
+  /** kind:"plan" only (the live stream and invoke.attach): the complete bounded checklist. */
   plan?: { entries: Array<{ text: string; activeText?: string; status: "pending" | "in_progress" | "completed" }> };
 }
 
@@ -1530,9 +1000,6 @@ export interface MobileBridgeProjectDto {
   updatedAt: string;
 }
 
-/** Rich fields are populated only by projects.get, never by snapshot/list projection. */
-export type MobileBridgeProjectDetailDto = MobileBridgeProjectDto;
-
 export interface MobileBridgeProjectFilePreviewDto {
   fileRef: string;
   mimeType: string;
@@ -1560,33 +1027,6 @@ export interface MobileBridgeProjectAgentPoolMemberInput {
   releaseId?: string | null;
 }
 
-export interface MobileBridgeProjectAgentPoolParams {
-  projectId: string;
-  /** Stable display order only. No pool row owns the Work session. */
-  members: MobileBridgeProjectAgentPoolMemberInput[];
-  /**
-   * Ordered `source:entityKind:targetId:releaseId` keys observed before editing.
-   * A mismatch means Desktop restaffed the project meanwhile, and the write is
-   * refused instead of overwriting the newer pool.
-   */
-  expectedMemberKeys: string[];
-}
-
-export interface MobileBridgeProjectTaskStartParams {
-  projectId: string;
-  title?: string;
-}
-
-export interface MobileBridgeProjectTaskStartReceiptDto {
-  projectId: string;
-  taskId: string;
-  chatId: string;
-  title: string;
-  controllerAgentId: string;
-  /** Exact durable Work chat created by this action; Mobile must validate it before pin/invoke. */
-  chat: MobileBridgeChatDto;
-}
-
 export interface MobileBridgeChatDto {
   id: string;
   /** Main-owned origin marker. Titles or coordinator names are never used to infer this. */
@@ -1594,7 +1034,7 @@ export interface MobileBridgeChatDto {
   /** The personal One's own conversation (one_supervisor_conversations binding); absent otherwise. */
   personalOneConversation?: true;
   /**
-   * A room the personal agent opened and runs (owner 2026-10-27; bridge.ready capability personalAgentRoomsV1). The owner
+   * A room the personal agent opened and runs (owner 2026-10-27). The owner
    * reads it and talks to the personal agent instead: an owner message into it is refused with error code
    * supervised_room_read_only. Approval and question answers still reach it. Absent otherwise and on older hosts.
    */
@@ -1710,7 +1150,7 @@ export interface MobileBridgeChatMessageDto {
   speakerAgentId?: string;
   /** Existing room receipt enriched from an exact internal delegation; never a prompt run binding. */
   hostNotice?: Extract<import("./types").ChatHostNotice, { purpose: "one-dispatch-link" | "one-dispatch-result" }>
-    /** Only to a phone that reported thread.composition.v1; never carries `withdrawn` (such rows are not sent). */
+    /** Only on a history page; never carries `withdrawn` (such rows are not sent). */
     | { purpose: "automation-report"; runId: string; automationId: string };
   text: string;
   createdAt: string;
@@ -1793,29 +1233,6 @@ export interface MobileBridgeContextSnapshotDto {
   overAttributedTokens?: number;
   /** The whole chat so far, never mixed into the window above. */
   sessionCumulative?: { requests: number; inputTokens: number; outputTokens: number; unmeasuredRequests: number };
-}
-
-/**
- * Read-only, restart-safe projection of the newest completed run for one exact
- * canonical Task. This is intentionally fetched on demand instead of being
- * embedded in every chat snapshot, because a Surface may be up to 512 KiB.
- */
-export interface MobileBridgeTaskResultSnapshotDto {
-  taskId: string;
-  taskVersion: number;
-  taskStatus: "partial" | "completed";
-  taskUpdatedAt: string;
-  chatId: string;
-  runId: string;
-  receipt: {
-    status: "completed";
-    startedAt: string;
-    updatedAt: string;
-    finishedAt: string;
-    eventCount: number;
-  };
-  /** Null for a valid plain-text result that did not produce a semantic Surface. */
-  surface: OneSurfaceManifestV1 | null;
 }
 
 export interface MobileBridgePairingTaskDto {
@@ -2251,15 +1668,6 @@ export function isMobileBridgeOneImprovementProofDto(value: unknown): value is M
   return true;
 }
 
-/** Durable-claim acknowledgement only; it never claims the proposed action ran. */
-export interface MobileBridgeDecisionAnswerAcknowledgementDto {
-  contractVersion: typeof ONE_DECISION_CONTRACT_VERSION;
-  decisionId: string;
-  taskId: string;
-  taskVersion: number;
-  status: "answer_claimed";
-}
-
 /** Admission of a non-authorizing clarification turn, not approval resolution. */
 export interface MobileBridgeOneDecisionClarifyReceiptDto {
   status: "accepted";
@@ -2490,8 +1898,7 @@ export interface MobileBridgeHubMarketListingDto {
   ownerName: string | null;
   category: string | null;
   callable: boolean;
-  perCallCredits: number | null;
-  /** Agentlas 2.0 D6: see MobileBridgeAgentDto.registered. */
+  /** Agentlas 2.0 D6 (O78): see MobileBridgeAgentDto.registered. */
   registered?: boolean;
   verifiedInvocations: number | null;
   rating: number | null;
@@ -2519,23 +1926,6 @@ export interface MobileBridgeHubMarketDetailDto {
   status: "ready" | "not-found" | "unavailable" | "identity-conflict";
   listing: MobileBridgeHubMarketListingDto | null;
   checkedAt: string;
-}
-
-export interface MobileBridgeHubLeasePreviewDto {
-  schemaVersion: 1;
-  status: "ready" | "unavailable" | "exact-release-required";
-  listing: MobileBridgeHubMarketListingDto | null;
-  lease: {
-    offered: boolean;
-    active: boolean;
-    perDayCredits: number | null;
-    leasedUntil: string | null;
-    code: string | null;
-  } | null;
-  checkedAt: string;
-  /** A read never authorizes a charge or a lease. */
-  explicitConfirmationRequired: true;
-  purchaseAuthorized: false;
 }
 
 export interface MobileBridgeCloudDeleteResultDto {
@@ -2601,15 +1991,6 @@ export interface MobileBridgeBuildEventDto {
   status: MobileBridgeBuildStatus;
   stage?: string;
   text?: string;
-  questionSetId?: string;
-  questions?: MobileBridgeBuildQuestionDto[];
-  refusal?: MobileBridgeBuildRefusalDto;
-  resumable?: boolean;
-}
-
-export interface MobileBridgeBuildStatusDto {
-  status: MobileBridgeBuildStatus;
-  summary: string | null;
   questionSetId?: string;
   questions?: MobileBridgeBuildQuestionDto[];
   refusal?: MobileBridgeBuildRefusalDto;
@@ -2885,13 +2266,6 @@ export interface MobileBridgeMailUpdatedEventDto {
   unreadInbox: number | null;
 }
 
-export interface MobileBridgeOneProfileMirrorDto {
-  schemaVersion: 1;
-  ok: true;
-  profile: MobileBridgeOneProfileDto;
-  mail: MobileBridgeMailStatusDto | MobileBridgeMailRefusalDto;
-}
-
 export interface MobileBridgeOneBriefingCandidateDto {
   contractVersion: typeof ONE_BRIEFING_CONTRACT_VERSION;
   candidateId: string;
@@ -3029,37 +2403,22 @@ export type MobileBridgeRequestParseResult =
   | { ok: true; value: MobileBridgeRpcRequest }
   | { ok: false; error: MobileBridgeRpcFailure };
 
-const METHOD_SET: ReadonlySet<string> = new Set([...MOBILE_BRIDGE_METHODS, ...MOBILE_BRIDGE_RETIRED_METHODS]);
+const METHOD_SET: ReadonlySet<string> = new Set(MOBILE_BRIDGE_METHODS);
 const EVENT_SET: ReadonlySet<string> = new Set(MOBILE_BRIDGE_EVENT_NAMES);
 const BLOCKED_JSON_KEYS = new Set(["__proto__", "prototype", "constructor"]);
-/** A computer's host id as the server and this desktop write it (web proof.ts `HOST_ID_RE`). */
-const ONE_HOME_HOST_ID_RE = /^host_[a-f0-9]{32}$/;
-/**
- * MB-1 (contracts/trust-root.md section 13, phone 14): the word in `capabilities.oneHomeV1.methods` of a computer whose `one.home.deviceKey` takes `possessionHost`.
- * A phone that does not know the word drops it (the 168 parser keeps only the three names it knows), so the list may grow by it.
- */
-export const ONE_HOME_POSSESSION_HOST_CAPABILITY = "deviceKey.possessionHost";
 const EMPTY_METHODS: ReadonlySet<MobileBridgeMethod> = new Set([
   "one.companion.publicKey",
   "build.active",
   "one.supervisor.snapshot",
   "snapshot.get",
-  "one.home.status",
-  "host.status",
-  "team.list",
   "one.org.get",
-  "firms.list",
-  "projects.list",
   "plugins.list",
   "invoke.activeChats",
-  "confirm.listPending",
-  "automations.list",
   "runtime.detect",
   "runtime.listRoleMembers",
   "hub.borrowable.list",
   "billing.credits",
   "hephaestus.engineToggles",
-  "ontology.projections.list",
   "mail.status",
   "mail.identity",
   "one.profile.get",
@@ -3403,89 +2762,6 @@ function validateTurnAgentTargets(value: unknown): string | null {
   return null;
 }
 
-const ONTOLOGY_SAFE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/+\-]{0,159}$/;
-
-function ontologyRef(value: unknown, field: string): string | null {
-  return typeof value === "string" && ONTOLOGY_SAFE_REF_RE.test(value)
-    ? null
-    : `${field} must be a portable identifier of at most 160 characters`;
-}
-
-function validateOntologyLoadoutEntries(value: unknown): string | null {
-  if (!Array.isArray(value) || value.length > 2) {
-    return "selectedChips must be an array of at most 2 exact releases";
-  }
-  const chipIds = new Set<string>();
-  const kinds = new Set<string>();
-  for (const item of value) {
-    if (!isRecord(item) || !hasOnlyKeys(item, ["chipId", "releaseId", "kind", "state", "availableReleaseId"])) {
-      return "selectedChips contains an unsupported entry";
-    }
-    const error = firstError(
-      ontologyRef(item.chipId, "chipId"),
-      ontologyRef(item.releaseId, "releaseId"),
-      validateEnum(item, "kind", ["operational", "taste"], false),
-      validateEnum(
-        item,
-        "state",
-        ["pending-approval"],
-        false,
-      ),
-      item.availableReleaseId === undefined
-        ? null
-        : ontologyRef(item.availableReleaseId, "availableReleaseId"),
-    );
-    if (error) return error;
-    if (chipIds.has(item.chipId as string) || kinds.has(item.kind as string)) {
-      return "selectedChips may contain at most one operational and one taste chip";
-    }
-    chipIds.add(item.chipId as string);
-    kinds.add(item.kind as string);
-  }
-  return null;
-}
-
-function validateOntologyAttach(params: Record<string, unknown>): string | null {
-  if (!hasOnlyKeys(params, [
-    "schemaVersion",
-    "approvalId",
-    "recommendationId",
-    "agentDefinitionId",
-    "agentReleaseId",
-    "expectedProjectionRevision",
-    "expectedLoadoutRevision",
-    "decision",
-    "selectedChips",
-  ])) {
-    return "ontology.attach.resolve contains unsupported fields";
-  }
-  if (params.schemaVersion !== 1) return "ontology.attach.resolve requires schemaVersion 1";
-  const error = firstError(
-    ontologyRef(params.approvalId, "approvalId"),
-    ontologyRef(params.recommendationId, "recommendationId"),
-    ontologyRef(params.agentDefinitionId, "agentDefinitionId"),
-    ontologyRef(params.agentReleaseId, "agentReleaseId"),
-    ontologyRevision(params.expectedProjectionRevision, "expectedProjectionRevision"),
-    ontologyRevision(params.expectedLoadoutRevision, "expectedLoadoutRevision"),
-    validateEnum(params, "decision", ["approve", "deny"], false),
-    validateOntologyLoadoutEntries(params.selectedChips),
-  );
-  if (error) return error;
-  if (params.decision === "approve" && (params.selectedChips as unknown[]).length === 0) {
-    return "approve requires at least one exact chip release";
-  }
-  if (params.decision === "deny" && (params.selectedChips as unknown[]).length !== 0) {
-    return "deny must not include selected chips";
-  }
-  return null;
-}
-
-function ontologyRevision(value: unknown, field: string): string | null {
-  return typeof value === "string" && /^rev_[a-f0-9]{32}$/.test(value)
-    ? null
-    : `${field} must be a canonical revision`;
-}
-
 const CONTROL_CHARACTERS = /[\u0000-\u001f]/;
 
 const PROJECT_POOL_SOURCES = ["local", "cloud", "hub"] as const;
@@ -3547,118 +2823,6 @@ function validateProjectAgentPool(params: Record<string, unknown>): string | nul
   return null;
 }
 
-const VISUAL_SESSION_ID_RE = /^visual_[a-f0-9-]{36}$/;
-const VISUAL_EPOCH_RE = /^ve_[a-f0-9-]{36}$/;
-const VISUAL_GENERATION_RE = /^vg_[a-f0-9]{16,64}$/;
-const VISUAL_LAYOUT_RE = /^vl_[a-f0-9]{16,64}$/;
-const VISUAL_FRAME_ID_RE = /^vf_[a-f0-9-]{36}$/;
-
-function visualRef(value: unknown, field: string, pattern: RegExp): string | null {
-  return typeof value === "string" && pattern.test(value)
-    ? null
-    : `${field} is not a valid visual-session identity`;
-}
-
-function requiredFiniteNumber(
-  params: Record<string, unknown>,
-  key: string,
-  min: number,
-  max: number,
-): string | null {
-  const value = params[key];
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max
-    ? null
-    : `${key} must be a finite number from ${min} to ${max}`;
-}
-
-function validateVisualSessionRef(
-  params: Record<string, unknown>,
-  allowed: readonly string[],
-): string | null {
-  if (!hasOnlyKeys(params, allowed)) return "visual session request contains unsupported fields";
-  return firstError(
-    visualRef(params.visualSessionId, "visualSessionId", VISUAL_SESSION_ID_RE),
-    visualRef(params.sessionEpoch, "sessionEpoch", VISUAL_EPOCH_RE),
-  );
-}
-
-function validateVisualObservationRef(params: Record<string, unknown>): string | null {
-  return firstError(
-    visualRef(params.sourceGeneration, "sourceGeneration", VISUAL_GENERATION_RE),
-    visualRef(params.layoutId, "layoutId", VISUAL_LAYOUT_RE),
-    visualRef(params.frameId, "frameId", VISUAL_FRAME_ID_RE),
-  );
-}
-
-function validateVisualInputAction(value: unknown): string | null {
-  if (!isRecord(value) || typeof value.kind !== "string") {
-    return "action must be a visual input object";
-  }
-  switch (value.kind) {
-    case "pointer":
-      return hasOnlyKeys(value, ["kind", "phase", "x", "y", "button"])
-        ? firstError(
-            validateEnum(value, "phase", ["move", "click", "doubleClick"], false),
-            requiredFiniteNumber(value, "x", 0, 16_384),
-            requiredFiniteNumber(value, "y", 0, 16_384),
-            validateEnum(value, "button", ["left", "right", "middle"]),
-          )
-        : "pointer action contains unsupported fields";
-    case "scroll":
-      return hasOnlyKeys(value, ["kind", "x", "y", "deltaX", "deltaY"])
-        ? firstError(
-            requiredFiniteNumber(value, "x", 0, 16_384),
-            requiredFiniteNumber(value, "y", 0, 16_384),
-            requiredFiniteNumber(value, "deltaX", -8_192, 8_192),
-            requiredFiniteNumber(value, "deltaY", -8_192, 8_192),
-          )
-        : "scroll action contains unsupported fields";
-    case "key":
-    case "shortcut": {
-      if (!hasOnlyKeys(value, ["kind", "key", "modifiers"])) {
-        return `${value.kind} action contains unsupported fields`;
-      }
-      const modifiers = value.modifiers;
-      if (modifiers !== undefined && (
-        !Array.isArray(modifiers)
-        || modifiers.length > 4
-        || modifiers.some((item) => !["alt", "control", "meta", "shift"].includes(String(item)))
-        || new Set(modifiers).size !== modifiers.length
-      )) {
-        return "modifiers must be unique supported modifier names";
-      }
-      if (value.kind === "shortcut" && (!Array.isArray(modifiers) || modifiers.length === 0)) {
-        return "shortcut requires at least one modifier";
-      }
-      return requiredString(value, "key", 64);
-    }
-    case "composition":
-      return hasOnlyKeys(value, ["kind", "phase", "text"])
-        ? firstError(
-            validateEnum(value, "phase", ["start", "update", "end"], false),
-            value.phase === "start"
-              ? (value.text === undefined ? null : "composition start must not include text")
-              : optionalString(value, "text", 4_000),
-          )
-        : "composition action contains unsupported fields";
-    case "commitText":
-      return hasOnlyKeys(value, ["kind", "text"])
-        ? requiredText(value, "text", 4_000)
-        : "commitText action contains unsupported fields";
-    case "focus":
-      return hasOnlyKeys(value, ["kind"])
-        ? null
-        : "focus action contains unsupported fields";
-    default:
-      return "visual input kind is unsupported";
-  }
-}
-
-/** Optional ceiling a phone sends to say it can take Science videos up to that size (default 64 MiB when absent). */
-function scienceVideoMaxBytesValid(value: unknown): boolean {
-  return value === undefined || Number.isSafeInteger(value) && Number(value) >= 1 && Number(value) <= 192 * 1024 * 1024;
-}
-
 function validateParams(method: MobileBridgeMethod, params: Record<string, unknown>): string | null {
   if (method === "notifications.register" || method === "notifications.unregister") return validateMobilePushParams(method, params);
   if (!isMobileBridgeJsonValue(params)) return "params must contain only bounded JSON values";
@@ -3679,19 +2843,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
   }
 
   switch (method) {
-    case "one.home.check":
-      return hasOnlyKeys(params, ["reason"]) && (params.reason === "phone_approved" || params.reason === "pointer_changed")
-        ? null : "one.home.check accepts only reason phone_approved or pointer_changed";
-    case "one.home.deviceKey":
-      return hasOnlyKeys(params, ["pub", "kind", "possession", "possessionTs", "label", "possessionHost"])
-        && typeof params.pub === "string" && /^[A-Za-z0-9_-]{43}$/.test(params.pub)
-        && params.kind === "phone"
-        && typeof params.possession === "string" && /^[A-Za-z0-9_-]{86}$/.test(params.possession)
-        && typeof params.possessionTs === "number" && Number.isSafeInteger(params.possessionTs) && params.possessionTs > 0
-        && (params.label === undefined || (typeof params.label === "string" && params.label.length <= 32))
-        // MB-1: the computer the possession was signed FOR (contracts/trust-root.md section 13). Optional: a phone that does not send it signs the text it always did.
-        && (params.possessionHost === undefined || (typeof params.possessionHost === "string" && ONE_HOME_HOST_ID_RE.test(params.possessionHost)))
-        ? null : "one.home.deviceKey accepts only pub, kind phone, possession, possessionTs, an optional label of 32 characters and an optional possessionHost";
     case "request.status": {
       if (!hasOnlyKeys(params, ["requestId", "idempotencyKey", "method", "params"])) {
         return "request.status accepts only the exact original request envelope";
@@ -3712,67 +2863,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         validateParams(originalMethod, params.params),
       );
     }
-    case "visualSession.create":
-      return hasOnlyKeys(params, ["schemaVersion", "requestedWidth", "requestedHeight", "devicePixelRatio"])
-        ? firstError(
-            params.schemaVersion === MOBILE_BRIDGE_VISUAL_SESSION_VERSION
-              ? null
-              : "visualSession.create requires schemaVersion 2",
-            optionalInteger(params, "requestedWidth", 320, 1_600),
-            optionalInteger(params, "requestedHeight", 240, 1_200),
-            params.devicePixelRatio === undefined
-              ? null
-              : requiredFiniteNumber(params, "devicePixelRatio", 0.5, 4),
-          )
-        : "visualSession.create contains unsupported fields";
-    case "visualSession.get":
-    case "visualSession.close":
-      return validateVisualSessionRef(params, ["visualSessionId", "sessionEpoch"]);
-    case "visualSession.frame":
-      return firstError(
-        validateVisualSessionRef(params, [
-          "visualSessionId", "sessionEpoch", "maxWidth", "maxHeight",
-        ]),
-        optionalInteger(params, "maxWidth", 320, 1_600),
-        optionalInteger(params, "maxHeight", 240, 1_200),
-      );
-    case "visualSession.takeover":
-      return firstError(
-        validateVisualSessionRef(params, [
-          "visualSessionId", "sessionEpoch", "sourceGeneration", "layoutId",
-          "frameId", "expectedOwnerEpoch",
-        ]),
-        validateVisualObservationRef(params),
-        params.expectedOwnerEpoch === undefined
-          ? "expectedOwnerEpoch is required"
-          : optionalInteger(params, "expectedOwnerEpoch", 0, Number.MAX_SAFE_INTEGER),
-      );
-    case "visualSession.release":
-      return firstError(
-        validateVisualSessionRef(params, ["visualSessionId", "sessionEpoch", "ownerEpoch"]),
-        params.ownerEpoch === undefined
-          ? "ownerEpoch is required"
-          : optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER),
-      );
-    case "visualSession.input":
-      return firstError(
-        validateVisualSessionRef(params, [
-          "visualSessionId", "sessionEpoch", "sourceGeneration", "layoutId", "frameId",
-          "ownerEpoch", "inputSeq", "action",
-        ]),
-        validateVisualObservationRef(params),
-        params.ownerEpoch === undefined
-          ? "ownerEpoch is required"
-          : optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER),
-        params.inputSeq === undefined
-          ? "inputSeq is required"
-          : optionalInteger(params, "inputSeq", 1, Number.MAX_SAFE_INTEGER),
-        validateVisualInputAction(params.action),
-      );
-    case "chats.listRecent":
-      return hasOnlyKeys(params, ["limit"])
-        ? optionalInteger(params, "limit", 1, 100)
-        : "chats.listRecent accepts only limit";
     case "chats.get":
     case "chats.archive":
     case "chats.unarchive":
@@ -3876,60 +2966,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
               : optionalInteger(params, "expectedVersion", 1, Number.MAX_SAFE_INTEGER),
           )
         : "tasks.latestResult accepts only taskId, chatId, and expectedVersion";
-    case "terminal.read":
-      return hasOnlyKeys(params, ["terminalId", "sinceSeq", "limit"])
-        ? firstError(
-            requiredString(params, "terminalId", 160),
-            optionalInteger(params, "sinceSeq", 0, Number.MAX_SAFE_INTEGER),
-            optionalInteger(params, "limit", 1, 500),
-          )
-        : "terminal.read accepts only terminalId, sinceSeq, and limit";
-    case "terminal.preview":
-      return hasOnlyKeys(params, ["terminalId", "command"])
-        ? firstError(
-            requiredString(params, "terminalId", 160),
-            requiredText(params, "command", 4_000),
-          )
-        : "terminal.preview accepts only terminalId and command";
-    case "terminal.takeover":
-      return hasOnlyKeys(params, ["terminalId", "expectedOwnerEpoch"])
-        ? firstError(
-            requiredString(params, "terminalId", 160),
-            params.expectedOwnerEpoch === undefined
-              ? "expectedOwnerEpoch is required"
-              : optionalInteger(params, "expectedOwnerEpoch", 0, Number.MAX_SAFE_INTEGER),
-          )
-        : "terminal.takeover accepts only terminalId and expectedOwnerEpoch";
-    case "terminal.release":
-      return hasOnlyKeys(params, ["terminalId", "ownerEpoch"])
-        ? firstError(
-            requiredString(params, "terminalId", 160),
-            params.ownerEpoch === undefined
-              ? "ownerEpoch is required"
-              : optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER),
-          )
-        : "terminal.release accepts only terminalId and ownerEpoch";
-    case "terminal.dispatch":
-      return hasOnlyKeys(params, ["terminalId", "ownerEpoch", "previewId", "approvalId"])
-        ? firstError(
-            requiredString(params, "terminalId", 160),
-            params.ownerEpoch === undefined
-              ? "ownerEpoch is required"
-              : optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER),
-            requiredString(params, "previewId", 160),
-            optionalString(params, "approvalId", 160),
-          )
-        : "terminal.dispatch accepts only terminalId, ownerEpoch, previewId, and approvalId";
-    case "terminal.cancel":
-      return hasOnlyKeys(params, ["terminalId", "ownerEpoch", "requestId"])
-        ? firstError(
-            requiredString(params, "terminalId", 160),
-            params.ownerEpoch === undefined
-              ? "ownerEpoch is required"
-              : optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER),
-            requiredString(params, "requestId", 160),
-          )
-        : "terminal.cancel accepts only terminalId, ownerEpoch, and requestId";
     case "one.artifacts.recent":
       return hasOnlyKeys(params, ["chatId", "limit", "cursor"])
         ? firstError(
@@ -3968,32 +3004,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         : "attachment_chunk_fields_invalid";
     case "chat.attachments.finish":
       return hasOnlyKeys(params,["uploadId"]) ? requiredString(params,"uploadId",36) : "attachment_finish_fields_invalid";
-    case "science.video.has":
-      return hasOnlyKeys(params, ["projectId", "conversationId", "messageIds", "maxBytes"]) && scienceVideoMaxBytesValid(params.maxBytes)
-        && typeof params.projectId === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(params.projectId)
-        && typeof params.conversationId === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(params.conversationId)
-        && Array.isArray(params.messageIds) && params.messageIds.length <= 200
-        && params.messageIds.every(id => typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))
-        && new Set(params.messageIds).size === params.messageIds.length ? null : "science_video_scope_invalid";
-    case "science.video.list":
-    case "science.video.open": {
-      const fields = method === "science.video.list" ? ["projectId", "conversationId", "messageId", "cursor", "maxBytes"] : ["projectId", "conversationId", "messageId", "runId", "outputId", "transferId"];
-      const isUuid = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
-      if (!hasOnlyKeys(params, fields) || !isUuid(params.projectId) || !isUuid(params.conversationId) || !isUuid(params.messageId)) return "science_video_scope_invalid";
-      if (method === "science.video.open") return isUuid(params.runId) && isUuid(params.outputId)
-        && typeof params.transferId === "string" && /^[0-9a-f]{64}$/.test(params.transferId) ? null : "science_video_output_invalid";
-      if (!scienceVideoMaxBytesValid(params.maxBytes)) return "science_video_scope_invalid";
-      return params.cursor === undefined || isRecord(params.cursor) && hasOnlyKeys(params.cursor, ["runId", "outputId"])
-        && isUuid(params.cursor.runId) && isUuid(params.cursor.outputId) ? null : "science_video_cursor_invalid";
-    }
-    case "science.video.prepare":
-    case "science.video.close":
-      return hasOnlyKeys(params, ["transferId"]) && typeof params.transferId === "string" && /^[0-9a-f]{64}$/.test(params.transferId)
-        ? null : "science_video_transfer_invalid";
-    case "science.video.chunk":
-      return hasOnlyKeys(params, ["transferId", "offset"]) && typeof params.transferId === "string" && /^[0-9a-f]{64}$/.test(params.transferId)
-        && Number.isSafeInteger(params.offset) && Number(params.offset) >= 0 && Number(params.offset) < 192 * 1024 * 1024
-        && Number(params.offset) % (1024 * 1024) === 0 ? null : "science_video_range_invalid";
     case "one.video.open":
       return hasOnlyKeys(params, ["taskId", "taskVersion", "chatId", "runId", "manifestId", "artifactRef", "transferId"])
         ? firstError(typeof params.transferId === "string" && /^[0-9a-f]{64}$/.test(params.transferId) ? null : "video_transfer_invalid", requiredString(params, "taskId", 160), optionalInteger(params, "taskVersion", 1, Number.MAX_SAFE_INTEGER),
@@ -4065,10 +3075,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return hasOnlyKeys(params, ["chatId"])
         ? requiredString(params, "chatId")
         : "workspace.clear accepts only chatId";
-    case "invoke.history":
-      return hasOnlyKeys(params, ["chatId", "limit"])
-        ? firstError(requiredString(params, "chatId"), optionalInteger(params, "limit", 1, 200))
-        : "invoke.history accepts only chatId and limit";
     case "one.supervisor.historyPage":
     case "invoke.historyPage":
       return hasOnlyKeys(params, ["chatId", "limit", "cursor"])
@@ -4111,11 +3117,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return hasOnlyKeys(params, ["chatId"])
         ? requiredString(params, "chatId")
         : "composer.context accepts only chatId";
-    case "science.chat.list":
-    case "science.chat.read":
-    case "science.chat.send":
-    case "science.chat.cancel":
-      return validateMobileScienceChatParams(method, params);
     case "one.phoneTool.pending":
       return hasOnlyKeys(params, ["runId"]) ? requiredString(params, "runId", 128) : "phone_tool_input_invalid";
     case "one.phoneTool.answer":
@@ -4127,22 +3128,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return hasOnlyKeys(params, ["purpose", "binding"]) &&
         (params.purpose === "enroll" || params.purpose === "run" || params.purpose === "handoff") && isRecord(params.binding) &&
         JSON.stringify(params.binding).length <= 4096 ? null : "companion_proof_input_invalid";
-    case "one.companion.continuity.request":
-    case "one.companion.continuity.status":
-    case "one.companion.continuity.cancel":
-      return hasOnlyKeys(params, ["binding"]) && isRecord(params.binding) && JSON.stringify(params.binding).length <= 4096
-        ? null : "continuity_input_invalid";
-    case "one.companion.frontTransfer.request":
-    case "one.companion.frontTransfer.status":
-    case "one.companion.frontTransfer.cancel":
-      return hasOnlyKeys(params, ["binding"]) && isRecord(params.binding) && JSON.stringify(params.binding).length <= 4096
-        ? null : "front_transfer_input_invalid";
-    case "one.companion.work.admit":
-      return hasOnlyKeys(params, ["grant", "binding", "payload"]) && typeof params.grant === "string" && params.grant.length <= 4096 &&
-        isRecord(params.binding) && JSON.stringify(params.binding).length <= 4096 && typeof params.payload === "string" && params.payload.length <= 80 * 1024
-        ? null : "companion_work_input_invalid";
-    case "one.companion.work.receipt":
-      return hasOnlyKeys(params, ["commandId"]) ? requiredString(params, "commandId", 128) : "companion_work_input_invalid";
     case "one.companion.work.fullPart":
       return hasOnlyKeys(params, ["commandId", "index", "limit"]) && !requiredString(params, "commandId", 128) &&
         Number.isSafeInteger(params.index) && Number(params.index) >= 0 && Number(params.index) <= 1_000_000 &&
@@ -4155,8 +3140,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         return null;
       } catch (error) { return error instanceof Error ? error.message : "supervisor_input_invalid"; }
     case "one.supervisor.send":
-    case "one.supervisor.startWork":
-    case "one.supervisor.startScience":
     case "one.supervisor.control":
     case "one.supervisor.appearance":
     case "one.supervisor.stopReply": {
@@ -4178,12 +3161,7 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
           const attachmentError = firstError(validateImageAttachments(params.images), optionalString(params, "fileGroupId", 36));
           if (attachmentError) return attachmentError;
         }
-        if (method === "one.supervisor.startWork" && params.doneWhen !== undefined &&
-            (!Array.isArray(params.doneWhen) || params.doneWhen.length > SUPERVISOR_DONE_WHEN_LIMITS.items ||
-             params.doneWhen.some(item => typeof item !== "string" || !item.trim() || item.length > SUPERVISOR_DONE_WHEN_LIMITS.chars || /\u0000/u.test(item)))) {
-          return "supervisor_done_when_invalid";
-        }
-        if (params.projectId !== undefined || method === "one.supervisor.startScience") supervisorIdentifier(params.projectId);
+        if (params.projectId !== undefined) supervisorIdentifier(params.projectId);
         if (params.permissions !== undefined && !["read","write","full"].includes(String(params.permissions))) return "supervisor_permission_invalid";
         return params.runtimeSelection === undefined ? null : validateRuntimeSelectionValue(params.runtimeSelection,"orchestrator");
       } catch (error) { return error instanceof Error ? error.message : "supervisor_input_invalid"; }
@@ -4210,10 +3188,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
           ? null
           : validateRuntimeSelectionValue(params.runtimeSelection, "orchestrator"),
       );
-    case "invoke.currentTurn":
-    case "invoke.steerCurrentTurn":
-    case "invoke.currentTurnSteerReceipt":
-      return validateMobileCurrentTurnParams(method, params);
     case "invoke.start":
       if (params.expectedDecisionContractVersion === MOBILE_CANONICAL_QUESTION_CONTRACT) return validateMobileCanonicalQuestionAnswer(params);
       if (!hasOnlyKeys(params, ["runId", "chatId", "userPrompt", "locale", "permissions", "planMode", "goalMode", "networkMode", "appsGenerateMode", "stormbreakerMode", "taskForceTargets", "images", "fileGroupId", "runtimeSelection", "expectedQuestionMessageId", "expectedTaskId", "expectedTaskVersion", "expectedDecisionContractVersion", "expectedAuthoritativeHostRef", "expectedDecisionCreatedAt", "expectedDecisionOptionLabels", "expectedDecisionSelectionIndexes", "expectedDecisionOtherText", "expectedDecisionBindingDigest", "expectedDecisionOwnerConfirmed"])) {
@@ -4374,14 +3348,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         : "connectors.install accepts only catalogId";
     case "connectors.test":
       return hasOnlyKeys(params, ["id"]) ? requiredString(params, "id") : "connectors.test accepts only id";
-    case "device.capabilities": {
-      if (!hasOnlyKeys(params, ["capabilities"])) return "device.capabilities accepts only capabilities";
-      const list = params.capabilities;
-      return Array.isArray(list) && list.length <= 16
-        && list.every((item) => typeof item === "string" && /^[a-z][A-Za-z0-9.-]{0,63}$/.test(item))
-        ? null
-        : "capabilities must be up to 16 short names";
-    }
     case "automations.toggle":
       return hasOnlyKeys(params, ["id", "enabled"])
         ? firstError(requiredString(params, "id"), params.enabled === true || params.enabled === false ? null : "enabled must be a boolean")
@@ -4390,10 +3356,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return hasOnlyKeys(params, ["id", "limit"])
         ? firstError(requiredString(params, "id"), optionalInteger(params, "limit", 1, 200))
         : "automations.listRuns accepts only id and limit";
-    case "usage.snapshot":
-      return hasOnlyKeys(params, ["force"])
-        ? optionalBoolean(params, "force")
-        : "usage.snapshot accepts only force";
     case "runtime.setActive": {
       if (!hasOnlyKeys(params, [
         "kind",
@@ -4457,7 +3419,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         typeof release.packageHash === "string" && /^[a-f0-9]{64}$/.test(release.packageHash) ? null : "Invalid Hub package hash");
     }
     case "hub.detail":
-    case "hub.leasePreview":
       return hasOnlyKeys(params, ["slug"])
         ? requiredString(params, "slug", 160)
         : `${method} accepts only slug`;
@@ -4470,8 +3431,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
             optionalBoolean(params, "offline"),
           )
         : "hephaestus.routePreview contains unsupported fields";
-    case "ontology.attach.resolve":
-      return validateOntologyAttach(params);
     case "agents.cloudFiles":
       return hasOnlyKeys(params, ["manifestId", "path", "packageHash"])
         ? firstError(
@@ -4506,11 +3465,6 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
             optionalBoolean(params, "publicSourceConsent"),
           )
         : "agents.cloudPublishHub accepts only agentLocalId, idempotencyKey, confirmOverwrite, and publicSourceConsent";
-    case "cloud.setHubPrices": {
-      // Parse an installed client's legacy frame so Main can return the
-      // explicit retirement refusal. No price shape is part of the new API.
-      return null;
-    }
     case "agents.cloudDelete":
       return hasOnlyKeys(params, ["slug", "idempotencyKey"])
         ? firstError(
@@ -4535,10 +3489,7 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       }
       if (params.questionSetRevision !== undefined && params.questionSetRevision !== 2) return "Unsupported questionSetRevision";
       const answers = params.answers;
-      const revision2 = params.questionSetRevision === 2;
-      if (!Array.isArray(answers) || answers.length < (revision2 ? 0 : 1) || answers.length > (revision2 ? 64 : 7)) {
-        return revision2 ? "answers must contain between 0 and 64 entries" : "answers must contain between 1 and 7 entries";
-      }
+      if (!Array.isArray(answers) || answers.length > 64) return "answers must contain between 0 and 64 entries";
       const seenQuestionIds = new Set<string>();
       for (const answer of answers) {
         if (!isRecord(answer) || !hasOnlyKeys(answer, ["questionId", "values"])) {
@@ -4859,9 +3810,6 @@ export function parseMobileBridgeRequest(input: unknown): MobileBridgeRequestPar
   const paramsError = validateParams(input.method, input.params);
   if (paramsError) {
     return { ok: false, error: mobileBridgeFailure(id, "invalid_params", paramsError) };
-  }
-  if (input.method === "one.home.deviceKey" && idempotencyKey === undefined) {
-    return { ok: false, error: mobileBridgeFailure(id, "invalid_params", "one.home.deviceKey requires an idempotencyKey") };
   }
   return {
     ok: true,

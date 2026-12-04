@@ -1,5 +1,5 @@
 import path from "node:path";
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "./builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "./builtin-mcp-launch";
 
 export const AGENTLAS_SYSTEM_TIME_CATALOG_ID = "agentlas-time";
 export const AGENTLAS_SYSTEM_TIME_TOOL_NAMES = ["get_current_time", "convert_time"] as const;
@@ -196,15 +196,6 @@ const LAUNCH = defineBuiltinMcpLaunch("agentlas-system-time", SYSTEM_TIME_SERVER
 
 export function systemTimeMcpLaunchArgs(): string[] {
   return LAUNCH.launchArgs();
-}
-
-/** Gate assertion only (not part of authenticity): the launch is a fixed loader and a path, whatever the source size. */
-export function systemTimeMcpLaunchWithinBudget(): boolean {
-  return JSON.stringify(systemTimeMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS;
-}
-
-export function systemTimeMcpSourceDigest(): string {
-  return LAUNCH.sourceSha256;
 }
 
 /**

@@ -115,6 +115,3 @@ export async function answerAppCallWithin<T>(key: string, start: () => Promise<T
     current.waiters -= 1;
   }
 }
-
-/** Gate-only: forget every running and kept call. */
-export function resetAppCallsForTests(): void { inflight.clear(); finished.clear(); }

@@ -15,10 +15,6 @@ const QUIET_HOST_STATUSES: ReadonlySet<HostStatusKind> = new Set([
   "recovered",
 ]);
 
-export function isQuietHostStatus(notice: ChatHostNotice | undefined): notice is Extract<ChatHostNotice, { purpose: "host-status" }> {
-  return notice?.purpose === "host-status" && QUIET_HOST_STATUSES.has(notice.status);
-}
-
 /**
  * Housekeeping (native-harness 04 §2, notyet NH26): the host's own check / continue / wait / cycle / resume / retry /
  * pause lines, its continuation requests, and One waking to review handed-off work. Decided by the typed notice the

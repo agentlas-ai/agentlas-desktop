@@ -1,12 +1,4 @@
 /** The descriptions are fixed release content; the host owns all device authority. */
-export const ONE_PHONE_TOOL_MODULE = {
-  id: "one.phone.tools",
-  revision: 1,
-  stability: "fixed-policy",
-  changeTriggers: ["release"],
-  order: 0,
-} as const;
-
 export const ONE_PHONE_TOOLS = [
   {
     name: "phone_location_get",

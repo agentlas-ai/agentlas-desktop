@@ -4,11 +4,10 @@
  * Every error the Desktop authority throws reached the phone as `authority_error` / "Desktop rejected the request" (server.ts), so the
  * phone could only say "The request could not be completed. Please try again shortly." for a project with no working folder, a
  * runtime whose sign-in ended, a conversation that is still running. These few causes now carry their own code. The sentence is
- * the phone's (localized); the `message` stays the Desktop's fixed English text, which is what every phone printed before.
+ * the phone's (localized); the `message` stays the Desktop's fixed English text.
  *
- * Only a phone that reported the `refusal.specific.v1` capability (device.capabilities) receives them; every other phone keeps
- * `authority_error`, byte for byte. The One supervisor (one.supervisor.*) and history paging also keep `authority_error`: the phone
- * treats exactly that code as a settled refusal there (personal_one_controller.dart _settledRefusals, the history cursor fallback).
+ * The One supervisor (one.supervisor.*) and history paging keep `authority_error`: the phone treats exactly that code as a settled
+ * refusal there (personal_one_controller.dart _settledRefusals, the history cursor fallback).
  *
  * No electron import: the bridge server, the authority and the gates load this without Electron.
  */
@@ -25,7 +24,7 @@ export const MOBILE_BRIDGE_SPECIFIC_REFUSAL_CODES = [
   "chat_still_running",
   /** Stop was asked for a run that has already ended. */
   "run_no_longer_active",
-  /** Paired owner Finance actions; only specific-refusal-capable phones receive these codes. */
+  /** Paired owner Finance actions. */
   "finance_consent_required",
   "finance_plugin_activation_required",
   "finance_revision_conflict",
@@ -56,7 +55,7 @@ export const MOBILE_BRIDGE_SPECIFIC_REFUSAL_CODES = [
   "attachment_upload_busy",
   /** remote-build-attachments-v1: the build's uploaded files are gone, unfinished, already used, or another phone's. Attach again. */
   "build_attachments_unavailable",
-  /** chat.file.open (chat.file.v1): the file the answer names is gone from this Desktop. */
+  /** chat.file.open: the file the answer names is gone from this Desktop. */
   "chat_file_missing",
   /** The file is larger than the 192 MB a phone transfer carries. */
   "chat_file_too_large",

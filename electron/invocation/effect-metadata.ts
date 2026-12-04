@@ -1,9 +1,6 @@
-import { parseScienceSchemaRejectionSettlement } from "./science-schema-rejection";
 import type { AdapterEffectAdmission, AdapterEffectReport } from "./adapter-effect-context";
 import type { RuntimeEffectBoundaryReceipt } from "./effect-boundary";
 import type { McpInvocationEvent } from "../../shared/types";
-import { parseScienceToolCorrelation } from "./science-failure-settlement";
-import { parseScienceNativeFailureObservation } from "./science-native-failure";
 
 export const EFFECT_METADATA_MAX_BYTES = 2 * 1024 * 1024;
 /** Main owns this dispatch phase; provider output cannot supply this receipt. */
@@ -112,27 +109,11 @@ function controlObservation(value: unknown, runId: string): MainHostControlObser
 }
 export function parseEffectMetadata(kind: string, value: unknown, runId: string): Record<string, unknown> | null {
   if (kind === "runtime_host_control_observed") return { ...controlObservation(value, runId) };
-  if (kind === "runtime_science_schema_rejection_verified") {
-    const proof = parseScienceSchemaRejectionSettlement(value);
-    if (proof.binding.invocationRunId !== runId) return fail();
-    return { ...proof };
-  }
-  if (kind === "runtime_science_native_failure_observed") {
-    const v = object(value, ["observation", "conflictingObservation"]);
-    const observation = parseScienceNativeFailureObservation(v.observation);
-    if (observation.binding.invocationRunId !== runId) return fail();
-    return { observation, conflictingObservation: bool(v.conflictingObservation) };
-  }
-  if (kind === "runtime_science_tool_correlation") {
-    const binding = parseScienceToolCorrelation(value);
-    if (binding.invocationRunId !== runId) return fail();
-    return { ...binding };
-  }
   if (!["runtime_effect_boundary", "runtime_adapter_effect_started", "runtime_adapter_effect_completed"].includes(kind)) return null;
   let result: Record<string, unknown>;
   if (kind !== "runtime_effect_boundary") result = { ...admission(value, runId, kind === "runtime_adapter_effect_completed") };
   else {
-    const v = object(value, ["schemaVersion", "terminalEventId", "terminalSeq", "adapterKinds", "coverage", "effects", "ledgerComplete", "observedToolEventCount", "operations", "pendingEffectRefs", "adapterScopes", "scienceSchemaRejections", "hostControls", "runtimeQuiesced"]);
+    const v = object(value, ["schemaVersion", "terminalEventId", "terminalSeq", "adapterKinds", "coverage", "effects", "ledgerComplete", "observedToolEventCount", "operations", "pendingEffectRefs", "adapterScopes", "hostControls", "runtimeQuiesced"]);
     if (v.schemaVersion !== "agentlas.runtime-effect-boundary.v1" || !["complete", "unknown"].includes(String(v.coverage)) || !["settled", "uncertain"].includes(String(v.effects))) return fail();
     const operations = array(v.operations, item => {
       const operation = object(item, ["key", "toolId", "startObserved", "resultObserved", "outcome"]);
@@ -144,11 +125,7 @@ export function parseEffectMetadata(kind: string, value: unknown, runId: string)
       operations, pendingEffectRefs: array(v.pendingEffectRefs, id),
       ...(v.runtimeQuiesced === undefined ? {} : { runtimeQuiesced: bool(v.runtimeQuiesced) }),
       ...(v.hostControls === undefined ? {} : { hostControls: array(v.hostControls, item => controlObservation(item, runId), 512) }),
-      ...(v.scienceSchemaRejections === undefined ? {} : { scienceSchemaRejections: array(v.scienceSchemaRejections, item => {
-        const proof = parseScienceSchemaRejectionSettlement(item);
-        if (proof.binding.invocationRunId !== runId) return fail();
-        return proof;
-      }) }), ...(v.adapterScopes === undefined ? {} : { adapterScopes: array(v.adapterScopes, item => admission(item, runId, true), 512) }) };
+      ...(v.adapterScopes === undefined ? {} : { adapterScopes: array(v.adapterScopes, item => admission(item, runId, true), 512) }) };
   }
   if (Buffer.byteLength(JSON.stringify(result)) > EFFECT_METADATA_MAX_BYTES) throw new Error("runtime-effect-metadata-overflow");
   return result;

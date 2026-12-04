@@ -1249,9 +1249,6 @@ function preferredRichResultWidth(): number {
 function readRightPanelWidth(): number {
   try {
     const raw = Number(window.localStorage.getItem(RIGHT_PANEL_WIDTH_KEY));
-    // 360 was the pre-parity default. Existing installs persisted it even when
-    // the user never resized, so migrate that sentinel to the measured width.
-    if (raw === 360) return RIGHT_PANEL_DEFAULT_WIDTH;
     if (Number.isFinite(raw) && raw > 0) return clampRightPanelWidth(raw);
   } catch {
     // ignore

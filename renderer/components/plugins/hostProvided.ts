@@ -7,7 +7,7 @@
 // (`command === process.execPath`, electron/mcp-tools/mcp-config.ts:467):
 //   · built-in resolvers (time, computer use, workspace preview, agent mail,
 //     One team, UI schema, turn tools, browser) — electron/plugins/builtin.ts:112-123
-//   · bundled plugin releases (Science data/statistics/skills) launched through
+//   · bundled plugin releases launched through
 //     plugin-tool-launcher.js — electron/plugins/tool-provider.ts:169-170, 263-276;
 //     only materializeBuiltinPlugins() writes that root (electron/plugins/materialize.ts:586-606)
 //   · the Agentlas runtime binary under ~/.agentlas/ (Hephaestus Network,

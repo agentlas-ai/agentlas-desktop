@@ -33,26 +33,3 @@ export function inferOneConversationLocale(
   }
   return fallback;
 }
-
-type RecentLanguageContext = {
-  text: string;
-  updatedAt: string;
-};
-
-/**
- * The One home screen has no active thread to inspect. In that state, use the
- * newest user-authored-looking title from recent conversations or work before
- * falling back to the app language. This keeps system chrome in the language
- * the person is actually using without asking them to configure One first.
- */
-export function inferOneRecentContextLocale(
-  items: readonly RecentLanguageContext[],
-  fallback: OneConversationLocale,
-): OneConversationLocale {
-  const newestFirst = [...items].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-  for (const item of newestFirst) {
-    const detected = detectOneTextLocale(item.text);
-    if (detected) return detected;
-  }
-  return fallback;
-}

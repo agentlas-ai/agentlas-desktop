@@ -25,7 +25,6 @@ export interface AppControlHost {
   mainWindow(): BrowserWindow | null;
   interactionWindow?(): BrowserWindow | null;
   showMain?(route: string): Promise<BrowserWindow | null>;
-  scienceInstalled(): boolean;
 }
 
 export interface AppControlCaller {
@@ -47,7 +46,7 @@ export interface AppControlCallInput {
 
 interface Operation {
   path: string;
-  surface: "desktop" | "science" | "app";
+  surface: "desktop" | "app";
   params: string[];
   signature: string;
   doc: string;
@@ -58,7 +57,6 @@ interface Operation {
 }
 
 const RESULT_LIMIT = 24_000;
-const SCIENCE_EXTENSION_ID = "agentlas-science";
 
 let host: AppControlHost | null = null;
 /** Calls that find no live window share one wait; a missing window is opened, a hidden one (background hold) is only waited for. */
@@ -197,15 +195,9 @@ function operationDescriptorView(operation: Operation, detailed: boolean): Recor
     ...(descriptor.aliases.length ? { aliases: descriptor.aliases } : {}), ui_only: descriptor.flags.uiOnly };
 }
 
-function scienceInstalled(): boolean {
-  try { return host?.scienceInstalled() ?? false; } catch { return false; }
-}
-
 function operations(): Operation[] {
-  const science = scienceInstalled();
   const fromCatalog: Operation[] = [];
   for (const entry of APP_CONTROL_CATALOG) {
-    if (entry.surface === "science" && !science) continue;
     const policy = appControlPolicy(entry);
     if (!policy.allowed) continue;
     fromCatalog.push({ path: entry.path, surface: entry.surface, params: entry.params, signature: entry.signature, doc: entry.doc,
@@ -262,7 +254,7 @@ type OperationsInput = { query?: unknown; area?: unknown; operation?: unknown; l
   /** false: words only (harness_search deciding whether the app catalogue answers a query at all). */
   meaning?: unknown };
 export type AppControlOperationsResult = {
-  science_installed: boolean; areas?: Array<{ area: string; operations: number; available: number }>; operations?: Array<Record<string, unknown>>;
+  areas?: Array<{ area: string; operations: number; available: number }>; operations?: Array<Record<string, unknown>>;
   total: number; offset?: number; next_offset?: number | null; restricted?: Array<Record<string, unknown>>;
   /** A query that matched nothing and was not English. */
   hint?: string;
@@ -314,7 +306,6 @@ export async function appControlCall(caller: AppControlCaller, input: AppControl
 
 export function appControlOperationsLocal(input: OperationsInput): AppControlOperationsResult {
   const all = operations();
-  const science = scienceInstalled();
   let area = typeof input.area === "string" ? input.area.trim() : "";
   let query = typeof input.query === "string" ? input.query.trim().slice(0, 200) : "";
   const exact = typeof input.operation === "string" ? input.operation.trim() : "";
@@ -335,19 +326,19 @@ export function appControlOperationsLocal(input: OperationsInput): AppControlOpe
   const areaList = () => {
     const counts = new Map<string, number>();
     for (const operation of all) {
-      const key = operation.surface === "science" ? operation.path.split(".").slice(0, 2).join(".") : operation.path.split(".")[0];
+      const key = operation.path.split(".")[0];
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return [...counts].map(([key, count]) => ({ area: key, operations: count,
-      available: all.filter(operation => (operation.surface === "science" ? operation.path.split(".").slice(0, 2).join(".") : operation.path.split(".")[0]) === key && available(operation)).length,
+      available: all.filter(operation => operation.path.split(".")[0] === key && available(operation)).length,
     })).sort((a, b) => a.area.localeCompare(b.area));
   };
   // A model that passes `args` to this listing tool means to run the operation (production agentlas-light, "다음 주 금요일 3시 한 번"
   // reminder: automations.create with the right once-schedule was sent here twice, got a 36 KB description back, and told the owner
   // "the create call returned the operation description, not a result"). Nothing ran: say so in a line and name the tool that runs it.
-  if (exact && input.args !== undefined) return { science_installed: science, total: 0, executed: false, run_with: { tool: "one_app_call", operation: exact },
+  if (exact && input.args !== undefined) return { total: 0, executed: false, run_with: { tool: "one_app_call", operation: exact },
     hint: "this tool only lists operations and ran nothing: send operation and args to one_app_call" };
-  if (!area && !query && !exact) return { science_installed: science, total: all.length, areas: areaList(),
+  if (!area && !query && !exact) return { total: all.length, areas: areaList(),
     ...(input.include_restricted === true ? { restricted: restricted() } : {}) };
   // An area that is not one ("settings") is read as words to search for.
   if (area && !all.some((operation) => operation.path === area || operation.path.startsWith(`${area}.`))) {
@@ -362,7 +353,7 @@ export function appControlOperationsLocal(input: OperationsInput): AppControlOpe
   if (meaningRanked?.length) {
     // The rule's map and hint still come with it (the model searches in English).
     const offset = typeof input.offset === "number" && Number.isInteger(input.offset) ? Math.min(Math.max(input.offset, 0), 10_000) : 0;
-    return { science_installed: science, total: meaningRanked.length, offset, next_offset: offset + limit < meaningRanked.length ? offset + limit : null,
+    return { total: meaningRanked.length, offset, next_offset: offset + limit < meaningRanked.length ? offset + limit : null,
       areas: areaList(), hint: "operation names and docs are English: search with English words; these are ranked by meaning",
       operations: meaningRanked.slice(offset, offset + limit).map((operation) => ({ operation: operation.path, args: operation.params, signature: operation.signature,
         effect: operation.effect, available: available(operation),
@@ -390,14 +381,14 @@ export function appControlOperationsLocal(input: OperationsInput): AppControlOpe
     // they never replace a word match (adding meaning to word matches pushed exact English answers down: THOUGHT-EXPERIMENTS.md F3).
     if (!matched.length) {
       const nearest = input.meaning === false ? [] : nearestByMeaning(query, all);
-      return { science_installed: science, total: 0, areas: areaList(),
+      return { total: 0, areas: areaList(),
         ...(/[^\x00-\x7f]/.test(query) ? { hint: "operation names and docs are English: search with English words" } : {}),
         ...(nearest.length ? { nearest_by_meaning: nearest.map((operation) => ({ operation: operation.path, args: operation.params, effect: operation.effect,
           available: available(operation) })), nearest_note: "no word matched: these are near in meaning only; read one before calling it" } : {}) };
     }
   }
   const offset = typeof input.offset === "number" && Number.isInteger(input.offset) ? Math.min(Math.max(input.offset, 0), 10_000) : 0;
-  return { science_installed: science, total: matched.length, offset, next_offset: offset + limit < matched.length ? offset + limit : null,
+  return { total: matched.length, offset, next_offset: offset + limit < matched.length ? offset + limit : null,
     ...(input.include_restricted === true || exact && !matched.length ? { restricted: restricted() } : {}),
     operations: matched.slice(offset, offset + limit).map((operation) => ({
       operation: operation.path, args: operation.params, signature: operation.signature, effect: operation.effect,
@@ -453,7 +444,6 @@ function build(arg: AppControlInvokeArg, named: Record<string, unknown>): unknow
     return value;
   }
   if ("literal" in arg) return Array.isArray(arg.literal) ? [] : arg.literal;
-  if ("extensionId" in arg) return SCIENCE_EXTENSION_ID;
   const object: Record<string, unknown> = {};
   for (const [key, field] of arg.object) {
     const value = build(field, named);
@@ -707,11 +697,8 @@ export async function appControlCallLocal(caller: AppControlCaller, input: AppCo
     const policy = appControlPolicy(catalogEntry);
     if (!policy.allowed && !terminal) throw new AppControlError("operation-not-allowed", `${path} is not available to One: ${policy.reason}.`);
   }
-  const operation = operations().find((candidate) => candidate.path === path) ??
-    (terminal && catalogEntry?.surface === "science" && scienceInstalled() ? {path:catalogEntry.path,surface:catalogEntry.surface,
-      params:catalogEntry.params,signature:catalogEntry.signature,doc:catalogEntry.doc,effect:"write" as const,entry:catalogEntry} : undefined);
+  const operation = operations().find((candidate) => candidate.path === path);
   if (!operation) {
-    if (catalogEntry?.surface === "science") throw new AppControlError("science-not-installed", "Agentlas Science is not installed or not active.");
     // The refusal names the closest catalog operations (the same deterministic search). Dev 2026-10-18 run11: Haiku guessed
     // automations.runs.list, automations.history and automations.executions for automations.listRuns, and the hint named
     // one_app_operations, a tool the harness path does not have (it was tried as an operation name).

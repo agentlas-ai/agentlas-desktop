@@ -43,12 +43,3 @@ export function maskLocalPathsForRemote(value: string, options: RemoteMaskOption
   }
   return out;
 }
-
-/** Deep-maps every string of a JSON-like value through the remote mask (structured). Non-strings are returned as they are; the input is not changed. */
-export function projectValueForRemote<T>(value: T): T {
-  const walk = (item: unknown): unknown => typeof item === "string" ? maskLocalPathsForRemote(item, { structured: true })
-    : Array.isArray(item) ? item.map(walk)
-      : item && typeof item === "object" ? Object.fromEntries(Object.entries(item as Record<string, unknown>).map(([key, entry]) => [key, walk(entry)]))
-        : item;
-  return walk(value) as T;
-}

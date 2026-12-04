@@ -33,7 +33,7 @@ export function agentContextOwnerBinding() {
  * custody, never a replacement for the invocation's effect/tool authority. */
 export function bindInvocationAgentContext(request: RunnerRequest, input: {
   chatId: string; agentId: string; runId: string; attempt: number;
-  aliveController: boolean; assertCurrent(): void;
+  assertCurrent(): void;
   workingScopeRequired?: boolean;
   /** Typed purpose when the host, not the owner, wrote this turn's input (a Goal continuation); replay compacts it. */
   hostAuthored?: string;
@@ -49,7 +49,7 @@ export function bindInvocationAgentContext(request: RunnerRequest, input: {
   // conversation, which continues its seat's journal of this agent, and the dispatch child of a roster member, which is the same
   // session. A failure there returns the old formula, except for those two kinds, whose turn is refused instead.
   const scope = resolveSessionScope(getDb(), { chatId: input.chatId, agentId: input.agentId, kind: row.kind, parentChatId: row.parent_chat_id,
-    aliveController: input.aliveController, ownerScope: identity.ownerScope, persist: true,
+    ownerScope: identity.ownerScope, persist: true,
     workingScopeRequired: input.workingScopeRequired === true || requiresProjectWorkingSessionScope({origin:row.origin,projectId:row.project_id,kind:row.kind,parentChatId:row.parent_chat_id}),
     chat: { agentId: row.agent_id, kind: row.kind, origin: row.origin, seatId: row.seat_id, seatKind: row.seat_kind } });
   if (scope.unavailable) {
@@ -101,7 +101,7 @@ export function conversationSharesSession(chatId: string, agentId: string): bool
     const row = getDb().prepare("SELECT agent_id,kind,parent_chat_id,origin_surface AS origin,project_id,seat_id,seat_kind FROM chats WHERE id=?").get(chatId) as
       { agent_id: string; kind: string | null; parent_chat_id: string | null; origin: string | null; project_id:string|null; seat_id: string | null; seat_kind: string | null } | undefined;
     if (!row || row.agent_id !== agentId) return false;
-    return resolveSessionScope(getDb(), { chatId, agentId, kind: row.kind, parentChatId: row.parent_chat_id, aliveController: false,
+    return resolveSessionScope(getDb(), { chatId, agentId, kind: row.kind, parentChatId: row.parent_chat_id,
       ownerScope: agentContextOwnerBinding().ownerScope, persist: false,
       workingScopeRequired: requiresProjectWorkingSessionScope({origin:row.origin,projectId:row.project_id,kind:row.kind,parentChatId:row.parent_chat_id}),
       chat: { agentId: row.agent_id, kind: row.kind, origin: row.origin, seatId: row.seat_id, seatKind: row.seat_kind } }).shared;

@@ -3,7 +3,6 @@ import type { UsageRetryProviderId } from "../../shared/types";
 export const USAGE_RETRY_PROVIDER_IDS = [
   "claude-code",
   "codex",
-  "grok",
 ] as const satisfies readonly UsageRetryProviderId[];
 
 const PROVIDER_SET = new Set<string>(USAGE_RETRY_PROVIDER_IDS);

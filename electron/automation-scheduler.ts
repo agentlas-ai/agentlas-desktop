@@ -2,7 +2,7 @@ import { isGoalContinuationAutomation } from "./store/goal-continuation-rows";
 import { withGraphOccurrenceCustody, type GraphOccurrenceCustody } from "../shared/graph-occurrence-custody";
 import { withRunnerSettlementObserver } from "./runtime/observed-runner";
 import { withAutomationRunAccounting } from "./long-run/accounting-context";
-import { stopAutomationRun as stopExecutionAutomationRun, assertAutomationGoalExecutionOwner, automationGoalExecutionHeld, bindAutomationRunStop, captureAutomationGoalExecutionOwner, isFiniteGoalDispatchRefusal, releaseAutomationRunStop } from "./automation-execution-control";
+import { stopAutomationRun as stopExecutionAutomationRun, assertAutomationGoalExecutionOwner, bindAutomationRunStop, captureAutomationGoalExecutionOwner, isFiniteGoalDispatchRefusal, releaseAutomationRunStop } from "./automation-execution-control";
 import { selectionForRuntime } from "../shared/runtime-selection";
 import { pollGoalWaitSubscriptions } from "./long-run/wait-subscriptions";
 import { announceAutomationContinuationRefused, automationRunOrigin, deliverAutomationResult, sealAutomationRunOrigin } from "./automation-delivery";
@@ -27,17 +27,20 @@ import type { Automation, AutomationRunRecord, McpInvocationEvent, RuntimeSelect
 import { quotaRetryAfterAt } from "../shared/runtime-quota";
 import {
   dueAutomations,
-  hasGraphLoginWait, isStoppedScheduledOccurrence, getGraphLoginWaitCheckpoint, restoreGraphLoginPrerequisite, graphLoginWaitReady, cancelGraphLoginWait,
-  type GraphLoginWaitEntry, graphLoginPrerequisiteKey,
+  hasGraphLoginWait,
+  isStoppedScheduledOccurrence,
+  getGraphLoginWaitCheckpoint,
+  restoreGraphLoginPrerequisite,
+  graphLoginWaitReady,
+  cancelGraphLoginWait,
+  type GraphLoginWaitEntry,
+  graphLoginPrerequisiteKey,
   getAutomation,
   markAutomationRun,
-  toggleAutomation,
   claimAutomationRun,
   renewAutomationRunLease,
   releaseAutomationRun,
-  startGraphRun,
   touchGraphRun,
-  updateGraphRunNode,
   countConsecutiveFailures,
   countGraphRunAttemptsForRun,
   computeNextRun,
@@ -54,7 +57,7 @@ import {
 } from "./store/automations";
 import { checkComputerUsePermissions, reportComputerUsePermissionIssues } from "./mac-permissions";
 import { appendChatMessage } from "./store/chats";
-import { getChatGoalContract, getChatGoalRevision } from "./store/chat-goals";
+import { getChatGoalRevision } from "./store/chat-goals";
 import {
   goalLedgerShouldContinue,
 } from "./mcp/goal-ledger";
@@ -228,7 +231,7 @@ import {
   type AutomationResultClassification,
   type AutomationResultStatus,
 } from "./automation-result";
-import { hasInvocationRunReceipt, observedToolActivity } from "./store/run-events";
+import { observedToolActivity } from "./store/run-events";
 import {
   recordMcpInvocationEvent,
   recordRunEvent,
@@ -248,19 +251,17 @@ import { planRecoveryRuntime, type RecoveryRuntimePlan } from "./automation-runt
 import {
   AUTOMATION_NO_PROGRESS_LOOP,
   createNoProgressGuard,
-  noProgressLoopError,
   noProgressLoopOwnerText,
   noteNoProgressEvent,
   type NoProgressDecision,
 } from "./automation-progress-guard";
 import { withRunPriority } from "./runtime/run-priority";
 import { claimInvocationRunOwner, invocationRunOwners } from "./store/invocation-run-owners";
-import { runMainBackgroundTask, captureMainRootContinuation, admitMainAutomation, withMainScheduledRoot, takeMainInvocationAdmission, MainInvocationLifetime, type MainInvocationAdmission } from "./runtime/scheduled-root-context";
+import { runMainBackgroundTask, admitMainAutomation, withMainScheduledRoot, takeMainInvocationAdmission, MainInvocationLifetime, type MainInvocationAdmission } from "./runtime/scheduled-root-context";
 import { synthesizeLegacyGraph } from "./automation-emitter";
 import { recoverGraphScheduleCursors, recoveredGraphScheduleOccurrence, recoverReadOnlySuspendedGraphs, suspendAutomationForGraphReconciliation } from "./store/graph-reconciliation";
 import { getSource as getMarketSource } from "./marketplace";
 import {
-  buildStrategyDirective,
   collectAutomationFailureContext,
   type AutomationFailureContext,
 } from "./automation-strategy";
@@ -282,9 +283,6 @@ import type {
   TriggerDispatchResult,
   TriggerEventPayload,
 } from "./store/trigger-events";
-
-/** 무활동 감시견이 멈춘 실행의 타입 원인 — 사용자 중지(automation_stopped_by_user)와 다르다. */
-export const AUTOMATION_WATCHDOG_STALL = "automation_watchdog_stall";
 
 // One cap for a scheduled occurrence and for an event occurrence whose outside effect stayed unknown (the trigger outbox).
 const MAX_SCHEDULE_OCCURRENCE_ATTEMPTS = UNCONFIRMED_OCCURRENCE_MAX_DELIVERIES;
@@ -368,7 +366,6 @@ const running = new Set<string>();
 // Only the exact Main-created legacy retry object can override its unsaved
 // runtime. Copies and callers' flags cannot substitute another stored definition.
 const legacyRuntimeRetries = new WeakMap<Automation, { storedDefinition: string; executionDefinition: string }>();
-const unverifiedAutomationNotices = new Map<string, string>();
 // Only Main's close boundary marks these controllers; provider error prose is
 // never authority to classify an app shutdown or replay an uncertain action.
 const activeExecutionControllers = new Set<AbortController>();
@@ -477,9 +474,8 @@ const automationObservationRuntime: AutomationObservationRuntime = {
 };
 registerAutomationObservationRuntime(automationObservationRuntime);
 
-// 이 프로세스의 리스 소유자 식별자. 현재 제품 경로는 GUI만 실행하지만, 오래된
-// headless 표식이 원장에 남아 있어도 소유자를 정확히 구분할 수 있게 형식은 유지한다.
-const LEASE_OWNER = `${process.pid}:${process.argv.includes("--headless-automations") ? "headless" : "gui"}`;
+// 이 프로세스(GUI)의 리스 소유자 식별자. 백그라운드 서비스는 자기 리스를 `${pid}:headless` 로 잡는다(daemon/main.ts).
+const LEASE_OWNER = `${process.pid}:gui`;
 
 function boundedIntegerEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -577,21 +573,6 @@ function notifyDone(a: Automation, status: AutomationResultStatus, error?: strin
 // 자동화 챗에 system 메시지로 표출, (3) 자동화 enabled 상태는 유지,
 // (4) 수리 못 한 반복 실패는 System Optimizer(LLM) 원샷 진단 발사.
 const OPTIMIZER_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000; // 자동화당 최대 6시간에 1회
-// Legacy diagnostic values retained for compatibility. Graph node timeouts
-// are enforced by runGraph; these limits do not stop a graph.
-const STALL_INACTIVITY_MS = boundedIntegerEnv(
-  "AGENTLAS_AUTOMATION_STALL_MS",
-  8 * 60 * 1000,
-  30_000,
-  2 * 60 * 60 * 1000,
-);
-// Legacy active-tool limit, retained in scheduler diagnostics for compatibility.
-const ACTIVE_TOOL_STALL_MS = boundedIntegerEnv(
-  "AGENTLAS_AUTOMATION_ACTIVE_TOOL_STALL_MS",
-  Math.max(STALL_INACTIVITY_MS, 20 * 60 * 1000),
-  STALL_INACTIVITY_MS,
-  MAX_AUTOMATION_ACTIVE_TOOL_STALL_MS,
-);
 const OPTIMIZER_TIMEOUT_MS = boundedIntegerEnv(
   "AGENTLAS_AUTOMATION_OPTIMIZER_TIMEOUT_MS",
   10 * 60 * 1000,
@@ -652,23 +633,6 @@ export function assertAutomationRemovalSafe(automationId: string): void {
   if (optimizerControllers.has(automationId)) {
     throw new AutomationActiveRemovalError(automationId, "optimizer");
   }
-}
-
-/** Scheduler diagnostics; legacy stall values are retained for compatibility and do not stop graph runs. */
-export function automationSchedulerDiagnostics(): {
-  maxConcurrentAutomations: number;
-  stallInactivityMs: number;
-  activeToolStallMs: number;
-  optimizerTimeoutMs: number;
-  leaseHeartbeatMs: number;
-} {
-  return {
-    maxConcurrentAutomations: MAX_CONCURRENT_AUTOMATIONS,
-    stallInactivityMs: STALL_INACTIVITY_MS,
-    activeToolStallMs: ACTIVE_TOOL_STALL_MS,
-    optimizerTimeoutMs: OPTIMIZER_TIMEOUT_MS,
-    leaseHeartbeatMs: AUTOMATION_LEASE_HEARTBEAT_MS,
-  };
 }
 
 function automationSessionInput(a: Automation): {
@@ -1366,7 +1330,7 @@ async function runOne(
      *
      * 컨트롤러는 원래 있었지만 **밖에서 부를 통로가 없어**, 잘못 도는 실행을 눈으로
      * 보면서도 끝날 때까지 기다려야 했다(다른 기능은 전부 취소가 있다:
-     * invoke:cancel · hephaestus:cancelBuild · oberon:cancelRender).
+     * invoke:cancel · hephaestus:cancelBuild).
      * 자동화는 사람이 안 볼 때 도는 것이라, 봤을 때 세울 수 있어야 한다.
      */
     bindAutomationRunStop(a.id, controller, goalOwner);
@@ -2288,12 +2252,6 @@ async function runOne(
     // The same typed boundary graph_effect_check_pending records above; the trigger outbox parks on it.
     ...(runStatus !== "ok" && runStatus !== "skipped" && requiresGraphReconciliation(machineError ?? runError)
       ? { effectsUnconfirmed: true as const, ...(unconfirmedFacts ? { unconfirmed: unconfirmedFacts } : {}) } : {}) };
-}
-
-export async function runDueAutomationsNow(now: Date = new Date()): Promise<void> {
-  // Public/manual/headless callers do not acquire Main timer ancestry merely
-  // by invoking this API. Only tick supplies the private dispatch callback.
-  return runDueAutomations(now);
 }
 
 async function runDueAutomations(

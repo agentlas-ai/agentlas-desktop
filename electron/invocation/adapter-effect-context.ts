@@ -2,8 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import type { McpInvocationEvent } from "../../shared/types";
 import type { RunnerEvents } from "../runtime/runner";
-import { captureScienceToolCorrelation, type ScienceToolCorrelation } from "./science-failure-settlement";
-import { captureScienceNativeFailureObservation, type ScienceNativeFailureObservation } from "./science-native-failure";
 import { MAIN_TOOL_PREDISPATCH_PROTOCOL, bindMainHostControlEvent, mainHostControlForEvent, type MainHostControlObservation } from "./effect-metadata";
 import { validatedHostNativeRuntimeDiagnostic, type NativeRuntimeDiagnostic } from "../runtime/native-runtime-diagnostics";
 
@@ -35,8 +33,6 @@ export interface AdapterEffectAdmission {
 interface Scope {
   runId: string; chatId: string; rootAgentId: string | null;
   source?: string;
-  nativeScienceTool?: (binding: ScienceToolCorrelation) => void;
-  nativeScienceFailure?: (observation: ScienceNativeFailureObservation) => void;
   nativeRuntimeDiagnostic?: (diagnostic: NativeRuntimeDiagnostic) => void;
   purpose?: "preparation";
   begin: (admission: AdapterEffectAdmission) => void;
@@ -65,30 +61,6 @@ export function withDurableMainToolStart<T>(action: () => T): T {
 }
 export function mainToolStartRequiresDurability(): boolean {
   return context.getStore()?.durableToolStart?.active === true;
-}
-
-/** Capture at dispatch; resident callbacks must not borrow another ALS turn.
- * Nested/preparation/non-Science adapters cannot supply root correlation. */
-export function bindScienceNativeToolObserver(input: { chatId?: string; agentId?: string }, qualify: (id: string) => string = id => id): (item: unknown) => void {
-  const scope = context.getStore();
-  if (!scope || scope.source !== "science" || scope.purpose === "preparation" || scope.childDispatchId !== undefined || !scope.rootAgentId
-    || input.chatId !== scope.chatId || input.agentId !== scope.rootAgentId) return () => {};
-  return item => {
-    const binding = captureScienceToolCorrelation(scope.runId, scope.chatId, item);
-    if (binding) scope.nativeScienceTool?.({ ...binding, providerToolId: qualify(binding.providerToolId) });
-  };
-}
-
-/** Bind once in Main's dispatch scope, before any provider/UI truncation. */
-export function bindScienceNativeFailureObserver(input: { chatId?: string; agentId?: string }, qualify: (id: string) => string = id => id):
-  (item: unknown, completionKind: ScienceNativeFailureObservation["completionKind"]) => void {
-  const scope = context.getStore();
-  if (!scope || scope.source !== "science" || scope.purpose === "preparation" || scope.childDispatchId !== undefined || !scope.rootAgentId
-    || input.chatId !== scope.chatId || input.agentId !== scope.rootAgentId) return () => {};
-  return (item, completionKind) => {
-    const observation = captureScienceNativeFailureObservation(scope.runId, scope.chatId, item, completionKind);
-    if (observation) scope.nativeScienceFailure?.({ ...observation, binding: { ...observation.binding, providerToolId: qualify(observation.binding.providerToolId) } });
-  };
 }
 
 /** Capture the host run before initialization/spawn. Resident and late close
@@ -249,7 +221,7 @@ export function createAdapterEffectLedger(input: { adapterKind: string; chatId?:
   const operations = new Map<string, { started: boolean; completed: boolean; outcome: "pending" | "succeeded" | "failed" | "unknown" }>();
   const reasons = new Set<string>(), frames = new Set<string>();
   const expectedOperations = new Set<string>();
-  // Root provider identities remain unchanged for Science/file/cancellation consumers.
+  // Root provider identities remain unchanged for file/cancellation consumers.
   const qualify = (id: string): string => run?.qualified ? `${run.scopeId}:tool:${createHash("sha256").update(id).digest("hex")}` : id;
   const wrapped: RunnerEvents = { ...events, onTool: (name, args, result, id, isError, artifacts, image, origin) => {
     if (!id) reasons.add("native-operation-identity-missing");

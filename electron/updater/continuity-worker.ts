@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { captureUpdaterContinuity, capturedRecoveryCleanProof, verifyUpdaterContinuity } from "./continuity";
+import { captureUpdaterContinuity, verifyUpdaterContinuity } from "./continuity";
 import { isValidContinuitySnapshot } from "./controller";
 import { CONTINUITY_OWNER_FILE, CONTINUITY_WORKER_PROTOCOL, type ContinuityWorkerRequest, type ContinuityWorkerReply } from "./continuity-worker-protocol";
 
@@ -44,9 +44,8 @@ export async function executeContinuityWorker(request: ContinuityWorkerRequest):
   if (owner.protocol !== CONTINUITY_WORKER_PROTOCOL || owner.nonce !== request.nonce || owner.directory !== directory
     || owner.databasePath !== databasePath) throw new Error("continuity_worker_owner_invalid");
   const snapshot = await captureUpdaterContinuity({ ...request.input, ownedDirectory: directory });
-  const cleanProof = capturedRecoveryCleanProof(snapshot.backupPath);
   checkDatabase();
-  return { ...base, operation: "capture", ok: true, snapshot, cleanProof };
+  return { ...base, operation: "capture", ok: true, snapshot };
 }
 
 if (require.main === module) {

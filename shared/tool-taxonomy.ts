@@ -110,8 +110,3 @@ export function isCommandTool(name: string | undefined, acpKind?: string): boole
 export function isComputerUseTool(name: string | undefined, acpKind?: string): boolean {
   return classifyTool(name, acpKind) === "browser";
 }
-
-/** 파일을 바꾼 호출인가 — 무엇이 바뀌었는지 사람에게 보여줄 값. */
-export function isFileMutatingTool(name: string | undefined, acpKind?: string): boolean {
-  return classifyTool(name, acpKind) === "file";
-}

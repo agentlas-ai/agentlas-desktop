@@ -63,7 +63,6 @@ export const COPY = {
   accessRefused: ["Account not authorized", "계정 사용 권한 없음"],
   accessRefusedTip: ["This AI answered that your account may not use it. Check the subscription, then check again.", "이 AI가 이 계정은 쓸 수 없다고 답했어요. 구독을 확인한 뒤 다시 확인해 주세요."],
   checkAgain: ["Check again", "다시 확인"],
-  openUsage: ["Open usage", "사용량 열기"],
   creditsSignedOut: ["Sign in with Account to see AI usage", "로그인 후 AI 사용량 확인 가능"],
   localModels: ["Local models", "로컬 모델"],
   getLocal: ["Get a model", "모델 받기"],

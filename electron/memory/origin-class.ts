@@ -8,7 +8,6 @@ import type Database from "better-sqlite3";
 export type OriginClass = "user" | "observed" | "result" | "inferred";
 export type Certainty = "self_reported" | "run_verified" | "unverified";
 export const ORIGIN_CLASSES: readonly OriginClass[] = ["user", "observed", "result", "inferred"];
-export const CERTAINTIES: readonly Certainty[] = ["self_reported", "run_verified", "unverified"];
 
 /** What the host saw in the turn a line came from. Absent = nothing known (the conservative reading: no tool, no input, nothing verified). In memory only, never stored. */
 export interface TurnFacts {

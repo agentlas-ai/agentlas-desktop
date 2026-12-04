@@ -50,10 +50,6 @@ const defaultProvider = (): ServerApps | null => {
   try { return (require("./home") as typeof import("./home")).oneHome().serverApps(); } catch { return null; }
 };
 let provider: () => ServerApps | null = defaultProvider;
-/** Test seam: the gate hands in its own server-apps instance. Never set in production. */
-export function setServerAppsProvider(next: (() => ServerApps | null) | null): void {
-  provider = next ?? defaultProvider;
-}
 export function currentServerApps(): ServerApps | null { try { return provider(); } catch { return null; } }
 
 /** What a refusal tells the model, in a fixed sentence per closed word (never a sentence of the server or of the app). */
@@ -235,6 +231,3 @@ export async function handleServerAppsOperation(binding: { capabilityId: string;
   if (!out.ok) noteServerAppFailed(binding.chatId, tool.connectorId);
   return outcomeToResult(out);
 }
-
-/** For a gate and for the end of a turn whose config never built: how many bundles are alive. */
-export function serverAppsBundleCount(): number { return snapshots.size; }

@@ -137,32 +137,3 @@ export function getLocalInferenceConcurrency(): number {
   if (!Number.isFinite(parsed) || parsed <= 0) return recommendedLocalInferenceConcurrency();
   return clampLocalInference(parsed);
 }
-
-export function setLocalInferenceConcurrency(value: number): number {
-  const clamped = clampLocalInference(value);
-  setMeta(LOCAL_INFERENCE_META_KEY, String(clamped));
-  return clamped;
-}
-
-export interface LocalInferenceConcurrencyInfo {
-  cores: number;
-  totalMemGB: number;
-  recommended: number;
-  current: number;
-  hardMax: number;
-  userSet: boolean;
-}
-
-export function getLocalInferenceConcurrencyInfo(): LocalInferenceConcurrencyInfo {
-  const specs = getSystemSpecs();
-  const raw = getMeta(LOCAL_INFERENCE_META_KEY);
-  const userSet = raw !== null && raw !== "";
-  return {
-    cores: specs.cores,
-    totalMemGB: Math.round(specs.totalMemGB * 10) / 10,
-    recommended: recommendedLocalInferenceConcurrency(specs),
-    current: getLocalInferenceConcurrency(),
-    hardMax: LOCAL_INFERENCE_CONCURRENCY_HARD_MAX,
-    userSet,
-  };
-}

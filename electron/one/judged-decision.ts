@@ -382,24 +382,9 @@ export function retryPrejudgeOneDecision(
   return "scheduled";
 }
 
-/** Warm every listed pending decision when an explicit caller chooses to wait. */
-export async function prejudgeOneDecisions(
-  confirmations: readonly OneDecisionJudgmentConfirmation[],
-  opts: OneDecisionPrejudgeOptions = {},
-): Promise<void> {
-  await Promise.all(confirmations.map((confirmation) => prejudgeOneDecision(confirmation, opts)));
-}
-
 export function cancelDeferredOneDecisionJudgments(): void {
   activeDeferredDecisionKeys.clear();
   for (const job of [...deferredDecisionJudgments.values()]) clearDeferredJob(job);
-}
-
-/** Private verifier reset; production lifecycle uses host shutdown instead. */
-export function resetOneDecisionJudgmentStateForTests(): void {
-  cancelDeferredOneDecisionJudgments();
-  readyDecisionJudgments.clear();
-  manualRetryAt.clear();
 }
 
 onHostShutdown(cancelDeferredOneDecisionJudgments);

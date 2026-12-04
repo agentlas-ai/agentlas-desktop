@@ -27,7 +27,7 @@ import { AGENT_DISPLAY_NAME_EN_SQL, AGENT_DISPLAY_NAME_SQL } from "../../shared/
  *   4 rooms the personal agent runs (not released)    one_personal_agent_rooms
  *   5 dispatch / child sessions                       kind <> 'user', parent_chat_id, one_team_dispatches.child_chat_id
  *   6 empty rooms (nothing sent yet, not new)         used_at, with a 5 minute grace so a room just made is not invisible
- * plus Science conversations (surface_pack), which have their own screen.
+ * plus chats a screen pack owns (surface_pack, legacy rows), which have their own screen.
  */
 
 const MAX_VISIBLE_AGENTS = 3;

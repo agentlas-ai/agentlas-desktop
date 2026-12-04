@@ -121,14 +121,6 @@ function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown
   });
 }
 
-/** Internal capability dispatch shared by the same-process host and the
- * authenticated original native source callback. Not an IPC/HTTP endpoint. */
-async function checkedScienceAppOperation(operation: unknown, runId: string | undefined, service: {scienceAllowedForReply(id:string): boolean | Promise<boolean>}, args?:unknown): Promise<unknown> {
-  if (typeof operation === "string" && (require("../app-control/policy") as typeof import("../app-control/policy")).isAppControlTerminalOperation(operation,args)) return operation;
-  if (typeof operation === "string" && operation.startsWith("science.") && !(require("./science-reply-origin") as typeof import("./science-reply-origin")).scienceAppCallAllowed(operation, await service.scienceAllowedForReply(runId ?? ""),args)) throw supervisorError('science_mobile_disabled');
-  return operation;
-}
-
 export async function dispatchOneSupervisorTool(binding: Pick<OneTeamCapabilityBinding,'chatId'|'supervisorReplyRunId'|'turnRunId'|'permission'>,name:string,input:Record<string,unknown>):Promise<unknown> {
   const result = await dispatchOneSupervisorToolUnrecorded(binding, name, input);
   // What a tool returned from another conversation (a room's talk, a task's result) is not the personal agent's memory: the host records
@@ -168,8 +160,6 @@ async function dispatchOneSupervisorToolUnrecorded(binding: Pick<OneTeamCapabili
       if(!binding.supervisorReplyRunId)throw supervisorError('supervisor_handoff_origin_invalid');
       await service.assertAutomaticWriteAllowed(binding.supervisorReplyRunId);
     }
-    if (name === "one_app_call") await checkedScienceAppOperation(input.operation,binding.supervisorReplyRunId,service,
-      (require("../app-control/call-aliases") as typeof import("../app-control/call-aliases")).appCallInputOf(input));
     // An automation saved from this conversation takes its agent, its project and its report destination from the call's own conversation, whichever
     // process hosts One (harness/automation-chat-project.ts; the harness app.call path does the same).
     if (name === "one_app_call") (await import("../harness/automation-chat-project")).defaultAutomationFromChat(input.operation,
@@ -191,8 +181,7 @@ async function dispatchOneSupervisorToolUnrecorded(binding: Pick<OneTeamCapabili
         const { workSessionChildrenOf } = require("../work/session-dispatch") as typeof import("../work/session-dispatch");
         // The hand-offs to the person's other agents with their real state (asked to cancel one, the model read only this status and said it could not).
         const handoffs = (await import("./plural-handoff-cards")).listHandOffStates(binding.chatId, (await import("./plural-handoff-send")).pluralSender().cards(), 8);
-        return { one_id: snapshot.oneId, executor: snapshot.executor, observed_at: snapshot.observedAt, science_error: snapshot.scienceError, handoffs,
-          science_projects:snapshot.scienceProjects,
+        return { one_id: snapshot.oneId, executor: snapshot.executor, observed_at: snapshot.observedAt, handoffs,
           tasks: snapshot.tasks.filter(task => !input.task_id || task.taskId === input.task_id).map(task=>input.task_id
             ? { ...task, ...(task.surface === "work" && task.chatId ? { delegated_work: workSessionChildrenOf(task.chatId) } : {}) }
             : {...task,result:null}) };
@@ -226,8 +215,6 @@ async function dispatchOneSupervisorToolUnrecorded(binding: Pick<OneTeamCapabili
         }
         return outcome;
       }
-      case "one_supervisor_start_science": return service.startScience({commandId:String(input.command_id ?? ""),text:String(input.brief ?? ""),projectId:String(input.project_id ?? ""),
-        ...(input.conversation_id ? {conversationId:String(input.conversation_id)} : {})},binding.supervisorReplyRunId);
       case "one_chat_send": return service.sendToChat({commandId:String(input.command_id ?? ""),chatId:String(input.chat_id ?? ""),text:String(input.message ?? "")},binding.supervisorReplyRunId);
       case "one_supervisor_follow_up": return service.followUp({commandId:String(input.command_id ?? ""),taskId:String(input.task_id ?? ""),text:String(input.message ?? "")},binding.supervisorReplyRunId);
       case "one_supervisor_checkin": return service.checkin({commandId:String(input.command_id ?? ""),action:input.action as "create"|"cancel"|"list",

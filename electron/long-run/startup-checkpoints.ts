@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import type { McpInvocationRequest } from "../../shared/types";
 import type { InstructionSnapshot } from "../../shared/runtime-instructions";
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 import { automaticGoalResumeRequest } from "../invocation/automatic-goal";
 import { exactLegacyGoalLifecycleRuntimeSelection, prepareLegacyGoalLifecycle } from "../invocation/legacy-goal-lifecycle";
 import { appendChatMessage, getChat, getChatWorkingFolder } from "../store/chats";
@@ -29,7 +30,6 @@ import { reconcileHostPausedLongRuns } from "./startup-reconciler";
 import { agentRunCwd } from "../runtime/exec";
 import { readInvocationEffectBoundary } from "../invocation/effect-boundary-reader";
 import { maybeDispatchEffectObservation } from "./effect-observation";
-import { goalLifecyclePortFor } from "./goal-lifecycle-port";
 
 export interface CheckpointStartupDispatcher {
   activeChatIds(): string[];
@@ -66,7 +66,7 @@ export function scheduleUnverifiedOngoingGoalCycles(): CheckpointStartupResult[]
   while (true) {
     const rows = getDb().prepare(`SELECT id FROM long_runs WHERE id > ? AND status='blocked'
       AND blocked_reason IN ('verification_unavailable','goal_wait_registration_failed')
-      AND surface IN ('one','work')
+      AND ${KNOWN_LONG_RUN_SURFACE_SQL}
       AND execution_location='desktop-local' ORDER BY id LIMIT 100`).all(afterId) as Array<{ id: string }>;
     if (!rows.length) break;
     for (const { id } of rows) {
@@ -125,7 +125,7 @@ function* startupCheckpointCandidates(): Generator<NonNullable<ReturnType<typeof
   // of OFFSET, because a successful recovery changes each row's status.
   while (true) {
     const ids = getDb().prepare(`SELECT id FROM long_runs WHERE id > ?
-      AND execution_location='desktop-local' AND host_owner_kind='desktop' AND surface<>'science'
+      AND execution_location='desktop-local' AND host_owner_kind='desktop' AND ${KNOWN_LONG_RUN_SURFACE_SQL}
       AND ((status='paused' AND pause_reason IN ('app_closed','crash_recovery'))
         OR (status='blocked' AND blocked_reason='checkpoint_continuation_failed'))
       ORDER BY id LIMIT 500`)
@@ -538,8 +538,7 @@ export async function resumeSettledGoalCheckpoints(dispatcher: CheckpointStartup
     }
     const failedBeforeContinuation = candidate.status === "blocked"
       && candidate.blockedReason === "checkpoint_continuation_failed";
-    // A domain run (Science) is resumed by its own port at restart (science-host/goal-lifecycle.ts), never by a settled checkpoint.
-    if (goalLifecyclePortFor(candidate)?.kind !== "host" || candidate.hostOwnerKind !== "desktop"
+    if (candidate.hostOwnerKind !== "desktop"
       || !(failedBeforeContinuation || (candidate.status === "paused"
         && ["app_closed", "crash_recovery"].includes(candidate.pauseReason ?? "")))) continue;
     // Pending subscriptions restore observation, not ordinary inference.
@@ -569,7 +568,7 @@ export async function resumeSettledGoalCheckpoints(dispatcher: CheckpointStartup
     };
     const nonBlockingRefusals = new Set([
       "newer_user_direction", "chat_busy", "budget-spent", "budget-cost-unavailable",
-      "not-paused", "not-a-host-pause", "run_missing", "science_surface",
+      "not-paused", "not-a-host-pause", "run_missing",
       "checkpoint_newer_user_direction", "checkpoint_source_message_changed",
       "checkpoint_goal_revision_changed", "checkpoint_chat_binding_changed",
       "checkpoint_goal_criteria_changed", "checkpoint_original_constraints_changed",

@@ -22,10 +22,6 @@ import { Select } from "@/components/Select";
 const SHOWN_ROWS = 500;
 const MAX_BYTES = 32 * 1024 * 1024;
 
-export function isSheetDataFile(name: string): boolean {
-  return /\.(xlsx|xlsm|csv|tsv)$/i.test(name);
-}
-
 /** 표 파일을 읽어 시트 목록으로. xlsx 는 계산값 없는 수식 칸을 { formula } 로 남긴다. */
 export async function loadSheets(name: string, fileUrl: string): Promise<TableSheet[]> {
   const response = await fetch(fileUrl);

@@ -26,14 +26,6 @@ export function usedPercentOf(usage: Pick<HubUsage, "usedPercent"> | undefined |
   return null;
 }
 
-/** The window half of usageLine alone: "resets Monday 9:00 AM" (week/month), "until Dec 1" (trial). Empty when the window end is unknown. */
-export function usageWindowLine(usage: Pick<HubUsage, "kind" | "windowEnd">, ko: boolean): string {
-  const when = formatUsageReset(usage, ko);
-  if (!when) return "";
-  if (usage.kind === "trial") return ko ? `${when}까지` : `until ${when}`;
-  return ko ? `${when}에 초기화` : `resets ${when}`;
-}
-
 /** "usage 42% · resets Monday 9:00 AM" — month/trial say so instead of "week". */
 export function usageLine(usage: HubUsage, ko: boolean): string {
   const pct = `${usage.usedPercent}%`;

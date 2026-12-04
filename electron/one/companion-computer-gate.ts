@@ -51,8 +51,6 @@ export function noteDirectPollRefused(key: string, now: number = Date.now()): vo
 }
 /** This computer is signing an enrollment for the service: every pause ends now and a refusal in the next window is not paused. */
 export function noteEnrollmentSigned(now: number = Date.now()): void { enrollSignedAt = now; pollRefusedUntil.clear(); }
-/** Test hook. */
-export function __resetPollRefusalsForTest(): void { pollRefusedUntil.clear(); enrollSignedAt = 0; }
 
 /**
  * Desktop E2E-1 (D3, "nothing happens and nothing is said"): the clients of the take roads refuse a web origin that is not a public https one (`companion_intake_origin_invalid`, the clients' own rule) by THROWING when they are made, and
@@ -66,8 +64,6 @@ export function noteTakeError(road: TakeRoad, error: unknown): void {
 
 type SessionPort = () => { userId: string } | null;
 let testSession: SessionPort | null = null;
-/** Test hook (a fake signed-in account). Never used by product code. */
-export function __setComputerGateSessionForTest(port: SessionPort | null): void { testSession = port; }
 function currentSession(): { userId: string } | null {
   if (testSession) return testSession();
   const { getAuthenticatedSessionBinding } = require("../auth") as typeof import("../auth");   // loaded when asked: the Node entries that import this file never load the app shell

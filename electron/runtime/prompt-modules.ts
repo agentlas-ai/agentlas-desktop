@@ -16,7 +16,7 @@ import { orderPromptParts, registerDeclaredPromptModule, PROMPT_ORDER_REVISION, 
  * `describePromptModules` returns the per-module bytes and digests so delivery can be metered and shown.
  */
 
-export type PromptProfile = "ordinary" | "restricted" | "science" | "host-judgment" | "untrusted";
+export type PromptProfile = "ordinary" | "restricted" | "host-judgment" | "untrusted";
 export type PromptLayer = "S1" | "S2";
 export type PromptModuleKind = "core" | "capability" | "catalog" | "role";
 
@@ -80,7 +80,7 @@ export interface PromptModule extends PromptOrderingMetadata {
 
 const LANGUAGE_NAME: Record<RuntimeLocale, string> = { ko: "Korean", en: "English" };
 
-const ALL: readonly PromptProfile[] = ["ordinary", "restricted", "science", "host-judgment", "untrusted"];
+const ALL: readonly PromptProfile[] = ["ordinary", "restricted", "host-judgment", "untrusted"];
 
 const registry: PromptModule[] = [];
 
@@ -269,21 +269,6 @@ registerPromptModule({
   id: "catalog.invoked", revision: 1, kind: "catalog", layer: "S2", profiles: ["ordinary"],
   stability: "turn-context", changeTriggers: ["release", "profile", "plugin-inventory", "owner-input"], order: 0,
   render: (ctx) => ctx.pluginTurnGuidance?.trim() || null,
-});
-
-registerPromptModule({
-  id: "boundary.science", revision: 4, kind: "core", layer: "S1", profiles: ["science"],
-  stability: "configuration", changeTriggers: ["release", "profile", "permission"], order: 0,
-  render: (ctx) => [
-    "science: Agentlas Science owns this run; owner/project first; present tools only; receipts for results; stale authority or owner stop → stop",
-    "submission: assigned findings/checkpoint/review via typed tool even in read-only; prose is not stored; finish assigned review; optional manual/review never delays other work",
-    ctx.permission === "full"
-      ? "allowlist: full access within current host grants"
-      : ctx.permission === "write"
-        ? "allowlist: read, edit, shell inside the working folder"
-        : "allowlist: read; record only the findings/checkpoints/review your assignment requires through its typed tool (no other writes, approvals or publication)",
-    "recovery: keep task/attempt ids; reuse exact outcome, do missing work only; method twice then another; uncertain effect → reconcile stable receipt/idempotency before replay; independent work continues; same missing input up to 3 spaced requests (not consent, spend or task caps)",
-  ].join("\n"),
 });
 
 registerPromptModule({

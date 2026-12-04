@@ -1,25 +1,8 @@
 import path from "node:path";
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
 import { COMPUTER_USE_REQUEST_BUDGET_SOURCE } from "./request-lifetime";
 
 export const AGENTLAS_COMPUTER_USE_CATALOG_ID = "cua-driver";
-export const AGENTLAS_COMPUTER_USE_TOOL_NAMES = [
-  "computer_status",
-  "list_apps",
-  "get_screen",
-  "get_app_state",
-  "focus_app",
-  "move_mouse",
-  "click",
-  "double_click",
-  "perform_secondary_action",
-  "drag",
-  "scroll",
-  "type_text",
-  "press_key",
-  "select_text",
-  "set_value",
-] as const;
 
 const COMPUTER_USE_MCP_SOURCE = String.raw`"use strict";
 const fs = require("node:fs");
@@ -422,15 +405,6 @@ const LAUNCH = defineBuiltinMcpLaunch("agentlas-computer-use", COMPUTER_USE_MCP_
 
 export function computerUseMcpLaunchArgs(): string[] {
   return LAUNCH.launchArgs();
-}
-
-/** Gate assertion only (not part of authenticity): the launch is a fixed loader and a path, whatever the source size. */
-export function computerUseMcpLaunchWithinBudget(): boolean {
-  return JSON.stringify(computerUseMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS;
-}
-
-export function computerUseMcpSourceDigest(): string {
-  return LAUNCH.sourceSha256;
 }
 
 /**

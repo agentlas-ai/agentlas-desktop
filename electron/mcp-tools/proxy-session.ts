@@ -209,10 +209,6 @@ function boundOversizeToolResult(frame: Frame, originalBytes: number, room: numb
   return null;
 }
 const upstreamStats = { spawned: 0, reused: 0, parked: 0, dropped: 0 };
-/** Diagnostics/QA only: how many real upstream processes the bridge started or adopted. */
-export function mcpProxyUpstreamStats(): Readonly<typeof upstreamStats & { idle: number }> {
-  return { ...upstreamStats, idle: idleOwners.size };
-}
 function stableKey(value: unknown): string | null {
   try {
     const seen = new Set<unknown>();
@@ -888,7 +884,7 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
       // An in-process Main loop (API and local-model runtimes) already checkpointed this exact call under its own run
       // (local-tool-loop.ts, same chat + tool + arguments key) before it reached this proxy. A second begin under the
       // proxy's run found the loop's unsettled begin and answered EFFECT_UNCERTAIN to every mutating call (measured
-      // 2026-10-28: an ollama Science turn on the shared chain, every Science call). One checkpoint per effect: the loop's.
+      // 2026-10-28: an ollama turn on the shared chain, every host-server call). One checkpoint per effect: the loop's.
       if (mutating && RUNTIME_MCP_SUPPORT[gate.runtime as RuntimeKind]?.delivery !== "in-process-loop") {
         const ledger = await import("../harness/effect-ledger");
         const begun = await ledger.beginEffect({ surface: "mcp-proxy", chatId: gate.chatId ?? null, run: ledger.effectRunId(gate),

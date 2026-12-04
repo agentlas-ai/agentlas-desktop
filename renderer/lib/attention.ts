@@ -13,7 +13,7 @@
  *    작성창 위에서 지금처럼 편다.
  *    ★예외(오너 2026-10-27): 개인 에이전트 대화는 자기가 감독하는 방의 도구·브라우저 승인 카드를 그 방 chatId 로
  *    함께 편다(components/one/PersonalOneSupervisedApprovals). 그동안 그 방은 "보이는 대화"로 등록돼 점에서 빠진다.
- *  - 이 저장소는 **문서 수명**이다. 어느 라우트 트리(AppShell / One / Science)가 마운트돼
+ *  - 이 저장소는 **문서 수명**이다. 어느 라우트 트리(AppShell / One)가 마운트돼
  *    있든 같은 구독이 계속 돈다. 예전에는 승인 대기 폴링(독 배지·알림 포함)이 AppShell 에만
  *    있어서 One 으로 넘어가면 멈췄고, 언마운트 정리에서 독 배지를 0 으로 지웠다.
  *
@@ -36,7 +36,7 @@ import { isPendingConfirmationSnoozed } from "@shared/one-decision";
 import { createCoalescedRefresh } from "@/lib/one-refresh-coordinator";
 import { isPersonalAgentRoom, PERSONAL_AGENT_HREF } from "@/lib/personal-agent-room";
 
-export type AttentionSurface = "one" | "work" | "science";
+export type AttentionSurface = "one" | "work";
 export type AttentionKind = "approval" | "result";
 
 export interface AttentionItem {
@@ -46,7 +46,7 @@ export interface AttentionItem {
   chatId: string | null;
   /** null = 아직 모름(대화 조회 전). */
   surface: AttentionSurface | null;
-  /** 대화가 아닌 목적지(빌드 화면·Science·One 조직도). */
+  /** 대화가 아닌 목적지(빌드 화면·One 조직도). */
   href: string | null;
   label: string | null;
   /**
@@ -130,8 +130,8 @@ function rebuild(): void {
   for (const request of browserApprovals.values()) {
     const owner = request.owner;
     if (owner?.context === "build") pushChat(`browser:${request.requestId}`, "approval", null, "work", "/build", request.summary);
-    else if (owner?.surface === "science") pushChat(`browser:${request.requestId}`, "approval", null, "science", "/science", request.summary);
-    else pushChat(`browser:${request.requestId}`, "approval", owner?.chatId ?? null, owner?.surface ?? null, null, request.summary);
+    else pushChat(`browser:${request.requestId}`, "approval", owner?.chatId ?? null,
+      owner?.surface === "one" || owner?.surface === "work" ? owner.surface : null, null, request.summary);
   }
   snoozedAtRebuild = 0;
   let soonestSnoozeEnd = Number.POSITIVE_INFINITY;
@@ -418,7 +418,6 @@ export function useOrphanAttentionRevealed(): boolean {
 
 export function surfaceForPath(pathname: string): AttentionSurface {
   if (pathname.startsWith("/one")) return "one";
-  if (pathname.startsWith("/science")) return "science";
   return "work";
 }
 
@@ -457,12 +456,11 @@ export function useAttention(pathname: string): AttentionView {
     const items = state.items.filter((item) => {
       if (item.chatId) return !state.visible.has(item.chatId);
       if (item.href === "/build") return !onBuild;
-      if (item.href === "/science") return here !== "science";
       if (item.href === "/one") return here !== "one";
       return true;
     });
     const bySurface: AttentionView["bySurface"] = {
-      one: { approvals: 0, results: 0 }, work: { approvals: 0, results: 0 }, science: { approvals: 0, results: 0 },
+      one: { approvals: 0, results: 0 }, work: { approvals: 0, results: 0 },
     };
     const byChat = new Map<string, { approvals: number; results: number }>();
     const entries = new Map<string, AttentionChatEntry>();
@@ -526,7 +524,6 @@ export function usePendingApprovalCount(pathname: string): number {
       if (item.kind !== "approval") continue;
       if (item.chatId) { if (snapshot.visible.has(item.chatId)) continue; }
       else if (item.href === "/build") { if (onBuild) continue; }
-      else if (item.href === "/science") { if (here === "science") continue; }
       else if (item.href === "/one") { if (here === "one") continue; }
       count += 1;
     }
@@ -577,11 +574,6 @@ export function useChatConfirmations(chatId: string | null | undefined): readonl
   }, () => NO_CONFIRMATIONS);
 }
 
-/** The shared shell only needs this count; unrelated results must not render its entire tree. */
-export function usePendingConfirmationCount(): number {
-  return useSyncExternalStore(subscribe, () => snapshot.pendingConfirmations, () => 0);
-}
-
 /** 점의 읽는 이름 — "승인 대기 2건", "새 결과 1건". */
 export function attentionLabel(counts: { approvals: number; results: number }, locale: "ko" | "en"): string {
   const parts: string[] = [];
@@ -592,7 +584,7 @@ export function attentionLabel(counts: { approvals: number; results: number }, l
 
 /**
  * 점 또는 점 찍힌 항목을 눌렀다 — 그 대화(또는 목적지)로 간다. 카드는 거기서 편다.
- * `push` 는 부르는 화면의 App Router(soft navigation). One·Science 는 AppShell 밖이라
+ * `push` 는 부르는 화면의 App Router(soft navigation). One 은 AppShell 밖이라
  * lib/navigation 의 등록 라우터가 없을 수 있고, 그러면 hard navigation 이 되어 정적 export
  * 에서 문서를 통째로 다시 띄운다(실측: QA 에서 대기열이 비었다).
  */
@@ -612,7 +604,5 @@ export async function openAttentionEntry(
     push(entry.href);
     return;
   }
-  // Science 화면은 네이티브 뷰가 본문을 덮는다 — 대화 밖 요청 카드는 Work 화면에서 편다.
-  if (typeof window !== "undefined" && window.location.pathname.startsWith("/science")) push("/dashboard");
   revealOrphanAttention();
 }

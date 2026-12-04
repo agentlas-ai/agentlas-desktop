@@ -74,19 +74,12 @@ export function invocationHostStopCopy(cause: InvocationHostStopCause, locale: "
 
 /**
  * The owner's own Stop: InvocationService.cancel aborts with STOPPED_BY_USER and the receipt ends `cancelled` with no host
- * stop cause. A machine fact, not a failure. Before (Science, 2026-10-28), a Science turn the owner stopped read
- * "실행 실패 · 실행이 중지되었습니다": the Science screen took the cancelled turn's code for a failure and quoted the runner's
- * abort line after it. Every surface (Work, One, Science, the phone) now names the stop from this one fact and this one copy.
+ * stop cause. A machine fact, not a failure. Before (2026-10-28), a turn the owner stopped read
+ * "실행 실패 · 실행이 중지되었습니다": a screen took the cancelled turn's code for a failure and quoted the runner's
+ * abort line after it. Every surface (Work, One, the phone) now names the stop from this one fact and this one copy.
  */
 export const OWNER_STOP_CAUSE = "cancelled_by_owner" as const;
 export type RunStopCause = typeof OWNER_STOP_CAUSE | InvocationHostStopCause;
-
-/** Why a run stopped without being a failure: the host's own marker first, then the owner's Stop. Null when it did not stop. */
-export function runStopCause(facts: { status?: unknown; hostStopCause?: unknown }): RunStopCause | null {
-  const host = invocationHostStopCause(facts.hostStopCause);
-  if (host) return host;
-  return facts.status === "cancelled" ? OWNER_STOP_CAUSE : null;
-}
 
 /** One line for any stop cause; the owner's Stop says it stopped, that it is not a run error, and what continues it. */
 export function runStopCopy(cause: RunStopCause, locale: "ko" | "en", facts: { hasGoal?: boolean } = {}): { short: string; detail: string } {

@@ -1,6 +1,6 @@
-import { fixedPurposePrompt, purposePrompt } from "../runtime/purpose-prompts";
+import { purposePrompt } from "../runtime/purpose-prompts";
 import path from "node:path";
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
 import { HARNESS_PORT_CALL_TIMEOUTS } from "../harness/capability-ports";
 
 /*
@@ -757,13 +757,6 @@ const LAUNCH = defineBuiltinMcpLaunch("agentlas-turn", SOURCE);
 export function turnToolsMcpLaunchArgs(): string[] {
   return LAUNCH.launchArgs();
 }
-
-/** Gate assertion only (not part of authenticity): the launch is a fixed loader and a path, whatever the source size. */
-export function turnToolsMcpLaunchWithinBudget(): boolean {
-  return JSON.stringify(turnToolsMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS;
-}
-
-export function turnToolsMcpSourceDigest(): string { return LAUNCH.sourceSha256; }
 
 /** This executable, the pinned loader, and the canonical source file holding exactly the audited source. */
 export function isAuthenticTurnToolsMcpLaunch(command: string | null, args: readonly string[]): boolean {

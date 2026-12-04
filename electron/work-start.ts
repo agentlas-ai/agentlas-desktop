@@ -20,7 +20,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = { intent_id: string; input_digest: string; project_id: string; chat_id: string; task_id: string; prompt_text: string; options_json: string; runtime_selection_json: string; status: WorkStartReceipt['status']; claim_token: string | null; error_code: string | null };
 function receipt(row: Row): WorkStartReceipt { return { intentId: row.intent_id, inputDigest: row.input_digest, projectId: row.project_id, chatId: row.chat_id, taskId: row.task_id, prompt: row.prompt_text, options: JSON.parse(row.options_json), runtimeSelection: JSON.parse(row.runtime_selection_json), status: row.status, errorCode: row.error_code }; }
 function exactKeys(value: unknown, keys: string[]): asserts value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('work_start_input_invalid'); }
-export function normalizeWorkStartInput(input: WorkStartInput): WorkStartInput { return normalize(input); }
 function normalize(input: WorkStartInput): WorkStartInput {
   exactKeys(input, ['intentId','prompt','projectId','runtimeSelection','options']);
   if (!UUID.test(input.intentId) || typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 250_000 || input.prompt.includes('\0') || input.projectId !== undefined && !UUID.test(input.projectId)) throw new Error('work_start_input_invalid');
@@ -53,7 +52,6 @@ function pin(runtime: RuntimeStatus, selection?: RuntimeSelection): RuntimeSelec
 }
 /** Contract seam: the exact pin createWorkStart stores and claimWorkStart compares. */
 export const workStartRuntimePin = pin;
-export function storedWorkStartPin(json: string): RuntimeSelection | null { return storedPin(json); }
 function storedPin(json: string): RuntimeSelection | null { try { return normalizeChatRuntimeSelection(JSON.parse(json)); } catch { return null; } }
 function owned(intentId: string, chatId: string): Row {
   if (!UUID.test(intentId) || !UUID.test(chatId)) throw new Error('work_start_scope_invalid');

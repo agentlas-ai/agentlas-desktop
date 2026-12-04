@@ -1250,7 +1250,6 @@ export function workSessionChildrenOf(parentChatId: string, limit = 8, ports?: W
 export const workSessionDispatchAllowedFor = (chatId: string): boolean => production().allowed(chatId);
 export const dispatchWorkSessionTool = (caller: WorkSessionCaller, name: string, input: unknown): Promise<unknown> => production().dispatch(caller, name, input);
 export const recoverWorkSessionDispatches = (parentChatId?: string): Promise<void> => production().recover(parentChatId);
-export const cancelWorkSessionDispatches = (parentChatId: string): { cancelled: string[] } => production().cancel(parentChatId);
-/** Lifecycle stop hooks must not initialize a service or store for unrelated One/Science runs. */
+/** Lifecycle stop hooks must not initialize a service or store for unrelated One runs. */
 export function stopWorkSessionChatIfLoaded(parentChatId:string):{cancelled:string[]}{try{return instance?.cancel(parentChatId)??{cancelled:[]};}catch(error){console.warn("[work-session] chat stop cleanup deferred",causeCode(error));return {cancelled:[]};}}
 export function stopWorkSessionRunIfLoaded(runId:string):{cancelled:string[]}{try{return instance?.cancelRun(runId)??{cancelled:[]};}catch(error){console.warn("[work-session] run stop cleanup deferred",causeCode(error));return {cancelled:[]};}}

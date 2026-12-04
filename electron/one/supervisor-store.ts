@@ -1,4 +1,4 @@
-import { supervisorError } from "../../shared/one-supervisor";
+import { SUPERVISOR_REQUEST_KINDS, isKnownSupervisorRequestKind, supervisorError } from "../../shared/one-supervisor";
 import { homeCauseEnded } from "./home-signal";
 import { createHash } from "node:crypto";
 import { isHostCheckinInstruction } from "./host-checkin-instructions";
@@ -16,6 +16,7 @@ export interface SupervisorRequestRow {
   dispatch_retry_json?: string | null;
 }
 export const supervisorHash = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const KNOWN_KINDS_SQL = `(${SUPERVISOR_REQUEST_KINDS.map((kind) => `'${kind}'`).join(",")})`;
 
 export function personalSupervisorConversationInDb(db: Database.Database, oneId: string, chatId: string): boolean {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='one_supervisor_conversations'").get()) return false;
@@ -155,6 +156,18 @@ export class OneSupervisorStore {
     if (!eventsTableExisted) db.exec(`INSERT INTO one_supervisor_command_events(one_id,command_id,receipt_json,recorded_at)
       SELECT r.one_id,r.command_id,r.receipt_json,r.updated_at FROM one_supervisor_requests r
       WHERE NOT EXISTS(SELECT 1 FROM one_supervisor_command_events e WHERE e.command_id=r.command_id);`);
+    this.foreignTasks = new Set((db.prepare(`SELECT DISTINCT task_id FROM one_supervisor_requests
+      WHERE task_id IS NOT NULL AND kind NOT IN ${KNOWN_KINDS_SQL}`).all() as Array<{task_id: string}>).map(row => row.task_id));
+  }
+  /** Tasks a row of a kind this app does not write delegated. Read once: this app never writes such a row. */
+  private readonly foreignTasks: ReadonlySet<string>;
+  /** The one journal rule (shared/one-supervisor.ts isKnownSupervisorRequestKind): a row of a kind this app writes, on a task no
+   * row of another kind delegated. Every reader below skips the rest. */
+  known(row: {kind: string; task_id: string | null}): boolean {
+    return isKnownSupervisorRequestKind(row.kind) && !(row.task_id && this.foreignTasks.has(row.task_id));
+  }
+  private knownTask(taskId: string): boolean {
+    return !this.foreignTasks.has(taskId);
   }
   conversation(oneId: string): string | null {
     return (this.db.prepare("SELECT chat_id FROM one_supervisor_conversations WHERE one_id=?").get(oneId) as {chat_id: string} | undefined)?.chat_id ?? null;
@@ -183,7 +196,8 @@ export class OneSupervisorStore {
         WHERE one_id=? AND cursor>? ORDER BY cursor LIMIT ?`).all(oneId,afterCursor,limit) as Array<{cursor:number;command_id:string;receipt_json:string;recorded_at:string}>;
       const events:SupervisorJournalEvent[]=rows.map(row=>({cursor:row.cursor,commandId:row.command_id,receipt:JSON.parse(row.receipt_json),recordedAt:row.recorded_at}));
       const nextCursor=events.at(-1)?.cursor ?? afterCursor;
-      return {schema:ONE_SUPERVISOR_JOURNAL_SCHEMA,oneId,events,nextCursor,latestCursor,hasMore:nextCursor<latestCursor,resetRequired:false};
+      const shown=events.filter(event=>this.known({kind:event.receipt.kind,task_id:event.receipt.taskId}));
+      return {schema:ONE_SUPERVISOR_JOURNAL_SCHEMA,oneId,events:shown,nextCursor,latestCursor,hasMore:nextCursor<latestCursor,resetRequired:false};
     })();
   }
   receive(input: { commandId: string; oneId: string; kind: SupervisorCommandReceipt["kind"]; payload: unknown; originChatId: string; taskId?: string; runId?: string }, persist?: () => string | void): SupervisorRequestRow {
@@ -225,21 +239,21 @@ export class OneSupervisorStore {
     return receipt;
   }
   list(oneId: string, state?: SupervisorRequestState): SupervisorRequestRow[] {
-    return this.db.prepare(`SELECT * FROM one_supervisor_requests WHERE one_id=? ${state ? "AND state=?" : ""} ORDER BY rowid ${state ? "ASC" : "DESC"} LIMIT 100`).all(...(state ? [oneId,state] : [oneId])) as SupervisorRequestRow[];
+    return (this.db.prepare(`SELECT * FROM one_supervisor_requests WHERE one_id=? ${state ? "AND state=?" : ""} ORDER BY rowid ${state ? "ASC" : "DESC"} LIMIT 100`).all(...(state ? [oneId,state] : [oneId])) as SupervisorRequestRow[]).filter(row => this.known(row));
   }
   /** Internal approval receipts remain exactly queryable without crowding older clients' visible request window. */
   listForSnapshot(oneId:string):SupervisorRequestRow[] {
-    return this.db.prepare("SELECT * FROM one_supervisor_requests WHERE one_id=? AND kind<>'reconfirmation' ORDER BY rowid DESC LIMIT 100").all(oneId) as SupervisorRequestRow[];
+    return (this.db.prepare("SELECT * FROM one_supervisor_requests WHERE one_id=? AND kind<>'reconfirmation' ORDER BY rowid DESC LIMIT 100").all(oneId) as SupervisorRequestRow[]).filter(row => this.known(row));
   }
   forRun(runId: string): SupervisorRequestRow[] {
-    return this.db.prepare("SELECT * FROM one_supervisor_requests WHERE run_id=? AND state IN ('dispatching','accepted','held')").all(runId) as SupervisorRequestRow[];
+    return (this.db.prepare("SELECT * FROM one_supervisor_requests WHERE run_id=? AND state IN ('dispatching','accepted','held')").all(runId) as SupervisorRequestRow[]).filter(row => this.known(row));
   }
   /** One read: a request of this One is still open (the 30 s beat has something to read). */
   hasOpenRequest(oneId:string):boolean {
     return !!this.db.prepare("SELECT 1 FROM one_supervisor_requests WHERE one_id=? AND state IN ('stored','dispatching','accepted','held') LIMIT 1").get(oneId);
   }
   pending(oneId:string):SupervisorRequestRow[] {
-    return this.db.prepare("SELECT * FROM one_supervisor_requests WHERE one_id=? AND state IN ('stored','dispatching','accepted','held') ORDER BY rowid ASC").all(oneId) as SupervisorRequestRow[];
+    return (this.db.prepare("SELECT * FROM one_supervisor_requests WHERE one_id=? AND state IN ('stored','dispatching','accepted','held') ORDER BY rowid ASC").all(oneId) as SupervisorRequestRow[]).filter(row => this.known(row));
   }
   /** Written in the same transaction as the settlement, so a crash cannot lose a finished delegation's report (D06).
    * The owner's own cancellation needs no report back. */
@@ -496,25 +510,26 @@ export class OneSupervisorStore {
   }
   /** Results waiting for a review turn, including ones another process queued (a graph delivered by the scheduler). */
   hasPendingReview(oneId: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM one_supervisor_notices WHERE one_id=? AND review_state='pending' LIMIT 1").get(oneId);
+    return this.reviewCandidates(oneId, 1).length > 0;
   }
   noticeDetail(id: string): string | null {
     return (this.db.prepare("SELECT detail FROM one_supervisor_notices WHERE id=?").get(id) as {detail:string|null}|undefined)?.detail ?? null;
   }
   /** The same bounded batch claimReview will select, without claiming it. */
-  reviewCandidates(oneId: string, limit = 5, allowedScienceIds?: string[], offset = 0): SupervisorNotice[] {
-    const allowed = [...new Set(allowedScienceIds ?? [])].slice(0, 5);
-    const scienceGate = allowedScienceIds === undefined ? "" : ` AND (task_id NOT LIKE 'science-turn:%' OR state<>'completed'${allowed.length ? ` OR id IN (${allowed.map(() => "?").join(",")})` : ""})`;
-    const first = this.db.prepare(`SELECT state FROM one_supervisor_notices WHERE one_id=? AND review_state='pending'${scienceGate} ORDER BY rowid LIMIT 1`).get(oneId, ...allowed) as {state: string} | undefined;
+  reviewCandidates(oneId: string, limit = 5, offset = 0): SupervisorNotice[] {
+    // A notice of a task a foreign row delegated (`known`) is never reviewed.
+    const foreign = [...this.foreignTasks];
+    const gate = foreign.length ? ` AND task_id NOT IN (${foreign.map(() => "?").join(",")})` : "";
+    const first = this.db.prepare(`SELECT state FROM one_supervisor_notices WHERE one_id=? AND review_state='pending'${gate} ORDER BY rowid LIMIT 1`).get(oneId, ...foreign) as {state: string} | undefined;
     return this.db.prepare(`SELECT id,task_id AS taskId,origin_chat_id AS originChatId,run_id AS runId,state,created_at AS createdAt
-      FROM one_supervisor_notices WHERE one_id=? AND review_state='pending'${scienceGate} AND ((state='scheduled')=?) ORDER BY rowid LIMIT ? OFFSET ?`)
-      .all(oneId, ...allowed, first?.state === "scheduled" ? 1 : 0, first?.state === "scheduled" ? 1 : Math.max(1, Math.min(5, limit)), Math.max(0, Math.min(1000, Math.floor(offset)))) as SupervisorNotice[];
+      FROM one_supervisor_notices WHERE one_id=? AND review_state='pending'${gate} AND ((state='scheduled')=?) ORDER BY rowid LIMIT ? OFFSET ?`)
+      .all(oneId, ...foreign, first?.state === "scheduled" ? 1 : 0, first?.state === "scheduled" ? 1 : Math.max(1, Math.min(5, limit)), Math.max(0, Math.min(1000, Math.floor(offset)))) as SupervisorNotice[];
   }
   /** Binds up to `limit` unreviewed results to one review run. The run id is the generation: a notice is claimed once,
    * and only that run's settlement may close it, so a late or replayed outcome cannot report it twice (D07). */
-  claimReview(oneId: string, reviewRunId: string, limit = 5, allowedScienceIds?: string[]): SupervisorNotice[] {
+  claimReview(oneId: string, reviewRunId: string, limit = 5): SupervisorNotice[] {
     // A review is either check-ins or finished work; the first eligible notice picks the class.
-    const ids = this.reviewCandidates(oneId, limit, allowedScienceIds).map(row => row.id);
+    const ids = this.reviewCandidates(oneId, limit).map(row => row.id);
     for (const id of ids) {
       this.db.prepare(`UPDATE one_supervisor_notices SET review_state='claimed',review_run_id=?,review_attempts=review_attempts+1
         WHERE id=? AND review_state='pending'`).run(reviewRunId, id);
@@ -575,6 +590,7 @@ export class OneSupervisorStore {
       LIMIT 50`).all(oneId) as Array<{ runId: string }>).map(row => row.runId);
   }
   notices(oneId: string): SupervisorNotice[] {
-    return this.db.prepare("SELECT id,task_id AS taskId,origin_chat_id AS originChatId,run_id AS runId,state,created_at AS createdAt FROM one_supervisor_notices WHERE one_id=? ORDER BY rowid DESC LIMIT 100").all(oneId) as SupervisorNotice[];
+    return (this.db.prepare("SELECT id,task_id AS taskId,origin_chat_id AS originChatId,run_id AS runId,state,created_at AS createdAt FROM one_supervisor_notices WHERE one_id=? ORDER BY rowid DESC LIMIT 100").all(oneId) as SupervisorNotice[])
+      .filter(notice => this.knownTask(notice.taskId));
   }
 }

@@ -22,36 +22,6 @@ interface PreparedQuestion {
 const preparedQuestions = new WeakMap<object,PreparedQuestion>();
 const fail = (): never => { throw Object.assign(new Error("question-host-preparation-invalid"), {code:"question-host-preparation-invalid"}); };
 
-export function sealPreparedHostQuestionContinuation(input: {
-  chatId: string; sourceMessageId: string; reply: string; request: McpInvocationRequest;
-  workspaceBinding?: InvocationWorkspaceBinding; executionContext: InvocationExecutionContext;
-  fence: QuestionContinuationHostFence; assertCurrent: () => void; beforeSourceStart: () => void;
-}): PreparedHostQuestionContinuation {
-  const intent = getCommittedQuestionContinuation(input.chatId,input.sourceMessageId,input.reply);
-  if (!intent || input.request.chatId !== input.chatId || input.request.runId !== intent.runId
-    || typeof input.assertCurrent !== "function" || typeof input.beforeSourceStart !== "function" || !input.executionContext
-    || !questionContinuationHostFenceMatches(readCommittedQuestionHostFence(input.chatId,input.sourceMessageId),input.fence)
-    || input.request.permissions !== intent.request.permissions
-    || canonicalInvocationRequestJson({chatId:input.chatId,userPrompt:"",runtimeSelection:input.request.runtimeSelection})
-      !== canonicalInvocationRequestJson({chatId:input.chatId,userPrompt:"",runtimeSelection:intent.request.runtimeSelection})
-    || Boolean(input.request.sessionRouting) !== Boolean(intent.request.sessionRouting)
-    || input.request.oneTeamReportTurn === true) return fail();
-  // The compiled user prompt intentionally differs from the bare canonical reply.
-  // Only the actual trusted domain compiler may supply it; no reply-text parsing restores custody.
-  input.assertCurrent();
-  const request = structuredClone(input.request);
-  const freeze = (value: unknown): void => { if(value && typeof value === "object") {
-    for(const child of Object.values(value)) freeze(child); Object.freeze(value);
-  }};
-  freeze(request);
-  const token = Object.freeze(Object.create(null)) as PreparedHostQuestionContinuation;
-  preparedQuestions.set(token,{chatId:input.chatId,sourceMessageId:input.sourceMessageId,reply:input.reply.trim(),
-    requestHash:intent.requestHash,request,workspaceBinding:input.workspaceBinding,executionContext:input.executionContext,
-    fence:Object.freeze({...input.fence}),processOwner:invocationProcessOwner(),
-    requestJson:canonicalInvocationRequestJson(request),assertCurrent:input.assertCurrent,beforeSourceStart:input.beforeSourceStart});
-  return token;
-}
-
 /** Run immediately before reservation and again at the real source start boundary. */
 export function assertPreparedHostQuestionContinuation(token: PreparedHostQuestionContinuation,
   expected: {chatId:string;sourceMessageId:string;requestHash:string}): Readonly<PreparedQuestion> {

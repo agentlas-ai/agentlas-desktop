@@ -11,7 +11,6 @@ import { isPendingConfirmationSnoozed } from "@shared/one-decision";
 import { isAgentlasOneTaskProjectionV1 } from "@shared/one-task-projection";
 import { detectOneTextLocale } from "@/lib/one-conversation-locale";
 
-export const ONE_INTRO_VERSION = 1;
 export const ONE_INTRO_ACK_KEY = "agentlas.one.acknowledgedIntroVersion";
 
 export type OneProjectionStatus =
@@ -449,28 +448,6 @@ export async function getOneTaskProjection(
     ), activeChatIds);
   }
   return null;
-}
-
-/**
- * Ask Main where this Task actually lives in Work.
- *
- * Returns the verified destination, or null when Main cannot confirm one — the
- * caller must then keep the user where they are rather than navigating to a
- * conversation that may no longer exist.
- */
-export async function resolveOneTaskWorkTarget(
-  api: AgentlasIpc,
-  taskId: string,
-): Promise<CanonicalTaskWorkTarget | null> {
-  const bridge = optionalTasksBridge(api);
-  if (!bridge?.openInWork) return null;
-  try {
-    const target = await bridge.openInWork(taskId);
-    if (!target || typeof target.chatId !== "string" || !target.chatId) return null;
-    return target;
-  } catch {
-    return null;
-  }
 }
 
 export function chooseOneBriefing(

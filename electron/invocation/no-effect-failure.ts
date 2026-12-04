@@ -33,10 +33,7 @@ const BROWSER_PREFIX = "mcp__agentlas-browser__";
 const READ_ONLY_NETWORK_TOOLS = new Set([
   "workforce_goal_context",
   "agentlas_tool_search",
-  "hephaestus_cloud_search",
   "hephaestus_search",
-  "hephaestus_network_status",
-  "agentlas_auth_status",
   "agentlas_resolve_plugins",
   "workforce_preflight_work_order",
   "context_locate",

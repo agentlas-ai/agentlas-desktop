@@ -30,14 +30,6 @@ export function availableMemberCount(
   return memberAgentIds.filter((agentId) => !memberUnavailable(memberFor(org, agentId))).length;
 }
 
-/** 명단 중 나갔거나 실행할 수 없는 사람 수. */
-export function unavailableMemberCount(
-  memberAgentIds: readonly string[],
-  org: OneOrgState | null | undefined,
-): number {
-  return memberAgentIds.filter((agentId) => memberUnavailable(memberFor(org, agentId))).length;
-}
-
 /** 화면에 적는 "One 포함 N명" 의 N — One + 지금 말할 수 있는 팀원. */
 export function speakableCountIncludingOne(
   memberAgentIds: readonly string[],

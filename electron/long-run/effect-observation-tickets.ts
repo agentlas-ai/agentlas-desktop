@@ -33,32 +33,13 @@ export function effectObservationTicket(runId: string | undefined | null): Effec
   return runId ? tickets.get(runId) ?? null : null;
 }
 
-export function registerEffectObservationTicket(ticket: EffectObservationTicket): void {
-  tickets.set(ticket.observationRunId, ticket);
-}
-
-export function takeEffectObservationTicket(runId: string): EffectObservationTicket | null {
-  const ticket = tickets.get(runId) ?? null;
-  tickets.delete(runId);
-  return ticket;
-}
-
 /** Goals whose effect observation is in flight — the chip shows "checking" instead of "review outcome". */
 const observingGoals = new Set<string>();
 /** Automations whose effect observation is in flight (headless path). */
 const observingAutomations = new Set<string>();
 
-export function markGoalObserving(goalId: string, observing: boolean): void {
-  if (observing) observingGoals.add(goalId); else observingGoals.delete(goalId);
-}
 export function isGoalObserving(goalId: string | null | undefined): boolean {
   return Boolean(goalId && observingGoals.has(goalId));
-}
-export function markAutomationObserving(automationId: string, observing: boolean): void {
-  if (observing) observingAutomations.add(automationId); else observingAutomations.delete(automationId);
-}
-export function isAutomationObserving(automationId: string | null | undefined): boolean {
-  return Boolean(automationId && observingAutomations.has(automationId));
 }
 /** Headless automation observations still running — Quit drains these before closing the store. */
 export function automationObservationsInFlight(): number {

@@ -46,14 +46,13 @@ const PREVIEW_SEND_MAX_MS = 20 * 60_000;
  * Per-write bounds longer than the default 120 s; every other write keeps the default. Only operations the contract's table (3 B) names. basis: each is a bound already in the code:
  *  - agents.cloudUploadSave / agents.cloudPublishHub: review 300 s + model repair 3 x 300 s (cloud-agents/package.ts 946-952, hephaestus/publish-autofix.ts 246)
  *    + the registration request (CLOUD_REGISTER_REQUEST_MAX_MS) = 1,500 s. basis: the sum of those bounds. Reached: "unknown"; the phone reads the Cloud state.
- *  - one.supervisor.send / startWork / control: 310 s, the daemon channel's own bound (daemon/native-auth-channel.ts 44-64). Reached: "unknown"; the receipt is the proof.
+ *  - one.supervisor.send / control: 310 s, the daemon channel's own bound (daemon/native-auth-channel.ts 44-64). Reached: "unknown"; the receipt is the proof.
  */
 const WRITE_MAX_MS: Readonly<Record<string, number>> = Object.freeze({
   "build2.preview.send": PREVIEW_SEND_MAX_MS,
   "agents.cloudUploadSave": 1_500_000,
   "agents.cloudPublishHub": 1_500_000,
   "one.supervisor.send": 310_000,
-  "one.supervisor.startWork": 310_000,
   "one.supervisor.control": 310_000,
 });
 
@@ -71,7 +70,6 @@ export function longOpWriteMaxMs(method: string, defaultMs: number = MOBILE_BRID
  */
 const READ_HANDLER_MAX_MS: Readonly<Record<string, number | null>> = Object.freeze({
   "connectors.test": 45_000, // mcp-tools/client.ts:56 connection test
-  "usage.snapshot": 44_000, // usage/claude.ts keychain 20 s + two 12 s queries
   "runtime.detect": null, // one 40 s window per ACP sheet, no overall bound (runtime/acp.ts:865-869)
   "hephaestus.routePreview": 30_000, // authority.ts routePreview timeoutMs
   "mail.status": 30_000, // agent-mail/client.ts 15 s + 15 s

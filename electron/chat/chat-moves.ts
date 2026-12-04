@@ -221,9 +221,6 @@ export function attachProjectPending(chatId: unknown): { pending: boolean; proje
   return { pending: false };
 }
 
-/** A gate's clean slate (nothing outside tests calls it). */
-export function resetAttachReservationsForTests(): void { reservations.clear(); failureNotes.clear(); releaseReservationWatch(); }
-
 function workingFolderOf(chatId: string): string | null {
   try { return (getDb().prepare("SELECT working_folder AS folder FROM chats WHERE id = ?").get(chatId) as { folder: string | null } | undefined)?.folder ?? null; } catch { return null; }
 }

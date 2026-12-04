@@ -57,7 +57,7 @@ export interface DeviceRow {
   kind: "this" | "phone" | "desktop";
   name: string;
   /** Phone rows: how far the "desktop work" door is. `this` rows: trusted = this computer is the confirmed home. */
-  state: "trusted" | "press" | "register_first" | "pair_again" | "new" | "other";
+  state: "trusted" | "pair_again" | "new" | "other";
   /**
    * Which of the two lists the row belongs to (contracts/trust-root.md section 1 / 3): "desktop" = introduced by the desktop that is the connected one NOW (this computer itself while it is the connected desktop, or a key
    * that desktop vouched for: the status says it as `desktopWork`, the server's `viaHome`); "server" = everything else. Where the status does not say (an older server, a phone with no server line), the weaker list is the safe side
@@ -66,7 +66,6 @@ export interface DeviceRow {
   group: "desktop" | "server";
   /** How the device came to be trusted, as the status says it: a screen QR, a press on this computer, or the device registered itself. */
   how: "qr" | "confirmed" | "direct" | null;
-  deviceId?: string;
   kid?: string;
   pairedVia?: string | null;
   registeredAtMs?: number | null;
@@ -112,10 +111,10 @@ export function deviceRows(s: OneHomeStatus): DeviceRow[] {
     // `desktopWork` is the status's own verdict (the server's word, or this computer's record while it is the connected desktop); an older status without it is read as before: by the pairing record.
     const work = typeof p.desktopWork === "boolean" ? p.desktopWork : p.vouch === "eligible";
     // A phone this desktop recorded as QR-paired that the connected desktop of now did not vouch for (the connection changed since): the lower list, with the way up, and no "paired by QR" claim.
-    const state: DeviceRow["state"] = work ? "trusted" : p.vouch === "owner_press_needed" ? (p.keyRegistered === false ? "register_first" : "press") : "pair_again";
+    const state: DeviceRow["state"] = work ? "trusted" : "pair_again";
     const how: DeviceRow["how"] = work ? (p.vouch === "eligible" && p.pairedVia === "owner-confirmed" ? "confirmed" : "qr") : p.vouch === "eligible" ? null : "direct";
     const dateMs = how === "qr" || how === "confirmed" ? (typeof p.pairedAt === "number" ? p.pairedAt : null) ?? toMs(lineOf(p.kid)?.trustedAt) ?? registeredAt(p.kid) : registeredAt(p.kid) ?? (how === null && typeof p.pairedAt === "number" ? p.pairedAt : null);
-    rows.push({ key: "phone:" + p.deviceId, kind: "phone", name: p.name, state, group: work ? "desktop" : "server", how, deviceId: p.deviceId, kid: p.kid, pairedVia: p.pairedVia, registeredAtMs: registeredAt(p.kid), dateMs });
+    rows.push({ key: "phone:" + p.deviceId, kind: "phone", name: p.name, state, group: work ? "desktop" : "server", how, kid: p.kid, pairedVia: p.pairedVia, registeredAtMs: registeredAt(p.kid), dateMs });
   }
   // New devices first (they are the ones the owner is asked about), then this desktop, then the rest in the order the lists gave them.
   const rank = (r: DeviceRow): number => (r.state === "new" ? 0 : r.kind === "this" ? 1 : 2);

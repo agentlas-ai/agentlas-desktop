@@ -80,8 +80,6 @@ export async function isUserOwnedFolder(folder: string): Promise<boolean> {
 }
 
 let engineForTests: ((agentId: string, aliases: string[]) => Promise<{ state: ForgetEngineState; left: string[]; leftReasons?: LeftReasons }>) | null = null;
-/** Test seam: replaces the engine call (a fake engine); `null` restores the real one. */
-export function setForgetEngineForTests(fn: typeof engineForTests): void { engineForTests = fn; }
 
 /** The arguments of the engine call: `forget-agent --agent-id <id> [--alias <id>]...` (the ids the agent's folder names in owner.json). */
 export function forgetEngineArgs(agentId: string, aliases: string[] = []): string[] {
@@ -243,6 +241,3 @@ export async function retryPendingAgentForgets(options: { except?: string } = {}
 export async function pendingAgentForgetCount(): Promise<number> {
   return (await pendingStore()).read().length;
 }
-
-/** 시험용: 지금 돌고 있는 대기 목록 작업이 모두 끝날 때까지 기다린다. */
-export function whenForgetIdleForTests(): Promise<void> { return serial.then(() => undefined); }

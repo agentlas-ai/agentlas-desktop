@@ -288,24 +288,3 @@ export function reviseAutomaticGoal(input: {
     createdAt: input.createdAt,
   };
 }
-
-export interface GoalCriterionEvidence {
-  goalId: string;
-  revision: number;
-  criterionId: string;
-  verdict: "passed" | "failed" | "inconclusive";
-  evidenceRef: string;
-  verifiedAt: string;
-}
-
-/** Structural evidence gate (episode evidence for ongoing goals, not goal termination).
- * Evidence content/freshness on the target surface
- * must additionally be verified by the adapter, including Science lifecycle gates.
- */
-export function hasCurrentGoalEvidence(goal: GoalRevision, evidence: readonly GoalCriterionEvidence[]): boolean {
-  return goal.acceptanceCriteria.length > 0 && goal.acceptanceCriteria.every((criterion) => {
-    const receipts = evidence.filter((item) => item.goalId === goal.goalId && item.revision === goal.revision && item.criterionId === criterion.id);
-    return receipts.length === 1 && receipts[0]!.verdict === "passed" && Boolean(receipts[0]!.evidenceRef.trim()) &&
-      Number.isFinite(Date.parse(receipts[0]!.verifiedAt)) && Date.parse(receipts[0]!.verifiedAt) >= Date.parse(goal.createdAt);
-  });
-}

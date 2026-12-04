@@ -114,7 +114,7 @@ export function decideGoalState(f: GoalStateFacts): HarnessDecision | null {
   const pausing = f.status === "paused" || f.status === "pausing";
   if (pausing && f.pauseReason === "budget") return { action: "owner_wait", row: "paused_budget" };
   if (pausing && f.pauseReason === "approval_required") return { action: "owner_wait", row: "paused_approval" };
-  // A pause the agent or the Science projection chose is that domain's own state; One and Work never write it.
+  // A pause the agent chose is that agent's own state; the host does not lift it.
   if (pausing && f.pauseReason === "agent_paused") return { action: "none", row: "paused_agent_domain" };
   if (f.answerHold) return { action: "owner_wait", row: "owner_answer_pending" };
   // A turn of the Goal lives (its own, the owner's in the same room, or another process's under the room's lease): it is the one thing
@@ -279,21 +279,3 @@ export function turnEndFromTerminalEvent(kind: string | null | undefined, payloa
   const appSide = appSideRunFailure(text(p.errorCode), runtimeFailure as never) !== null;
   return { kind: "failed", hostStopCause, runtimeFailureKind, contextOverflow, appSide };
 }
-
-/** The whole table: the Goal's state first, then the last turn. */
-export function decideHarnessNext(state: GoalStateFacts, last: LastTurnFacts | null): HarnessDecision {
-  return decideGoalState(state) ?? (last ? decideLastTurn(last) : { action: "start", row: "continue" });
-}
-
-/** Closed list of every row id, for the tests that prove each row is reachable. */
-export const HARNESS_STATE_ROWS: readonly string[] = Object.freeze([
-  "terminal", "conversation_gone", "cancelling", "owner_stopped", "owner_stopped_pausing", "paused_budget", "paused_approval",
-  "paused_agent_domain", "owner_answer_pending", "grant_missing", "replay_barrier", "turn_live", "registered_wait", "daily_wake_wall",
-  "attempt_never_closed", DRAFT_ROW, "status_without_owner",
-]);
-export const HARNESS_TURN_ROWS: readonly string[] = Object.freeze([
-  "goal_done", "no_progress", "continue", "stopped_by_owner", "deleted_by_owner", "cancelled", "host_interrupted", "host_interrupted_twice",
-  "limit_other_runtime", "limit_reset_time", "limit_no_time", "auth_other_runtime", "auth_no_runtime", "context_overflow", "context_again",
-  "transient", "transient_other_runtime", "transient_exhausted", "refused_other_runtime", "refused_no_runtime", "app_defect", "unknown",
-  "unknown_end",
-]);

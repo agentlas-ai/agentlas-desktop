@@ -15,6 +15,7 @@
  * - `keep-newest-per-key` older rows of a key that no reader can reach.
  * - `vacuum`              returns freed pages to the file system (deletes alone leave the file as large as before).
  */
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 
 /** The only host that runs the retention job. The daemon and the terminal engine are followers of this store. */
 export const DB_RETENTION_HOST = "desktop-main" as const;
@@ -406,14 +407,14 @@ export const DB_RETENTION_POLICY: readonly DbRetentionRule[] = [
     observedMb: 61,
     action: { type: "delete-closed", spec: {
       days: 90 * DAY, timeUnit: "iso",
-      closedWhen: "EXISTS (SELECT 1 FROM long_runs r WHERE r.id = t.run_id AND r.surface <> 'science' AND r.status IN ('completed','failed','cancelled') AND COALESCE(r.completed_at, r.updated_at) < @cutoff)",
+      closedWhen: `EXISTS (SELECT 1 FROM long_runs r WHERE r.id = t.run_id AND r.${KNOWN_LONG_RUN_SURFACE_SQL} AND r.status IN ('completed','failed','cancelled') AND COALESCE(r.completed_at, r.updated_at) < @cutoff)`,
       timeColumns: ["occurred_at"], requires: ["run_id", "occurred_at"],
     } },
     writer: "store/long-runs.ts appendEventInDb (every status change, task, verification, usage and checkpoint line of a Goal run)",
     readers: "A live Goal reads its own ledger (resume, wait subscriptions, owner hold, next-look, phone sync): all of them stop at a run that ended. A closed run's history "
       + "is read only by the Goal panel's past-goal view, which shows the run row (status, cost, cycles), not the lines",
     evidence: "Agentlas 2.0 N4 (audit 39 section 11): the event lines of a Goal closed more than 90 days ago are deleted, in 500-row batches of this pass; the run row, its "
-      + "contract and its plan nodes stay. A Science run is a projection and is never trimmed here. The conversation's deletion deletes the whole run (store/goal-close.ts).",
+      + "contract and its plan nodes stay. A run of a surface this app does not know is never trimmed here. The conversation's deletion deletes the whole run (store/goal-close.ts).",
   },
   {
     id: "goal_plan_decisions.closed-goals",
@@ -422,7 +423,7 @@ export const DB_RETENTION_POLICY: readonly DbRetentionRule[] = [
     observedMb: 0,
     action: { type: "delete-closed", spec: {
       days: 90 * DAY, timeUnit: "iso",
-      closedWhen: "EXISTS (SELECT 1 FROM long_runs r WHERE r.goal_id = t.goal_id AND r.surface <> 'science' AND r.status IN ('completed','failed','cancelled') AND COALESCE(r.completed_at, r.updated_at) < @cutoff)",
+      closedWhen: `EXISTS (SELECT 1 FROM long_runs r WHERE r.goal_id = t.goal_id AND r.${KNOWN_LONG_RUN_SURFACE_SQL} AND r.status IN ('completed','failed','cancelled') AND COALESCE(r.completed_at, r.updated_at) < @cutoff)`,
       timeColumns: ["created_at"], requires: ["goal_id", "created_at"],
     } },
     writer: "store/goal-plans.ts: one receipt per plan decision (what the Goal decided and why)",
@@ -436,7 +437,7 @@ export const DB_RETENTION_POLICY: readonly DbRetentionRule[] = [
     observedMb: 0,
     action: { type: "delete-closed", spec: {
       days: 90 * DAY, timeUnit: "iso",
-      closedWhen: "EXISTS (SELECT 1 FROM long_runs r WHERE r.goal_id = t.goal_id AND r.surface <> 'science' AND r.status IN ('completed','failed','cancelled') AND COALESCE(r.completed_at, r.updated_at) < @cutoff)",
+      closedWhen: `EXISTS (SELECT 1 FROM long_runs r WHERE r.goal_id = t.goal_id AND r.${KNOWN_LONG_RUN_SURFACE_SQL} AND r.status IN ('completed','failed','cancelled') AND COALESCE(r.completed_at, r.updated_at) < @cutoff)`,
       timeColumns: ["recorded_at"], requires: ["goal_id", "recorded_at"],
     } },
     writer: "store/agent-strategy.ts insertKpiSample (one row per observation of a Goal's KPI)",
@@ -465,7 +466,7 @@ export const DB_RETENTION_POLICY: readonly DbRetentionRule[] = [
     observedMb: 0,
     action: { type: "delete-closed", spec: {
       days: 90 * DAY, timeUnit: "iso", stateColumn: "status", closedStates: ["completed", "failed", "cancelled"],
-      closedWhen: "(t.root_chat_id IS NULL AND t.surface <> 'science')",
+      closedWhen: `(t.root_chat_id IS NULL AND t.${KNOWN_LONG_RUN_SURFACE_SQL})`,
       keepWhen: [
         { table: "chat_goal_contracts", sql: "EXISTS (SELECT 1 FROM chat_goal_contracts c WHERE c.goal_id = t.goal_id)" },
         { table: "chats", sql: "EXISTS (SELECT 1 FROM chats h WHERE h.goal_id = t.goal_id)" },
@@ -485,7 +486,7 @@ export const DB_RETENTION_POLICY: readonly DbRetentionRule[] = [
     writer: "store/long-runs.ts (a Goal run); an older build left the run of a deleted conversation behind (root_chat_id is ON DELETE SET NULL)",
     readers: "none: no conversation, contract or automation names the Goal, and the Goal panel is per conversation",
     evidence: "Agentlas 2.0 N4: a conversation's deletion now deletes its Goals' records with it (store/goal-close.ts). This rule retires what builds before that left: a closed run no "
-      + "conversation, contract or automation names, 90 days after it ended, with its plan tree and KPIs (its ledger, tasks and workers go by cascade). Science runs are projections and stay.",
+      + "conversation, contract or automation names, 90 days after it ended, with its plan tree and KPIs (its ledger, tasks and workers go by cascade). Runs of a surface this app does not know stay.",
   },
   {
     id: "store.vacuum",

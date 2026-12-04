@@ -6,18 +6,11 @@ import { QUESTION_CONTINUATION_REPLY_MAX_BYTES, QUESTION_CONTINUATION_REPLY_MAX_
 
 /** Opt-in generic Decision bank. Existing V1-V4 rows and commands are unchanged. */
 export const MOBILE_CANONICAL_QUESTION_CONTRACT = "canonical-question.v1" as const;
-export const MOBILE_CANONICAL_QUESTION_CAPABILITY = Object.freeze({
-  schemaVersion: 1, maxQuestions: 64,
-  maxReplyLength: QUESTION_CONTINUATION_REPLY_MAX_LENGTH,
-  maxReplyBytes: QUESTION_CONTINUATION_REPLY_MAX_BYTES,
-});
 export const MOBILE_CANONICAL_QUESTION_BANK_BYTES = 8 * 1024 * 1024;
 export interface MobileCanonicalQuestionDecisionDto {
   schemaVersion: 1;
   decision: MobileBridgeOneDecisionDto;
   question: QuestionDecisionView;
-  /** Exact host-registered range only; never a replacement navigation chat. */
-  workingScope?: { kind: "science"; projectId: string; conversationId: string };
 }
 export interface MobileCanonicalQuestionAnswerParams {
   chatId: string;
@@ -63,7 +56,7 @@ export function validateMobileCanonicalQuestionAnswer(value: unknown): string | 
 
 /** Projection validation does not grant execution; the host re-reads all current bindings. */
 export function isMobileCanonicalQuestionDecision(value: unknown): value is MobileCanonicalQuestionDecisionDto {
-  if (!record(value) || !keys(value,["schemaVersion","decision","question","workingScope"]) || value.schemaVersion!==1 || !record(value.decision) || !record(value.question)) return false;
+  if (!record(value) || !keys(value,["schemaVersion","decision","question"]) || value.schemaVersion!==1 || !record(value.decision) || !record(value.question)) return false;
   if (!isMobileBridgeOneDecisionDto(value.decision)) return false;
   const q=value.question,d=value.decision,v=record(d.view)?d.view:null;
   if (!keys(q,["schema","chatId","sourceRunId","sourceMessageId","sourceMessageSha256","questionBankSha256","createdAt","awaitingOwner","questions","committed","readOnlyReason"])) return false;
@@ -85,8 +78,6 @@ export function isMobileCanonicalQuestionDecision(value: unknown): value is Mobi
     || typeof q.committed.reply!=="string" || !q.committed.reply || q.committed.reply.length>QUESTION_CONTINUATION_REPLY_MAX_LENGTH
     || bytes(q.committed.reply)>QUESTION_CONTINUATION_REPLY_MAX_BYTES || !id(q.committed.continuationRunId)
     || typeof q.committed.ts!=="string" || !Number.isFinite(Date.parse(q.committed.ts)))) return false;
-  if (value.workingScope!==undefined && (!record(value.workingScope) || !keys(value.workingScope,["kind","projectId","conversationId"])
-    || value.workingScope.kind!=="science" || !id(value.workingScope.projectId) || !id(value.workingScope.conversationId))) return false;
   return bytes(JSON.stringify(value))<=MOBILE_CANONICAL_QUESTION_BANK_BYTES;
 }
 

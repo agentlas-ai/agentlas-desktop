@@ -248,7 +248,6 @@ const api: AgentlasIpc = {
     registerDevice: () => ipcRenderer.invoke("oneHome:registerDevice"),
     reauth: (input) => ipcRenderer.invoke("oneHome:reauth", input),
     noticeShown: (input) => ipcRenderer.invoke("oneHome:noticeShown", input),
-    requestTrustPhone: (input) => ipcRenderer.invoke("oneHome:requestTrustPhone", input),
     requestRevokeKey: (input) => ipcRenderer.invoke("oneHome:requestRevokeKey", input),
     // The first move of the personal agent (Agentlas 2.0 O-M3b, no screen yet). The channels that pass power (approve/reject a claim, confirm/revert a home) only REQUEST: the run is the Main-owned confirmation window's.
     startMoveHere: () => ipcRenderer.invoke("oneHome:startMoveHere"),
@@ -270,18 +269,7 @@ const api: AgentlasIpc = {
     reviewWaiting: () => ipcRenderer.invoke("oneHome:reviewWaiting"),
     waitingCheck: () => ipcRenderer.invoke("oneHome:waitingCheck"),
   },
-  productExtensions: {
-    scienceStatus: () => ipcRenderer.invoke("productExtensions:scienceStatus"),
-    scienceOutputScope: () => ipcRenderer.invoke("productExtensions:scienceOutputScope"),
-    scienceSuiteStatus: () => ipcRenderer.invoke("productExtensions:scienceSuiteStatus"),
-    installScience: () => ipcRenderer.invoke("productExtensions:installScience"),
-    installScienceSuite: () => ipcRenderer.invoke("productExtensions:installScienceSuite"),
-    setScienceEnabled: (enabled: boolean) => ipcRenderer.invoke("productExtensions:setScienceEnabled", enabled),
-    uninstallScience: () => ipcRenderer.invoke("productExtensions:uninstallScience"),
-    openScienceView: (bounds, leaseId) => ipcRenderer.invoke("productExtensions:openScienceView", bounds, leaseId),
-    setScienceViewBounds: (bounds, leaseId) => ipcRenderer.invoke("productExtensions:setScienceViewBounds", bounds, leaseId),
-    closeScienceView: (leaseId) => ipcRenderer.invoke("productExtensions:closeScienceView", leaseId),
-  },
+
   judgment: {
     judge: (spec: RendererJudgmentSpec) => ipcRenderer.invoke("judgment:judge", spec),
     judgeSubset: (spec: RendererSubsetJudgmentSpec) => ipcRenderer.invoke("judgment:judgeSubset", spec),
@@ -596,7 +584,7 @@ const api: AgentlasIpc = {
     getSettings: () => ipcRenderer.invoke("multimodal:getSettings"),
     saveSettings: (settings) => ipcRenderer.invoke("multimodal:saveSettings", settings),
     status: () => ipcRenderer.invoke("multimodal:status"),
-    // 생성 — Oberon/T-rex 스튜디오에서 적출한 실행 엔진(2026-08-21).
+    // 생성 엔진.
     generateImage: (payload: { model?: "codex" | "gemini" | "auto"; prompt: string }) =>
       ipcRenderer.invoke("multimodal:generateImage", payload),
     imageProviders: () => ipcRenderer.invoke("multimodal:imageProviders"),
@@ -1149,7 +1137,6 @@ const api: AgentlasIpc = {
     budgetConfigure: (input) => ipcRenderer.invoke("oneSupervisor:budgetConfigure", input),
     send: (input) => ipcRenderer.invoke("oneSupervisor:send", input),
     startWork: (input) => ipcRenderer.invoke("oneSupervisor:startWork", input),
-    startScience: (input) => ipcRenderer.invoke("oneSupervisor:startScience", input),
     control: (input) => ipcRenderer.invoke("oneSupervisor:control", input),
     stopReply: (input) => ipcRenderer.invoke("oneSupervisor:stopReply", input),
     appearance: (input) => ipcRenderer.invoke("oneSupervisor:appearance", input),
@@ -1866,21 +1853,7 @@ contextBridge.exposeInMainWorld("agentlasEvents", {
     ipcRenderer.on("mobileBridge:changed", wrapped);
     return () => ipcRenderer.removeListener("mobileBridge:changed", wrapped);
   },
-  onProductExtensionChanged: (handler: (status: import("../shared/product-extension").ProductExtensionStatus) => void) => {
-    const wrapped = (_evt: Electron.IpcRendererEvent, status: import("../shared/product-extension").ProductExtensionStatus) => handler(status);
-    ipcRenderer.on("productExtensions:changed", wrapped);
-    return () => ipcRenderer.removeListener("productExtensions:changed", wrapped);
-  },
-  onScienceSuiteProgress: (handler: (progress: import("../shared/product-extension").ScienceSuiteInstallProgress) => void) => {
-    const wrapped = (_evt: Electron.IpcRendererEvent, progress: import("../shared/product-extension").ScienceSuiteInstallProgress) => handler(progress);
-    ipcRenderer.on("productExtensions:scienceSuiteProgress", wrapped);
-    return () => ipcRenderer.removeListener("productExtensions:scienceSuiteProgress", wrapped);
-  },
-  onProductExtensionViewStatus: (handler: (status: import("../shared/product-extension").ProductExtensionViewStatus) => void) => {
-    const wrapped = (_evt: Electron.IpcRendererEvent, status: import("../shared/product-extension").ProductExtensionViewStatus) => handler(status);
-    ipcRenderer.on("productExtensions:viewStatus", wrapped);
-    return () => ipcRenderer.removeListener("productExtensions:viewStatus", wrapped);
-  },
+
   // 도구 승인 — 런타임이 승인을 기다리거나(live) 이미 자동 거부한(post-denial) 사실.
   onToolApproval: (handler: (req: ToolApprovalRequestEvent) => void) => {
     const wrapped = (_evt: Electron.IpcRendererEvent, req: ToolApprovalRequestEvent) => handler(req);

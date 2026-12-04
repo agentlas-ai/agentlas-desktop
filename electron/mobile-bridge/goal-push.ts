@@ -39,7 +39,6 @@ export function goalPushVerdict(goalId: string, now = Date.now()): GoalPushVerdi
   if (run.status === "cancelled" || run.status === "cancelling") return { state: "dropped" };
   if (run.status === "completed") return { state: "stopped", ownerAnswer: false, failed: false };
   if (run.status === "failed") return { state: "stopped", ownerAnswer: false, failed: true };
-  if (run.surface === "science") return { state: "stopped", ownerAnswer: false, failed: false };
   // Held for the owner's answer (a decision card): the push says it is a question.
   if (goalOwnerAnswerHold(run.id) || run.status === "waiting_user") return { state: "stopped", ownerAnswer: true, failed: false };
   if (longRunOwnerHold(run.id)) return { state: "stopped", ownerAnswer: false, failed: false };

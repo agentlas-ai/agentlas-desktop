@@ -376,18 +376,6 @@ export function registerDiscoveredCliModels(kind: string, modelIds: readonly str
 }
 
 /**
- * 이 CLI의 모델 목록이 런타임이 실제로 광고한 인벤토리인가.
- *
- * `CLI_MODELS`는 발견이 없을 때의 하드코딩 폴백이라 계정이 새 모델을 받으면
- * 곧바로 낡는다(실측 2026-07-28: claude-code 폴백은 opus/sonnet/haiku뿐인데
- * `claude --model fable` 호출이 정상 완료). 그래서 "이 모델은 없다"는 판단은
- * 발견된 인벤토리에서만 내려야 한다 — 폴백으로 유효 모델을 차단하면 안 된다.
- */
-export function cliModelsAreDiscovered(kind: string): boolean {
-  return DISCOVERED_CLI_MODELS.has(kind);
-}
-
-/**
  * 별칭 → 실행에서 관측된 실제 모델 id. 키는 `${kind}:${alias}`.
  * 값의 출처는 오직 실행 결과다 — 여기에 손으로 넣는 값은 없다.
  */
@@ -422,43 +410,4 @@ export function cliModels(kind: string): CliModelOption[] {
     return { ...option, resolvedId: resolved };
   });
   return annotated ? next : base;
-}
-
-// ── 작업량(reasoning effort) — installed runtime discovery only ─────
-export interface EffortOption {
-  id: string;
-  label: string;
-}
-export const CLAUDE_EFFORTS: EffortOption[] = [];
-
-/** Static effort fallbacks are intentionally empty; detect.ts supplies live values. */
-export function runtimeEfforts(_kind: string): EffortOption[] {
-  return [];
-}
-
-/** 이 런타임이 모델 선택 UI를 가질 수 있는가 (BYOK = 항상, CLI = 카탈로그 있을 때, ollama = 받은 모델 있을 때 UI에서 판단) */
-export function hasModelPicker(kind: string): boolean {
-  return kind === "byok" || cliModels(kind).length > 0;
-}
-
-/** 런타임 상태로부터 모델 옵션 목록 — BYOK 카탈로그 / CLI 카탈로그 / Ollama 동적 목록 통합. */
-export function modelOptionsFor(
-  kind: string,
-  backend: string | null | undefined,
-  availableModels?: string[] | null,
-): CliModelOption[] {
-  if (kind === "byok") {
-    return byokModels(backend ?? "").map((m) => ({ id: m.id, label: m.label }));
-  }
-  if (kind === "ollama" || kind === "lmstudio" || kind === "mlx") {
-    return (availableModels ?? []).map((m) => ({ id: m, label: m }));
-  }
-  // Cursor's `agent models` (and future CLI discovery adapters) is the
-  // account-authoritative source. Preserve unknown new IDs instead of hiding
-  // them behind a stale UI catalog.
-  if (availableModels && availableModels.length > 0) {
-    const catalog = cliModels(kind);
-    return availableModels.map((id) => catalog.find((item) => item.id === id) ?? { id, label: id });
-  }
-  return cliModels(kind);
 }

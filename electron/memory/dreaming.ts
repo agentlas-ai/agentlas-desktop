@@ -255,24 +255,6 @@ let notBefore = 0;
 /** In memory: the sub-store fingerprint taken when the last finished pass began (see dreamingDueAt). */
 let storesSeenByLastPass: string | null = null;
 
-export function strictestMemorySensitivity(
-  entries: Array<Pick<MemoryEntry, "sensitivity">>,
-): MemoryEntry["sensitivity"] {
-  const rank: Record<MemoryEntry["sensitivity"], number> = {
-    public: 0,
-    internal: 1,
-    private: 2,
-    confidential: 3,
-    secret: 4,
-  };
-  return entries.reduce<MemoryEntry["sensitivity"]>(
-    (strictest, entry) => rank[entry.sensitivity] > rank[strictest]
-      ? entry.sensitivity
-      : strictest,
-    "public",
-  );
-}
-
 export function getDreamingStatus(): DreamingStatus {
   return { enabled: getDreamingEnabled(), lastRunAt: getMeta(LAST_AT_KEY) || null, running };
 }
@@ -298,15 +280,7 @@ export function startDreamingScheduler(): void {
   dreamingJob.start(TICK_MS);
 }
 
-/** Tests only: forget the in-memory spacing and the sub-store fingerprint of the last pass (a restart does the same). */
-export function resetDreamingStateForTests(): void { notBefore = 0; storesSeenByLastPass = null; lastPassAt = Date.now(); }
-
-export function stopDreamingScheduler(): void {
-  dreamingJob?.stop();
-  dreamingJob = null;
-}
-
-/** When a pass of this process last finished (or the process started): after six hours without one, the app's own quiet counts as idle (idle-job.ts idleSecondsOrAppQuiet; desktop 3, B3). */
+/** When a pass of this process last finished (or the process started): after six hours without one, the app's own quiet counts as idle (idle-job.ts idleSecondsOrAppQuiet). */
 let lastPassAt = Date.now();
 function idleSeconds(): number {
   let system = 0;

@@ -54,21 +54,21 @@ export function hephaestusWorkCoreTools(input: { sourceProject: boolean }): read
 }
 
 /**
- * Every tool the engine 1.2.66 lists. Claude Code has no allow filter, so the deny list is this set minus the core;
- * a tool a newer engine adds simply stays visible there (extra schema, never a missing one). Codex's allow list is
- * fail-closed instead. `scripts/test-hephaestus-tool-surface.cjs` compares both against the live `tools/list`.
+ * Every tool the engine (three public commands) lists.
+ * Claude Code has no allow filter, so the deny list is this set minus the core; a tool a newer engine adds simply stays
+ * visible there (extra schema, never a missing one), and denying a name an engine no longer lists does nothing. Codex's
+ * allow list is fail-closed instead.
  */
 export const HEPHAESTUS_NETWORK_KNOWN_TOOLS: readonly string[] = Object.freeze([
-  "agentlas.read_agent_file", "agentlas_resolve_plugins", "agentlas_tool_search", "hephaestus_route",
-  "model.resolve_allocation", "hephaestus_cloud_search", "hephaestus_search", "hephaestus_call",
-  "hephaestus_network_status", "agentlas_authenticate", "agentlas_auth_status", "hephaestus_hub_invoke",
+  "agentlas.read_agent_file", "agentlas_resolve_plugins", "agentlas_tool_search",
+  "model.resolve_allocation", "hephaestus_search", "hephaestus_call", "agentlas_authenticate",
   "workforce.preflight_work_order", "workforce.search_candidates", "workforce.expand_candidates",
   "workforce.validate_selection", "workforce.prepare_execution", "workforce.validate_execution_receipt",
   "workforce.bind_goal", "workforce.goal_context", "workforce.goal_runtime", "workforce.record_goal_turn",
-  "workforce.complete_goal", "goal.strategy", "context.refresh", "context.locate", "context.refs", "context.slice",
+  "workforce.complete_goal", "context.refresh", "context.locate", "context.refs", "context.slice",
   "context.impact", "context.verify", "hephaestus.unpublish_agent", "agentlas.record_agent_memory",
   "agentlas.decide_agent_learning", "agentlas.memory_curation_request", "agentlas.memory_session_open",
-  "agentlas.memory_session_recap",
+  "agentlas.memory_session_recap", "memory.search", "memory.timeline", "memory.get", "memory.crosscheck", "memory.record",
 ]);
 
 /** Claude Code exposes a tool as `mcp__<server key>__<name>` with every character outside [A-Za-z0-9_-] turned into `_`. */

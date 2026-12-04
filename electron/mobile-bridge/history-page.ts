@@ -36,11 +36,15 @@ function decodeCursor(chatId: string, cursor: string): HistoryCursor {
   }
 }
 
+/** A history page carries the typed rows (report notice, file links, hand-off and receipt cards); a polled snapshot keeps the plain rows. */
+const HISTORY_PAGE_OPTIONS: MobileBridgeHistoryOptions = {
+  automationReportNotice: true, chatFileLinks: true, handoffCard: true, receiptCard: true, inlineUiTextBytes: MOBILE_BRIDGE_INLINE_UI_TEXT_BYTES,
+};
+
 export async function readMobileBridgeHistoryPage(
   chatId: string,
   limit = 200,
   cursor?: string,
-  options: MobileBridgeHistoryOptions = {},
 ): Promise<MobileBridgeChatHistoryPageDto> {
   const before = cursor === undefined ? undefined : decodeCursor(chatId, cursor);
   const instances = await listUiInstances(chatId);
@@ -85,7 +89,7 @@ export async function readMobileBridgeHistoryPage(
   const consumption: MobileBridgeHistoryConsumption = { consumed: 0 };
   const messages = projectMobileBridgeHistory(
     inline.history, limit, MOBILE_BRIDGE_HISTORY_PAGE_BYTES - CURSOR_RESERVE_BYTES, chatId,
-    inline.fallbackByMessageId, consumption, { ...options, inlineUiTextBytes: MOBILE_BRIDGE_INLINE_UI_TEXT_BYTES },
+    inline.fallbackByMessageId, consumption, HISTORY_PAGE_OPTIONS,
   );
   if (inline.history.length && !consumption.consumed) {
     throw new RangeError("History message exceeds the mobile page budget");

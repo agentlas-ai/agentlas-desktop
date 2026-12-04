@@ -421,8 +421,3 @@ export async function liveDocumentSourceParts(sessionId: string, names: readonly
 export async function liveDocumentRoot(): Promise<string> {
   return root();
 }
-
-/** Test seam: forget folded state so the next read starts from disk. */
-export function resetLiveDocumentCacheForTests(): void {
-  cache.clear();
-}

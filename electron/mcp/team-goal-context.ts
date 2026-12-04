@@ -52,7 +52,7 @@ function readTeamGoalContext(rootChatId: string, projectId: string | null, withC
   // An ended/stale binding is not an admission veto on a new owner request.
   // The raw identity is still captured so an existing plan cannot adopt a
   // replacement Goal. In-flight active -> inactive changes fail comparison.
-  if (projectId !== rootProjectId || !run || run.rootChatId !== rootChatId || run.projectId !== projectId || run.surface === "science"
+  if (projectId !== rootProjectId || !run || run.rootChatId !== rootChatId || run.projectId !== projectId
     || ["completed", "cancelled", "failed", "cancelling", "pausing"].includes(run.status)) return inactive;
   const goalId = run.goalId;
   const revision = getChatGoalRevision(goalId);

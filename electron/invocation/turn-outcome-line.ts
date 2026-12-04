@@ -90,19 +90,6 @@ export function writeTurnOutcome(facts: TurnOutcomeFacts): RecordReceiptResult |
   });
 }
 
-/**
- * At start: runs a dead process left `running` get their line (cause restart, or crash when the caller knows it was not an app restart). `runs` comes from the
- * run table (X1/X7 hunk); a run that already has its line is the same row, so this is safe to run on every start.
- */
-export function writeInterruptedRunOutcomes(runs: ReadonlyArray<{ chatId: string; runId: string; runner?: string | null }>, how: { restart: boolean }): number {
-  let written = 0;
-  for (const run of runs) {
-    const result = writeTurnOutcome({ chatId: run.chatId, runId: run.runId, runner: run.runner ?? null, end: "interrupted", ...(how.restart ? { hostRestart: true } : { crashed: true }) });
-    if (result?.write === "written") written += 1;
-  }
-  return written;
-}
-
 /* ------------------------------------------------------------------------------------------------ start: runs a dead process left running */
 
 const SWEEP_META_KEY = "turn-outcome:sweep-at";

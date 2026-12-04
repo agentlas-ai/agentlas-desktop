@@ -110,7 +110,3 @@ export function previewRestart(buildKey: string): void {
 
 /** The window closed (or the build was removed or its agent deleted): the same as restart. */
 export function previewClose(buildKey: string): void { previewRestart(buildKey); }
-
-export function previewCloseAll(): void { for (const key of [...sessions.keys()]) previewRestart(key); }
-
-export function previewSessionCount(): number { return sessions.size; }

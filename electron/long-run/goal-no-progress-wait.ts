@@ -2,7 +2,7 @@ import { getDb } from "../store/db";
 import { appendLongRunEvent, goalOwnerAnswerHold, getLongRun, longRunOwnerHold, nextBlockedGoalRetrySlot, noProgressRetryDelayMs, releaseGoalOwnerAnswerHold,
   RUNTIME_RETRY_CLEANUP_WINDOW_MS, scheduleBlockedGoalRetry, pendingBlockedGoalRetry, liveLongRunAttemptCount, type BlockedGoalRetry, type LongRunRecord } from "../store/long-runs";
 import { NO_PROGRESS_RETRY_LIMIT, VERIFICATION_NO_PROGRESS_REASON } from "../../shared/long-run-checkpoint";
-import { LONG_RUN_TERMINAL_STATUSES } from "../../shared/long-run";
+import { KNOWN_LONG_RUN_SURFACE_SQL, LONG_RUN_TERMINAL_STATUSES } from "../../shared/long-run";
 import { getChat } from "../store/chats";
 import { ownerStopHoldsWriters, writeAssistantUnlessStopped } from "../chat/chat-stop";
 import { invocationRunOwners } from "../store/invocation-run-owners";
@@ -33,7 +33,7 @@ import { isAutoMessageGoalId } from "../../shared/auto-goal";
 export function scheduleNoProgressRetry(runId: string, noProgressRetries: number, nowMs = Date.now()): LongRunRecord | null {
   const run = getLongRun(runId);
   // A Goal resting for the owner (their own pause, or the answer to a question the turn asked) keeps that hold: nothing is scheduled under it.
-  if (!run || run.surface === "science" || longRunOwnerHold(run.id) || goalOwnerAnswerHold(run.id)) return null;
+  if (!run || longRunOwnerHold(run.id) || goalOwnerAnswerHold(run.id)) return null;
   let appInstanceId: string | null = null;
   try { appInstanceId = desktopAppInstanceId(); } catch { /* a process without the coordinator writes the retry without an instance id */ }
   return scheduleBlockedGoalRetry({ runId: run.id, expectedVersion: run.version, kind: "resume",
@@ -54,7 +54,7 @@ export function scheduleNoProgressRetry(runId: string, noProgressRetries: number
 export function releaseIdleStopCardHolds(options: { nowMs?: number; random?: () => number } = {}): number {
   const nowMs = options.nowMs ?? Date.now();
   const since = new Date(nowMs - RUNTIME_RETRY_CLEANUP_WINDOW_MS).toISOString();
-  const rows = getDb().prepare(`SELECT r.id AS id FROM long_runs r WHERE r.status='waiting_tool' AND r.surface!='science'
+  const rows = getDb().prepare(`SELECT r.id AS id FROM long_runs r WHERE r.status='waiting_tool' AND r.${KNOWN_LONG_RUN_SURFACE_SQL}
     AND r.blocked_reason='goal_owner_answer_required' AND r.updated_at>=? AND EXISTS (
       SELECT 1 FROM long_run_events e WHERE e.run_id=r.id AND e.kind=?)`).all(since, HOST_OWNER_CARD_POSTED_KIND) as { id: string }[];
   let moved = 0;
@@ -89,7 +89,7 @@ export function releaseIdleStopCardHolds(options: { nowMs?: number; random?: () 
  */
 export function closeAutomaticGoalAtNoProgress(runId: string): boolean {
   const run = getLongRun(runId);
-  if (!run || run.surface === "science" || !run.rootChatId || !isAutoMessageGoalId(run.goalId) || LONG_RUN_TERMINAL_STATUSES.has(run.status)
+  if (!run || !run.rootChatId || !isAutoMessageGoalId(run.goalId) || LONG_RUN_TERMINAL_STATUSES.has(run.status)
     || getChatGoalRevision(run.goalId)?.lifecycle !== "finite" || longRunOwnerHold(run.id) || goalOwnerAnswerHold(run.id)) return false;
   closeGoal(run.goalId, "cancelled", "cleanup", { reason: "automatic_goal_no_progress" });
   // The Goal closes either way; the closing line is a new assistant row, so it is not written into a chat the person stopped.
@@ -108,7 +108,7 @@ export function closeAutomaticGoalAtNoProgress(runId: string): boolean {
  * outcome digest is delivered. A Goal with a live attempt, an owner hold or a different retry is left alone. Returns the number closed.
  */
 export function closeSettledAutomaticNoProgressRests(): number {
-  const rows = getDb().prepare(`SELECT id FROM long_runs WHERE surface!='science' AND goal_id LIKE 'goal:auto-message:%'
+  const rows = getDb().prepare(`SELECT id FROM long_runs WHERE ${KNOWN_LONG_RUN_SURFACE_SQL} AND goal_id LIKE 'goal:auto-message:%'
     AND status NOT IN ('completed','failed','cancelled')`).all() as { id: string }[];
   let closed = 0;
   for (const row of rows) {

@@ -2,7 +2,6 @@
 export const WORK_SESSION_TOOL_NAMES = [
   "work_session_agents", "work_session_delegate", "work_session_status", "work_session_steer", "work_session_cancel",
 ] as const;
-export type WorkSessionToolName = typeof WORK_SESSION_TOOL_NAMES[number];
 
 /** These are authenticated session controls, not external effects. The dispatcher
  * binds every child to the caller's current authority; arguments cannot raise it. */

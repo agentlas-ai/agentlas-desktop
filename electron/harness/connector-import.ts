@@ -139,11 +139,6 @@ function jsonServers(text: string): Array<[string, Record<string, unknown>]> {
 
 // ── Codex config.toml ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/** `[mcp_servers.<name>]` tables of a Codex config.toml (complete TOML reader; unreadable lines are reported). */
-export function parseCodexMcpServers(text: string): Array<[string, Record<string, unknown>]> {
-  return codexServers(text).servers;
-}
-
 function codexServers(text: string): { servers: Array<[string, Record<string, unknown>]>; unsupported: string[] } {
   const { value, unsupported } = parseToml(text);
   const map = value.mcp_servers;

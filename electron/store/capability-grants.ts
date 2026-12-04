@@ -179,16 +179,6 @@ export function getCapabilityConsentRevision(resourceIdentity: string): number {
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 
-/** Raise the resource's consent revision: every earlier allow grant for it stops
- * being reused and the owner is asked again. Returns the new revision. */
-export function bumpCapabilityConsentRevision(resourceIdentity: string): number {
-  const next = getCapabilityConsentRevision(resourceIdentity) + 1;
-  getDb().prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-    .run(`${CONSENT_FLOOR_PREFIX}${resourceIdentity}`, String(next));
-  emitDesktopStoreChange({ entity: "capability-grant" });
-  return next;
-}
-
 function isExactConsentScope(scope: string): boolean {
   return scope.startsWith(CONSENT_SCOPE_PREFIX) && /^consent:v1:[a-f0-9]{64}$/.test(scope);
 }

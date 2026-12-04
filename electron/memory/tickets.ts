@@ -525,20 +525,6 @@ function toEpisode(row: EpisodeRow): MemoryEpisode | null {
   };
 }
 
-export function listRecentMemoryEpisodes(limit = 80): MemoryEpisode[] {
-  const capped = Math.max(1, Math.min(500, Math.floor(limit)));
-  const rows = getDb().prepare(
-    `SELECT episode.* FROM memory_episodes episode
-      WHERE episode.summary IS NOT NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM memory_episode_quarantines quarantine
-           WHERE quarantine.ticket_id = episode.ticket_id
-        )
-      ORDER BY episode.created_at DESC LIMIT ?`,
-  ).all(capped) as EpisodeRow[];
-  return rows.map(toEpisode).filter((episode): episode is MemoryEpisode => episode !== null);
-}
-
 /**
  * Timeline reads are owner-local. When both project authorities exist they
  * must match as a pair; folder-only and id-only projects match their one exact
@@ -701,8 +687,4 @@ export function listProjectMemoryEpisodes(
           ORDER BY episode.created_at DESC LIMIT ?`,
       ).all(id, capped) as EpisodeRow[];
   return rows.map(toEpisode).filter((episode): episode is MemoryEpisode => episode !== null);
-}
-
-export function countMemoryTickets(): number {
-  return Number((getDb().prepare("SELECT COUNT(*) AS n FROM memory_tickets").get() as { n: number }).n);
 }

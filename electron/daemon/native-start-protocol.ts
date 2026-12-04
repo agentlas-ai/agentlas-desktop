@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import type { NativeOneStartCheckpointKind } from "../invocation/native-start-checkpoints";
 
 /** Closed data shapes only. Authentication and original issuer provenance are
  * held by the native host, not conferred by any field in these messages. */
@@ -9,7 +8,6 @@ export interface NativeStartDescriptor {
   readonly handle: string;
   readonly binding: NativeStartInputBinding;
 }
-export type NativeMainCheckpointKind = Exclude<NativeOneStartCheckpointKind, "judge" | "preparation.handoff">
 export type NativePreparationWireAction = "supervisor.command" | "issuer.authorize" | "request.snapshot" | "checkpoint" | "json.read" | "one.image.read" | "one.inline.image.read" | "work.image.read" | "cancel" | "quiesce" | "finish" | "ingress.reject";
 export interface NativePreparationWireRequest {
   readonly version: "agentlas.native-preparation.v1";

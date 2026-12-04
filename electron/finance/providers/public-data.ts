@@ -1,11 +1,8 @@
-import type { FinanceAsset, FinanceCompanyFactsOptions, FinanceDataResult } from '../../../shared/finance';
+import type { FinanceCompanyFactsOptions, FinanceDataResult } from '../../../shared/finance';
 import { fetchFinanceJson, fetchFinanceText } from './http';
 import { findIsharesFund, type IsharesFundDefinition } from './ishares-catalog';
 
 export const FED_RSS = 'https://www.federalreserve.gov/feeds/press_all.xml';
-export const IVV_PAGE = 'https://www.ishares.com/us/products/239726/ishares-core-sp-500-etf';
-export const IVV_CSV = 'https://www.ishares.com/us/products/239726/ishares-core-s-p-500-etf/latest-holdings.csv';
-export const PUBLIC_FUND: FinanceAsset = { id: 'ishares:IVV', symbol: 'IVV', name: 'iShares Core S&P 500 ETF', exchange: 'NYSE Arca', currency: 'USD', kind: 'etf' };
 type Row = (string | number | null)[];
 type Obj = Record<string, unknown>;
 function obj(value: unknown): Obj { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('finance_source_shape'); return value as Obj; }
@@ -296,11 +293,6 @@ export function parseIsharesNav(html:string,definition:IsharesFundDefinition):Fi
   return result;
 }
 export async function queryIsharesNav(definition:IsharesFundDefinition):Promise<FinanceDataResult>{const fund=requireIsharesFund(definition);return parseIsharesNav(await fetchFinanceText(new URL(fund.pageUrl)),fund);}
-/** Backward-compatible IVV entry points; all verified funds use the same finite catalog and parsers. */
-export function parseIvvHoldings(text:string):FinanceDataResult{return parseIsharesHoldings(text,findIsharesFund('ishares:IVV')!);}
-export async function queryIvvHoldings():Promise<FinanceDataResult>{return queryIsharesHoldings(findIsharesFund('ishares:IVV')!);}
-export function parseIvvNav(html:string):FinanceDataResult{return parseIsharesNav(html,findIsharesFund('ishares:IVV')!);}
-export async function queryIvvNav():Promise<FinanceDataResult>{return queryIsharesNav(findIsharesFund('ishares:IVV')!);}
 
 export function parseTreasury(xml: string, url: string): FinanceDataResult {
   safeXml(xml); if (!/<feed[\s>]/i.test(xml)) throw new Error('finance_source_shape');

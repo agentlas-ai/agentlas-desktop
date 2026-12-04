@@ -21,7 +21,7 @@ export function captureGoalVerificationBoundary(goalId: string, invocationRunId:
   digest: string; goalRevision: number; refs: string[]; snapshot: Record<string, unknown>;
 } {
   const run = getLongRunByGoalId(goalId), revision = getChatGoalRevision(goalId);
-  if (!run || run.surface === "science" || !run.rootChatId || !revision
+  if (!run || !run.rootChatId || !revision
     || getChatGoalContract(goalId)?.status !== "active"
     || getLongRunGoalRevisionBinding(run.id)?.revision !== revision.revision
     || revision.chatId !== run.rootChatId || !invocationMatchesGoalRevision(invocationRunId, goalId, revision.revision)) {

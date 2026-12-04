@@ -30,14 +30,6 @@ export interface BrowserActionLogRow {
   approval: string | null;
 }
 
-export interface LegacyBrowserCredentialScrubResult {
-  siteRowsRemoved: number;
-  sessionRowsRemoved: number;
-  permissionRowsRemoved: number;
-  auditRowsScrubbed: number;
-  keychainCleanupFailures: number;
-}
-
 const REDACTED_USERINFO_URL = "[redacted-userinfo-url]";
 
 function nowIso(): string {
@@ -178,105 +170,6 @@ export async function upsertBrowserSite(input: {
     ).run(randomUUID(), site);
   }
   return getBrowserSite(site)!;
-}
-
-/**
- * 구버전이 자동 재로그인을 표방하며 저장했던 사이트 비밀번호를 일회성 정리한다.
- * Keychain 삭제가 성공한 행만 DB 표식을 내리므로 실패를 성공처럼 숨기지 않는다.
- */
-export async function purgeLegacyBrowserPasswords(): Promise<number> {
-  const db = getDb();
-  const rows = db
-    .prepare("SELECT site FROM browser_sites WHERE has_password = 1")
-    .all() as Array<{ site: string }>;
-  let purged = 0;
-  for (const row of rows) {
-    await deleteSecret(credKey(row.site));
-    db.prepare("UPDATE browser_sites SET has_password = 0, updated_at = ? WHERE site = ?")
-      .run(nowIso(), row.site);
-    purged += 1;
-  }
-  return purged;
-}
-
-/**
- * One-time defense for rows written before normalizeSite rejected URL userinfo.
- *
- * Credential-bearing site identities are not converted to their host because
- * doing so could merge an untrusted legacy permission/session into a valid
- * site. Entity rows are deleted instead. Audit history is retained, but only
- * the credential-bearing field is replaced with an explicit redaction marker.
- * Normal site rows and normal audit fields are left byte-for-byte unchanged.
- */
-export async function scrubLegacyBrowserCredentialRows(): Promise<LegacyBrowserCredentialScrubResult> {
-  const db = getDb();
-  const unsafeSiteRows = db
-    .prepare("SELECT site FROM browser_sites")
-    .all() as Array<{ site: string }>;
-  let keychainCleanupFailures = 0;
-
-  // Legacy builds may have used the raw site as the Keychain lookup key. Try
-  // that cleanup before removing the DB locator, but never retain plaintext URL
-  // credentials in SQLite merely because the OS Keychain is unavailable.
-  for (const row of unsafeSiteRows) {
-    if (!siteHasUrlUserinfo(row.site)) continue;
-    try {
-      await deleteSecret(credKey(row.site));
-    } catch {
-      keychainCleanupFailures += 1;
-    }
-  }
-
-  const counts = db.transaction(() => {
-    let siteRowsRemoved = 0;
-    let sessionRowsRemoved = 0;
-    let permissionRowsRemoved = 0;
-    let auditRowsScrubbed = 0;
-
-    const sessions = db
-      .prepare("SELECT id, site FROM browser_sessions")
-      .all() as Array<{ id: string; site: string }>;
-    const deleteSession = db.prepare("DELETE FROM browser_sessions WHERE id = ?");
-    for (const row of sessions) {
-      if (siteHasUrlUserinfo(row.site)) sessionRowsRemoved += deleteSession.run(row.id).changes;
-    }
-
-    const permissions = db
-      .prepare("SELECT id, site FROM browser_permissions")
-      .all() as Array<{ id: string; site: string }>;
-    const deletePermission = db.prepare("DELETE FROM browser_permissions WHERE id = ?");
-    for (const row of permissions) {
-      if (siteHasUrlUserinfo(row.site)) permissionRowsRemoved += deletePermission.run(row.id).changes;
-    }
-
-    const sites = db
-      .prepare("SELECT id, site FROM browser_sites")
-      .all() as Array<{ id: string; site: string }>;
-    const deleteSite = db.prepare("DELETE FROM browser_sites WHERE id = ?");
-    for (const row of sites) {
-      if (siteHasUrlUserinfo(row.site)) siteRowsRemoved += deleteSite.run(row.id).changes;
-    }
-
-    const logs = db
-      .prepare("SELECT id, site, target FROM browser_action_logs")
-      .all() as Array<{ id: string; site: string | null; target: string | null }>;
-    const updateLog = db.prepare(
-      "UPDATE browser_action_logs SET site = ?, target = ? WHERE id = ?",
-    );
-    for (const row of logs) {
-      const site = row.site && siteHasUrlUserinfo(row.site) ? REDACTED_USERINFO_URL : row.site;
-      const target = row.target && targetHasUrlUserinfo(row.target)
-        ? REDACTED_USERINFO_URL
-        : row.target;
-      if (site !== row.site || target !== row.target) {
-        auditRowsScrubbed += updateLog.run(site, target, row.id).changes;
-      }
-    }
-
-    return { siteRowsRemoved, sessionRowsRemoved, permissionRowsRemoved, auditRowsScrubbed };
-  }).immediate();
-
-  return { ...counts, keychainCleanupFailures };
 }
 
 export async function deleteBrowserSite(site: string): Promise<void> {

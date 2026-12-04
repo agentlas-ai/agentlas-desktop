@@ -28,15 +28,14 @@ import { getLongRunByGoalId } from "../store/long-runs";
  * turns. Its owner turns start on Desktop too and run the same way, outside the
  * personal domain (observeOrdinaryOneNativeSource in one/supervisor.ts). In the daemon
  * they failed their first turn with goal_episode_admission_missing (room "Youtube
- * launch", 2026-10-08..11). A chat whose Goal ended, or is held elsewhere (Science, a
- * non-Desktop host), stays in the daemon.
+ * launch", 2026-10-08..11). A chat whose Goal ended, or is held by a non-Desktop host, stays in the daemon.
  */
 export function ownerTurnStartsOnDesktop(chatId: unknown): boolean {
   if (typeof chatId !== "string" || !chatId) return false;
   const chat = getChat(chatId);
   if (!chat) return false;
   const run = chat.goalId ? getLongRunByGoalId(chat.goalId) : null;
-  if (run && (run.surface === "science" || run.hostOwnerKind !== "desktop")) return false;
+  if (run && run.hostOwnerKind !== "desktop") return false;
   if (chat.originSurface === "work") return true;
   return chat.originSurface === "one" && run !== null && !GOAL_ENDED.has(run.status);
 }

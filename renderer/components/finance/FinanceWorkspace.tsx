@@ -11,7 +11,7 @@ import styles from "./FinanceWorkspace.module.css";
 import { financeReportCompositionSpec, financeReportCompositionTitle } from "@shared/finance-report-presentation";
 import { financeDashboardChartPresentation } from "@shared/finance-dashboard-presentation";
 import { FinanceAssetResults } from "./FinanceAssetResults";
-import { FinanceDataResultView, financeDataVisual, financeMetricForColumns, financeCompactTreasuryTitle } from "./FinanceDataResultView";
+import { FinanceDataResultView, financeMetricForColumns, financeCompactTreasuryTitle } from "./FinanceDataResultView";
 import { FinanceDataConnections } from "./FinanceDataConnections";
 import { FinanceMonitorReceipts, FinanceMonitorHead, FinanceBriefText } from "./FinanceMonitorReceipts";
 import { FinanceSettingsDialog, FinanceUsageNotices, type FinanceSettingsCategory } from "./FinanceSettingsDialog";
@@ -73,19 +73,6 @@ export function financeViewDataRequest(input: { metric: string; query: string; a
     if (input.metric === "treasury_yields" && !/^20\d{2}-(?:0[1-9]|1[0-2])$/.test(input.treasuryMonth)) throw new Error("finance_period_invalid");
     return { query: input.query.trim() || (!global ? input.asset?.symbol ?? "" : ""), assetIds: !global && input.asset ? [input.asset.id] : [],
         metrics: [input.metric], period: input.metric === "price" ? "current" : input.metric === "treasury_yields" ? input.treasuryMonth.replace("-", "") : input.period };
-}
-/** The exact saved-widget DataResultView branch owns this transient maturity choice. */
-export function financeSelectedWidgetSeries(workspace:Workspace,dashboardId:string|null,widgetId:string|null,selectedSeries?:string):string|undefined {
-    const dashboard=workspace.dashboards.find(item=>item.id===dashboardId),widget=dashboard?.widgets.find(item=>item.id===widgetId);
-    if(!dashboard||!widget||widget.hidden||widget.type==="sources"||widget.chartType==="table")return;
-    const ref=parseFinanceEvidenceMetric(widget.metric);if(!ref)return;
-    const section=workspace.reports.find(item=>item.id===ref.reportId)?.sections.find(item=>item.id===ref.sectionId);
-    if(!section)return;
-    const projection=projectFinanceWidget(workspace,effectiveFinanceWidget(dashboard,widget));
-    if(financeComputeKind(section)||financeReportCompositionSpec({...section,projection}))return;
-    const result=financeFrozenDataResult(projection,workspace.sources);
-    const visual=financeDataVisual(result,financeMetricForColumns(result.columns),selectedSeries);
-    return visual.kind==="treasury"?visual.label:undefined;
 }
 export interface FinanceWorkspaceProps {
     /** Existing Work chat surface; production does not fall back to a separate Finance conversation. */

@@ -6,7 +6,6 @@ import { DECK_PORT_SCHEMAS } from "../live-document/deck-ports";
 import { REACH_PORT_SCHEMAS } from "../reach-host/schemas";
 import { recordRunProducedFiles } from "./run-produced-files";
 import { composeFinanceSkillContent, FINANCE_PORTS } from "../finance/tools";
-import { SCIENCE_LITERATURE_PORTS } from "../science-host/literature-ports";
 import type { FinanceReceiptReference } from "../finance/receipts";
 import type { FinanceNativePresentation } from "../../shared/finance-native-ui";
 import { composeDeclaredPrompt, registerDeclaredPromptModule } from "../runtime/prompt-order";
@@ -83,7 +82,7 @@ interface PortDefinition {
   terminalUnderReadPermission?: true;
   /** How long the agentlas-turn gateway waits for this port's reply when the port's work outlasts the gateway's 30 s default. */
   callTimeoutMs?: number;
-  /** A harness_search narrowed to kind "tool" also finds this operation: it stands in for a tool a model names (Science's literature tools). */
+  /** A harness_search narrowed to kind "tool" also finds this operation: it stands in for a tool a model names. */
   foundAsTool?: true;
   /** Host-only native One admission, declared explicitly by its owning read port. */
   oneNativeReadAdmission?: string;
@@ -1261,7 +1260,7 @@ const PORTS: PortDefinition[] = [
     handler: async (args, ctx) => (await import("./settings-agent-ops")).SETTINGS_AGENT_PORT_HANDLERS["agent.uninstall"](args, ctx),
   },
   // Doc 14 §6-8: every app-control operation (settings, Work, Graph, Apps, automations, agents, projects, memory,
-  // models, mail, Science) through the same dispatcher — same catalog, validation and owner-turn policy as One's
+  // models, mail) through the same dispatcher — same catalog, validation and owner-turn policy as One's
   // one_app_operations / one_app_call. The owner's own surfaces (chat "ui") count as an owner turn, and so does the
   // personal One's reply to a message the owner wrote (the same host-sealed provenance one_app_call reads, 22 O7 / 21 G4);
   // any other model harness_call does not, so destructive or consent operations are refused there with the reason.
@@ -1310,20 +1309,6 @@ const PORTS: PortDefinition[] = [
           }
         }
         const terminal=typeof read.operation === "string" && (await import("../app-control/policy")).isAppControlTerminalOperation(read.operation,read.args);
-        if (typeof read.operation === "string" && read.operation.startsWith("science.")) {
-          const origin = await import("../one/science-reply-origin");
-          let desktop = ctx.chatId === "ui" && !ctx.runId.startsWith("mobile:");
-          if (!terminal && !desktop && ctx.chatId !== "ui") {
-            const host = await import("../one/supervisor");
-            if (host.isPersonalSupervisorConversation(ctx.chatId)) {
-              const service = host.supervisorRunsInDaemon() ? host.oneSupervisor() : (await import("../one/supervisor-native-runtime")).oneSupervisorEndpoint();
-              desktop = Boolean(await service.scienceAllowedForReply(ctx.runId));
-            } else {
-              desktop = !origin.scienceHostRunBlocked((await import("../store/db")).getDb(), ctx.chatId, ctx.runId);
-            }
-          }
-          if (!origin.scienceAppCallAllowed(read.operation, desktop, read.args)) return refused("science_mobile_disabled");
-        }
         const result = terminal
           ? await (await import("../app-control/service")).appControlCall({ ownerTurn: false, permission: ctx.permission ?? "read" }, { operation: read.operation, args: read.args })
           : await (await import("../app-control/service")).appControlCall({ ownerTurn: await harnessOwnerTurn(ctx), permission: ctx.permission ?? "read" }, { operation: read.operation, args: read.args });
@@ -1426,8 +1411,6 @@ const PORTS: PortDefinition[] = [
     },
   },
   ...FINANCE_PORTS,
-  // Science's literature tools for a conversation with no Science project (PLAN S9 C1): the agents of an ordinary Work or One turn use them.
-  ...SCIENCE_LITERATURE_PORTS,
   // Live documents (live-document/ports.ts): the owner watches these edits typed into the Document tab.
   { operationId: "document.list", kind: "query", effectFreeRead: true, purpose: "Office documents (xlsx docx pptx hwpx hwp) open for live editing in this conversation.", required: [],
     handler: async (args, ctx) => (await import("../live-document/ports")).documentList(args, ctx) },
@@ -1542,10 +1525,6 @@ export function oneNativeReadPolicies(): readonly { operationId: string; admissi
     names.add(policy.admissionName); operations.add(policy.operationId);
   }
   return policies;
-}
-
-export function harnessPortIds(): string[] {
-  return PORTS.map((port) => port.operationId);
 }
 
 export function harnessPortStatus(operationId: string): HarnessPortStatus | null {
@@ -1686,7 +1665,7 @@ async function nearOperations(id: string): Promise<string> {
 const PORTS_ASKING_A_CARD: ReadonlySet<string> = new Set(["agent.uninstall"]);
 
 /**
- * Every answer a port gives, to the model (the agentlas-turn gateway of all seven CLI runtimes, the API and local tool loops, Science's
+ * Every answer a port gives, to the model (the agentlas-turn gateway of all seven CLI runtimes, the API and local tool loops, the
  * Reach tools) and to the UI, SDK and phone, leaves through here, so a refusal is never a bare code: it carries `tellOwner`
  * (plain-outcome.ts). The code stays in `reason` / `data.code` / `data.state` for host logic.
  */
@@ -1783,7 +1762,7 @@ async function appOperationPaths(query: string): Promise<string[]> {
   } catch { return []; }
 }
 
-/** The calling run's host tool servers (Science), each tool one searchable entry: `tool:<server>/<name>`. */
+/** The calling run's host tool servers, each tool one searchable entry: `tool:<server>/<name>`. */
 async function hostToolRows(ctx?: Pick<HarnessCallContext, "mcpConfigPath">) {
   const { hostToolCatalog, hostToolRankTerms } = await import("../mcp-tools/host-tool-servers");
   return hostToolCatalog(ctx?.mcpConfigPath).flatMap((server) => server.declarations.map((tool) => ({
@@ -1824,16 +1803,15 @@ export async function searchHarness(query: string, kind?: HarnessItemKind, ctx?:
     const { FEATURE_MODULES } = await import("./feature-registry");
     for (const feature of FEATURE_MODULES) out.push({ id: `feature:${feature.featureId}`, kind: "feature", name: feature.featureId, description: `surfaces: ${feature.surfaces.join(", ") || "-"}` });
   }
-  // A search narrowed to kind "tool" also lists the operations that stand in for a tool a model asks for by name (Science's literature
-  // tools: a model looking for search_academic_literature narrows to "tool", and found nothing). They keep kind "operation":
-  // harness_call runs them by their operation id.
+  // A search narrowed to kind "tool" also lists the operations that stand in for a tool a model asks for by name (a model looking
+  // for a tool narrows to "tool", and found nothing, 2026-11-05). They keep kind "operation": harness_call runs them by their operation id.
   if (want("operation") || kind === "tool") for (const port of PORTS) if (want("operation") || port.foundAsTool === true) out.push({ id: port.operationId, kind: "operation", name: port.operationId, description: `${port.purpose}${port.handler ? "" : " (unavailable)"}` });
   // No agent cards: a model looking for a tool that finds an agent hands the work to it instead of calling
   // the tool, and the hand-off route (hephaestus-network) is not attached when the Hub is off or the tool menu is narrowed.
   // Agents are staffed through Workforce routing, not this search.
   // The app's own operations answer through app.operations / app.call, whose purpose names no domain. The catalog paths
   // that answer the query rank those two entries, and they lead the candidates so a tie goes to the app (dev 2026-10-18 O6:
-  // "automation run log schedule" returned skills and science tools, never automations.*, and the Light-lane worker gave up
+  // "automation run log schedule" returned skills and domain tools, never automations.*, and the Light-lane worker gave up
   // "no registration tool"). The two entries are shown, with the matching paths named in their description, whenever the catalog
   // answers the query: also under a kind filter, because a worker that narrows to plugin/skill/connector/tool/feature (Haiku in
   // the O17 retests, every time) otherwise never sees the app's own operations, where Hub search (marketplace.search) lives, and
@@ -1888,7 +1866,7 @@ async function describeHarnessUnworded(id: string, ctx: HarnessCallContext): Pro
       : { schemaVersion: "agentlas.harness-result.v1", operationId: "describe", status: "refused", reason: "feature_unknown", receiptId: `hr_${randomUUID()}` };
   }
   if (ref.startsWith("tool:") && ref.includes("/")) {
-    // A tool of this run's host tool server (Science): its live schema and digest, and the one way to call it.
+    // A tool of this run's host tool server: its live schema and digest, and the one way to call it.
     const row = (await hostToolRows(ctx)).find((item) => item.id === ref);
     if (row) {
       const live = await (await import("./tool-dispatch")).describeConnectorTools(row.server.configKey, ctx);

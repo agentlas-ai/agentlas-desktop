@@ -1,4 +1,3 @@
-import {parseCanonicalGoalWaitRecord,type CanonicalGoalWaitRecord} from "../long-run/canonical-wait-record";
 import { parseWebSources } from "../../shared/web-search/web-sources";
 import { canonicalToolName } from "../runtime/tool-name-alias";
 import { parseInstructionDelta } from "../../shared/runtime-instructions";
@@ -13,7 +12,6 @@ import { basename } from "node:path";
 import { externalToolNames } from "../../shared/tool-activity";
 import { invocationHostStopCause, isOwnerGoalStopCause } from "../../shared/invocation-host-stop";
 import { externalFailureEntry } from "../../shared/owner-failure-class";
-import { normalizeToolCall } from "../../shared/tool-call-detail";
 import { getDb } from "./db";
 import { createRuntimeRetryStore } from "./runtime-retry";
 import { attachedDaemonBootId } from "../invocation/attached-daemon-boot";
@@ -72,34 +70,6 @@ interface RunEventRow {
   node_id: string | null;
   agent_id: string | null;
   payload_json: string;
-}
-
-interface ScienceRuntimeOutboxRow {
-  delivery_id: string;
-  run_id: string;
-  chat_id: string;
-  source_run_event_id: string;
-  source_sequence: number;
-  source_kind: string;
-  source_event_sha256: string;
-  event_json: string;
-  status: "pending" | "delivered";
-  created_at: string;
-  delivered_at: string | null;
-}
-
-export interface ScienceRuntimeOutboxEvent {
-  deliveryId: string;
-  runId: string;
-  chatId: string;
-  sourceRunEventId: string;
-  sourceSequence: number;
-  sourceKind: string;
-  sourceEventSha256: string;
-  event: McpInvocationEvent;
-  status: "pending" | "delivered";
-  createdAt: string;
-  deliveredAt: string | null;
 }
 
 interface FailureEventRow {
@@ -179,200 +149,6 @@ function nowIso(): string {
 function stableUuid(value: string): string {
   const hex = createHash("sha256").update(value, "utf8").digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
-/*
- * 사이언스 챗의 작업 블록이 "실행함 명령"만 반복하던 이유 — 이 직렬화가 도구 이름만 보내고
- * 인자를 통째로 뺐다(오너 지적 2026-09-13). 인자 원문과 결과는 계속 보내지 않는다.
- * One/Work 와 같은 해석기로 "무엇에 썼는가" 한 줄만 만들어, 비밀 마스킹을 거쳐 160자로
- * 잘라 보낸다 — 사이언스 저장소에 남는 것은 그 한 줄뿐이다.
- */
-const SCIENCE_TOOL_SUMMARY_MAX = 160;
-
-const SCIENCE_TOOL_SUMMARY_KEYS = [
-  "query", "q", "search", "prompt", "question",
-  "command", "url", "path", "file_path", "filePath",
-  "title", "name", "id",
-] as const;
-
-function readableArgValue(args: unknown): string {
-  if (typeof args !== "string" || !args.trim()) return "";
-  let parsed: unknown;
-  try { parsed = JSON.parse(args); } catch { return ""; }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
-  const record = parsed as Record<string, unknown>;
-  for (const key of SCIENCE_TOOL_SUMMARY_KEYS) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return "";
-}
-
-export function scienceToolSummary(name: unknown, args: unknown): string | undefined {
-  if (typeof name !== "string" || !name.trim()) return undefined;
-  let line = "";
-  try {
-    const detail = normalizeToolCall({ name, args: typeof args === "string" ? args : undefined });
-    switch (detail.type) {
-      case "shell": line = detail.command; break;
-      case "read": case "edit": case "write": line = detail.filePath; break;
-      case "list": line = detail.path; break;
-      case "search": line = detail.path ? `${detail.query} · ${detail.path}` : detail.query; break;
-      case "fetch": line = detail.url; break;
-      case "sub_agent": line = detail.subAgentType || detail.description || ""; break;
-      case "browser": line = detail.target ? `${detail.action} · ${detail.target}` : detail.action; break;
-      // plain_text/unknown 은 도구 이름을 다시 적은 것뿐이라 객체로 쓸모가 없다.
-      // 사이언스 화면은 이미 자기 도구의 한국어 이름을 갖고 있으므로, 여기서는
-      // 인자에서 사람이 읽을 만한 값 하나만 골라 준다(없으면 이름만 남는다).
-      default: line = readableArgValue(args); break;
-    }
-  } catch {
-    // 해석 실패는 줄을 비우고 지나간다 — 도구 이름만 있는 예전 모습으로 돌아갈 뿐이다.
-    return undefined;
-  }
-  const text = String(line ?? "").replace(/\s+/g, " ").trim();
-  if (!text) return undefined;
-  const summary = truncate(text, SCIENCE_TOOL_SUMMARY_MAX);
-  return summary.trim() || undefined;
-}
-
-function scienceRuntimeEventJson(event: McpInvocationEvent): string {
-  const common = {
-    kind: event.kind,
-    sequence: event.sequence,
-    observedAt: event.observedAt,
-  };
-  let redacted: Record<string, unknown>;
-  if (event.kind === "lifecycle") {
-    redacted = { ...common, lifecycle: { phase: event.lifecycle?.phase, permission: event.lifecycle?.permission } };
-  } else if (event.kind === "partial") {
-    redacted = { ...common, delta: event.delta, text: event.text, textLen: event.textLen };
-  } else if (event.kind === "tool-use" && !event.tool?.name) {
-    // 이름 없는 tool-use 는 도구가 아니라 런타임 상태 하트비트("CLI 프로세스 실행 중", "session alive …")다.
-    // 도구 상자를 비워 보내 Science 가 상태 줄로 받게 한다 — 예전엔 빈 이름이 "도구 unknown" 으로 그려졌다.
-    redacted = {
-      ...common,
-      status: typeof event.status === "string" ? truncate(event.status, 500) : undefined,
-    };
-  } else if (event.kind === "tool-use") {
-    redacted = {
-      ...common,
-      tool: {
-        id: event.tool?.id,
-        name: event.tool?.name,
-        isError: event.tool?.isError === true,
-        summary: scienceToolSummary(event.tool?.name, event.tool?.args),
-        sourceUrls: Array.from({ length: Math.min(500, event.tool?.sourceUrls?.length ?? 0) }, () => "redacted"),
-      },
-    };
-  } else if (event.kind === "error") {
-    const runtimeFailure = boundedRuntimeFailure(event.error?.runtimeFailure);
-    redacted = {
-      ...common,
-      error: {
-        code: typeof event.error?.code === "string" ? truncate(event.error.code, 160) : undefined,
-        message: typeof event.error?.message === "string" ? truncate(event.error.message, 1_000) : undefined,
-        ...(runtimeFailure ? { runtimeFailure } : {}),
-      },
-    };
-  } else if (event.kind === "final") {
-    // The same exact answer is already durable in the local core transcript.
-    // Keeping it here lets a cross-DB replay reproduce the partial/final
-    // integrity check without ever retaining raw tool args or tool results.
-    redacted = { ...common, text: typeof event.text === "string" ? event.text.slice(0, 250_000) : undefined };
-  } else if (event.kind === "reasoning" || event.kind === "thinking") {
-    redacted = {
-      ...common,
-      textLen: event.reasoning?.text?.length ?? event.text?.length ?? event.textLen,
-      reasoning: { phase: event.reasoning?.phase, durationMs: event.reasoning?.durationMs },
-    };
-  } else {
-    redacted = {
-      ...common,
-      status: typeof event.status === "string" ? truncate(event.status, 500) : undefined,
-      textLen: event.textLen ?? event.text?.length,
-      tokens: event.tokens,
-      surfaceId: typeof event.surfaceId === "string" ? truncate(event.surfaceId, 200) : undefined,
-    };
-  }
-  const json = JSON.stringify(redacted);
-  if (Buffer.byteLength(json, "utf8") > 262_144) throw new Error("science-runtime-outbox-event-too-large");
-  return json;
-}
-
-function scienceRuntimeOutboxFromRow(row: ScienceRuntimeOutboxRow): ScienceRuntimeOutboxEvent {
-  const digest = createHash("sha256").update(row.event_json, "utf8").digest("hex");
-  if (digest !== row.source_event_sha256) throw new Error("science-runtime-outbox-integrity-failed");
-  const parsed = JSON.parse(row.event_json) as McpInvocationEvent;
-  if (!parsed || typeof parsed !== "object" || parsed.sequence !== row.source_sequence || parsed.kind !== row.source_kind) {
-    throw new Error("science-runtime-outbox-envelope-invalid");
-  }
-  return {
-    deliveryId: row.delivery_id,
-    runId: row.run_id,
-    chatId: row.chat_id,
-    sourceRunEventId: row.source_run_event_id,
-    sourceSequence: row.source_sequence,
-    sourceKind: row.source_kind,
-    sourceEventSha256: row.source_event_sha256,
-    event: parsed,
-    status: row.status,
-    createdAt: row.created_at,
-    deliveredAt: row.delivered_at,
-  };
-}
-
-export function recordScienceRuntimeOutboxEvent(input: {
-  runId: string;
-  chatId: string;
-  event: McpInvocationEvent;
-}): ScienceRuntimeOutboxEvent {
-  const sourceSequence = Number(input.event.sequence);
-  if (!input.runId || !input.chatId || !Number.isSafeInteger(sourceSequence) || sourceSequence < 1) {
-    throw new Error("science-runtime-outbox-source-invalid");
-  }
-  const eventJson = scienceRuntimeEventJson(input.event);
-  const sourceEventSha256 = createHash("sha256").update(eventJson, "utf8").digest("hex");
-  const sourceRunEventId = `science-runtime-event:v1:${input.runId}:${sourceSequence}:${sourceEventSha256}`;
-  const deliveryId = stableUuid(`science-runtime-delivery:v1:${sourceRunEventId}`);
-  const createdAt = nowIso();
-  // Same read-then-write shape as recordRunEvent: take the write lock first so another process's commit cannot void it.
-  return getDb().transaction(() => {
-    const existing = getDb().prepare("SELECT * FROM science_runtime_event_outbox WHERE run_id = ? AND source_sequence = ?")
-      .get(input.runId, sourceSequence) as ScienceRuntimeOutboxRow | undefined;
-    if (existing) {
-      if (existing.chat_id !== input.chatId || existing.source_event_sha256 !== sourceEventSha256 || existing.source_kind !== input.event.kind) {
-        throw new Error("science-runtime-outbox-source-sequence-conflict");
-      }
-      return scienceRuntimeOutboxFromRow(existing);
-    }
-    getDb().prepare(`INSERT INTO science_runtime_event_outbox
-      (delivery_id,run_id,chat_id,source_run_event_id,source_sequence,source_kind,source_event_sha256,event_json,status,created_at,delivered_at)
-      VALUES (?,?,?,?,?,?,?,?,'pending',?,NULL)`)
-      .run(deliveryId, input.runId, input.chatId, sourceRunEventId, sourceSequence, input.event.kind, sourceEventSha256, eventJson, createdAt);
-    const row = getDb().prepare("SELECT * FROM science_runtime_event_outbox WHERE delivery_id = ?").get(deliveryId) as ScienceRuntimeOutboxRow | undefined;
-    if (!row) throw new Error("science-runtime-outbox-create-failed");
-    return scienceRuntimeOutboxFromRow(row);
-  }).immediate();
-}
-
-export function listPendingScienceRuntimeOutboxEvents(limit = 5_000): ScienceRuntimeOutboxEvent[] {
-  const safeLimit = Math.max(1, Math.min(10_000, Math.floor(limit)));
-  const rows = getDb().prepare(`SELECT * FROM science_runtime_event_outbox
-    WHERE status = 'pending' ORDER BY created_at, run_id, source_sequence LIMIT ?`).all(safeLimit) as ScienceRuntimeOutboxRow[];
-  return rows.map(scienceRuntimeOutboxFromRow);
-}
-
-export function markScienceRuntimeOutboxDelivered(deliveryId: string): void {
-  const now = nowIso();
-  const result = getDb().prepare(`UPDATE science_runtime_event_outbox
-    SET status = 'delivered', delivered_at = ? WHERE delivery_id = ? AND status = 'pending'`).run(now, deliveryId);
-  if (result.changes === 1) return;
-  const existing = getDb().prepare("SELECT * FROM science_runtime_event_outbox WHERE delivery_id = ?")
-    .get(deliveryId) as ScienceRuntimeOutboxRow | undefined;
-  if (!existing) throw new Error("science-runtime-outbox-delivery-not-found");
-  const verified = scienceRuntimeOutboxFromRow(existing);
-  if (verified.status !== "delivered") throw new Error("science-runtime-outbox-delivery-conflict");
 }
 
 function truncate(value: string, limit = 800): string {
@@ -690,16 +466,6 @@ export function canonicalGoalWaitProposal(value: unknown): ParsedGoalWait | null
     nextAction: redactRunEventSensitiveText(proposal.intent.nextAction) } });
 }
 
-/** Typed host-only wait snapshot, with existing secret redaction preserved. */
-export function canonicalGoalWaitSnapshot(value:unknown):CanonicalGoalWaitRecord|null {
-  const wait=parseCanonicalGoalWaitRecord(value);if(!wait)return null;
-  const proposal=canonicalGoalWaitProposal({status:"requested",intent:wait.intent});
-  if(proposal?.status!=="requested")return null;
-  return parseCanonicalGoalWaitRecord({...wait,intent:proposal.intent,readyObservation:wait.readyObservation?{
-    ...wait.readyObservation,
-    ...(wait.readyObservation.summary!==undefined?{summary:redactRunEventSensitiveText(wait.readyObservation.summary)}:{}),
-  }:null});
-}
 
 /** The diagnostic object fallback truncates JSON. This one closed machine contract must remain readable.
  * Keep its existing string representation: changing it to an object would also change daemon retry admission.
@@ -818,11 +584,6 @@ function safePayload(
       continue;
     }
     if (value == null) continue;
-    if (key === "canonicalGoalWait") {
-      const wait=context?.kind==="goal_wait_subscription"?canonicalGoalWaitSnapshot(value):null;
-      if(wait)out.canonicalGoalWait=wait;
-      continue;
-    }
     if (key === "goalWaitProposal") {
       const proposal = context?.kind === "goal_wait_proposed" ? canonicalGoalWaitProposal(value) : null;
       if (proposal) out.goalWaitProposal = proposal;
@@ -2590,34 +2351,6 @@ export function recordContextSourceMarker(input: {
 }
 
 /**
- * Distinct recall sources injected for one project since `sinceIso` (inclusive),
- * derived from content-free `context_source` markers. Powers the Dashboard
- * "project memory status" panel without touching any project content.
- */
-export function listRecentContextSourcesForProject(
-  projectKey: string,
-  sinceIso: string,
-): Set<ContextSourceName> {
-  const used = new Set<ContextSourceName>();
-  if (!projectKey) return used;
-  const rows = getDb()
-    .prepare(
-      `SELECT DISTINCT json_extract(payload_json, '$.source') AS source
-         FROM run_events
-        WHERE kind = ?
-          AND json_extract(payload_json, '$.projectKey') = ?
-          AND ts >= ?`,
-    )
-    .all(CONTEXT_SOURCE_EVENT_KIND, projectKey, sinceIso) as Array<{ source: string | null }>;
-  for (const row of rows) {
-    if (row.source && CONTEXT_SOURCE_NAMES.has(row.source)) {
-      used.add(row.source as ContextSourceName);
-    }
-  }
-  return used;
-}
-
-/**
  * 런 시작이 append-only 원장에 남았는지 — 채팅 인보크는 'invoke_started',
  * 자동화 그래프 런은 'workflow_graph_started', 레거시 자동화는 'automation_legacy_started'.
  * outcome-attested 경험 승격의 증거 게이트로 쓴다(어느 실행 표면이든 durable 시작 영수증 필수).
@@ -2656,47 +2389,6 @@ export function countAutomationRecoveryEvents(automationId: string, signature: s
  * 트리거의 근거가 된다. content-free: 원문 없이 chat/agent/run 귀속만 남긴다.
  */
 export const USER_STEERING_EVENT_KIND = "user_steering";
-
-/**
- * 이 에이전트의 최근 실패 원문(정규화 전) — 진화 트리거가 실패 서명별로 그룹핑한다.
- * failure_events는 이미 secret/URL이 스크럽된 truncate 문자열이다. run_id가 있는
- * 행만 반환해 "서로 다른 런에서 같은 실패가 반복"을 셀 수 있게 한다.
- */
-export function listRecentAgentFailures(
-  agentId: string,
-  limit = 200,
-): Array<{ runId: string; errorMessage: string }> {
-  if (!agentId) return [];
-  const capped = Math.max(1, Math.min(1000, Math.floor(limit)));
-  const rows = getDb()
-    .prepare(
-      `SELECT run_id, error_message FROM failure_events
-        WHERE agent_id = ? AND run_id IS NOT NULL
-        ORDER BY datetime(ts) DESC LIMIT ?`,
-    )
-    .all(agentId, capped) as Array<{ run_id: string | null; error_message: string }>;
-  return rows
-    .filter((row): row is { run_id: string; error_message: string } => Boolean(row.run_id))
-    .map((row) => ({ runId: row.run_id, errorMessage: row.error_message }));
-}
-
-/**
- * 이 에이전트를 대상으로 최근 관측된 사용자 스티어링(교정) 횟수 — content-free 카운터.
- * chatId를 주면 그 대화 창 안으로 한정한다(대화별 반복 교정 트리거).
- */
-export function countAgentSteeringEvents(agentId: string, chatId?: string | null): number {
-  if (!agentId) return 0;
-  const clauses = ["agent_id = ?", "kind = ?"];
-  const params: unknown[] = [agentId, USER_STEERING_EVENT_KIND];
-  if (chatId) {
-    clauses.push("chat_id = ?");
-    params.push(chatId);
-  }
-  const row = getDb()
-    .prepare(`SELECT COUNT(*) AS n FROM run_events WHERE ${clauses.join(" AND ")}`)
-    .get(...params) as { n?: number } | undefined;
-  return Number(row?.n ?? 0);
-}
 
 /** A current-run permission fact for reporting, never a replay authorization or
  * proof that the whole automation remains incomplete. */
@@ -2839,41 +2531,6 @@ export function listChatRunTimeline(
     out.push({ receipt, events: listRunEvents(row.run_id, eventsPerRun) });
   }
   return out;
-}
-
-/**
- * Streams artifact-bearing events newest first across the conversation's full
- * durable invocation history. Consumers can stop after collecting their
- * bounded result set, so a long artifact-sparse chat does not need to load its
- * whole ledger and an arbitrary recent-run window cannot hide the last result.
- *
- * The correlated start-row check keeps the iterator on genuine invocation
- * runs for this exact chat. Payload validation remains the caller's job.
- */
-export function* iterateRecentChatOneArtifactEvents(
-  chatId: string,
-): Generator<RunEventUi> {
-  if (!chatId) return;
-  const rows = getDb()
-    .prepare(
-      `SELECT event.*
-       FROM run_events AS event
-       WHERE event.chat_id = ?
-         AND event.payload_json LIKE '%"oneArtifacts"%'
-         AND EXISTS (
-           SELECT 1
-           FROM run_events AS started
-           WHERE started.run_id = event.run_id
-             AND started.chat_id = event.chat_id
-             AND started.kind = 'invoke_started'
-         )
-       ORDER BY event.ts DESC, event.rowid DESC`,
-    )
-    .iterate(chatId) as IterableIterator<RunEventRow>;
-  for (const row of rows) {
-    const event = runRowToUi(row);
-    if (Array.isArray(event.payload.oneArtifacts)) yield event;
-  }
 }
 
 export function listFailureEvents(input: {
@@ -3202,7 +2859,7 @@ function invocationRunReceiptSnapshot(runId: string): InvocationRunReceipt | nul
   // did not complete.
   // An interrupted/cancelled run ended by a stop (app close, owner stop, steering), not by the
   // tool refusal that happened to be its last in-turn failure — that refusal was answered and
-  // the turn went on. Measured 2026-09-27: 12 Science turns cut by a dev-app restart were
+  // the turn went on. Measured 2026-09-27: 12 turns cut by a dev-app restart were
   // reported `tool_failed` with a stale claim-ledger refusal as their cause.
   const terminalFailure = status === "completed" || status === "waiting_input"
     || (status !== "failed" && failure?.source === "tool") ? undefined : failure;

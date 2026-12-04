@@ -8,11 +8,8 @@ const { promisify } = require("node:util");
 const embeddedCoreContract = require("./embedded-core-contract.cjs");
 const runtimeReleasePin = require("./runtime-release-pin.cjs");
 const { verifyStudioRuntime } = require("./studio-runtime-contract.cjs");
-const { verifyScienceRuntimePackage } = require("./science-runtime-package.cjs");
+const { verifySharpRuntimePackage } = require("./sharp-native.cjs");
 const { verifyPackagedVerificationBoundary } = require("./runtime-verification-boundary.cjs");
-const {
-  verifyProductExtensionSigningPolicyFile,
-} = require("./product-extension-signing-policy.cjs");
 
 const execFileAsync = promisify(execFile);
 const MODEL2VEC_ASSET_PARTS = ["assets", "model2vec", "potion-multilingual-128M-int8"];
@@ -666,11 +663,9 @@ async function verifyEmbeddedAgentlasOs(context) {
   }
   if (process.env.HEPHAESTUS_REF) {
     const requestedRef = process.env.HEPHAESTUS_REF.trim();
-    const refMatch = runtimeReleasePin.allowedRef(requestedRef, sourceManifest.version);
-    const refMatchesVersion = refMatch;
-    if (!refMatchesVersion) {
+    if (!runtimeReleasePin.allowedRef(requestedRef, sourceManifest.version)) {
       throw new Error(
-        `[afterPack] HEPHAESTUS_REF mismatch: expected v${sourceManifest.version}, got ${process.env.HEPHAESTUS_REF}`,
+        `[afterPack] HEPHAESTUS_REF mismatch: expected os-v${sourceManifest.version}, got ${process.env.HEPHAESTUS_REF}`,
       );
     }
   }
@@ -982,22 +977,6 @@ exports.prepareMacRuntimeResourcesForInstall = prepareMacRuntimeResourcesForInst
 exports.verifyBundledNode = verifyBundledNode;
 exports.verifyBundledPython = verifyBundledPython;
 
-function verifyBundledProductExtensionSigningPolicy(context) {
-  const resourcesDir = context.electronPlatformName === "darwin"
-    ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, "Contents", "Resources")
-    : path.join(context.appOutDir, "resources");
-  const packagedPath = path.join(resourcesDir, "product-extension-signing-policy.json");
-  const preparedPath = path.join(context.packager.projectDir, "dist", "product-extension-signing-policy.json");
-  const verified = verifyProductExtensionSigningPolicyFile(packagedPath, preparedPath);
-  console.log(
-    `[afterPack] verified product-extension signing policy ${verified.sha256} `
-      + `(${verified.keyIds.length} trusted key id(s))`,
-  );
-  return verified;
-}
-
-exports.verifyBundledProductExtensionSigningPolicy = verifyBundledProductExtensionSigningPolicy;
-
 // Inspect the actual archive before signing. A build input cleanup or glob
 // can drift; neither a successful builder invocation nor a source YAML rule
 // proves the public ASAR omitted the maps.
@@ -1018,12 +997,12 @@ exports.default = async function afterPackClean(context) {
     throw new Error("[afterPack] prohibited public archive path detected");
   }
   verifyNoPackagedSourceMaps(path.join(studioResources, "app.asar"));
-  const sciencePackage = verifyScienceRuntimePackage(
+  const sharpPackage = verifySharpRuntimePackage(
     path.join(studioResources, "app.asar"),
     context.electronPlatformName,
     typeof context.arch === "string" ? context.arch : require("builder-util").Arch[context.arch],
   );
-  console.log(`[afterPack] verified Science runtime dependencies (${sciencePackage.platform}-${sciencePackage.arch})`);
+  console.log(`[afterPack] verified sharp runtime dependencies (${sharpPackage.platform}-${sharpPackage.arch})`);
   const verificationBoundary = verifyPackagedVerificationBoundary(studioResources);
   console.log(`[afterPack] verified nonruntime verification exclusions ${JSON.stringify(verificationBoundary)}`);
   await verifyStudioRuntime(path.join(studioResources, "studio-pack"));
@@ -1043,7 +1022,6 @@ exports.default = async function afterPackClean(context) {
   await repairLinuxAppImageEntrypoint(context);
   await verifyEmbeddedAgentlasOs(context);
   await verifyMacComputerUseDriver(context);
-  verifyBundledProductExtensionSigningPolicy(context);
   // electron-builder skips afterSign when identity=null. Normalize the
   // explicitly isolated local candidate here; the official app is normalized
   // only after its pinned signing identity has been verified by afterSign.

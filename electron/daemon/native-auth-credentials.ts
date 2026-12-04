@@ -2,11 +2,6 @@ import { nativePreparationWireRequest, nativeStartDescriptor, type NativePrepara
 import { companionFrontReceiptBytes } from "../../shared/companion-front-receipt";
 import { companionPollBytes, isCompanionPollHolding } from "../../shared/companion-poll-holding";
 import { takeCompanionFrontReceiptPermit } from "../one/companion-front-receipt";
-import { companionContinuityBytes } from "../../shared/companion-continuity-proof";
-import { takeContinuityConsentPermit } from "../one/companion-continuity-permit";
-import { takeFrontTransferConsentPermit } from "../one/companion-front-transfer-permit";
-import { takeCompanionDaemonAttestationRequestPermit, takeCompanionDaemonDelegationConsentPermit } from "../one/companion-daemon-delegation-permit";
-import { companionFrontTransferBytes } from "../../shared/companion-front-transfer-proof";
 import { companionFrontRetirementBytes } from "../../shared/companion-front-retirement";
 import fs from "node:fs";
 import path from "node:path";
@@ -193,25 +188,6 @@ export function signNativeCompanionWorkFullChunk(credential: NativeCredential, v
   return sign(null, bytes, key).toString("base64url");
 }
 
-/** Requesting Main attestation is distinct from user consent. */
-export function signNativeCompanionDaemonAttestationRequest(credential:NativeCredential,capability:unknown):string {
-  const key=keys.get(credential);if(!key||credential.role!=="gui")deny("native_companion_gui_required");
-  const {companionDaemonDelegationBytes}=require("../../shared/companion-daemon-delegation") as typeof import("../../shared/companion-daemon-delegation");
-  const value=takeCompanionDaemonAttestationRequestPermit(capability);if(!value)deny("daemon_attestation_permit_required");
-  const fingerprint=createHash("sha256").update(createPublicKey(credential.publicKey).export({type:"spki",format:"der"})).digest("hex");
-  if(fingerprint!==value.guiKeyFingerprint)deny("daemon_attestation_key_changed");
-  value.assertCurrent();const result=sign(null,companionDaemonDelegationBytes("attestation-request",value.binding),key).toString("base64url");value.assertCurrent();return result;
-}
-/** The GUI consent capability is one-use and was created only after a fresh
- * Main attestation and an explicit decision for this exact target. */
-export function signNativeCompanionDaemonDelegation(credential:NativeCredential,capability:unknown):string {
-  const key=keys.get(credential);if(!key||credential.role!=="gui")deny("native_companion_gui_required");
-  const {companionDaemonDelegationBytes}=require("../../shared/companion-daemon-delegation") as typeof import("../../shared/companion-daemon-delegation");
-  const value=takeCompanionDaemonDelegationConsentPermit(capability);if(!value)deny("daemon_consent_permit_required");
-  const fingerprint=createHash("sha256").update(createPublicKey(credential.publicKey).export({type:"spki",format:"der"})).digest("hex");
-  if(fingerprint!==value.guiKeyFingerprint)deny("daemon_consent_key_changed");
-  value.assertCurrent();const result=sign(null,companionDaemonDelegationBytes("gui",value.binding),key).toString("base64url");value.assertCurrent();return result;
-}
 /** The daemon proves possession only for a current, locally matched target.
  * This signature alone is never an approval or a generic signing port. */
 export function signNativeCompanionDaemonPossession(credential:NativeCredential,capability:unknown):string {
@@ -323,34 +299,6 @@ export function signNativeCompanionFrontRetirement(credential:NativeCredential,c
   const {takeCompanionFrontRetirementPermit}=require("../one/companion-front-retirement") as typeof import("../one/companion-front-retirement");
   const value=takeCompanionFrontRetirementPermit(capability);if(!value)deny("front_retirement_proof_required");
   const signature=sign(null,companionFrontRetirementBytes(value.binding,value.runId,value.proof),key).toString("base64url");value.assertCurrent();return signature;
-}
-/** Registration possession is separate from user consent. */
-export function signNativeContinuityAttestationRequest(credential:NativeCredential,binding:unknown):string {
-  const key=keys.get(credential);if(!key || credential.role!=="gui")deny("native_companion_gui_required");
-  let bytes:Buffer;try{bytes=companionContinuityBytes("attestation-request",binding);}catch{return deny("continuity_binding_invalid");}
-  return sign(null,bytes,key).toString("base64url");
-}
-/** The permit exists only after the desktop displayed and approved the exact
- * scope and a fresh server attestation was rechecked. */
-export function signNativeContinuityConsent(credential:NativeCredential,permit:unknown):string {
-  const key=keys.get(credential);if(!key || credential.role!=="gui")deny("native_companion_gui_required");
-  const value=takeContinuityConsentPermit(permit);if(!value)deny("continuity_consent_required");
-  const fingerprint=createHash("sha256").update(createPublicKey(credential.publicKey).export({type:"spki",format:"der"})).digest("hex");
-  if(fingerprint!==value.deviceKeyFingerprint)deny("continuity_consent_target_changed");
-  const signature=sign(null,companionContinuityBytes("desktop-consent",value.binding),key).toString("base64url");value.assertCurrent();return signature;
-}
-/** Possession and explicit transfer consent use distinct purpose transcripts. */
-export function signNativeFrontTransferAttestationRequest(credential:NativeCredential,binding:unknown):string {
-  const key=keys.get(credential);if(!key || credential.role!=="gui")deny("native_companion_gui_required");
-  let bytes:Buffer;try{bytes=companionFrontTransferBytes("attestation-request",binding);}catch{return deny("front_transfer_binding_invalid");}
-  return sign(null,bytes,key).toString("base64url");
-}
-export function signNativeFrontTransferConsent(credential:NativeCredential,permit:unknown):string {
-  const key=keys.get(credential);if(!key || credential.role!=="gui")deny("native_companion_gui_required");
-  const value=takeFrontTransferConsentPermit(permit);if(!value)deny("front_transfer_consent_required");
-  const fingerprint=createHash("sha256").update(createPublicKey(credential.publicKey).export({type:"spki",format:"der"})).digest("hex");
-  if(fingerprint!==value.deviceKeyFingerprint)deny("front_transfer_consent_target_changed");
-  const signature=sign(null,companionFrontTransferBytes("desktop-consent",value.binding),key).toString("base64url");value.assertCurrent();return signature;
 }
 export function signNativeCompanionProof(credential: NativeCredential, purpose: "enroll" | "run" | "handoff", value: unknown): string {
   const key = keys.get(credential);

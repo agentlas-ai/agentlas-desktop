@@ -10,7 +10,7 @@ import { PERMISSION_ESCALATION_CONTINUATION_PROMPT } from "../invocation/permiss
  *
  * Rules, all decided by the host:
  *   - Only a Work session of the owner's own (kind user, work surface, no screen pack, no parent): not a group room, an agent's one-to-one chat,
- *     the personal agent's conversation, an automation's ledger chat, Science or Finance. Phone-made sessions are the same rows.
+ *     the personal agent's conversation, an automation's ledger chat or Finance. Phone-made sessions are the same rows.
  *   - Only while the title is still the automatic cut (or the empty placeholder): a title the owner typed is never touched, also when they type it
  *     while the call is running (read again right before the write).
  *   - At most one call per session, ever: the mark (meta `session-title:<chat id>`) is written BEFORE the call, so a crash or a restart cannot

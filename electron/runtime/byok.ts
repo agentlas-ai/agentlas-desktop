@@ -10,7 +10,6 @@ import { createHash } from "node:crypto";
 import { prepareCompressedJsonRequest } from "../../shared/http-request-compression";
 import { requestCompressionNetworkState } from "../net/system-network-core";
 import { currentHistoryRuntimeFence, withCurrentHistoryProvider } from "../one/history-runtime-fences";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 // BYOK 직접 API 러너 — Anthropic Messages / OpenAI Chat Completions / Google Generative API.
 // Node 20+ 글로벌 fetch + ReadableStream으로 SSE 파싱. 외부 SDK 의존성 없음.
 //
@@ -272,7 +271,6 @@ function prepareContext(
   events: RunnerEvents,
   schemaInPrompt = false,
 ): { model: string; recent: RunnerRequest["history"]; system: string } {
-  assertScienceRecoveryRequest(req, "byok", backend);
   const model = resolveModel(backend, req);
   if (!model) {
     throw new Error(
@@ -304,7 +302,6 @@ function prepareContext(
       undefined,
       req.surfaceGate,
       undefined,
-      req.sciencePromptProfile,
       req.judgmentOnly === true ? "host-judgment" : undefined,
       schemaInPrompt && req.outputSchema ? [schemaFallbackPromptPart(req.outputSchema.schema)] : undefined,
       req.systemPromptComposition,
@@ -690,7 +687,6 @@ async function runAnthropicMessagesInner(
         transmittedHistoryCount = next.length;
       },
     })) return assertCurrentHistoryRunnerResult({ text: "", failure: byokContextFailure(req), ...(turn === 0 ? { turnDelivery: "not-dispatched" as const } : {}) });
-    assertScienceRecoveryRequest(req, "byok", backend);
     reportModelPayload(() => ledgerFromApiBody(outgoingBody(), { ledgerHints: req.ledgerHints, imageCount: req.images?.length ?? 0 }));
     reportModelEffort(effortApplication);
     const sentRequestTokens = estimateTransportTokens(JSON.stringify(outgoingBody()));
@@ -710,9 +706,8 @@ async function runAnthropicMessagesInner(
     const preparedRequest = await prepareCompressedJsonRequest(endpoint, originalRequest, { network: requestCompressionNetworkState() });
     if (req.signal?.aborted) throw abortReasonError(req);
     const resp = await withCurrentHistoryProvider(() => {
-      // Compression yields: refresh the same durable authority at the actual provider boundary.
+      // Compression yields: re-check cancellation at the actual provider boundary.
       if (req.signal?.aborted) throw abortReasonError(req);
-      assertScienceRecoveryRequest(req, "byok", backend);
       const networkNow = requestCompressionNetworkState();
       const dispatchRequest = networkNow.ready && !networkNow.proxyConfigured && !networkNow.additionalCaCertificates ? preparedRequest : originalRequest;
       ownerControl.dispatched();
@@ -935,9 +930,6 @@ async function runAnthropicMessagesInner(
     lastObservedInput = turnInput !== null && turnInput > 0 ? turnInput : null;
     lastRequestTokens = sentRequestTokens;
 
-    if (req.scienceCollectionCapability && stopReason === "tool_use" && pendingToolUse.size === 0) {
-      throw new Error("science_collection_tool_frame_invalid");
-    }
     outputCuts = 0;
     if (stopReason !== "tool_use" || pendingToolUse.size === 0) {
       reachedAnswer = true;
@@ -945,24 +937,6 @@ async function runAnthropicMessagesInner(
     }
 
     const orderedToolUse = [...pendingToolUse.entries()].sort((a, b) => a[0] - b[0]);
-    if (req.scienceCollectionCapability && orderedToolUse.some(([, entry]) => !entry.id || !entry.name)) {
-      throw new Error("science_collection_tool_frame_invalid");
-    }
-    if (req.scienceCollectionCapability) {
-      const ids = new Set<string>();
-      for (const [, entry] of orderedToolUse) {
-        if (ids.has(entry.id)) throw new Error("science_collection_tool_frame_invalid");
-        ids.add(entry.id);
-        try {
-          const args: unknown = entry.json ? JSON.parse(entry.json) : {};
-          if (!args || typeof args !== "object" || Array.isArray(args)) {
-            throw new Error("science_collection_tool_frame_invalid");
-          }
-        } catch {
-          throw new Error("science_collection_tool_frame_invalid");
-        }
-      }
-    }
     toolTurnsTaken += 1;
     toolCallsRun += orderedToolUse.length;
     // 어시스턴트 턴을 그대로 되돌려 넣는다(텍스트 + tool_use). 그래야 다음 호출에서
@@ -977,11 +951,9 @@ async function runAnthropicMessagesInner(
       try {
         input = entry.json ? (JSON.parse(entry.json) as Record<string, unknown>) : {};
       } catch {
-        if (req.scienceCollectionCapability) throw new Error("science_collection_tool_frame_invalid");
         input = {};
       }
       assistantContent.push({ type: "tool_use", id: entry.id, name: entry.name, input });
-      assertScienceRecoveryRequest(req, "byok", backend);
       const outcome = await runOneToolCall(
         byName,
         { id: entry.id, type: "function", function: { name: entry.name, arguments: entry.json } },
@@ -1076,7 +1048,6 @@ export const runAnthropicByok: Runner = async (
   req: RunnerRequest,
   events: RunnerEvents,
 ): Promise<RunnerResult> => {
-  assertScienceRecoveryRequest(req, "byok", "anthropic");
   const key = await readKeyBeforeDispatch("anthropic");
   if (!key) return byokCredentialMissing(tStatus(req.locale, "errKeyMissingAnthropic"));
   return runAnthropicMessages("anthropic", "https://api.anthropic.com", { "x-api-key": key }, req, events);
@@ -1090,7 +1061,6 @@ export const runAnthropicByok: Runner = async (
  */
 function makeAnthropicCompatByok(backend: ByokBackend): Runner {
   return async (req, events) => {
-    assertScienceRecoveryRequest(req, "byok", backend);
     const preset = anthropicCompatProvider(backend);
     if (!preset) throw markRefusedBeforeDispatch(new Error(`Unknown Anthropic-compatible backend: ${backend}`));
     const key = await readKeyBeforeDispatch(backend);
@@ -1200,7 +1170,6 @@ async function runOpenAICompatible(
   req: RunnerRequest,
   events: RunnerEvents,
 ): Promise<RunnerResult> {
-  assertScienceRecoveryRequest(req, "byok", backend);
   const key = await readKeyBeforeDispatch(backend);
   if (!key) {
     return byokCredentialMissing(
@@ -1251,7 +1220,6 @@ export const runOpenAIByok: Runner = async (
   req: RunnerRequest,
   events: RunnerEvents,
 ): Promise<RunnerResult> => {
-  assertScienceRecoveryRequest(req, "byok", "openai");
   const key = await readKeyBeforeDispatch("openai");
   if (!key) return byokCredentialMissing(tStatus(req.locale, "errKeyMissingOpenAI"));
   return runOpenAiCompletionWithMainToolLoop(
@@ -1264,7 +1232,6 @@ export const runUpstageByok: Runner = async (
   req: RunnerRequest,
   events: RunnerEvents,
 ): Promise<RunnerResult> => {
-  assertScienceRecoveryRequest(req, "byok", "upstage");
   const key = await readKeyBeforeDispatch("upstage");
   if (!key) return byokCredentialMissing("Upstage Solar API key missing (Settings → BYOK)");
   return runOpenAiCompletionWithMainToolLoop(
@@ -1279,7 +1246,6 @@ export const runCustomByok: Runner = async (
   req: RunnerRequest,
   events: RunnerEvents,
 ): Promise<RunnerResult> => {
-  assertScienceRecoveryRequest(req, "byok", "custom");
   let baseUrl: string;
   try {
     baseUrl = readCustomBaseUrl() ?? DEFAULT_CUSTOM_BASE_URL;
@@ -1297,7 +1263,6 @@ export const runGoogleByok: Runner = async (
   req: RunnerRequest,
   events: RunnerEvents,
 ): Promise<RunnerResult> => {
-  assertScienceRecoveryRequest(req, "byok", "google");
   const key = await readKeyBeforeDispatch("google");
   if (!key) return byokCredentialMissing(tStatus(req.locale, "errKeyMissingGoogle"));
 
@@ -1470,7 +1435,6 @@ export const runGoogleByok: Runner = async (
     const requestBody = outgoingBody();
     const sentRequestTokens = estimateTransportTokens(JSON.stringify(requestBody));
     reportModelEndpoint({ url });
-    assertScienceRecoveryRequest(req, "byok", "google");
     reportModelPayload(() => ledgerFromApiBody(requestBody, { ledgerHints: req.ledgerHints, imageCount: req.images?.length ?? 0 }));
     reportModelEffort(geminiEffort());
     const explicitCache = geminiCacheSetting.enabled
@@ -1538,7 +1502,6 @@ export const runGoogleByok: Runner = async (
         functionResponsePartsRejected = true;
         for (const content of contents) for (const part of content.parts) if (part.functionResponse?.parts) delete part.functionResponse.parts;
       } else break;
-      assertScienceRecoveryRequest(req, "byok", "google");
       reportModelPayload(() => ledgerFromApiBody(outgoingBody(), { ledgerHints: req.ledgerHints, imageCount: req.images?.length ?? 0 }));
       reportModelEffort(geminiEffort());
       reportCachePlan(() => geminiCachePlan(outgoingBody()));
@@ -1557,11 +1520,9 @@ export const runGoogleByok: Runner = async (
       && geminiToolDeclarationRejected(await resp.clone().text().catch(() => ""))) {
       // A Workforce grant is for this advertised inventory. A tools-free retry
       // would make any later success evidence describe a different invocation.
-      if (req.scienceCollectionCapability) throw new Error("science_collection_tool_protocol_unsupported");
       if (broker) throw new Error("workforce_broker_tool_protocol_unsupported");
       includeTools = false;
       events.onStatus(tStatus(req.locale, "mcpToolCallUnsupported"));
-      assertScienceRecoveryRequest(req, "byok", "google");
       reportModelPayload(() => ledgerFromApiBody(outgoingBody(), { ledgerHints: req.ledgerHints, imageCount: req.images?.length ?? 0 }));
       reportCachePlan(() => geminiCachePlan(outgoingBody()));
       usageAttempt = measuredUsage.start();
@@ -1679,7 +1640,6 @@ export const runGoogleByok: Runner = async (
           });
         }
       } catch (err) {
-        if (req.scienceCollectionCapability) throw err;
         if (err instanceof Error && err.message.startsWith("workforce_broker_")) throw err;
         // Provider keep-alives and malformed non-tool chunks carry no dispatch
         // authority, so ignore them just as the previous text-only adapter did.
@@ -1750,7 +1710,6 @@ export const runGoogleByok: Runner = async (
     const resultParts: GooglePart[] = [];
     googleToolCallsRun += functionCalls.length;
     for (const call of functionCalls) {
-      assertScienceRecoveryRequest(req, "byok", "google");
       const outcome = await runMainToolDispatch(
         byName,
         {

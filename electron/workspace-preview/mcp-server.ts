@@ -1,12 +1,6 @@
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
 
 export const AGENTLAS_WORKSPACE_PREVIEW_CATALOG_ID = "workspace-preview";
-export const AGENTLAS_WORKSPACE_PREVIEW_TOOL_NAMES = [
-  "start_preview",
-  "status_preview",
-  "stop_preview",
-  "list_previews",
-] as const;
 
 const SOURCE = String.raw`"use strict";
 const fs = require("node:fs");
@@ -81,15 +75,6 @@ const LAUNCH = defineBuiltinMcpLaunch("agentlas-workspace-preview", SOURCE);
 
 export function workspacePreviewMcpLaunchArgs(): string[] {
   return LAUNCH.launchArgs();
-}
-
-/** Gate assertion only (not part of authenticity): the launch is a fixed loader and a path, whatever the source size. */
-export function workspacePreviewMcpLaunchWithinBudget(): boolean {
-  return JSON.stringify(workspacePreviewMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS;
-}
-
-export function workspacePreviewMcpSourceDigest(): string {
-  return LAUNCH.sourceSha256;
 }
 
 export function isAuthenticWorkspacePreviewMcpLaunch(command: string | null, args: readonly string[]): boolean {

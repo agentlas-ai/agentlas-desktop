@@ -212,25 +212,6 @@ export function ensureMemoryNativeTable(db = getDb()): void {
   ensureNativeTextTables(db);
 }
 
-export function getMemoryNative(entryId: string): string | null {
-  try {
-    const row = getDb().prepare("SELECT content_native FROM memory_entry_native WHERE entry_id = ?")
-      .get(entryId) as { content_native: string } | undefined;
-    return row?.content_native ?? null;
-  } catch {
-    return null; // table absent on stores that never received an English memory
-  }
-}
-
-/** Called wherever a memory's content is redacted or forgotten. */
-export function forgetMemoryNative(entryId: string, db = getDb()): void {
-  try {
-    db.prepare("DELETE FROM memory_entry_native WHERE entry_id = ?").run(entryId);
-  } catch {
-    // no table → nothing to forget
-  }
-}
-
 export interface NewMemoryEntry {
   /** the owner said these words again (a quote of their own words, a run after the stamp) - lets a Personal line past a forget stamp of the same words. Set by the curator only. */
   restatedByOwner?: boolean;
@@ -879,7 +860,7 @@ export function listMemoryForContext(
   const actors = memoryActorIds(scope.agentId ?? null), actorSql = actors.map(() => "?").join(",");
   if (ids && ids.length > 400) return ids.flatMap((_, index) => index % 400 ? []
     : listMemoryForContext(scope, -1, ids.slice(index, index + 400)));
-  // Project ids may identify a Science study without a Desktop folder. A null
+  // Project ids may identify a project without a Desktop folder. A null
   // path is not global authority. Agent-specific portable learning remains
   // portable, but only for its own actor; unknown actors receive shared memory.
   const query = getDb().prepare(`SELECT memory_entries.*, rb.owner_namespace AS binding_owner, rb.actor_id AS binding_actor, rb.applicability_json
@@ -997,14 +978,6 @@ export function withSubStoreReadProbe<T>(scope: { agentId?: string | null; proje
   } finally { subStoreProbe = outer; }
 }
 
-/** Compatibility readers reuse ordinary policy; unknown actor/domain cannot
- * acquire a restricted memory merely by selecting a folder or global list. */
-export function listMemoryByPath(projectPath: string, limit = 40): MemoryEntry[] {
-  return listMemoryForContext({ projectPath }, limit);
-}
-export function listGlobalMemory(limit = 30): MemoryEntry[] {
-  return listMemoryForContext({}, limit);
-}
 export function listMemoryByPathForAgent(projectPath: string, agentId: string | null, limit = 40): MemoryEntry[] {
   return listMemoryForContext({ projectPath, agentId }, limit);
 }
@@ -1212,16 +1185,6 @@ function equivalentIn(db: SqlDb, scope: MemoryScope, kind: MemoryKind, content: 
   } catch {
     return null; // side table absent: nothing was translated on this store
   }
-}
-
-export function hasEquivalentMemory(
-  scope: MemoryScope,
-  kind: MemoryKind,
-  content: string,
-  projectPath: string | null,
-  agentId: string | null,
-): boolean {
-  return findEquivalentMemoryId(scope, kind, content, projectPath, agentId) !== null;
 }
 
 /**
@@ -1530,9 +1493,4 @@ export function listAgentIdsWithLiveMemory(minCount = 8): Array<{ agentId: strin
     for (const item of read.results) for (const row of item.value) totals.set(row.agentId, (totals.get(row.agentId) ?? 0) + row.count);
   } catch { /* 뿌리의 개수만으로 답한다 */ }
   return [...totals].filter(([, count]) => count >= minCount).map(([agentId, count]) => ({ agentId, count })).sort((a, b) => b.count - a.count || (a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0));
-}
-
-export function countMemory(): number {
-  const r = getDb().prepare("SELECT COUNT(*) AS n FROM memory_entries").get() as { n: number };
-  return r.n;
 }

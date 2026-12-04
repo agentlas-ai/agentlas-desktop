@@ -453,7 +453,7 @@ export function ChatStream({
   const scrollingToBottomRef = useRef(false);
   /*
    * 방금 보낸 내 말풍선을 화면 위쪽에 고정한다. 바닥을 따라가던 예전 규칙은 답이 오는 동안 작업 블록이
-   * 자라는 순간 내 메시지를 위로 밀어내 "보내자마자 사라졌다" 로 보였다(오너 2026-09-14, One·Work·Science
+   * 자라는 순간 내 메시지를 위로 밀어내 "보내자마자 사라졌다" 로 보였다(오너 2026-09-14, One·Work
    * 공통). 고정은 그 답이 끝나거나 사람이 직접 스크롤하면 풀린다.
    */
   const pinnedUserMessageRef = useRef<string | null>(null);

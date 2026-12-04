@@ -5,7 +5,7 @@ import { currentHistoryRuntimeFence } from "../one/history-runtime-fences";
 import { withInvocationUsageIfAbsent, currentInvocationObservedUsage, currentInvocationRunnerScopeCount } from "../runtime/invocation-usage";
 import { rolePriorityRuntimes, runtimeFailureBlocksReplay } from "../runtime/selection";
 import { runnerFailureFromError } from "../runtime/runner";
-import { runObservedRunner, runObservedRunnerAs, ObservedRunnerFailureError } from "../runtime/observed-runner";
+import { runObservedRunnerAs, ObservedRunnerFailureError } from "../runtime/observed-runner";
 // Hephaestus 빌더(hep-build) 구동기.
 //
 // hep-build 는 프로그래matic 함수가 아니라 "LLM 빌더 에이전트 라우팅" surface 다(bin/hephaestus
@@ -16,7 +16,6 @@ import { runObservedRunner, runObservedRunnerAs, ObservedRunnerFailureError } fr
 // 빌더 에이전트 정의는 번들된 Hephaestus 폴더에서 "런타임에 읽는다" — 데스크탑에 프롬프트를
 // 복제하지 않으므로 엔진 업데이트와 자동으로 동기화되고, 데스크탑↔엔진 연결은 이 파일에만 산다.
 import fs from "node:fs";
-import { app } from "electron";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { detectRuntimes } from "../runtime/detect";
@@ -419,9 +418,13 @@ export function projectBuilderCanonicalCore(canonical: string): string {
  * Kept as a named projection (rather than deleting the call site) so a future
  * Desktop-only omission has one obvious place to live and to be justified.
  */
-/** 벤더된 정본 `/hep-build` 명령 정의의 경로. Claude 어댑터판이 정본 본문을 담는다. */
-const HEP_BUILD_COMMAND_PATH =
-  "claude/plugins/agentlas-core-engine-meta-agent/commands/hep-build.md";
+/** 엔진에 실린 정본 빌드 명령 정의(Claude 어댑터판이 정본 본문을 담는다). 없으면 빌드 절차가 빠진 채 진행하지 않고 멈춘다. */
+const BUILD_COMMAND_PATH = "claude/plugins/agentlas-core-engine-meta-agent/commands/agentlas-build.md";
+
+function readBuildCommand(root: string): { path: string; name: string; text: string } | null {
+  const text = readIf(root, BUILD_COMMAND_PATH);
+  return text ? { path: BUILD_COMMAND_PATH, name: "agentlas-build", text } : null;
+}
 
 /**
  * 슬래시 명령 파일을 호스트가 보내는 형태로 만든다.
@@ -440,26 +443,6 @@ export function stripCommandFrontmatter(markdown: string, args = ""): string {
 
 export function projectActiveBuilderForDesktop(agent: string): string {
   return agent.replace(/\r\n/g, "\n").trimEnd();
-}
-
-/** @deprecated Superseded by shipping the builder whole. Kept for the drift test. */
-export function stripBuilderInterviewSection(agent: string): string {
-  const lines = agent.replace(/\r\n/g, "\n").split("\n");
-  const output: string[] = [];
-  let skipping = false;
-  let found = false;
-  for (const line of lines) {
-    const heading = line.match(/^##\s+(.+?)\s*$/);
-    if (heading) {
-      skipping = heading[1] === "Builder Interview and Research Gate";
-      if (skipping) found = true;
-    }
-    if (!skipping) output.push(line);
-  }
-  const projected = output.join("\n").trimEnd();
-  return found && projected.length >= Math.floor(agent.length * 0.55)
-    ? projected
-    : agent;
 }
 
 export function resolveBuilderPromptRoot(engineRoot: string | null): string | null {
@@ -699,11 +682,12 @@ interviewGate,
   // 데스크탑이 이 절차를 산문으로 다시 쓰면 그때부터 두 표면이 갈라진다 —
   // 실제로 갈라져 있었다. 오너 지시 2026-08-16: "/hep-build = 데스크탑 빌드,
   // 터미널 hep-build에 GUI만 붙인 것. 토씨 하나라도 다르면 안 된다."
-  const canonicalCommand = readIf(root, HEP_BUILD_COMMAND_PATH);
-  if (canonicalCommand) {
-    parts.push({ id: "purpose.builder.fallback.canonical-command", revision: 2, stability: "task-context", changeTriggers: ["skill-package","owner-input","task"], order: 0, text: ["# /hep-build (canonical command definition — this is the procedure)\n",
+  const canonicalCommand = readBuildCommand(root);
+  if (!canonicalCommand) throw new Error("builder_contract_required_section_missing: build_command");
+  {
+    parts.push({ id: "purpose.builder.fallback.canonical-command", revision: 3, stability: "task-context", changeTriggers: ["skill-package","owner-input","task"], order: 0, text: [`# /${canonicalCommand.name} (canonical command definition — this is the procedure)\n`,
 stripCommandFrontmatter(
-        canonicalCommand,
+        canonicalCommand.text,
         req.history?.find((entry) => entry.role === "user")?.text ?? req.request,
       ),
 "\n"].join("\n") });
@@ -756,15 +740,15 @@ export function builderContractSections(root: string, req: ResolvedHephaestusBui
   for (const [index, section] of contracts.sections.entries()) add(`mode_contract_${index}`, section.label, section.rel, section.text);
   add("selected_builder", `Selected ${mode} builder`, MODE_AGENT[mode], readIf(root, MODE_AGENT[mode]));
   add("interview_gate", "Interview and research gate", "contracts/builder-interview-research-gate.md", readIf(root, "contracts/builder-interview-research-gate.md"));
-  add("build_command", "Canonical build procedure", HEP_BUILD_COMMAND_PATH,
-    readIf(root, HEP_BUILD_COMMAND_PATH));
+  const buildCommand = readBuildCommand(root);
+  add("build_command", "Canonical build procedure", BUILD_COMMAND_PATH, buildCommand?.text ?? null);
   const fullPrompt = composeBuilderPrompt(root, req, "en", mode);
   // Capture the already-rendered host requirements, not another prose definition.
   const start = fullPrompt.indexOf("# Host package requirements (pre-delivered; canonical contracts above remain authoritative)");
   add("package_requirements", "Exact host package requirements", "builder.ts#contractRequirementLines",
     start >= 0 ? fullPrompt.slice(start) : contractRequirementLines(root, mode).join("\n"));
   if (!sections.some(s => s.id === "canonical_core") || !sections.some(s => s.id === "selected_builder")
-    || !sections.some(s => s.id === "interview_gate")) throw new Error("builder_contract_required_section_missing");
+    || !sections.some(s => s.id === "interview_gate") || !sections.some(s => s.id === "build_command")) throw new Error("builder_contract_required_section_missing");
   return sections;
 }
 
@@ -785,10 +769,6 @@ export function composeBuilderReaderPromptParts(root: string, mode: NonNullable<
     { id: "purpose.builder.reader.catalog", revision: 1, stability: "task-context", changeTriggers: ["skill-package", "capability-inventory", "task"], text: "Contract catalog (data): " + JSON.stringify(catalog) },
     { id: "purpose.builder.reader.mcp", revision: 1, stability: "task-context", changeTriggers: ["tool-grant", "connector-inventory"], text: mcpSummary ? "Approved MCP attachment (data): " + mcpSummary : "" },
   ];
-}
-
-export function composeBuilderReaderPrompt(root: string, mode: NonNullable<HephaestusBuildRequest["mode"]>, locale: RuntimeLocale, catalog: readonly BuilderContractCatalogRow[], mcpSummary?: string): string {
-  return purposePrompt(composeBuilderReaderPromptParts(root, mode, locale, catalog, mcpSummary));
 }
 
 /**
@@ -1162,9 +1142,6 @@ async function runHephaestusBuildInScope(
     try { builderContractReader = createBuilderContractReader(builderContractSections(root, req, buildMode), () => !signal.aborted); }
     catch { /* Exact full pre-delivery remains available if the snapshot cannot be materialized. */ }
   }
-  const agentPromptParts = builderContractReader
-    ? composeBuilderReaderPromptParts(root, buildMode, locale, builderContractReader.catalog, req.mcpAttachment?.compactSummary)
-    : composeBuilderPromptParts(root, req, locale, req.mode ? undefined : buildMode);
   // Build-only wrapper: no general Surface protocol or connection skill, and no
   // second wrapping inside the selected runtime (sentinel-enforced in runner.ts).
   // 프롬프트 조립 실패는 지금까지 잡히지 않는 rejection으로 사라졌고, 화면은
@@ -1174,6 +1151,10 @@ async function runHephaestusBuildInScope(
   let systemPrompt: string;
   let systemPromptComposition: import("../runtime/prompt-composition-trace").PromptCompositionTrace;
   try {
+    // Inside the try: a missing canonical contract (composeBuilderPromptParts throws) reaches the screen like any other assembly failure.
+    const agentPromptParts = builderContractReader
+      ? composeBuilderReaderPromptParts(root, buildMode, locale, builderContractReader.catalog, req.mcpAttachment?.compactSummary)
+      : composeBuilderPromptParts(root, req, locale, req.mode ? undefined : buildMode);
     ({ text: systemPrompt, composition: systemPromptComposition } = composeBuildSystemPrompt(agentPromptParts, locale));
   } catch (error) {
     builderContractReader?.cleanup();

@@ -3,11 +3,10 @@
  *
  * The QR on the settings screen is the only proof that a phone was paired by the person at this computer. A program that can click
  * that window and read it back (computer use, a phone's visual session) could pair a phone of its own. So the pairing record notes
- * whether such a thing was alive when the QR was made or used (`pairedVia`, mobile-bridge/pairing.ts), and the owner's "trust this
- * phone" press is refused while one is alive.
+ * whether such a thing was alive when the QR was made or used (`pairedVia`, mobile-bridge/pairing.ts).
  *
  * Memory only: two timestamps. Nothing is stored, nothing is sent. Read by pairing.ts (challenge issue + exchange) and one/home.ts
- * (trustPhone); gone with the process. After a restart it answers "not active": every request that could influence a challenge
+ * (the confirmation gate); gone with the process. After a restart it answers "not active": every request that could influence a challenge
  * is made after the challenge and therefore after the restart, so it is written here again (§5.2 "앱을 다시 켠 직후").
  * Known limits (reported, not closed): a shell of the same user on this computer drives the OS directly, and can also edit `devices.json`
  * (`pairedVia`) or read the key file without operating the screen at all; the Work live view / embedded browser only reach guest pages
@@ -46,6 +45,3 @@ export function screenControlActive(now: number = Date.now()): { active: boolean
   } catch { /* no window-scope module in this process: nothing to see */ }
   return { active: false };
 }
-
-/** Test hook: forget the notes (a fresh process). */
-export function resetScreenControlForTests(): void { lastComputerUse = 0; lastPhoneVisual = 0; lastCapture = 0; }

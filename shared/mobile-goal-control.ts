@@ -2,27 +2,14 @@ import { parseGoalPanelEdit } from "./goal-panel";
 
 /** Additive, host-bound remote access to the existing Desktop goal services. */
 export const MOBILE_GOAL_CONTROL_METHODS = [
-  "alive.getState", "alive.setEnabled", "alive.setTokenLimit",
-  "agi.getTokenLimits", "agi.setTokenLimits",
   "goalPanel.view", "goalPanel.edit", "goalPanel.shape", "chats.pauseGoal", "chats.deleteGoal", "chats.resumeGoal",
 ] as const;
 export type MobileGoalControlMethod = (typeof MOBILE_GOAL_CONTROL_METHODS)[number];
 export const MOBILE_GOAL_CONTROL_WRITE_METHODS = [
-  "alive.setEnabled", "alive.setTokenLimit", "agi.setTokenLimits", "goalPanel.edit", "goalPanel.shape", "chats.pauseGoal", "chats.deleteGoal",
-  "chats.resumeGoal",
+  "goalPanel.edit", "goalPanel.shape", "chats.pauseGoal", "chats.deleteGoal", "chats.resumeGoal",
 ] as const;
-export const MOBILE_GOAL_CONTROL_CAPABILITY = {
-  schemaVersion: 1, alive: true, agiTokenLimits: true, goalPanel: true,
-  // resumeGoal (goal tree audit 2026-10-25): the phone could pause a Goal and then had no way back. Resume has no review gate
-  // any more (chats:getGoalResumeReview always answers null), so the phone uses the chip's own path (long-run/goal-owner-resume).
-  pauseGoal: true, deleteGoal: true, resumeGoal: true, reviseGoal: false, reauthorizeGoal: false, goalResumeReview: false,
-  changedEvent: "goalControl.updated", hostBinding: "expectedHostId", shapeOutcome: "accepted",
-  unsupportedReasons: {
-    reviseGoal: "main_revision_contract_not_exposed",
-    reauthorizeGoal: "main_reauthorization_contract_not_exposed",
-    goalResumeReview: "main_attempt_review_contract_not_exposed",
-  },
-} as const;
+/** bridge.ready `goalControlV1`: the phone reads only that the key is an object. */
+export const MOBILE_GOAL_CONTROL_CAPABILITY = { schemaVersion: 1 } as const;
 export const isMobileGoalControlMethod = (value: string): value is MobileGoalControlMethod =>
   (MOBILE_GOAL_CONTROL_METHODS as readonly string[]).includes(value);
 
@@ -40,7 +27,6 @@ function id(value: unknown, max = 200): boolean {
 function limit(value: unknown, min: number, max: number): boolean {
   return Number.isSafeInteger(value) && Number(value) >= min && Number(value) <= max;
 }
-function aliveLimit(value: unknown): boolean { return value === null || limit(value, 1, 1_000_000_000); }
 const EDIT_KEYS: Record<string, readonly string[]> = {
   amend_objective: ["op", "text"], add_tactic: ["op", "strategyId", "description", "doneWhen", "recurring"],
   add_strategy: ["op", "aim", "kpi", "firstSubGoal"], edit_node: ["op", "nodeId", "intent", "doneWhen", "kpi"],
@@ -55,33 +41,14 @@ export function validateMobileGoalControlParams(method: MobileGoalControlMethod,
   const p = raw;
   if (typeof p.expectedHostId !== "string" || !/^host_[a-f0-9]{32}$/.test(p.expectedHostId)) return "expectedHostId is required";
   const allowed: Record<MobileGoalControlMethod, string[]> = {
-    "alive.getState": ["surface", "chatId"],
-    "alive.setEnabled": ["surface", "chatId", "enabled", "tokenLimit", "moveFrom"],
-    "alive.setTokenLimit": ["surface", "chatId", "tokenLimit"],
-    "agi.getTokenLimits": [], "agi.setTokenLimits": ["attemptTokenLimit", "dailyGoalTokenLimit"],
     "goalPanel.view": ["chatId"], "goalPanel.edit": ["chatId", "expectedGoalId", "expectedPlan", "edit"],
     "goalPanel.shape": ["chatId", "expectedGoalId"],
     "chats.pauseGoal": ["chatId", "expectedGoalId"], "chats.deleteGoal": ["chatId", "expectedGoalId"],
     "chats.resumeGoal": ["chatId", "expectedGoalId"],
   };
   if (!keys(p, ["expectedHostId", ...allowed[method]])) return "goal control contains unsupported fields";
-  if (!method.startsWith("agi.") && !id(p.chatId)) return "chatId must be a bounded identifier";
-  if (method.startsWith("alive.")) {
-    if (p.surface !== "one" && p.surface !== "work") return "surface must be one or work";
-    if (method === "alive.setEnabled" && (typeof p.enabled !== "boolean" || (p.moveFrom !== undefined && typeof p.moveFrom !== "boolean"))) return "enabled and moveFrom must be booleans";
-    if ((method === "alive.setTokenLimit" || "tokenLimit" in p) && !aliveLimit(p.tokenLimit)) return "tokenLimit must be null or an integer from 1 to 1000000000";
-  }
-  if (method === "agi.setTokenLimits") {
-    if (!("attemptTokenLimit" in p) && !("dailyGoalTokenLimit" in p)) return "a token limit is required";
-    for (const field of ["attemptTokenLimit", "dailyGoalTokenLimit"]) {
-      if (field in p && !limit(p[field], 5_000, 50_000_000)) return `${field} must be an integer from 5000 to 50000000`;
-    }
-    if (typeof p.attemptTokenLimit === "number" && typeof p.dailyGoalTokenLimit === "number" && p.attemptTokenLimit > p.dailyGoalTokenLimit) return "attemptTokenLimit exceeds dailyGoalTokenLimit";
-  }
-  if (method === "goalPanel.shape" || method === "goalPanel.edit" || method === "chats.pauseGoal" || method === "chats.deleteGoal"
-    || method === "chats.resumeGoal") {
-    if (!id(p.expectedGoalId, 256)) return "expectedGoalId must be a bounded identifier";
-  }
+  if (!id(p.chatId)) return "chatId must be a bounded identifier";
+  if (method !== "goalPanel.view" && !id(p.expectedGoalId, 256)) return "expectedGoalId must be a bounded identifier";
   if (method === "goalPanel.edit") {
     const e = p.edit;
     if (!record(e) || typeof e.op !== "string" || !Object.hasOwn(EDIT_KEYS, e.op) || !keys(e, EDIT_KEYS[e.op]!)) return "edit contains unsupported fields";

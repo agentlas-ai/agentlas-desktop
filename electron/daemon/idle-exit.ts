@@ -19,7 +19,6 @@ export interface DaemonResidencyInput {
   graphRuns: number;
   /** Owned CLI run children still alive in this process. */
   runChildren: number;
-  science: { state: string; settled: boolean; activeToolRequests: number | null } | null;
   localModel: { state: string; pendingOperations: number; settled: boolean } | null;
   /** Background tasks this service started and is still running (backgroundTasks.start). */
   backgroundTasks?: number;
@@ -27,8 +26,6 @@ export interface DaemonResidencyInput {
   invocationRuns?: number;
   /** Authenticated durable One domain custody includes future check-ins. */
   supervisorDomain?: boolean;
-  /** Canonical durable Goal reservations retain custody independently of active carriers. */
-  hostGoalDomain?: boolean;
 }
 
 /** Work that would be cut if the service stopped now. Attachment/continuity are not work. */
@@ -38,11 +35,6 @@ export function daemonActiveWorkReasons(input: DaemonResidencyInput): string[] {
   if (input.runChildren > 0) reasons.push("run-children");
   if ((input.backgroundTasks ?? 0) > 0) reasons.push("background-tasks");
   if ((input.invocationRuns ?? 0) > 0) reasons.push("invocation-runs");
-  const science = input.science;
-  if (science && (science.state === "starting"
-    || (science.state === "ready" && (!science.settled || (science.activeToolRequests ?? 0) > 0)))) {
-    reasons.push("science");
-  }
   const local = input.localModel;
   if (local && (local.state === "starting" || local.pendingOperations > 0)) reasons.push("local-model");
   return reasons;
@@ -54,7 +46,6 @@ export function daemonResidencyReasons(input: DaemonResidencyInput): string[] {
   if (input.desktopAttached) reasons.push("desktop-attached");
   if (input.loginContinuity) reasons.push("login-continuity");
   if (input.supervisorDomain) reasons.push("one-supervisor");
-  if (input.hostGoalDomain) reasons.push("host-goals");
   return [...reasons, ...daemonActiveWorkReasons(input)];
 }
 

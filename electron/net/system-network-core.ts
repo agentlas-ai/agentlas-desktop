@@ -255,10 +255,6 @@ export function applySystemProxy(config: SystemProxyConfig | null): boolean {
   return true;
 }
 
-export function activeSystemProxy(): SystemProxyConfig | null {
-  return activeProxy;
-}
-
 /** Automatic OS trust may include ordinary public roots; only explicit custom bundles gate gzip. */
 export function requestCompressionNetworkState(): import("../../shared/http-request-compression").RequestCompressionNetworkState {
   return {

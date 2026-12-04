@@ -31,7 +31,6 @@ export const WEB_SOURCES_MAX_PER_ANSWER = 20;
 const TITLE_MAX = 300;
 const SNIPPET_MAX = 500;
 const URL_MAX = 2048;
-export const WEB_SOURCE_FAVICON_RULE = "https://icons.duckduckgo.com/ip3/{host}.ico";
 
 export interface WebSourcesFromToolInput {
   toolName: string;
@@ -116,13 +115,6 @@ export function mergeWebSources(...lists: ReadonlyArray<ReadonlyArray<WebSource>
     }
   }
   return [...pageOrder, ...searchOrder].slice(0, WEB_SOURCES_MAX_PER_ANSWER).map((key) => byUrl.get(key)!);
-}
-
-/** Favicon address for a source (the rule is web-search.json `favicon`); null when there is no host. */
-export function webSourceFaviconUrl(source: Pick<WebSource, "url" | "site">): string | null {
-  const siteHost = /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(source.site) ? source.site.toLowerCase() : "";
-  const host = siteHost || webSourceSiteOfUrl(source.url);
-  return host ? WEB_SOURCE_FAVICON_RULE.replace("{host}", host) : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- tool naming

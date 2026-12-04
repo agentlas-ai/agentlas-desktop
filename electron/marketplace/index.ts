@@ -519,11 +519,6 @@ export function getSource(): MarketplaceSource {
   return _source;
 }
 
-export function getSourceStatus(): MarketplaceSourceStatus {
-  getSource();
-  return _status;
-}
-
 /**
  * Status is live evidence, not the default pre-probe value or a cached catalog
  * read. Concurrent dashboard/status callers share one bounded probe.

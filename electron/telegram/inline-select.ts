@@ -13,8 +13,6 @@ import { randomBytes } from "node:crypto";
  */
 export const INLINE_SELECT_PAGE_SIZE = 8;
 const SESSION_TTL_MS = 10 * 60 * 1000;
-/** 텔레그램 규격. 넘으면 sendMessage 자체가 400으로 떨어진다. */
-export const CALLBACK_DATA_MAX_BYTES = 64;
 
 export type InlineSelectKind = "project" | "graph" | "graphRun";
 

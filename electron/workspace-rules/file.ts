@@ -185,9 +185,6 @@ export function readWorkspaceRules(file: string, limits: RulesReadLimits): Works
   }
 }
 
-/** For tests and the account switch: forget what was kept. */
-export function forgetKeptWorkspaceRules(): void { kept.clear(); }
-
 /* ============================================================== write side (P4) ============================================================== */
 
 /** The most the editor reads or writes: 256 KiB. A rules file is a few lines; a larger one is shown as "too large to edit" (it can still be cleared). */
@@ -297,8 +294,6 @@ export function sweepRulesTemps(dir: string): number {
   }
   return removed;
 }
-/** For tests: forget which folders were swept. */
-export function forgetSweptRulesFolders(): void { swept.clear(); }
 
 /**
  * THE one writer. Reads the file under the process lock, refuses unless its fingerprint is `baseFingerprint` (`rules_changed`: someone else edited it, or it is another owner's value), asks `decide` what the

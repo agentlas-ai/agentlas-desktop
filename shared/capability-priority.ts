@@ -147,8 +147,3 @@ export function preferredProviderPairs(providers: readonly AgentlasCapabilityPro
   }
   return [...byCapability].map(([capability, tools]) => `${capability}=${tools.join("|")}`);
 }
-
-/** Sort comparator: Agentlas-published first, original order otherwise (stable sort). */
-export function agentlasFirst<T extends { agentlas?: boolean }>(left: T, right: T): number {
-  return (left.agentlas ? 0 : 1) - (right.agentlas ? 0 : 1);
-}

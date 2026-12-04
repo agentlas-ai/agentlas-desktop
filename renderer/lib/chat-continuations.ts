@@ -229,10 +229,6 @@ function fenceRanges(text: string): FenceRange[] {
 }
 const isVisualFence = isInlineVisualFence;
 
-/** Balance ordinary code for display only; never complete partial interactive UI. */
-export function renderChatContinuationMarkdown(source: string, start: number, end: number): string {
-  return renderMarkdownRange(source, start, end, fenceRanges(source));
-}
 function renderMarkdownRange(source: string, start: number, end: number, ranges: readonly FenceRange[]): string {
   let cursor = start;
   let result = "";

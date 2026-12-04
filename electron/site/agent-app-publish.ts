@@ -383,10 +383,6 @@ export function isSitePublishProviderCredentialLocked(provider: SitePublishProvi
   return lockedPublishProviders.has(provider);
 }
 
-export function isSitePublishLlmCredentialLocked(provider: SiteLlmProvider): boolean {
-  return lockedPublishLlmProviders.has(provider);
-}
-
 function acquirePublishCredentialLock(
   provider: SitePublishProvider,
   llmProvider: SiteLlmProvider | null,
@@ -1111,11 +1107,6 @@ async function validateArtifactTree(sourceRoot: string): Promise<ArtifactFile[]>
   };
   await walk(sourceRoot);
   return files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-}
-
-/** Contract-test seam: the artifact tree checks a publish runs before anything leaves the machine. */
-export async function validateSiteArtifactTreeForTests(sourceRoot: string): Promise<number> {
-  return (await validateArtifactTree(sourceRoot)).length;
 }
 
 function artifactTreeDigest(files: ArtifactFile[]): string {

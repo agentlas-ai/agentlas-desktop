@@ -135,7 +135,7 @@ function HubProfileEmbedPage() {
     setCopyError(false);
     try {
       if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
-      await navigator.clipboard.writeText(`/hep-call ${slug}`);
+      await navigator.clipboard.writeText(`/agentlas-network ${slug}`);
       setCopied(true);
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = window.setTimeout(() => {
@@ -188,7 +188,7 @@ function HubProfileEmbedPage() {
         {copyError && (
           <span role="alert" style={{ fontSize: 11, color: "var(--danger)", lineHeight: 1.3 }}>
             {ko ? "복사 권한이 없어 자동 복사하지 못했습니다. 직접 선택하세요: " : "Clipboard access failed. Select the call directly: "}
-            <code style={{ userSelect: "all", color: "var(--ink)" }}>{`/hep-call ${slug}`}</code>
+            <code style={{ userSelect: "all", color: "var(--ink)" }}>{`/agentlas-network ${slug}`}</code>
           </span>
         )}
       </header>

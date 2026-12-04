@@ -64,7 +64,6 @@ export interface ReceiptStore {
 }
 
 let override: ReceiptStore | null = null;
-export function useReceiptStoreForTest(store: ReceiptStore | null): void { override = store; }
 
 function realStore(): ReceiptStore {
   if (override) return override;

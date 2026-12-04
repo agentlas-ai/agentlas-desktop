@@ -6,17 +6,6 @@
  * 해시·supersedes 같은 기록은 접어 둔 '기술 정보'로 내린다. 원문은 바꾸지 않는다(표시 전용).
  */
 
-const KIND_KO: Record<string, string> = {
-  procedure: "작업 방식", fact: "알게 된 사실", preference: "선호", decision: "정해진 결정", risk: "주의할 점", hypothesis: "추정(확인 전)",
-};
-const KIND_EN: Record<string, string> = {
-  procedure: "How to work", fact: "Learned fact", preference: "Preference", decision: "Decision", risk: "Watch out", hypothesis: "Unconfirmed guess",
-};
-
-export function memoryKindLabel(kind: string, ko: boolean): string {
-  return (ko ? KIND_KO : KIND_EN)[kind] ?? kind;
-}
-
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const ATTEMPT_ID = /\battempt[_-][0-9a-z-]{6,}\b/gi;
 const LONG_HEX = /\b[0-9a-f]{12,}\b/gi;
@@ -46,10 +35,4 @@ export function plainMemoryTitle(text: string, ko: boolean, limit = 64): string 
   const plain = plainMemoryText(text, ko);
   const first = plain.split(/(?<=[.。!?])\s|\n/)[0] ?? plain;
   return first.length > limit ? `${first.slice(0, limit - 1).trimEnd()}…` : first;
-}
-
-/** 근거 줄 중 사용자에게 의미 있는 것만(해시·supersedes·dreaming 기록 제외). */
-export function isTechnicalEvidence(line: string): boolean {
-  const text = line.trim();
-  return /^(supersedes|dreaming|source|hash|digest|ticket)\s*:/i.test(text) || !/\s/.test(text) && /[0-9a-f]{12,}/i.test(text);
 }

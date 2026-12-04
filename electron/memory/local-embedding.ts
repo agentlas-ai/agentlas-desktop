@@ -137,28 +137,6 @@ function scheduleModelIdleEviction(): void {
   modelIdleEvictionTimer.unref?.();
 }
 
-/** Observable lifecycle state for resource contracts and diagnostics. */
-export function localEmbeddingModelCacheState(): {
-  loaded: boolean;
-  retainedAssetBytes: number;
-  idleEvictionMs: number;
-} {
-  const descriptor = cachedModelDescriptor ?? null;
-  return {
-    loaded: Boolean(descriptor),
-    retainedAssetBytes: descriptor
-      ? descriptor.embeddings.byteLength + descriptor.scales.byteLength
-      : 0,
-    idleEvictionMs: modelIdleEvictionMs,
-  };
-}
-
-/** Test-only timing seam; production remains a one-hour idle lease. */
-export function setLocalEmbeddingIdleEvictionMsForTests(timeoutMs: number): void {
-  modelIdleEvictionMs = Math.max(1, Math.trunc(timeoutMs));
-  if (cachedModelDescriptor) scheduleModelIdleEviction();
-}
-
 const LATIN_TOKEN_PATTERN = /[a-z0-9][a-z0-9_-]{1,}/g;
 const CJK_RUN_PATTERN = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]+/g;
 // A version is one identifier, but the general Latin pattern cannot see it: the
@@ -231,7 +209,7 @@ function modelCandidates(): string[] {
     path.join(process.cwd(), "Hephaestus", "models", assetSuffix),
     path.join(process.cwd(), "Hephaestus", "assets", assetSuffix),
     path.join(__dirname, "..", "..", "..", "Hephaestus", "assets", assetSuffix),
-    path.join(agentlasHomeDir(), "runtime", "current", "models", assetSuffix),
+    path.join(agentlasHomeDir(), "os-runtime", "current", "models", assetSuffix),
   ].filter(Boolean);
 }
 
@@ -432,26 +410,6 @@ function verifyModelDirectory(directory: string): ModelDescriptor | null {
   } catch {
     return null;
   }
-}
-
-export function verifyLocalModel2VecAsset(directory: string): {
-  adapter: string;
-  dimensions: number;
-  modelSha256: string;
-} | null {
-  const descriptor = verifyModelDirectory(directory);
-  return descriptor ? {
-    adapter: descriptor.adapter,
-    dimensions: MODEL2VEC_HYBRID_DIMENSIONS,
-    modelSha256: descriptor.modelSha256,
-  } : null;
-}
-
-/** Runtime installers may place the asset after Desktop has already started. */
-export function invalidateLocalEmbeddingModelCache(): void {
-  clearModelIdleEvictionTimer();
-  cachedModelDescriptor = undefined;
-  cachedModelDescriptorAt = 0;
 }
 
 function verifiedModelDescriptor(): ModelDescriptor | null {

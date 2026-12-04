@@ -51,10 +51,6 @@ type WorkflowRunner = (input: {
 let testWorkflowRunner: WorkflowRunner | null = null;
 const progressListeners = new Set<(event: PluginBuilderProgressEvent) => void>();
 
-export function setPluginBuilderWorkflowRunnerForTests(runner: WorkflowRunner | null): void {
-  testWorkflowRunner = runner;
-}
-
 export function subscribePluginBuilderProgress(listener: (event: PluginBuilderProgressEvent) => void): () => void {
   progressListeners.add(listener);
   return () => progressListeners.delete(listener);

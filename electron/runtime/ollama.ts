@@ -80,7 +80,7 @@ const runOllamaCall = async (
     : wrapSystemPrompt(
       systemText, req.locale, req.permission, cumulativeSurfaceGateText(recent, req.surfaceUserPrompt ?? req.userPrompt),
       req.forceSurface, req.restrictedReadBoundary, req.untrustedNoTools, undefined, undefined, undefined,
-      req.surfaceGate, undefined, req.sciencePromptProfile, req.judgmentOnly === true ? "host-judgment" : undefined,
+      req.surfaceGate, undefined, req.judgmentOnly === true ? "host-judgment" : undefined,
       withSchema && req.outputSchema ? [schemaFallbackPromptPart(req.outputSchema.schema)] : undefined,
       req.systemPromptComposition,
       req.unattendedNoAsk,

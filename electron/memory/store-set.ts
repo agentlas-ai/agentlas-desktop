@@ -39,8 +39,6 @@ interface Entry { sig: string; clock: number; value: unknown; weight: number }
 const cache = new Map<string, Entry>();
 let cachedWeight = 0;
 function drop(key: string): void { const old = cache.get(key); if (old) { cachedWeight -= old.weight; cache.delete(key); } }
-export function closeSetCache(): void { cache.clear(); cachedWeight = 0; }
-export function setCacheStats(): { entries: number; rows: number } { return { entries: cache.size, rows: cachedWeight }; }
 
 export interface SetResult<R> { ref: StoreRef; value: R }
 export interface SetRead<R> { results: Array<SetResult<R>>; skips: Array<{ kind: StoreRef["kind"]; code: string }> }

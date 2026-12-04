@@ -33,13 +33,6 @@ import { resolveAgentPackageDir } from "./files";
 
 export type IdentityMappingSource = "package" | "builtin-reserved" | "minted-local";
 
-export interface AgentIdentity {
-  localId: string;
-  agentId: string;
-  agentVersion: number;
-  mappingSource: IdentityMappingSource;
-}
-
 const AGENT_ID_RE = /^agt_[0-9a-z_.-]{4,120}$/i;
 
 /** 패키지가 스스로 선언한 agentId. 없거나 형식이 틀리면 null — 지어내지 않는다. */
@@ -69,25 +62,6 @@ export function reservedBuiltinAgentId(slug: string): string {
   return `agt_builtin_${slug.replace(/[^a-z0-9_.-]+/gi, "-").toLowerCase()}`;
 }
 
-
-/** 옛 로컬 id → 신원. 없으면 null(추측하지 않는다). */
-export function identityForLocalId(localId: string): AgentIdentity | null {
-  const row = getDb()
-    .prepare(
-      "SELECT local_id AS localId, immutable_agent_id AS agentId, agent_version AS agentVersion, mapping_source AS mappingSource FROM agent_identity_map WHERE local_id = ?",
-    )
-    .get(localId) as AgentIdentity | undefined;
-  return row ?? null;
-}
-
-/** 신원 → 옛 로컬 id 들. 역방향이 없으면 쓰기를 새 id 로 돌린 시점부터 되돌릴 수 없다. */
-export function localIdsForAgentId(agentId: string): string[] {
-  return (
-    getDb()
-      .prepare("SELECT local_id AS localId FROM agent_identity_map WHERE immutable_agent_id = ? ORDER BY bound_at")
-      .all(agentId) as Array<{ localId: string }>
-  ).map((row) => row.localId);
-}
 
 /**
  * 한 에이전트에게 신원을 붙인다. 아키텍처 사다리는 (에이전트 × 단계) 원장이라

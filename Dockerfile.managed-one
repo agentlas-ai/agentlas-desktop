@@ -8,10 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates git openssh-client python3 make g++ pkg-config libsecret-1-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-# The pinned Science package uses SSH. Forward build credentials; never copy keys into a layer.
-RUN --mount=type=ssh,required=true \
-    --mount=type=secret,id=github_known_hosts,target=/root/.ssh/known_hosts,required=true \
-    npm ci --ignore-scripts --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 RUN npm rebuild better-sqlite3 keytar node-pty
 COPY electron ./electron
 COPY shared ./shared

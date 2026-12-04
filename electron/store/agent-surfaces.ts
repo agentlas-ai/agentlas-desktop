@@ -110,12 +110,6 @@ export function getAgentSurfaceRevision(id: string, revision: number): ArtifactR
   return row ? JSON.parse(row.reference_json) as ArtifactRevisionV2 : null;
 }
 
-export function listAgentSurfaceRevisions(id: string): ArtifactRevisionV2[] {
-  const rows = getDb().prepare("SELECT reference_json FROM agent_surface_revisions WHERE surface_id = ? ORDER BY revision")
-    .all(id) as Array<{ reference_json: string }>;
-  return rows.map((row) => JSON.parse(row.reference_json) as ArtifactRevisionV2);
-}
-
 export function listAgentSurfaces(chatId?: string): AgentlasSurfaceRecord[] {
   const rows = chatId
     ? (getDb()
@@ -284,15 +278,6 @@ function toEvent(row: AgentSurfaceEventRow): SurfaceStateEventRecord {
     label: row.label,
     createdAt: row.created_at,
   };
-}
-
-function getExistingSurfaceState(id: string): JsonObject | null {
-  const row = getDb().prepare("SELECT state_json FROM agent_surfaces WHERE id = ?").get(id) as
-    | { state_json: string }
-    | undefined;
-  if (!row) return null;
-  const decoded = decodeJson(row.state_json, {});
-  return isJsonObject(decoded) ? decoded : {};
 }
 
 function validateStatePatch(input: SurfaceStatePatchRequest): void {

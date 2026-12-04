@@ -1,6 +1,5 @@
 import { employeeAgentChangeCanonical, employeeAgentChangeObject, employeeAgentChangeArray } from './employee-agent-change';
 
-export const EMPLOYEE_AGENT_WORK_PURPOSE = 'organization.employee-agent-workspace-change' as const;
 export const EMPLOYEE_AGENT_WORK_SCHEMA = 'agentlas.business.declarative-work.v1' as const;
 export type WorkValue = number | boolean | string;
 export type WorkField = { id: string; type: 'integer' | 'boolean' | 'enum'; values: string[] };
@@ -21,19 +20,6 @@ export interface WorkOracle {
   schema: 'agentlas.business.work-oracle.v1'; oracleId: string; revision: string;
   cases: Array<{ id: string; partition: 'normal' | 'heldout' | 'negative'; input: Record<string, WorkValue>;
     expected: { kind: 'output'; value: Record<string, WorkValue> } | { kind: 'reject'; code: string } }>;
-}
-export interface WorkAssociationPins {
-  purpose: typeof EMPLOYEE_AGENT_WORK_PURPOSE; associationId: string; revision: string;
-  organizationId: string; principalId: string; nativeSessionId: string; nativeWorkspaceId: string;
-  hostId: string; custodyGeneration: string; installationGeneration: number; consentRevision: string; sourceRevision: string;
-}
-export interface WorkMaterializationReceipt {
-  schema: 'agentlas.business.work-materialization.v1'; kind: 'explicit-work-materialization-acceptance';
-  acceptanceId: string; intentId: string; assetId: string; assetRootId: string;
-  sourceAgentId: string; sourceDigest: string; approvedPaths: string[];
-  revisionId: string; treeDigest: string; reviewReceiptId: string; association: WorkAssociationPins;
-  /** Neither local materialization nor local apply is a Root publication ACK. */
-  nativeState: 'accepted'; rootRecording: 'not-submitted';
 }
 export class EmployeeAgentWorkError extends Error { constructor(readonly code: string) { super(code); this.name = 'EmployeeAgentWorkError'; } }
 export function workFail(code: string): never { throw new EmployeeAgentWorkError(`employee_agent_work_${code}`); }
@@ -56,21 +42,4 @@ export function workSnapshot<T>(input: T): T {
   walk(input,0);
   let text: string; try { text = employeeAgentChangeCanonical(input); } catch { return workFail('data_invalid'); }
   if (text.length > 1_000_000) workFail('data_limit'); return JSON.parse(text);
-}
-export function assertWorkAssociation(v: unknown): asserts v is WorkAssociationPins {
-  const keys = ['purpose','associationId','revision','organizationId','principalId','nativeSessionId','nativeWorkspaceId','hostId','custodyGeneration','installationGeneration','consentRevision','sourceRevision'];
-  if (!workObject(v, keys) || v.purpose !== EMPLOYEE_AGENT_WORK_PURPOSE || !Number.isSafeInteger(v.installationGeneration)
-    || (v.installationGeneration as number) < 0 || keys.filter(k => k !== 'installationGeneration').some(k => typeof v[k] !== 'string' || !v[k] || (v[k] as string).length > 256)) workFail('association_required');
-}
-
-/** Native custody only. Root CAS supplies any later canonical target/revision. */
-export type WorkLocalChangeRequest = {kind:'edit';path:string;currentContent:string;proposedContent:string}
- | {kind:'restore';historicalRevisionId:string};
-export interface WorkLocalAppliedReceipt {
- schema:'agentlas.business.work-native-applied.v1';nativeState:'native-applied';rootRecording:'not-submitted';
- operationId:string;acceptanceId:string;assetId:string;materializationAcceptanceId:string;nativeSourceRevision:number;
- commandId:string;taskId:string;runId:string;controlVersion:string;requestDigest:string;
- proposalId:string;proposalDigest:string;baseRevisionId:string;newRevisionId:string;treeDigest:string;
- approvalReceiptId:string;nativeReviewReceiptId:string;semanticArtifactId:string;evaluationArtifactId:string;
- association:WorkAssociationPins;
 }

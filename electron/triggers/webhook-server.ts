@@ -176,16 +176,6 @@ export function startWebhookServer(): Promise<number> {
   });
 }
 
-/** 현재 리스너의 로컬 base URL(디버그/설정 표시용). 미기동이면 null. */
-export function webhookBaseUrl(): string | null {
-  return boundPort ? `http://127.0.0.1:${boundPort}` : null;
-}
-
-/** 특정 자동화의 webhook 수신 URL(로컬). 사용자가 소스에 등록할 capability URL(로컬 한정). */
-export function webhookUrlFor(token: string): string | null {
-  return boundPort ? `http://127.0.0.1:${boundPort}/webhook/${token}` : null;
-}
-
 /** 리스너 정지(앱 종료/테스트). */
 export function stopWebhookServer(): void {
   if (server) {

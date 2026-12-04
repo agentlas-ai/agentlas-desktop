@@ -126,12 +126,6 @@ export function installPersonalOnePhoneBridge(hostId: string, bridge: PersonalOn
   entries.add(bridge); bridges.set(hostId, entries);
   return () => { entries.delete(bridge); if (entries.size === 0 && bridges.get(hostId) === entries) bridges.delete(hostId); };
 }
-export async function requestPersonalOnePhoneTool(hostId: string, oneId: string, runId: string, callId: string, name: PhoneToolName,
-  input: Record<string, unknown>, signal?: AbortSignal): Promise<PhoneToolResult> {
-  const entries = bridges.get(hostId);
-  if (!entries || entries.size !== 1) return unavailable();
-  return entries.values().next().value!.requestForRun(oneId, runId, callId, name, input, signal);
-}
 
 /** The run's stored source selects the phone; a model cannot select a host. */
 export async function requestPersonalOnePhoneToolForRun(oneId: string, runId: string, callId: string, name: PhoneToolName,

@@ -17,8 +17,6 @@ import { useWorkSidebarWidth } from "@/lib/work-sidebar-width";
 import { setAppSidebarCollapsed, SIDENAV_COLLAPSE_KEY } from "@/lib/app-control-bridge";
 import { navigate } from "@/lib/navigation";
 import { ipc } from "@/lib/ipc";
-import { requestScienceInstall, SCIENCE_INSTALL_DISCOVERY_ENABLED } from "@/lib/science-install-entry";
-import { scienceCoreInstalled, scienceCoreReady, useScienceSuiteStatus } from "@/lib/use-science-suite-status";
 import { classifyHubEntity, entityClassShortLabel } from "@/lib/agent-entity-kind";
 import { pickLocalized, useT } from "@/lib/i18n";
 import {
@@ -94,9 +92,6 @@ export function SideNav({
   const [searchSuggestions, setSearchSuggestions] = useState<MarketplaceListing[]>([]);
   const [searchSuggestionQuery, setSearchSuggestionQuery] = useState("");
   const [searchActiveIndex, setSearchActiveIndex] = useState(0);
-  const scienceSuite = useScienceSuiteStatus();
-  const scienceReady = scienceCoreReady(scienceSuite);
-  const scienceInstalled = scienceCoreInstalled(scienceSuite);
   const searchGenerationRef = useRef(0);
   // 텔레그램은 셸 안의 연결 화면이므로 pathname 대신 열림 상태를 따른다.
   const telegramOneDialogOpen = useSyncExternalStore(
@@ -541,49 +536,6 @@ export function SideNav({
             );
           })}
         </div>
-
-        {(scienceReady || (SCIENCE_INSTALL_DISCOVERY_ENABLED && scienceSuite !== null)) && <div className="sidenav-divider" />}
-
-        {(scienceReady || (SCIENCE_INSTALL_DISCOVERY_ENABLED && scienceSuite !== null)) && <button
-          type="button"
-          className="sidenav-science-entry"
-          data-ready={scienceReady ? "true" : "false"}
-          onClick={() => scienceReady ? navigate("/science") : requestScienceInstall()}
-          aria-label={scienceReady
-            ? (locale === "ko" ? "Agentlas Science 열기" : "Open Agentlas Science")
-            : scienceSuite?.phase === "repair-required"
-              ? (locale === "ko" ? "Agentlas Science 복구" : "Repair Agentlas Science")
-              : scienceInstalled
-                ? (locale === "ko" ? "Agentlas Science 켜기" : "Enable Agentlas Science")
-                : (locale === "ko" ? "Agentlas Science 다운로드" : "Download Agentlas Science")}
-        >
-          <span className="sidenav-science-mark" aria-hidden="true">
-            <img src="/brand/agentlas-mark.png" alt="" />
-          </span>
-          {!collapsed && (
-            <span className="sidenav-science-copy" aria-hidden="true">
-              <strong>Agentlas Science</strong>
-              <span>{scienceReady
-                ? (locale === "ko" ? "열기" : "Open")
-                : scienceSuite?.phase === "repair-required"
-                  ? (locale === "ko" ? "복구" : "Repair")
-                  : scienceInstalled
-                    ? (locale === "ko" ? "켜기" : "Enable")
-                    : (locale === "ko" ? "받기" : "Download")}</span>
-            </span>
-          )}
-          {collapsed && (
-            <span className="sidenav-tooltip">
-              {scienceReady
-                ? (locale === "ko" ? "Science 열기" : "Open Science")
-                : scienceSuite?.phase === "repair-required"
-                  ? (locale === "ko" ? "Science 복구" : "Repair Science")
-                  : scienceInstalled
-                    ? (locale === "ko" ? "Science 켜기" : "Enable Science")
-                    : (locale === "ko" ? "Science 다운로드" : "Download Science")}
-            </span>
-          )}
-        </button>}
       </nav>
 
       {/* 하단: 설정 + 계정 */}

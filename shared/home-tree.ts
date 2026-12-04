@@ -103,8 +103,6 @@ export const HOME_LINE_FACE_LIMIT = 3;
 
 export interface HomeOpenMemberResult { chatId: string; created: boolean }
 
-export interface HomeRoomWaiting { agentId: string; kind: "turn" | "retry" }
-
 /** Most rows one `home:tree` call sends. Past this the tree shows "more…" for the project (never a silent cut). */
 export const HOME_TREE_ROW_LIMIT = 2_000;
 /** Most ids one `home:rowsByIds` call takes. */

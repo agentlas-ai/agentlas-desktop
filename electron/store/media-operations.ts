@@ -6,7 +6,6 @@ import {
   isMediaOperationLifecycle,
   validateMediaOperationIntent,
   type MediaCancellationState,
-  type MediaOperationEvent,
   type MediaOperationIntent,
   type MediaOperationLifecycle,
   type MediaOperationRecord,
@@ -40,17 +39,6 @@ interface MediaOperationRow {
   version: number;
   created_at: string;
   updated_at: string;
-}
-
-interface MediaOperationEventRow {
-  operation_id: string;
-  sequence: number;
-  from_lifecycle: string | null;
-  to_lifecycle: string;
-  cancellation: string;
-  reason_code: string;
-  detail_json: string | null;
-  created_at: string;
 }
 
 export interface MediaOperationPatch {
@@ -216,25 +204,6 @@ export function latestFinishedMediaOperation(providerId: string): MediaOperation
   const row = getDb().prepare(`SELECT * FROM media_operations
     WHERE provider_id = ? AND lifecycle IN ('succeeded','failed') ORDER BY updated_at DESC LIMIT 1`).get(providerId) as MediaOperationRow | undefined;
   return rowToRecord(row);
-}
-
-export function listMediaOperationEvents(operationId: string): MediaOperationEvent[] {
-  const rows = getDb().prepare("SELECT * FROM media_operation_events WHERE operation_id = ? ORDER BY sequence")
-    .all(operationId) as MediaOperationEventRow[];
-  return rows.map((row) => {
-    if (!isMediaOperationLifecycle(row.to_lifecycle) || (row.from_lifecycle !== null && !isMediaOperationLifecycle(row.from_lifecycle))
-      || !isMediaCancellationState(row.cancellation)) throw new Error("media_operation_corrupt:event");
-    return {
-      operationId: row.operation_id,
-      sequence: row.sequence,
-      fromLifecycle: row.from_lifecycle,
-      toLifecycle: row.to_lifecycle,
-      cancellation: row.cancellation,
-      reasonCode: row.reason_code,
-      detail: row.detail_json ? parseJson(row.detail_json, "event_detail") : null,
-      createdAt: row.created_at,
-    };
-  });
 }
 
 function validatePatch(current: MediaOperationRecord, patch: MediaOperationPatch): void {

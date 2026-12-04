@@ -8,8 +8,8 @@ import { ownerMessageSurface } from "./owner-intake";
  * The context is the RUN the direction enters, and a run the owner started from the phone or Telegram carries that channel's
  * workspace binding / execution context. Those are the owner's own channels (owner-intake.ts ownerMessageSurface): a direction
  * typed into such a turn is the owner's word like any other, and the start path already reviews a phone or Telegram turn's own
- * prompt. Skipping them here let a restated target sent while the owner's phone turn ran vanish from the Goal. Science,
- * automations and company work keep their own adapters and stay skipped.
+ * prompt. Skipping them here let a restated target sent while the owner's phone turn ran vanish from the Goal. Automations
+ * and company work keep their own adapters and stay skipped.
  */
 export function ownerDirectionReviewSkip(request: Pick<McpInvocationRequest, "planMode" | "agentAppMode" | "promptOrigin" | "oneTeamReportTurn">,
   workspaceBinding: InvocationWorkspaceBinding | undefined, executionContext: object & { readonly source?: string } | undefined): string | null {

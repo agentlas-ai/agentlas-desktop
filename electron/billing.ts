@@ -39,9 +39,6 @@ export interface BillingCreditsReadOptions {
   maxAgeMs?: number;
 }
 
-/** Test seam: forget the shared read (sign-out already does this through the cookie key). */
-export function resetBillingCreditsShareForTests(): void { creditShared = null; creditFlight = null; creditObservation = null; }
-
 /** The server's `usage` object, or undefined when it is absent or not the contract shape (old server / switch off:
  * the UI then draws credits as before and never a 0%). Unknown extra keys are dropped. */
 export function parseHubUsage(value: unknown): HubUsage | undefined {

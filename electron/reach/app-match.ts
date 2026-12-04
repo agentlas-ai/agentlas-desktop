@@ -62,11 +62,6 @@ export function findLiveCandidates<T extends LiveApp>(app: KnownApp, running: re
   return best === 3 || found.length === 1 || same ? found : [];
 }
 
-// The best match among the running apps; undefined when there is none or when two are equally good (below an exact id).
-export function findLiveApp<T extends LiveApp>(app: KnownApp, running: readonly T[]): T | undefined {
-  return findLiveCandidates(app, running)[0];
-}
-
 // Of several processes of one program (an Electron app has a helper with no window), the first that has the window the caller is after (review 3, R2).
 export async function firstWithWindow<T extends LiveApp, W>(candidates: readonly T[], windowOf: (live: T) => Promise<W | null>): Promise<{ live: T; window: W } | null> {
   for (const live of candidates) {

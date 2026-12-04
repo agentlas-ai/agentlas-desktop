@@ -3,7 +3,7 @@
 // rules need from the running app: the ruleset, the home state of this computer, and the question "how many live lines does that store hold".
 // Nothing here is cached beyond the ruleset file (loaded once, as the other curator rules are): the home state and the counts are read at the moment of use.
 import { loadCuratorRuleset } from "./curator-rules";
-import { composeDeclaredPrompt, type DeclaredPromptPart } from "../runtime/prompt-order";
+import type { DeclaredPromptPart } from "../runtime/prompt-order";
 import {
   activeClassificationRules, ceilingCountsFrom, ceilingOf, equivalentKinds, forgetKey, forgetRules, fullReasonOf, homeStateKeyOf, homeStateOf, workspaceRulesStateKey, workspaceRulesValueOn,
   type ClassificationRules, type HomeState,
@@ -67,14 +67,6 @@ export function classificationPromptPart(): DeclaredPromptPart | null {
     return { id: typeof classification?.promptModule?.id === "string" ? classification.promptModule.id : "memory.classification", stability: "versioned-content",
       changeTriggers: ["curator-ruleset"], text };
   } catch { return null; }
-}
-
-/** A curator's system text: its own rules (fixed policy) first, then the shared classification module. Fixed above changing, one lifetime order (docs/PROMPT-COMPOSITION-POLICY.md). */
-export function composeCuratorSystemPrompt(rulesId: string, rulesText: string): string {
-  const parts: DeclaredPromptPart[] = [{ id: rulesId, stability: "fixed-policy", changeTriggers: ["release"], text: rulesText }];
-  const module = classificationPromptPart();
-  if (module) parts.push(module);
-  return composeDeclaredPrompt(parts, "\n");
 }
 
 /**

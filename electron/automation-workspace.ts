@@ -5,7 +5,6 @@ import { getAutomation } from "./store/automations";
 import { getProject } from "./store/projects";
 import { getChatGoalRevision } from "./store/chat-goals";
 import { recordRunEvent } from "./store/run-events";
-import { invocationMatchesGoalRevision } from "./long-run/verification-boundary";
 import { getAutomationDefinitionDigest, readCurrentGoalAutomationBinding } from "./long-run/automation-provenance";
 import { captureAutomationInvocationBinding, invocationWorkspaceBindingsEqual, revalidateInvocationWorkspaceBinding, type InvocationWorkspaceBinding } from "./invocation/workspace-binding";
 
@@ -181,37 +180,6 @@ function legacyGoalCandidate(a: Automation): { owner: GoalOwner; label: string }
   if (!currentGoalSource(owner)) return null;
   const chat = getDb().prepare("SELECT title FROM chats WHERE id = ?").get(owner.chatId) as { title: string | null } | undefined;
   return { owner, label: chat?.title?.trim() || a.goalId };
-}
-
-/** Only trusted Main's fresh finite-Goal continuation creation may call this.
- * Existing mutable goal_id rows cannot be auto-adopted. One receipt at creation. */
-export function bindCreatedGoalContinuationWorkspace(input: {
-  automationId: string; goalId: string; sourceChatId: string; invocationRunId: string;
-}): void {
-  getDb().transaction(() => {
-    const a = getAutomation(input.automationId);
-    const revision = getChatGoalRevision(input.goalId);
-    const owner: GoalOwner = { goalId: input.goalId, chatId: input.sourceChatId,
-      revision: revision?.revision ?? null, authority: "legacy" };
-    const started = getDb().prepare(`SELECT ts FROM run_events WHERE run_id = ? AND chat_id = ?
-      AND kind = 'invoke_started' ORDER BY seq ASC LIMIT 1`).get(input.invocationRunId, input.sourceChatId) as { ts: string } | undefined;
-    if (!a || a.createdBy !== "agent" || a.goalId !== input.goalId || !currentGoalSource(owner)
-      || revision && !invocationMatchesGoalRevision(input.invocationRunId, input.goalId, revision.revision)
-      || !started || !Number.isFinite(Date.parse(started.ts)) || !Number.isFinite(Date.parse(a.createdAt))
-      || Date.parse(a.createdAt) < Date.parse(started.ts)) {
-      throw new AutomationWorkspaceError("automation_workspace_creation_source_unverified");
-    }
-    const value: WorkspaceIntent = { schemaVersion: "agentlas.automation-workspace-intent.v1", automationCreatedAt: a.createdAt,
-      mode: "follow_goal", projectId: a.projectId ?? null, goalOwner: owner,
-      definitionDigest: getAutomationDefinitionDigest(a.id) };
-    const prior = readIntent(a, SOURCE_EVENT);
-    if (prior) {
-      if (JSON.stringify(prior.value) !== JSON.stringify(value)) throw new AutomationWorkspaceError("automation_workspace_creation_source_unverified");
-      return;
-    }
-    recordRunEvent({ runId: input.invocationRunId, automationId: a.id, kind: SOURCE_EVENT,
-      sourceEventId: `automation-workspace-source:${a.id}`, payload: intentPayload(value) });
-  }).immediate();
 }
 
 function hasPriorGoalBinding(a: Automation): boolean {

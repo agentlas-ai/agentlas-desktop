@@ -12,8 +12,6 @@ import {
   MOBILE_BRIDGE_PROTOCOL_VERSION,
   MOBILE_BRIDGE_SELF_IDEMPOTENT_WRITE_METHODS,
   MOBILE_BRIDGE_WRITE_METHODS,
-  MOBILE_BRIDGE_VISUAL_FRAME_MAGIC,
-  MOBILE_BRIDGE_VISUAL_FRAME_MAX_BYTES,
   isMobileBridgeEventName,
   isMobileBridgeJsonValue,
   mobileBridgeFailure,
@@ -30,11 +28,7 @@ import {
   type MobileBridgeRpcRequest,
   type MobileBridgeServerMessage,
   type MobileBridgeSnapshot,
-  type MobileBridgeVisualFrameDto,
-  type MobileBridgeVisualSessionRefusalDto,
-  type MobileClientCapability,
 } from "../../shared/mobile-bridge";
-import type { MobileBridgeVisualBinaryFrame } from "./visual-session";
 import {
   fingerprintMobileBridgeRequest,
   type MobileBridgeReplayResponse,
@@ -183,12 +177,6 @@ export interface MobileBridgeAuthorityEvent {
   occurredAt?: string;
   /** Host-only delivery scope. Never included in the client event envelope. */
   targetDeviceId?: string;
-  /** Delivered only to connections whose device reported this decoder capability (device.capabilities). */
-  requiresClientCapability?: MobileClientCapability;
-  /** Delivered only to connections whose device reported every one of these. */
-  requiresClientCapabilities?: readonly MobileClientCapability[];
-  /** Withheld from connections whose device reported every one of these: they receive a twin event instead. */
-  withheldForClientCapabilities?: readonly MobileClientCapability[];
 }
 
 /**
@@ -212,8 +200,6 @@ export type MobileBridgeOwnerMessageVerdict =
 export interface MobileBridgeAuthority {
   /** Only server.accept mints this lifecycle event; never RPC-selectable. */
   connectionOpened?(context: MobileBridgeConnectionContext, lease?: MobileBridgeConnectionLease): void;
-  /** Whether this device reported the capability with device.capabilities; absent means none did. */
-  clientHasCapability?(deviceId: string, capability: MobileClientCapability): boolean;
   snapshot(context: MobileBridgeConnectionContext): Promise<MobileBridgeSnapshot>;
   pairingVerification?(context: MobileBridgeConnectionContext): Promise<{
     hostId: string;
@@ -230,10 +216,6 @@ export interface MobileBridgeAuthority {
     request: MobileBridgeRpcRequest,
     context: MobileBridgeConnectionContext,
   ): MobileBridgeOwnerMessageVerdict;
-  visualFrame?(
-    request: MobileBridgeRpcRequest,
-    context: MobileBridgeConnectionContext,
-  ): Promise<MobileBridgeVisualBinaryFrame | MobileBridgeVisualSessionRefusalDto>;
   connectionClosed?(context: MobileBridgeConnectionContext): void;
   subscribe(listener: (event: MobileBridgeAuthorityEvent) => void): () => void;
 }
@@ -307,13 +289,12 @@ interface ConnectionState {
   revocationPending: boolean;
   requestWindowStartedAt: number;
   requestCount: number;
-  visualFrameInFlight: boolean;
   /** The socket's transport failed (EPIPE, reset): reported once, nothing more is written to it. */
   transportFailed: boolean;
 }
 
 /**
- * L1 (contracts/phone-long-ops.md): a ledgered write of a phone that announced `longOps.v1`. It lives in memory from the moment the write starts until its
+ * L1 (contracts/phone-long-ops.md): a ledgered write of a phone. It lives in memory from the moment the write starts until its
  * answer is sent. The phone may hold several request ids on it (the first send and every later send of the same key, C5). It is not the ledger: the ledger
  * is what survives a restart; this only remembers which request ids still wait for the answer and whether they were told "received".
  */
@@ -727,7 +708,6 @@ export class AgentlasMobileBridgeServer {
       revocationPending: false,
       requestWindowStartedAt: Date.now(),
       requestCount: 0,
-      visualFrameInFlight: false,
       transportFailed: false,
     };
     this.clients.add(state);
@@ -1101,7 +1081,7 @@ export class AgentlasMobileBridgeServer {
       return;
     }
     // Reserve this connection's request budget for cancellation and control.
-    if ((parsed.value.method === "legacy.video.chunk" || parsed.value.method === "chat.file.chunk" || parsed.value.method === "one.video.chunk" || parsed.value.method === "chat.video.chunk" || parsed.value.method === "science.video.chunk") && state.requestCount > MOBILE_CHUNK_REQUEST_BUDGET) {
+    if ((parsed.value.method === "legacy.video.chunk" || parsed.value.method === "chat.file.chunk" || parsed.value.method === "one.video.chunk" || parsed.value.method === "chat.video.chunk") && state.requestCount > MOBILE_CHUNK_REQUEST_BUDGET) {
       this.send(state, mobileBridgeFailure(parsed.value.id, "too_many_requests", "Video transfer is paused to reserve control capacity", true));
       return;
     }
@@ -1120,31 +1100,13 @@ export class AgentlasMobileBridgeServer {
       return;
     }
     state.inflight.add(parsed.value.id);
-    if (parsed.value.method === "visualSession.frame") {
-      if (state.visualFrameInFlight) {
-        state.inflight.delete(parsed.value.id);
-        this.send(state, mobileBridgeFailure(
-          parsed.value.id,
-          "too_many_requests",
-          "A visual frame is already in flight; control requests remain available",
-          true,
-        ));
-        return;
-      }
-      state.visualFrameInFlight = true;
-    }
     void this.dispatch(state, parsed.value).finally(() => {
       state.inflight.delete(parsed.value.id);
-      if (parsed.value.method === "visualSession.frame") state.visualFrameInFlight = false;
     });
   }
 
   private async dispatch(state: ConnectionState, request: MobileBridgeRpcRequest): Promise<void> {
     if (state.revoked || !this.clients.has(state)) return;
-    if (request.method === "visualSession.frame") {
-      await this.dispatchVisualFrame(state, request);
-      return;
-    }
     if (request.method === "request.status") {
       this.dispatchRequestStatus(state, request);
       return;
@@ -1152,7 +1114,7 @@ export class AgentlasMobileBridgeServer {
     const selfRevocation = request.method === "device.revokeSelf";
     const secureRequest = isOneMobileSecureMethod(request.method);
     const writeRequest = MOBILE_BRIDGE_WRITE_METHODS.has(request.method);
-    // Self-idempotent writes (e.g. a Science Stop) never wait behind a ledger entry: one whose answer was lost can be sent again.
+    // Self-idempotent writes (e.g. a Stop) never wait behind a ledger entry: one whose answer was lost can be sent again.
     const ledgered = writeRequest && !MOBILE_BRIDGE_SELF_IDEMPOTENT_WRITE_METHODS.has(request.method);
     const replayKey = request.idempotencyKey ?? request.id;
     const replayFingerprint = ledgered ? fingerprintMobileBridgeRequest(request) : null;
@@ -1343,26 +1305,19 @@ export class AgentlasMobileBridgeServer {
       const uncertainWrite = timeout && ledgered;
       // An owner message into a room the personal agent runs (one/personal-agent-rooms.ts): a typed refusal, nothing ran.
       const personalAgentRoom = !timeout && !secureRequest && (error as { code?: unknown } | null)?.code === "supervised_room_read_only";
-      // A refusal the owner can act on keeps its own code for a phone that has a sentence for it (shared/mobile-bridge-refusal.ts).
+      // A refusal the owner can act on keeps its own code (shared/mobile-bridge-refusal.ts); the phone has a sentence for each.
       // The One supervisor and history paging keep authority_error: the phone reads exactly that code there.
       const specific = !timeout && !secureRequest && !personalAgentRoom && !request.method.startsWith("one.supervisor.")
-        && this.authority.clientHasCapability?.(state.context.deviceId, "refusal.specific.v1") === true
         ? mobileBridgeSpecificRefusal(error) : null;
-      // Audit 59 B10: a word sent while the personal agent's home is moving (`one_sealed`, this computer is packing) or has moved (`one_away`) is not a final refusal: a phone that announced `oneHome.v1` gets the code itself and keeps the word
-      // for the new home. A phone that did not (the store versions 168 and 170 decode any code string - web_socket_desktop_transport.dart:2419-2441 at mobile fc30087 - but have no handling for these two) keeps `authority_error`, byte for byte as before.
-      // Audit 62 (bridge B6): the ledger entry of a word refused for the home's STATE is released whether or not the phone knows the code (an older phone keeps `authority_error`, byte for byte, but its repeat must run once the home is
-      // open again - not read the stored refusal for 24 hours). `oneHomeStateRefusal` decides the release; the capability decides only which code the phone is told.
-      // Desktop repair 11: the three doors that start or steer a turn in a One conversation answer the same two codes (authority.ts assertPersonalAgentHomeWritable).
+      // A word sent while the personal agent's home is moving (`one_sealed`) or has moved (`one_away`) is not a final
+      // refusal. The phone is told `authority_error`, and the ledger entry is released so its repeat runs once the home is open again (not the stored refusal
+      // for 24 hours). The three doors that start or steer a turn in a One conversation refuse the same way
+      // (authority.ts assertPersonalAgentHomeWritable).
       const oneHomeStateRefusal = !timeout && !secureRequest && !personalAgentRoom && (request.method.startsWith("one.supervisor.") || ONE_HOME_TURN_METHODS.has(request.method))
         && ((error as { code?: unknown } | null)?.code === "one_sealed" || (error as { code?: unknown } | null)?.code === "one_away");
-      const oneHomeRefusal = oneHomeStateRefusal && this.authority.clientHasCapability?.(state.context.deviceId, "oneHome.v1") === true
-        ? (error as { code: "one_sealed" | "one_away" }).code : null;
       let response: MobileBridgeReplayResponse = personalAgentRoom
         ? mobileBridgeFailure(request.id, "supervised_room_read_only",
           "This room is run by your personal agent. Talk to the personal agent instead.", false)
-        : oneHomeRefusal
-        ? mobileBridgeFailure(request.id, oneHomeRefusal,
-          oneHomeRefusal === "one_sealed" ? "Your personal agent is moving to another computer; nothing was run." : "Your personal agent now lives on another computer; nothing was run.", false)
         : specific
         ? mobileBridgeFailure(request.id, specific.code, specific.message, false)
         : mobileBridgeFailure(
@@ -1410,9 +1365,8 @@ export class AgentlasMobileBridgeServer {
     await Promise.race([settling, received]);
   }
 
-  /** Whether this device announced `longOps.v1` and still has room for another received write (32 per device, memory only). */
+  /** Whether this device still has room for another received write (32 per device, memory only). */
   private longOpsAvailableFor(deviceId: string): boolean {
-    if (this.authority.clientHasCapability?.(deviceId, "longOps.v1") !== true) return false;
     let waiting = 0;
     for (const job of this.longJobs.values()) if (job.deviceId === deviceId) waiting += job.waiters.size;
     return waiting < LONG_OPS_MAX_RECEIVED_PER_DEVICE;
@@ -1452,8 +1406,6 @@ export class AgentlasMobileBridgeServer {
     if (!job.waiters.has(request.id)) {
       if (!this.longOpsAvailableFor(deviceId)) return false;
       job.waiters.set(request.id, { accepted: false });
-    } else if (this.authority.clientHasCapability?.(deviceId, "longOps.v1") !== true) {
-      return false;
     } else if (job.accepted) {
       // The phone sent the very same request id again (its socket was replaced): it is told "received" again.
       const waiter = job.waiters.get(request.id);
@@ -1546,7 +1498,7 @@ export class AgentlasMobileBridgeServer {
   /**
    * What to do with a ledger entry a previous Desktop instance left unsettled (replay.ts isOrphan):
    *  - settled: the Desktop's durable rows prove the message was taken; this is what the original call answered;
-   *  - rerun: nothing ran (`proven`), or the command is keyed downstream (science.chat.send by its request id), so
+   *  - rerun: nothing ran (`proven`), or the command is keyed downstream (one.supervisor.send by its command id), so
    *    running the same key again cannot run it twice;
    *  - keep: not provable, so it stays "uncertain" and is never run again.
    */
@@ -1621,95 +1573,6 @@ export class AgentlasMobileBridgeServer {
         "Desktop could not inspect the retained request receipt",
       ));
     }
-  }
-
-  private async dispatchVisualFrame(
-    state: ConnectionState,
-    request: MobileBridgeRpcRequest,
-  ): Promise<void> {
-    const producer = this.authority.visualFrame;
-    if (!producer) {
-      this.send(state, mobileBridgeFailure(
-        request.id,
-        "method_not_allowed",
-        "This Desktop does not provide visual sessions",
-      ));
-      return;
-    }
-    // A queued frame can never outrank cancellation, approval, or semantic RPC.
-    if (state.socket.bufferedAmount > MOBILE_BRIDGE_VISUAL_FRAME_MAX_BYTES) {
-      this.send(state, mobileBridgeFailure(
-        request.id,
-        "too_many_requests",
-        "The visual channel is backpressured; retry after control traffic drains",
-        true,
-      ));
-      return;
-    }
-    try {
-      const result = await withTimeout(producer.call(this.authority, request, state.context), this.requestTimeoutMs);
-      if (!("metadata" in result)) {
-        this.send(state, mobileBridgeSuccess(
-          request.id,
-          result as unknown as MobileBridgeJsonValue,
-        ));
-        return;
-      }
-      this.sendVisualFrame(state, request.id, result);
-    } catch (error) {
-      const normalized = errorOf(error);
-      this.onError(normalized);
-      const timeout = normalized.message === "Mobile Bridge authority request timed out";
-      this.send(state, mobileBridgeFailure(
-        request.id,
-        timeout ? "request_timeout" : "authority_error",
-        timeout ? "Desktop did not capture the visual frame in time" : "Desktop rejected the visual frame request",
-        timeout,
-      ));
-    }
-  }
-
-  private sendVisualFrame(
-    state: ConnectionState,
-    requestId: string,
-    frame: MobileBridgeVisualBinaryFrame,
-  ): void {
-    if (state.revoked || state.socket.readyState !== WS_OPEN) return;
-    const metadata: MobileBridgeVisualFrameDto = frame.metadata;
-    if (
-      frame.bytes.byteLength !== metadata.byteLength
-      || frame.bytes.byteLength > MOBILE_BRIDGE_VISUAL_FRAME_MAX_BYTES
-    ) {
-      this.send(state, mobileBridgeFailure(
-        requestId,
-        "response_too_large",
-        "Desktop produced an invalid visual frame",
-      ));
-      return;
-    }
-    const header = Buffer.from(JSON.stringify({
-      v: MOBILE_BRIDGE_PROTOCOL_VERSION,
-      type: "visual.frame",
-      id: requestId,
-      ok: true,
-      result: metadata,
-    }), "utf8");
-    if (header.byteLength > 64 * 1024) {
-      this.send(state, mobileBridgeFailure(requestId, "response_too_large", "Visual frame metadata is too large"));
-      return;
-    }
-    const prefix = Buffer.allocUnsafe(8);
-    prefix.write(MOBILE_BRIDGE_VISUAL_FRAME_MAGIC, 0, 4, "ascii");
-    prefix.writeUInt32BE(header.byteLength, 4);
-    const packet = Buffer.concat([prefix, header, frame.bytes]);
-    if (packet.byteLength > MOBILE_BRIDGE_MAX_MESSAGE_BYTES) {
-      this.send(state, mobileBridgeFailure(requestId, "response_too_large", "Visual frame exceeds the Mobile Bridge limit"));
-      return;
-    }
-    if (state.transportFailed) return;
-    state.socket.send(packet, (error) => {
-      if (error) this.transportError(state, error, "write");
-    });
   }
 
   private responseFromAuthority(
@@ -1800,17 +1663,10 @@ export class AgentlasMobileBridgeServer {
       !Array.isArray(result) &&
       typeof result.runId === "string" &&
       result.replayable === false;
-    const acceptedNonReplayableVisualSession =
-      request.method === "visualSession.create" &&
-      result !== null &&
-      typeof result === "object" &&
-      !Array.isArray(result) &&
-      result.status === "live" &&
-      typeof result.visualSessionId === "string";
     const acceptedPendingGoalShape = request.method === "goalPanel.shape" && result !== null
       && typeof result === "object" && !Array.isArray(result) && result.ok === true
       && result.outcome === "accepted" && result.pending === true && result.replayable === false;
-    if (!acceptedNonReplayableBuild && !acceptedNonReplayableVisualSession && !acceptedPendingGoalShape) {
+    if (!acceptedNonReplayableBuild && !acceptedPendingGoalShape) {
       return this.completeReplay(deviceId, key, fingerprint, response, request.id);
     }
     if (!this.replayStore) {
@@ -1875,11 +1731,6 @@ export class AgentlasMobileBridgeServer {
     for (const state of this.clients) {
       if (state.revoked || state.revocationPending) continue;
       if (event.targetDeviceId !== undefined && event.targetDeviceId !== state.context.deviceId) continue;
-      const has = (capability: MobileClientCapability) =>
-        this.authority.clientHasCapability?.(state.context.deviceId, capability) === true;
-      if (event.requiresClientCapability && !has(event.requiresClientCapability)) continue;
-      if (event.requiresClientCapabilities && !event.requiresClientCapabilities.every(has)) continue;
-      if (event.withheldForClientCapabilities?.length && event.withheldForClientCapabilities.every(has)) continue;
       if (!state.initialized) {
         if (
           state.pendingAuthorityEvents.length >= MAX_INITIAL_EVENT_QUEUE ||

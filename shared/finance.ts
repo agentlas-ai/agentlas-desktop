@@ -92,7 +92,6 @@ export const FinanceAskRequestSchema = z.object({
   .refine(value => !value.analystHistory || value.analystAuthoring === true)
   .refine(value => !value.analystAuthoring || !value.analystRefs?.length)
   .refine(value => !value.analystAuthoring || !value.selectedAssetIds?.length);
-export type FinanceAskRequest = z.infer<typeof FinanceAskRequestSchema>;
 export interface FinanceExportResult { ok: boolean; path?: string; error?: string; sha256?: string; bytes?: number; savedAt?: string; cancelled?: boolean }
 /** company_facts concepts a request can name: "revenue" is the revenue series (US-GAAP revenue concepts in their fallback order), "dividends" the dividend concepts. */
 export const FINANCE_COMPANY_FACT_CONCEPTS = ["revenue", "NetIncomeLoss", "OperatingIncomeLoss", "Assets", "Liabilities", "CashAndCashEquivalentsAtCarryingValue", "NetCashProvidedByUsedInOperatingActivities", "PaymentsToAcquirePropertyPlantAndEquipment", "EarningsPerShareDiluted", "dividends"] as const;

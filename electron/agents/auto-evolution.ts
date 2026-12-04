@@ -41,7 +41,6 @@ export function setAutoEvolution(agentId: string, enabled: boolean): { enabled: 
   writeAutoEvolutionEnabled(agentId, enabled);
   return { enabled: readAutoEvolutionEnabled(agentId) };
 }
-export function autoEvolutionEnabled(agentId: string): boolean { return readAutoEvolutionEnabled(agentId); }
 
 /** Pure: may this learning change apply without the owner reading it? Returns the code of the first rule it fails. */
 export function autoApplyDecision(diff: Pick<AgentWorkspaceDiff, "memoryEntryIds" | "changes" | "changeSummary" | "alwaysOn">,

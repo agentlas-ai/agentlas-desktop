@@ -1,16 +1,16 @@
 import { boundedWaitRefusalCause } from "./wait-refusal-cause";
 import { prepareGoalObligationContinuation, abandonGoalObligationContinuation } from "./goal-obligation-context";
 import { appendGoalWaitObservation, createGoalWaitObservationData, goalWaitSubjectRef as identity } from "./goal-wait-observation";
-import { pollCanonicalGoalWaits, reconcileCanonicalGoalWaits } from "./canonical-owner-waits";
 import { normalizeGoalWaitTimer } from "./normalize-timer";
 import { claimWaitContinuation, dispatchWaitClaim, reconcileWaitClaim, waitObservationReady, nextWaitObservationAt, createQuietWaitChecks } from "./wait-engine";
 export { effectiveWaitCheckAt } from "./wait-engine";
 import { desktopStoreTransaction } from "../store/change-bus";
 import { episodeWaitFenceReason, recordEpisodeWaitTransition, drainGoalEpisodeNotices } from "./episode-disposition";
-import { ownsHostGoalLoop } from "./host-goal-surface";
+import { isKnownInvocationSource } from "../invocation/workspace-binding";
 import { createHash, randomUUID } from "node:crypto";
 import type { McpInvocationRequest } from "../../shared/types";
 import type { LongRunTaskCheckpoint } from "../../shared/long-run-checkpoint";
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 import { getDb } from "../store/db";
 import { getChat, getChatWorkingFolder } from "../store/chats";
 import { getAgentSurface } from "../store/agent-surfaces";
@@ -107,7 +107,7 @@ function pollOwner(target: GoalWaitHost | null): GoalWaitHostOwner | null {
     ? Object.freeze({ kind: owner.kind, epoch: owner.epoch }) : null;
 }
 function ownsWaitRun(run: ReturnType<typeof getLongRun>, owner: GoalWaitHostOwner, exactEpoch: boolean): boolean {
-  return Boolean(run && run.executionLocation === "desktop-local" && run.surface !== "science"
+  return Boolean(run && run.executionLocation === "desktop-local"
     && run.hostOwnerKind === owner.kind && (!exactEpoch || run.appInstanceId === owner.epoch));
 }
 function claimOwnedBy(wait: GoalWaitSubscription, owner: GoalWaitHostOwner): boolean {
@@ -139,7 +139,7 @@ export function stallReplanRefusedUnread(prior: Pick<GoalWaitSubscription, "reco
 
 export function latestGoalWaitSubscription(goalId: string): GoalWaitSubscription | null {
   const run = getLongRunByGoalId(goalId);
-  if (!run || run.surface === "science") return null;
+  if (!run) return null;
   const row = getDb().prepare("SELECT payload_json FROM long_run_events WHERE run_id=? AND kind='run.wait_subscription' ORDER BY seq DESC LIMIT 1")
     .get(run.id) as { payload_json: string } | undefined;
   if (!row) return null;
@@ -164,7 +164,7 @@ export interface SupersededGoalWait { previous: GoalWaitSubscription; cancelled:
 export function supersedeGoalWaitForInvocation(goalId: string, invocationRunId: string): SupersededGoalWait | null {
   return getDb().transaction(() => {
     const wait = latestGoalWaitSubscription(goalId), run = getLongRunByGoalId(goalId);
-    if (!wait || wait.state !== "pending" || wait.sourceInvocationId === invocationRunId || !run || run.surface === "science") return null;
+    if (!wait || wait.state !== "pending" || wait.sourceInvocationId === invocationRunId || !run) return null;
     const cancelled: GoalWaitSubscription = { ...wait, revision: wait.revision + 1, state: "cancelled", nextCheckAt: null, wakeReason: "new_invocation" };
     persist(cancelled);
     const runWasWaiting = run.status === "waiting_tool";
@@ -235,7 +235,7 @@ function persist(value: GoalWaitSubscription): void {
     sourceEventId: `wait:${value.waitId}:${value.revision}`, payload: { subscription: value } });
   recordEpisodeWaitTransition(value);
 }
-export function observeGoalWaitSubject(wait: Pick<GoalWaitSubscription, "chatId" | "sourceInvocationId" | "intent">, now = Date.now(), options: { authorizeInvocation?(subject: {chatId:string;invocationRunId:string}):boolean } = {}): GoalWaitObservation {
+export function observeGoalWaitSubject(wait: Pick<GoalWaitSubscription, "chatId" | "sourceInvocationId" | "intent">, now = Date.now()): GoalWaitObservation {
   const chat = getChat(wait.chatId);
   if (!chat) throw new Error("goal_wait_chat_missing");
   const subject = wait.intent.subject;
@@ -265,10 +265,10 @@ export function observeGoalWaitSubject(wait: Pick<GoalWaitSubscription, "chatId"
   }
   if (subject.invocationRunId === wait.sourceInvocationId) throw new Error("goal_wait_self_subscription");
   const otherChat = getChat(subject.chatId);
-  if (!otherChat || (options.authorizeInvocation ? !options.authorizeInvocation(subject) : otherChat.projectId !== chat.projectId)) throw new Error("goal_wait_subject_owner_mismatch");
+  if (!otherChat || otherChat.projectId !== chat.projectId) throw new Error("goal_wait_subject_owner_mismatch");
   const start = getDb().prepare("SELECT payload_json FROM run_events WHERE run_id=? AND chat_id=? AND kind='invoke_started' LIMIT 1")
     .get(subject.invocationRunId, otherChat.id) as { payload_json: string } | undefined;
-  if (!start || (!options.authorizeInvocation && JSON.parse(start.payload_json).invocationSource === "science")) throw new Error("goal_wait_invocation_binding_invalid");
+  if (!start || !isKnownInvocationSource(JSON.parse(start.payload_json).invocationSource)) throw new Error("goal_wait_invocation_binding_invalid");
   const event = getDb().prepare("SELECT id, seq, kind FROM run_events WHERE run_id=? AND chat_id=? AND kind IN ('invoke_completed','invoke_failed','invoke_threw','invoke_cancelled','invoke_interrupted') ORDER BY seq DESC LIMIT 1")
     .get(subject.invocationRunId, otherChat.id) as { id: string; seq: number; kind: string } | undefined;
   // invoke_completed can precede adapter drainage. Wake only after the actual
@@ -293,7 +293,7 @@ export function registerGoalWaitSubscription(input: { goalId: string; invocation
   const now = input.now ?? Date.now();
   return getDb().transaction(() => {
     const run = getLongRunByGoalId(input.goalId), revision = getChatGoalRevision(input.goalId);
-    if (!run || !revision || !run.rootChatId || run.surface === "science"
+    if (!run || !revision || !run.rootChatId
       || getChat(run.rootChatId)?.goalId !== run.goalId) throw new Error("goal_wait_goal_not_running");
     if (input.hasTransientAttachments) throw new Error("goal_wait_attachment_refresh_required");
     if (input.intent.deadline && Date.parse(input.intent.deadline) <= now) throw new Error("goal_wait_deadline_elapsed");
@@ -301,7 +301,7 @@ export function registerGoalWaitSubscription(input: { goalId: string; invocation
       // Timer registration uses the requested time, independent of old lifecycle/grant/deadline metadata.
       input = { ...input, intent: normalizeGoalWaitTimer(input.intent, timerWaitAuthority(run.goalId, now), now) };
     }
-    if (input.recoveryMode && (!ownsHostGoalLoop(run.surface) || input.intent.subject.kind !== "timer"
+    if (input.recoveryMode && (input.intent.subject.kind !== "timer"
       || run.stallStreak < run.stallWindow || !input.recoveryProgressKey
       || input.recoveryProgressKey !== (run.lastProgressKey ?? `one-host:unknown:revision:${revision.revision}`))) {
       throw new Error("goal_wait_stall_recovery_invalid");
@@ -357,7 +357,7 @@ export function registerOngoingGoalCycle(input: { goalId: string; invocationRunI
     const justObserved = priorWait?.state === "dispatched"
       && priorWait.successorInvocationId === input.invocationRunId
       && priorWait.observationOnly === true;
-    const stalled = run != null && ownsHostGoalLoop(run.surface) && revision?.lifecycle === "ongoing"
+    const stalled = run != null && revision?.lifecycle === "ongoing"
       && run.stallStreak >= run.stallWindow;
     const progressKey = stalled ? run.lastProgressKey ?? `one-host:unknown:revision:${revision!.revision}` : undefined;
     const recoveryMode = stalled
@@ -454,19 +454,18 @@ export function reconcileClaimedGoalWaitsAtStartup(target: GoalWaitHost | null =
   const owner = pollOwner(target);
   if (!owner) return [];
   const exactEpoch = target?.owner !== undefined;
-  reconcileCanonicalGoalWaits(owner);
   try { assertDesktopLongRunAdmissionOpen(); } catch { return []; }
   const reconciled: GoalWaitAttention[] = [];
   // This one-time recovery pass must not strand older Goals behind the normal
   // UI listing cap of 500 rows.
   const candidateIds = getDb().prepare(`SELECT id FROM long_runs WHERE status='paused'
-    AND execution_location='desktop-local' AND surface<>'science' AND host_owner_kind=?
+    AND execution_location='desktop-local' AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND host_owner_kind=?
     AND (?=0 OR app_instance_id=?)
     AND pause_reason IN ('app_closed','crash_recovery') ORDER BY id`).all(owner.kind, Number(exactEpoch), owner.epoch) as Array<{ id: string }>;
   for (const { id } of candidateIds) {
     const candidate = getLongRun(id);
     if (!candidate) continue;
-    if (candidate.surface === "science" || !["app_closed", "crash_recovery"].includes(candidate.pauseReason ?? "")) continue;
+    if (!["app_closed", "crash_recovery"].includes(candidate.pauseReason ?? "")) continue;
     let blocked: GoalWaitSubscription | null = null;
     const expectedWait = latestGoalWaitSubscription(candidate.goalId);
     if (!expectedWait) continue;
@@ -657,7 +656,7 @@ function* goalWaitPollingCandidates(owner: GoalWaitHostOwner, exactEpoch: boolea
         OR (SELECT json_extract(e.payload_json,'$.subscription.state') FROM long_run_events e
           WHERE e.run_id=long_runs.id AND e.kind='run.wait_subscription' ORDER BY e.seq DESC LIMIT 1) = 'pending'
       ))) AND execution_location='desktop-local'
-      AND surface<>'science' AND host_owner_kind=? AND (?=0 OR app_instance_id=?)
+      AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND host_owner_kind=? AND (?=0 OR app_instance_id=?)
       ORDER BY id LIMIT 500`).all(afterId, ...RECOVERABLE_RETIRED_WAIT_REASONS, owner.kind, Number(exactEpoch), owner.epoch) as Array<{ id: string }>;
     if (!rows.length) return;
     for (const { id } of rows) {
@@ -680,12 +679,10 @@ export async function pollGoalWaitSubscriptions(options: { now?: number; clock?:
   const owner = pollOwner(target);
   if (!owner) return;
   const exactEpoch = target.owner !== undefined;
-  await pollCanonicalGoalWaits({ now: options.now, clock: options.clock, owner });
   try { assertDesktopLongRunAdmissionOpen(); } catch { return; }
   const clock = options.clock ?? (() => options.now ?? Date.now());
   const now = clock();
   const pollCandidate = async (candidate: NonNullable<ReturnType<typeof getLongRun>>): Promise<void> => {
-    if (candidate.surface === "science") return;
     const ownsCandidate = (run: ReturnType<typeof getLongRun>) => ownsWaitRun(run, owner, exactEpoch)
       && run?.appInstanceId === candidate.appInstanceId && !longRunOwnerHold(candidate.id);
     if (candidate.status === "running" && latestGoalWaitSubscription(candidate.goalId)?.state === "pending") {
@@ -780,7 +777,7 @@ export async function pollGoalWaitSubscriptions(options: { now?: number; clock?:
         }
         const checkpoint = candidateCheckpoint(wait);
         prepareCheckpointContinuation(checkpoint);
-        if (!ownsHostGoalLoop(current.surface) || !revision
+        if (!revision
           || revision.revision !== wait.goalRevision || getChat(wait.chatId)?.goalId !== wait.goalId) {
           failure = "goal_wait_goal_revision_changed";
         }
@@ -800,7 +797,7 @@ export async function pollGoalWaitSubscriptions(options: { now?: number; clock?:
     }
     let quotaInventory: Awaited<ReturnType<typeof detectRuntimes>> | null = null;
     let quotaWaitUntil: number | null = null;
-    if (due && !failure && ownsHostGoalLoop(candidate.surface) && !wait.recoveryMode) {
+    if (due && !failure && !wait.recoveryMode) {
       try {
         const checkpoint = candidateCheckpoint(wait);
         const current = prepareCheckpointContinuation(checkpoint).runtimeSelection;
@@ -870,7 +867,7 @@ export async function pollGoalWaitSubscriptions(options: { now?: number; clock?:
       if (getChatGoalRevision(wait.goalId)?.revision !== wait.goalRevision || getChat(wait.chatId)?.goalId !== wait.goalId) failure = "goal_wait_goal_revision_changed";
       if (wait.recoveryMode) {
         const revision = getChatGoalRevision(wait.goalId);
-        if (!ownsHostGoalLoop(current.surface) || !revision
+        if (!revision
           || current.stallStreak < current.stallWindow
           || wait.recoveryProgressKey !== (current.lastProgressKey ?? `one-host:unknown:revision:${revision.revision}`)) {
           failure = "goal_wait_stall_recovery_invalid";

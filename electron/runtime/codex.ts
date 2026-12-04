@@ -16,7 +16,6 @@ import { UNSETTLED_CONTINUATION_PROMPT } from "./unsettled-continuation";
 import { recordNativeCompaction } from "./native-compaction-event";
 import { createRuntimePlanEmitter, planFromCodexTodoList, planFromCodexTurnPlan } from "./runtime-plan";
 import path from "node:path";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 import { RuntimeJudgmentRefusal } from "./judgment-refusal";
 import { runCodexNoTools, composeCodexHostInstructions, codexNoToolsModel } from "./codex-no-tools";
 import { resolveEffectiveContextWindow } from "../../shared/models";
@@ -86,7 +85,6 @@ import {
   answerCodexApproval,
   noteCodexFileChangeDeletes,
   codexApprovalCapability,
-  codexAppServerSupported,
   codexExecutableKey,
   codexMcpThreadConfig,
   codexPoolKey,
@@ -99,8 +97,6 @@ import {
   releaseCodexResidentThread,
   isCodexApprovalRequest,
   isCodexMcpElicitationRequest,
-  looksLikeMissingAppServer,
-  markCodexAppServerUnsupported,
   openCodexResidentSession,
   codexInitializationFailure,
   prepareCodexThreadResume,
@@ -112,7 +108,6 @@ import { CodexWorkforceObservation, inspectCodexWorkforceGrant, readCodexWorkfor
 import { answerCodexMcpElicitation } from "./codex-elicitation";
 import { codexMcpCallIsMutating, codexMcpCallIsToolCall, codexMcpServerIdentity } from "./codex-mcp-admission";
 import { grantHostCall, hostCallMarks } from "../harness/host-call-ticket";
-import { residencyDisabledFor } from "./claude-session";
 import { codexDesktopSurfaceArgs } from "./codex-desktop-surface";
 import { codexPersonalContextArgs, codexPersonalHomeOptions } from "./codex-personal-context";
 import { codexBuiltinEgressConfigArgs } from "./runtime-builtin-egress-policy";
@@ -131,7 +126,7 @@ import { generateImage } from "../multimodal/image";
 import { multimodalImageSlot, multimodalImageSlotDiagnosis } from "../multimodal/slot";
 import { copyGeneratedImageIntoWorkspace } from "../multimodal/workspace-image-copy";
 import { bindNativeFileProofObserver, mcpFileProofCandidate } from "../long-run/file-proof";
-import { bindScienceNativeToolObserver, bindScienceNativeFailureObserver, bindNativeRuntimeDiagnosticObserver, createAdapterEffectLedger } from "../invocation/adapter-effect-context";
+import { bindNativeRuntimeDiagnosticObserver, createAdapterEffectLedger } from "../invocation/adapter-effect-context";
 import {
   defaultRuntimeToolPermission,
   getRuntimeToolPermissionArbiter,
@@ -354,7 +349,6 @@ function buildPrompt(req: RunnerRequest): string {
     undefined,
     req.surfaceGate,
     KIND,
-    req.sciencePromptProfile,
     req.judgmentOnly === true ? "host-judgment" : undefined,
     codexSchemaFallbackBlock(req) ? [{ id: "transport.codex.output-schema", revision: 1, stability: "task-context", changeTriggers: ["release", "task", "plan-revision"], order: 90, text: codexSchemaFallbackBlock(req) }] : undefined,
       req.systemPromptComposition,
@@ -394,7 +388,6 @@ function buildDeveloperInstructions(req: RunnerRequest): string {
     undefined,
     req.surfaceGate,
     KIND,
-    req.sciencePromptProfile,
     req.judgmentOnly === true ? "host-judgment" : undefined,
     [
       ...(codexSchemaFallbackBlock(req) ? [{ id: "transport.codex.output-schema", revision: 1, stability: "task-context", changeTriggers: ["release", "task", "plan-revision"], order: 90, text: codexSchemaFallbackBlock(req) } as DeclaredPromptPart] : []),
@@ -563,14 +556,6 @@ function resumePermissionArgs(
  * is a different conversation.
  */
 function systemFingerprint(req: RunnerRequest): string {
-  // Science grants use a private CODEX_HOME whose rollout files are removed
-  // when that host ends. A persisted thread id from the previous host cannot
-  // be resumed in the new home even when the conversation seed is unchanged.
-  // Bind only this isolated Science session to its home; ordinary Codex chats
-  // keep their existing continuity fingerprint across model/config changes.
-  const scienceHome = req.env?.AGENTLAS_SCIENCE_MCP_TOKEN && req.env.CODEX_HOME
-    ? path.resolve(req.cwd ?? agentRunCwd(), req.env.CODEX_HOME)
-    : null;
   // Model choice is deliberately absent from this fingerprint. A resident Codex
   // process can fork the held thread for a new model, retaining its history
   // without treating the old thread as if it had changed models. The seed keeps
@@ -582,7 +567,6 @@ function systemFingerprint(req: RunnerRequest): string {
       .update(req.sessionFingerprintSeed)
       .update("\0image-tool\0")
       .update(codexImageToolCapability(req))
-      .update(scienceHome ? `\0science-codex-home.v1\0${scienceHome}` : "")
       .digest("hex");
   }
   return crypto
@@ -602,7 +586,6 @@ function systemFingerprint(req: RunnerRequest): string {
     .update(req.isolatedMcpConfig ? "isolated-mcp" : "provider-defaults")
     .update("\0")
     .update(JSON.stringify(req.mcpCodexConfigArgs ?? []))
-    .update(scienceHome ? `\0science-codex-home.v1\0${scienceHome}` : "")
     // The system `ask:` module is left out for RunnerRequest.unattendedNoAsk (team workers): a thread seeded with it is another conversation.
     .update(req.unattendedNoAsk ? "\0unattended-no-ask" : "")
     .digest("hex");
@@ -850,8 +833,6 @@ function runCodexProcess(
   // Tool-call evidence of this exec turn for the shared normal-end rule (R-065).
   const toolEvidence = trackReportedToolCalls(effects.events);
   events = toolEvidence.events;
-  const observeScienceTool = bindScienceNativeToolObserver(req, effects.qualify);
-  const observeScienceFailure = bindScienceNativeFailureObserver(req, effects.qualify);
   const reportedOutputTokenBaseline = usageBaseline.output;
   return effects.withScope(() => new Promise((resolve, reject) => {
     let terminalFailure: RunnerFailure | null = null;
@@ -1204,8 +1185,6 @@ function runCodexProcess(
       } else if ((ev.type === "item.started" || ev.type === "item.completed") && isToolItem(ev.item?.type)) {
         closeThinking();
         const item = ev.item!;
-        observeScienceTool(item);
-        if (ev.type === "item.completed") observeScienceFailure(item, "item.completed");
         const nativeFileChange = ["fileChange", "FileChange", "file_change"].includes(item.type ?? "");
         // `codex exec --json` serializes MCP calls as snake_case
         // `mcp_tool_call` items. Their executable identity lives in
@@ -1825,7 +1804,7 @@ async function runCodexResidentTurn(input: {
   publishCodexNativeControlState(input.events, "app-server", "pending", "native_control_pending");
   // Host capability is internal continuity identity, never effect/approval chat authority.
   const canonicalContextKey = req.agentContext && !req.minimalObservation && !req.untrustedNoTools
-    && !req.scienceRecoveryCapability && !req.restrictedReadBoundary && !req.judgmentOnly
+    && !req.restrictedReadBoundary && !req.judgmentOnly
     ? agentContextSessionKey(req.agentContext) : undefined;
   const contextChatId = canonicalContextKey ?? req.chatId;
   let events = input.events;
@@ -1834,7 +1813,7 @@ async function runCodexResidentTurn(input: {
   const isolateRuntimeSessionOwner = req.runtimeSessionOwnerId != null;
   const cwd = req.cwd ?? agentRunCwd();
   const env = req.env ?? process.env;
-  // What this process has learned about the CLI (no app-server, no thread rebind) belongs to this executable generation only.
+  // What this process has learned about the CLI (no thread rebind) belongs to this executable generation only.
   const executableKey = codexExecutableKey(bin, cwd, env);
   const approvalsReviewer = req.approvalsReviewer ?? "user";
   const policy = codexThreadPolicy(req.permission, cwd, approvalsReviewer, remoteRowShellGateWanted(req));
@@ -1848,7 +1827,7 @@ async function runCodexResidentTurn(input: {
    * 스폰 형상 — `-c` 는 app-server 하위 명령의 옵션이다(실측 `codex app-server --help`).
    * reasoning summary 를 켜는 것은 exec 경로와 같은 이유다(끄면 요약 아이템이 비어 온다).
    */
-  // Native compaction at 80% of the model's own window (session-generation.ts), Science included; unknown window keeps Codex's default.
+  // Native compaction at 80% of the model's own window (session-generation.ts); unknown window keeps Codex's default.
   const compactLimit = nativeCompactionLimit(KIND, req.model);
   const pool = codexSessionPool();
   /*
@@ -1920,11 +1899,6 @@ async function runCodexResidentTurn(input: {
       if (initialization) diagnose({ phase: "initialize-failed", runtimeAttemptId: null,
         transport: initialization.transport, protocol: initialization.protocol, protocolScope: initialization.protocol ? "attempt" : null,
         terminal: { accepted: false, threadMismatch: 0, turnMismatch: 0, earlyOverflow: 0 }, failure: initialization.failure });
-      // 구형 CLI 는 `app-server` 하위 명령 자체가 없다 — 프로세스 수명 동안 1회 학습해 영구 강등.
-      if (looksLikeMissingAppServer("", err)) {
-        markCodexAppServerUnsupported(err instanceof Error ? err.message : String(err), executableKey);
-        events.onStatus(`[residency] disabled kind=${KIND} reason=app-server-unsupported`);
-      }
       if (req.workforceRuntimeToolGrant) throw err;
       return { retryOneShot: { reason: "app_server_start_failed" } };
     }
@@ -2013,8 +1987,6 @@ async function runCodexResidentTurn(input: {
   try { protocolBaseline = session.conn.diagnosticSnapshot().protocol; } catch { /* Optional observation. */ }
   const effects = createAdapterEffectLedger({ adapterKind: KIND, chatId: req.chatId, agentId: req.agentId }, events);
   events = effects.events;
-  const observeScienceTool = bindScienceNativeToolObserver(req, effects.qualify);
-  const observeScienceFailure = bindScienceNativeFailureObserver(req, effects.qualify);
   // AD-10: what earlier runner turns on this process owned, and what this turn owns (recorded for the next one in finally).
   const priorOwnership = codexPriorTurnOwnership.get(session);
   const turnChildThreads = new Set<string>();
@@ -2138,7 +2110,6 @@ async function runCodexResidentTurn(input: {
   let failure: RunnerFailure | null = null;
   let interrupted = false;
   let settleTurn: ((reason: "completed" | "closed") => void) | null = null;
-  let closedReason = "";
   let modelSelectionError: CodexModelSelectionError | null = null;
   let nativeTurnController: ReturnType<typeof createCodexNativeTurnController> | null = null;
   const withdrawNativeTurnController = (): void => {
@@ -2348,7 +2319,6 @@ async function runCodexResidentTurn(input: {
         break;
       case "item/started": {
         const item = params?.item;
-        observeScienceTool(item);
         if (item?.type === "reasoning") { if (!fromOtherThread(params)) openThinking(); break; }
         const tool = codexToolEventFromItem(item, false);
         if (tool) {
@@ -2381,8 +2351,6 @@ async function runCodexResidentTurn(input: {
       }
       case "item/completed": {
         const item = params?.item;
-        observeScienceTool(item);
-        observeScienceFailure(item, "item/completed");
         if (item?.type === "agentMessage") {
           if (fromOtherThread(params)) break;
           closeThinking();
@@ -2745,7 +2713,6 @@ async function runCodexResidentTurn(input: {
         } catch { /* Stop and terminal withdrawal remain unconditional. */ }
       }
       withdrawNativeTurnController();
-      closedReason = reason;
       elicitationAbort.abort(new Error(reason));
       compactionWaiter?.(false);
       settleTurn?.("closed");
@@ -3046,7 +3013,6 @@ async function runCodexResidentTurn(input: {
       }
       const workforcePermissionEnforcement = workforceObservation
         ? workforceObservedHostAuthorityEnforcement(req, KIND, workforceObservation.finish()) : undefined;
-      session.completedTurns += 1;
       const text = bodyText().trim();
       /*
        * ★표식 없이 완주했는데 산출물이 거절 고지문인 경우 — exec 경로와 같은 한 자리에서만
@@ -3357,10 +3323,6 @@ async function runCodexResidentTurn(input: {
     if (reason === "closed" && !terminalObserved) {
       // A closed transport cannot prove that a dispatched tool-only turn did nothing.
       broken = true;
-      if (looksLikeMissingAppServer(session.conn.lastStderr, new Error(closedReason))) {
-        markCodexAppServerUnsupported(closedReason || session.conn.lastStderr, executableKey);
-        events.onStatus(`[residency] disabled kind=${KIND} reason=app-server-unsupported`);
-      }
       // The exact turn/start receipt was received above: the session holds this turn's request.
       // The error notification this turn already carried (a provider "at capacity", a sign-in or limit verdict) rides along
       // as the typed cause: the host words the run from it, not from "no completion receipt".
@@ -3419,10 +3381,6 @@ async function runCodexResidentTurn(input: {
       if (req.workforceRuntimeToolGrant) throw err;
       if (err instanceof CodexModelSelectionError) throw err;
       if (err instanceof CodexSessionContinuityError) throw err;
-      if (looksLikeMissingAppServer(session.conn?.lastStderr ?? "", err)) {
-        markCodexAppServerUnsupported(err instanceof Error ? err.message : String(err), executableKey);
-        events.onStatus(`[residency] disabled kind=${KIND} reason=app-server-unsupported`);
-      }
       // Empty visible text is not evidence of no dispatch or no external action.
       if (turnDispatchAttempted) throw err;
       if (!emitted && !bodyText()) return { retryOneShot: { reason: "app_server_pre_dispatch_failed" } };
@@ -3565,7 +3523,6 @@ export const runCodex: Runner = async (
   events: RunnerEvents,
 ): Promise<RunnerResult> => {
   publishCodexNativeControlState(events, "unselected", "pending", "native_control_pending");
-  assertScienceRecoveryRequest(req, "codex");
   // Judgment's gateway replaces all model input and runs with --ignore-user-config. It runs from the isolated product
   // mirror (sign-in linked, empty config) so its one-off threads land in the product store, not in the person's Codex
   // app (owner 2026-10-12: about 100 AGI judgments a day were listed there). A home that cannot be mirrored (keyring
@@ -3617,18 +3574,13 @@ export const runCodex: Runner = async (
   // app-server codexThreadPolicy(read) (readOnly sandbox, network off, approvals answered by the host arbiter).
   // A Workforce receipt exists only on the acknowledged app-server path.
   // Ordinary Codex exec fallback is not an equivalent evidence producer.
-  if (req.workforceRuntimeToolGrant && (residencyDisabledFor(KIND, req.env ?? process.env) || req.isolatedMcpConfig || !req.chatId)) {
+  if (req.workforceRuntimeToolGrant && (req.isolatedMcpConfig || !req.chatId)) {
     throw new Error("workforce_codex_observation_app_server_required");
   }
   const bin = await getBin(req.runtimeSource, req.cwd ?? agentRunCwd(), req.env ?? process.env);
   if (!bin) {
     // No executable: nothing can have been sent. A typed pre-dispatch refusal, not an unsettled turn (docs 31 W1).
     throw preDispatchRefusal(new Error(tStatus(req.locale, "errCliMissingCodex")), "cli-discovery", "codex_cli_missing");
-  }
-  const executableKey = codexExecutableKey(bin, req.cwd ?? agentRunCwd(), req.env ?? process.env);
-  // The learned "no app-server" is read per executable generation, after the executable is known.
-  if (req.workforceRuntimeToolGrant && !codexAppServerSupported(executableKey)) {
-    throw new Error("workforce_codex_observation_app_server_required");
   }
   if (req.untrustedNoTools && req.judgmentOnly) {
     const noToolsModel = codexNoToolsModel(req.model);
@@ -3782,7 +3734,7 @@ export const runCodex: Runner = async (
 
   // 세션 resume 가능 여부 — chatId 저장 세션 또는 Build 같은 호출자가 직접 넘긴 세션 id.
   const fingerprint = runReq.chatId ? systemFingerprint(runReq) : null;
-  const existing = !assertScienceRecoveryRequest(runReq, "codex") && runReq.chatId
+  const existing = runReq.chatId
     ? getRuntimeSession(runReq.chatId, KIND, runtimeSessionOwnerId, { isolateOwner: isolateRuntimeSessionOwner })
     : null;
   const matchedSessionId =
@@ -3884,8 +3836,6 @@ export const runCodex: Runner = async (
   if (
     isolationHeld &&
     !freshReason &&
-    codexAppServerSupported(executableKey) &&
-    !residencyDisabledFor(KIND, runReq.env ?? process.env) &&
     !runReq.untrustedNoTools &&
     !runReq.singleUse &&
     runReq.chatId &&

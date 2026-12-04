@@ -24,30 +24,14 @@ export interface UiPresentationMessage { role: "user" | "assistant"; text: strin
 const CATEGORIES = CONTRACT.categories as unknown as Record<string, { when: string; renderers: readonly string[] }>;
 const SURFACES = CONTRACT.surfaces as unknown as Record<string, readonly string[]>;
 
-export const UI_PRESENTATION_CONTRACT_VERSION: string = CONTRACT.version;
 export const UI_PRESENTATION_INSTRUCTION: string = CONTRACT.question.instruction;
 export const UI_PRESENTATION_MAX_MESSAGES: number = CONTRACT.question.input.maxMessages;
 export const UI_PRESENTATION_MAX_CHARS_PER_MESSAGE: number = CONTRACT.question.input.maxCharsPerMessage;
 /** null = no confidence gate (the contract's value today). */
 export const UI_PRESENTATION_MIN_CONFIDENCE: number | null = CONTRACT.decision.minConfidence as number | null;
 
-/** The contract's own list: the TS unions above must equal it. */
-export function contractChoices(): string[] { return [...CONTRACT.question.output.properties.choice.enum]; }
-export function contractRenderers(): string[] { return Object.keys(CONTRACT.renderers); }
-export function contractSurfaces(): Record<string, string[]> {
-  return Object.fromEntries(Object.entries(SURFACES).map(([name, list]) => [name, [...list]]));
-}
-/** Category rows (`when` criteria and renderer preference) for a decider's instruction. */
-export function contractCategories(): Array<{ choice: UiPresentationChoice; when: string; renderers: string[] }> {
-  return UI_PRESENTATION_CHOICES.map((choice) => ({ choice, when: CATEGORIES[choice].when, renderers: [...CATEGORIES[choice].renderers] }));
-}
-
 export function isUiPresentationChoice(value: unknown): value is UiPresentationChoice {
   return typeof value === "string" && (UI_PRESENTATION_CHOICES as readonly string[]).includes(value);
-}
-
-export function isUiPresentationSurface(value: unknown): value is UiPresentationSurface {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(SURFACES, value);
 }
 
 /** The renderers the screen can draw, in the contract's order. */

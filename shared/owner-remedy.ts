@@ -129,6 +129,3 @@ export function remedyShortWordsOf(code: string | null | undefined, locale: "ko"
 export function isRemedyAction(value: unknown): value is RemedyAction {
   return typeof value === "string" && REMEDY_ACTIONS.has(value);
 }
-
-/** Every code this table gives words or buttons to, for the coverage gate (the gate checks each OWNER_FIXABLE code has a decision). */
-export function remedyCodesOfHarness(): string[] { return Object.keys(HARNESS_REMEDIES); }

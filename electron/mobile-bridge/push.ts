@@ -14,6 +14,8 @@ export interface MobilePushNotice {
   hostId: string;
   entityId: string;
   subject: string;
+  /** The agent's or the conversation's name, with `body` (the first two lines of the answer, or the request of an approval). Additive: an older relay ignores both and shows the generic words. */
+  title?: string;
   body?: string;
   occurredAt: string;
   messageId?: string;

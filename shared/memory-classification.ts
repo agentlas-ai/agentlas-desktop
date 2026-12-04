@@ -80,14 +80,6 @@ export function personalReadable(rs: ClassificationRules | null, scope: unknown,
   return (readers?.fact ?? "one-family-only") !== "one-family-only" ? true : isOneMemoryActor(actorId);
 }
 
-/**
- * The older name for the Personal FACT condition, kept one release as a thin alias: the switch off. Without a usable ruleset (`rs` null) nobody is held back. A Personal line that is
- * not a fact reads as a preference and every subject reads it; no other scope or kind is touched. Both answer the same shared vectors (`personalFactRead`).
- */
-export function personalFactReadable(rs: ClassificationRules | null, actorId: string | null | undefined): boolean {
-  return personalReadable(rs, "user_identity", "fact", actorId);
-}
-
 /** The same condition for one stored line (`scope` and `kind`), the switch off: anything but a Personal fact is readable by every subject. Alias, see `personalReadable`. */
 export function personalLineReadable(rs: ClassificationRules | null, scope: unknown, kind: unknown, actorId: string | null | undefined): boolean {
   return personalReadable(rs, scope, kind, actorId);
@@ -177,16 +169,10 @@ export function homeStateOf(value: unknown): HomeState {
 }
 
 const RULES_STATE_KEY = "workspace_rules_state";
-const PERSONAL_READ_ENV = "AGENTLAS_MEMORY_PERSONAL_READ";
 /** `workspaceRules.stateMetaKey`: the root `memory_store_meta` key whose value `on` switches the workspace rules on (nothing else does). */
 export function workspaceRulesStateKey(rs: ClassificationRules | null): string {
   const value = record(rs?.workspaceRules)?.stateMetaKey;
   return typeof value === "string" && /^[a-z][a-z0-9_]{2,63}$/.test(value) ? value : RULES_STATE_KEY;
-}
-/** `workspaceRules.personalReadEnv`: the environment variable (exactly `1`) by which the host tells an executor it serves the personal agent's own conversation. */
-export function personalReadEnvName(rs: ClassificationRules | null): string {
-  const value = record(rs?.workspaceRules)?.personalReadEnv;
-  return typeof value === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(value) ? value : PERSONAL_READ_ENV;
 }
 /** The value of the switch row: only exactly `on` is on; a missing row or any other value is off. */
 export function workspaceRulesValueOn(value: unknown): boolean { return value === "on"; }
@@ -346,25 +332,6 @@ export function classifyStage2(rs: ClassificationRules, input: Stage2Input): Sta
   const ceiling = ceilingOf(rs, scope, input.actorKind);
   if (ceiling !== null && (input.storeRows ?? 0) >= ceiling && !replace) return { write: false, reason: fullReasonOf(rs) };
   return out;
-}
-
-/** The reference answer for one code-judged vector case (both stages). The shared vectors call this. */
-export interface VectorCase {
-  text: string;
-  host: { surface: "desktop" | "engine-hook"; project: boolean; inProject?: boolean; actorKind: MemoryActorKind; ownerSpoke?: boolean | null; homeState?: string; rulesOn?: boolean; personalConversation?: boolean | null;
-    forgotten?: { scope?: string; kind?: string; text?: string }; storeRows?: number; similarity?: number; named?: boolean; containment?: number; target?: { scope?: string; kind?: string } };
-  model: { scope: string; kind: string; confidence?: string };
-}
-export function classifyVectorCase(rs: ClassificationRules, c: VectorCase): Stage1Outcome | Stage2Outcome {
-  const { host, model } = c;
-  const project = Boolean(host.project);
-  const first = classifyStage1(rs, { scope: model.scope, kind: model.kind, confidence: model.confidence, text: c.text, surface: host.surface, project,
-    inProject: host.inProject ?? (host.surface === "desktop" ? project : false), actorKind: host.actorKind, ownerSpoke: host.ownerSpoke ?? null, homeState: host.homeState ?? "home",
-    rulesOn: host.rulesOn === true, personalConversation: host.personalConversation ?? null });
-  if (!("scope" in first) || first.scope === "session" || !("kind" in first)) return first;
-  const second = classifyStage2(rs, { scope: first.scope, kind: first.kind, forgotten: host.forgotten ?? null, storeRows: host.storeRows ?? 0,
-    text: c.text, similarity: host.similarity ?? null, named: host.named === true, containment: host.containment ?? null, target: host.target ?? null, actorKind: host.actorKind });
-  return "instruction" in first && "scope" in second ? { ...second, instruction: first.instruction } : second;
 }
 
 /** Scoring tokens of `_recall_tokens` (engine one_workspace.py): attached punctuation removed, stopwords dropped. */

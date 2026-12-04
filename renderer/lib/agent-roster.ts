@@ -38,7 +38,7 @@ export function visibleRosterAgents(agents: InstalledAgent[]): InstalledAgent[] 
   return dedupeAgentsById(agents).filter(isRosterVisibleAgent);
 }
 
-/** The owner's Agents list and the Dashboard cards: the visible roster minus the special agents that have their own screen (Science, Finance). */
+/** The owner's Agents list and the Dashboard cards: the visible roster minus the special agents that have their own screen (Finance). */
 export function ownerListedAgents(agents: InstalledAgent[]): InstalledAgent[] {
   return visibleRosterAgents(agents).filter((agent) => !isSpecialHiddenAgentSlug(agent.slug));
 }

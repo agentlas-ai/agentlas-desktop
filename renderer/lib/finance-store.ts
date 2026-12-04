@@ -239,4 +239,3 @@ export function useFinanceStore() {
   useEffect(() => { void financeStore.load().catch(() => undefined); }, []);
   return { ...state, dispatch: financeStore.dispatch, undo: financeStore.undo, redo: financeStore.redo, reload: financeStore.reload, reset: financeStore.reset, clearError: financeStore.clearError, flush: financeStore.flush };
 }
-export const useFinanceWorkspace = useFinanceStore;

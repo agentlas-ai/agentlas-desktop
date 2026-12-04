@@ -1,7 +1,7 @@
 /**
  * The plugins the composer's "@" menu offers for one conversation. Same rule as the model's tool menu (mcp-tools/domain-tool-menu.ts,
- * read for the chat by mcp-tools/chat-tool-menu.ts): a Finance conversation lists Finance's plugins plus the shared ones, a Science
- * conversation lists Science's, an ordinary One/Work conversation hides what any domain owns (mcp-tools/user-menu.ts: the owner's menu; the agents'
+ * read for the chat by mcp-tools/chat-tool-menu.ts): a Finance conversation lists Finance's plugins plus the shared ones, an
+ * ordinary One/Work conversation hides what any domain owns (mcp-tools/user-menu.ts: the owner's menu; the agents'
  * own lookups still reach those plugins). Discovery only: nothing is enabled or installed here.
  */
 import fs from "node:fs";

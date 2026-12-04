@@ -6,7 +6,6 @@ import {
   type RuntimeFeatureSupport,
 } from "../../shared/long-run";
 import { RUNTIME_CAPABILITIES } from "../../shared/runtime-capabilities";
-import { RUNTIME_KINDS } from "../../shared/runtime-kinds";
 import type { RuntimeKind, RuntimeSelection } from "../../shared/types";
 
 export interface ResolvedDesktopRuntimeAdapter {
@@ -129,8 +128,4 @@ export function resolveDesktopRuntimeAdapter(
     descriptor: value,
     recoveryOrder: recoveryOrderFor(value),
   };
-}
-
-export function listDesktopRuntimeAdapterDescriptors(): ResolvedDesktopRuntimeAdapter[] {
-  return RUNTIME_KINDS.map((kind) => resolveDesktopRuntimeAdapter({ kind }));
 }

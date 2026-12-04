@@ -54,10 +54,3 @@ export function ownerAskCard(kind: OwnerAskCardKind, locale: "ko" | "en"): Agent
   const copy = COPY[kind][locale === "ko" ? "ko" : "en"];
   return { header: copy.header, question: copy.question, multiSelect: false, options: copy.options.map((option) => ({ ...option })) };
 }
-
-/** The same card for both languages, so the wiring can pick the owner's UI language at post time. */
-export function ownerAskCards(kind: OwnerAskCardKind): { ko: AgentlasAskQuestion; en: AgentlasAskQuestion } {
-  return { ko: ownerAskCard(kind, "ko"), en: ownerAskCard(kind, "en") };
-}
-
-export const OWNER_ASK_CARD_KINDS = Object.keys(COPY) as OwnerAskCardKind[];

@@ -213,21 +213,3 @@ export function migrateRegisteredAgents(options: { agentId?: string } = {}): Age
   }
   return result;
 }
-
-/** 진단용 — 이 에이전트가 어떤 단계를 언제 받았는가. */
-export function agentMigrationLedger(agentId: string): Array<{
-  stepId: string;
-  outcome: string;
-  changed: number;
-  detail: string | null;
-  appliedAt: string;
-  architectureVersion: string;
-}> {
-  return getDb().prepare(
-    `SELECT step_id AS stepId, outcome, changed, detail, applied_at AS appliedAt,
-            architecture_version AS architectureVersion
-       FROM agent_architecture_migrations
-      WHERE agent_id = ?
-      ORDER BY applied_at ASC`,
-  ).all(agentId) as never;
-}

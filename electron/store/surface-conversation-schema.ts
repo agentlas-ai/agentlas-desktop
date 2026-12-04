@@ -1,29 +1,9 @@
 import type Database from "better-sqlite3";
 import { stableScienceRuntimeChatId } from "../runtime/science-transport-identity";
 
-/** The marker title Desktop has always given a Science conversation's hidden runtime chat (store/chats.ts). */
+/** The marker title earlier builds gave a Science conversation's hidden runtime chat. Kept for the v136 migration only. */
 export const SCIENCE_RUNTIME_CHAT_MARKER = "⟦science⟧";
 export const SCIENCE_SURFACE_PACK = "science";
-
-/**
- * The one place a screen pack is mapped to the screen that shows its chats (an approval, a search hit, a link). Common code reads a
- * chat's pack through this, not an execution source: a Science conversation is known by its chat, as a Work or One chat is.
- */
-const SURFACE_PACK_SCREENS = { [SCIENCE_SURFACE_PACK]: "science" } as const;
-export type SurfacePackScreen = typeof SURFACE_PACK_SCREENS[keyof typeof SURFACE_PACK_SCREENS];
-export function surfacePackScreen(pack: string | null | undefined): SurfacePackScreen | null {
-  return pack && Object.prototype.hasOwnProperty.call(SURFACE_PACK_SCREENS, pack) ? SURFACE_PACK_SCREENS[pack as keyof typeof SURFACE_PACK_SCREENS] : null;
-}
-
-/** A chat a pack creates for its own work (e.g. Science's independent review chat) belongs to that pack's screen too. */
-export function tagChatSurfacePack(db: Database.Database, chatId: string, pack: string): void {
-  if (!surfacePackScreen(pack)) throw new Error("surface_pack_unknown");
-  const row = db.prepare("SELECT surface_pack FROM chats WHERE id = ?").get(chatId) as { surface_pack: string | null } | undefined;
-  if (!row) throw new Error("surface_pack_chat_not_found");
-  if (row.surface_pack === pack) return;
-  if (row.surface_pack !== null) throw new Error("surface_pack_conflict");
-  db.prepare("UPDATE chats SET surface_pack = ? WHERE id = ? AND surface_pack IS NULL").run(pack, chatId);
-}
 
 /**
  * v136 backfill: tag the hidden chat of every existing Science conversation with its screen pack. A row is tagged only when

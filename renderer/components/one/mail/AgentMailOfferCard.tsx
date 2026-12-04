@@ -15,13 +15,12 @@
  *   active          → address + copy + used/remaining + reset date (exhausted / send-blocked variants)
  *   error           → reason from the error code + "다시 시도"
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ipc } from "@/lib/ipc";
 import type { Locale } from "@/lib/i18n";
 import type { AgentMailStatus, AgentMailWaitlistReceipt } from "@shared/agent-mail";
 import { agentMailOffer, type AgentMailOffer } from "@shared/agent-mail-offer";
 import { openPricing } from "@/components/UpgradeCta";
-import { PLAN_CHANGED_EVENT } from "@/lib/plan-picker";
 import { OneMailIdentityPicker } from "./OneMailIdentityPicker";
 import { mailErrorText } from "./mailErrorText";
 import styles from "./AgentMailOfferCard.module.css";
@@ -90,25 +89,6 @@ function makeCopy(ko: boolean) {
     copied: "Copied",
     retry: "Try again",
   };
-}
-
-/** Owns the status read so every surface asks the server the same way. */
-export function useAgentMailStatus() {
-  const api = ipc()?.agentMail;
-  const [status, setStatus] = useState<AgentMailStatus | null>(null);
-  const reload = useCallback(async () => {
-    if (!api) { setStatus({ ok: false, code: "unavailable", message: "", status: null }); return; }
-    const next = await api.status().catch(() => null);
-    setStatus(next ?? { ok: false, code: "network", message: "", status: null });
-  }, [api]);
-  useEffect(() => { void reload(); }, [reload]);
-  // A confirmed checkout in the plan picker changes the entitlement: re-read.
-  useEffect(() => {
-    const onPlan = () => { void reload(); };
-    window.addEventListener(PLAN_CHANGED_EVENT, onPlan);
-    return () => window.removeEventListener(PLAN_CHANGED_EVENT, onPlan);
-  }, [reload]);
-  return { status, reload, offer: status === null ? ({ kind: "checking" } as AgentMailOffer) : agentMailOffer(status) };
 }
 
 export function AgentMailOfferCard({

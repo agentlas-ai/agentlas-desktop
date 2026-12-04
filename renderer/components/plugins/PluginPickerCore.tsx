@@ -766,28 +766,6 @@ export function isPluginListing(listing: MarketplaceListing): boolean {
  */
 export type PluginSetupKind = "ready" | "login" | "key" | "unknown";
 
-/**
- * 설치가 끝난 뒤 **무엇을 더 물어야 하는가** — 허브가 선언한 auth 가 아니라 실제로 깔린
- * 행(rows)이 정한다.
- *
- * 두 근거가 갈린다는 것을 실측했다(2026-08-20, 라이브 허브 324항목 중):
- *   notion          auth=oauth  → 행은 stdio, envKeys 0개
- *   huggingface-mcp auth=token  → 행은 http,  envKeys 0개
- * 예전 코드는 auth 만 보고 notion 을 로그인 갈래로 보냈고, 메인은 stdio 서버에 인가할
- * URL 이 없다며 거절했다("this server has no remote URL to authorize"). 필요한 토큰은
- * 묻지도 않았다. 인가는 **원격 행이 있을 때만** 가능한 일이다.
- */
-export function nextSetupStepFor(input: {
-  listing: MarketplaceListing;
-  rows: Array<{ transport: string; envKeys?: string[] }>;
-}): "login" | "keys" | "none" {
-  const { listing, rows } = input;
-  const authorizable = rows.some((row) => row.transport === "http" || row.transport === "sse");
-  if (authorizable && setupKindFor(listing) === "login") return "login";
-  const envKeys = new Set(rows.flatMap((row) => row.envKeys ?? []));
-  return envKeys.size > 0 ? "keys" : "none";
-}
-
 export function setupKindFor(listing: MarketplaceListing): PluginSetupKind {
   const auth: PluginAuthKind | undefined = listing.authKind;
   if (auth === "none") return "ready";

@@ -9,33 +9,6 @@ import { createFreshReservationFrontier } from "../runtime/fresh-reservation-fro
 type Runtime = Pick<InvocationService, "start">;
 const fail = (code: string): never => { throw Object.assign(new Error(code), { code }); };
 
-/** Opt-in for a trusted in-process host. It reserves the same canonical input
- * as native ingress, then the original service atomically admits its durable
- * start. This is not a renderer operation or a new scheduled-root capability. */
-export function withHostInvocationAdmission<T extends Runtime>(runtime: T, assertHostCurrent: () => void = () => {}): T {
-  return new Proxy(runtime, {
-    get(target, key, receiver) {
-      const value = Reflect.get(target, key, receiver);
-      if (key !== "start") return typeof value === "function" ? (...args: unknown[]) => Reflect.apply(value, target, args) : value;
-      if (typeof value !== "function") fail("host_invocation_start_port_invalid");
-      const start = value as Runtime["start"];
-      return (...args: Parameters<InvocationService["start"]>): ReturnType<InvocationService["start"]> => {
-        assertHostCurrent();
-        // This adapter owns only a fresh direct start, never a serialized/native
-        // admission, question continuation, scheduled root, or report capability.
-        if (args.slice(3).some(argument => argument !== undefined)) fail("host_invocation_direct_start_required");
-        const request = structuredClone(args[0]) as McpInvocationRequest;
-        if (!request.runId) fail("host_invocation_run_id_required");
-        // Report turns require their original queued-report capability; that
-        // service prelude can refuse before its ordinary start boundary exists.
-        if (request.oneTeamReportTurn === true) fail("host_invocation_report_capability_required");
-        return startWithHostAdmission(target,start,request,args[1],args[2],assertHostCurrent);
-
-      };
-    },
-  });
-}
-
 function startWithHostAdmission(target: Runtime, start: Runtime["start"], request: McpInvocationRequest,
   workspaceBinding: Parameters<InvocationService["start"]>[1], executionContext: Parameters<InvocationService["start"]>[2],
   assertHostCurrent: () => void, questionContinuation?: {sourceMessageId:string;requestHash:string}, beforeSourceStart?:()=>void): ReturnType<InvocationService["start"]> {

@@ -12,7 +12,7 @@ import crossSpawn from "cross-spawn";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync, type ChildProcess } from "node:child_process";
+import { type ChildProcess } from "node:child_process";
 import { detachedSpawnOpts, killCliTree, trackRunChild, withCliPath } from "../runtime/exec";
 import { absolutePythonPathEntries, safeModuleArgs } from "./safe-python-launch";
 import { resolveBareCommand } from "../runtime/safe-executable";
@@ -23,7 +23,7 @@ import { systemNetworkChildEnv } from "../net/system-network-core";
 import { optionalElectronAppPath } from "../runtime-paths";
 import { agentlasHomeEnvForChildren } from "../agents/home";
 import { currentUiLocale } from "../ui-locale";
-import { compareHephaestusVersions, hephaestusRoot, hephaestusRootDetail, hephaestusRuntimeBases, readHephaestusVersion, resetHephaestusRootCache } from "./root";
+import { hephaestusRoot, hephaestusRootDetail, hephaestusRuntimeBases, readHephaestusVersion, resetHephaestusRootCache } from "./root";
 import type { HephaestusStatus, HephaestusUpdateJournal } from "../../shared/types";
 import { classifyHephaestusUpdateJournal, parseHephaestusUpdateJournal, settleStaleHephaestusUpdateFailure } from "../../shared/hephaestus-update-contract";
 import { retainTrustedMemoryOwnerEnvironment, trustedMemoryOwnerEnvironment } from "../memory/trusted-owner-binding";
@@ -305,82 +305,6 @@ export function withDesktopEngineHost(env: NodeJS.ProcessEnv): Record<string, st
   return { ...sanitized, ...desktopEngineUserEnvironment(env), ...home, AGENTLAS_HOST_RUNTIME: "desktop" };
 }
 
-function pythonInvocation(candidate: string): { command: string; prefix: string[] } {
-  const base = path.basename(candidate).toLowerCase();
-  return {
-    command: candidate,
-    prefix: base === "py" || base === "py.exe" ? ["-3"] : [],
-  };
-}
-
-/**
- * Resolve the same immutable Core root and cross-platform Python bridge without
- * yielding the Electron main loop. Project-context refresh is deliberately
- * synchronous so a map is never reported as ready merely because a background
- * process was started.
- */
-export function resolveHephaestusSyncLaunch(
-  module: string,
-  args: string[],
-  runtimeRootOverride?: string,
-): HephaestusStdioLaunch | null {
-  const selectedRoot = runtimeRootOverride?.trim() || hephaestusRoot();
-  if (!selectedRoot) return null;
-  let runtimeRoot: string;
-  try {
-    runtimeRoot = fs.realpathSync(selectedRoot);
-    if (!fs.existsSync(path.join(runtimeRoot, "agentlas_cloud", "__main__.py"))) return null;
-  } catch {
-    return null;
-  }
-
-  const env = withDesktopEngineHost(withPythonCacheBoundary(withCliPath({
-    ...process.env,
-    ...systemNetworkChildEnv(process.env),
-    ...desktopEngineUserEnvironment(process.env),
-    AGENTLAS_HOST_RUNTIME: "desktop",
-    HEPHAESTUS_RUNTIME_ROOT: runtimeRoot,
-    PYTHONPATH: runtimeRoot,
-    PYTHONUTF8: "1",
-    PYTHONIOENCODING: "utf-8",
-  })));
-  const probe = "import sys; raise SystemExit(0 if sys.version_info >= (3,9) else 1)";
-  for (const candidate of pythonCandidates(runtimeRoot)) {
-    if (path.isAbsolute(candidate)) {
-      try {
-        if (!fs.existsSync(candidate)) continue;
-      } catch {
-        continue;
-      }
-    }
-    const concrete = concretePythonCandidate(candidate, env);
-    if (!concrete) continue;
-    const invocation = pythonInvocation(concrete);
-    try {
-      const checked = spawnSync(
-        invocation.command,
-        [...invocation.prefix, "-c", probe],
-        {
-          env,
-          stdio: "ignore",
-          timeout: path.isAbsolute(candidate) ? 10_000 : 2_500,
-          windowsHide: true,
-        },
-      );
-      if (checked.status !== 0) continue;
-      return {
-        command: invocation.command,
-        args: safeModuleArgs(runtimeRoot, module, args, invocation.prefix),
-        env,
-        runtimeRoot,
-      };
-    } catch {
-      // Continue to the next packaged or host Python candidate.
-    }
-  }
-  return null;
-}
-
 /**
  * Build the same cross-platform Python launch contract used by the core bridge.
  * This keeps MCP off the mutable `~/.agentlas/.../bin/hephaestus` shell path and
@@ -476,7 +400,7 @@ export async function resolveHephaestusStdioLaunch(
 /**
  * Start the Agentlas OS digest-verified updater without delaying Desktop.
  * The Python worker owns its lock, download verification, staged healthcheck,
- * and atomic `runtime/current` switch. The immutable bundled runtime remains
+ * and atomic `os-runtime/current` switch. The immutable bundled runtime remains
  * usable while this detached worker runs or when the machine is offline.
  */
 export async function startHephaestusRuntimeAutoUpdate(options: { signal?: AbortSignal } = {}): Promise<boolean> {
@@ -492,7 +416,7 @@ export async function startHephaestusRuntimeAutoUpdate(options: { signal?: Abort
     process.env.HEPHAESTUS_UPDATE_CHECK === "0"
   ) return updaterNeverComes();
   const runtimeRoot = hephaestusRoot();
-  const runtimeBase = runtimeRoot ? hephaestusRuntimeBase(runtimeRoot) : null;
+  const runtimeBase = runtimeRoot ? hephaestusRuntimeBase() : null;
   if (!runtimeRoot || !runtimeBase) return updaterNeverComes();
   const launch = await resolveHephaestusStdioLaunch(
     "agentlas_cloud.update",
@@ -608,14 +532,6 @@ function watchEngineSwitch(base: string): void {
   } catch { /* the folder cannot be watched here: the worker's end still signals */ }
 }
 
-/** Test seam: the module's updater memory back to a fresh process. */
-export function resetHephaestusUpdaterStateForTests(): void {
-  autoUpdateChild = null; autoUpdateEnded = false; lastSwitchFingerprint = null;
-  try { switchWatcher?.close(); } catch { /* closed */ }
-  switchWatcher = null; switchWatchedBase = null;
-  if (switchTimer) { clearTimeout(switchTimer); switchTimer = null; }
-}
-
 /**
  * Read the engine updater's own journal.
  *
@@ -643,11 +559,10 @@ function readHephaestusUpdateJournalAt(base: string): HephaestusUpdateJournal | 
   }
 }
 
-function hephaestusRuntimeBase(runtimeRoot: string | null = hephaestusRoot()): string | null {
+/** The engine's update namespace (`os-runtime`); every supported engine updates there. */
+function hephaestusRuntimeBase(): string | null {
   const bases = hephaestusRuntimeBases();
-  const compared = compareHephaestusVersions(readHephaestusVersion(runtimeRoot), "1.2.73");
-  if (compared !== null && compared >= 0) return bases.error ? null : bases.newBase;
-  return "legacyBase" in bases ? bases.legacyBase : null;
+  return bases.error ? null : bases.newBase;
 }
 
 export function readHephaestusUpdateJournal(): HephaestusUpdateJournal | null {
@@ -724,7 +639,7 @@ export async function runHephaestusRuntimeUpdate(
   // moment would have sent the user to fetch the same rejected bundle again.
   const runtimeRoot = hephaestusRoot();
   if (!runtimeRoot) return { ok: false, outcome: "no_engine", error: "engine_not_attached", journal: null };
-  const runtimeBase = hephaestusRuntimeBase(runtimeRoot);
+  const runtimeBase = hephaestusRuntimeBase();
   if (!runtimeBase) return { ok: false, outcome: "unknown", error: hephaestusRuntimeBases().error ?? "engine_runtime_namespace_unavailable", journal: null };
   // Pass the resolved root explicitly: the launcher would otherwise call
   // hephaestusRoot() again, hit the same rejection, and undo the repair path.
@@ -908,7 +823,7 @@ export async function runHephaestus<T = unknown>(
 
   // Pin the engine for the lifetime of THIS call.
   //
-  // `hephaestusRoot()` may return the mutable `~/.agentlas/runtime/current`
+  // `hephaestusRoot()` may return the mutable `~/.agentlas/os-runtime/current`
   // symlink. Python resolves imports lazily, so a long run (a build, a
   // Stormbreaker sweep, an ontology pass) that starts before an update and
   // continues after it would load some modules from the old release and some

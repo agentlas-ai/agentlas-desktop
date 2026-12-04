@@ -27,8 +27,6 @@
 
 import { ipc, ipcEvents } from "@/lib/ipc";
 
-const LEGACY_STORAGE_KEY = "agentlas.one.alwaysApprovedChats.v1";
-
 type Listener = (chatIds: readonly string[]) => void;
 
 let chatIds: string[] = [];
@@ -99,7 +97,7 @@ function applyServerList(ids: unknown): void {
   emit();
 }
 
-/** 첫 소비 시 1회: 레거시 localStorage → DB 이관 후 서버 목록으로 대체. */
+/** 첫 소비 시 1회: 서버 목록을 읽는다. */
 async function hydrate(): Promise<void> {
   ensureLiveRefresh();
   if (hydration) return hydration;
@@ -107,15 +105,8 @@ async function hydrate(): Promise<void> {
   hydrated = true;
   const api = ipc();
   if (!api?.listAlwaysApprovedChats) return;
-  let legacy: string[] = [];
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(LEGACY_STORAGE_KEY) ?? "[]");
-    if (Array.isArray(parsed)) legacy = parsed.filter((id): id is string => typeof id === "string");
-  } catch { /* 없거나 깨진 레거시 값 — 이관할 것이 없다 */ }
   hydration = (async () => {
     try {
-      for (const id of legacy) await api.grantChatAlwaysApproval?.(id);
-      if (legacy.length > 0) window.localStorage.removeItem(LEGACY_STORAGE_KEY);
       applyServerList(await api.listAlwaysApprovedChats());
     } catch {
       // A failed first read is not a valid empty baseline. Let the next caller
@@ -125,10 +116,6 @@ async function hydrate(): Promise<void> {
     }
   })();
   return hydration;
-}
-
-export function waitForAlwaysApprovedChats(): Promise<void> {
-  return hydrate();
 }
 
 export function alwaysApprovedChatIds(): readonly string[] {

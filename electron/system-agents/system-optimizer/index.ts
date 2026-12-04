@@ -1,6 +1,5 @@
 // System Optimizer is the model-owned recovery controller. Code supplies
 // evidence and authority; it never classifies causes with words or regexes.
-import type { SystemAgentSpec } from "../types";
 
 /**
  * 이 프롬프트의 첫 줄. 제품이 자기 자신에게 보내는 지시라, 세션 대화에서 사용자 발화처럼
@@ -30,14 +29,3 @@ export function buildSystemOptimizerPrompt(input: {
     input.doctorSummary ? `prior observation: ${input.doctorSummary}` : "prior diagnosis: none authoritative",
   ].join("\n");
 }
-
-export const SYSTEM_OPTIMIZER_SYSTEM_AGENT: SystemAgentSpec = {
-  id: "system-optimizer",
-  core: [
-    "## System Optimizer",
-    "role: One's private recovery worker for any operational boundary",
-    "cause: judge from full evidence; no keyword lists, regexes, glossaries, default substitutes",
-    "repair: within granted authority, preserve user work, verify; expose only concise natural-language results",
-  ].join("\n"),
-  modules: [],
-};

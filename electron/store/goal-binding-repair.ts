@@ -75,12 +75,6 @@ export function detachedGoalForChat(db: Database.Database, chatId: string): Deta
     reason: chat.goal_id ? "chat_bound_to_ended_goal" : "chat_unbound" };
 }
 
-/** The goal a chat is working on: its binding, or — when the binding is detached — its live contract's goal. */
-export function effectiveGoalIdForChat(db: Database.Database, chatId: string, boundGoalId: string | null): string | null {
-  if (boundGoalId && boundGoalAlive(db, boundGoalId)) return boundGoalId;
-  return detachedGoalForChat(db, chatId)?.goalId ?? boundGoalId;
-}
-
 export function listDetachedGoalBindings(db: Database.Database): DetachedGoalBinding[] {
   const chatIds = db.prepare(
     `SELECT DISTINCT g.chat_id AS chat_id

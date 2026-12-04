@@ -646,15 +646,6 @@ function productionDeps(code: BrowserFailureCode, scope: LadderScope, ladderId: 
 /** Test seam: the contract swaps the rung executors and the measurement. */
 let depsOverride: ((code: BrowserFailureCode, scope: LadderScope, ladderId: string) => BrowserLadderDeps) | null = null;
 let measureOverride: typeof measureBrowserFailure | null = null;
-export function setBrowserLadderTestSeams(seams: { deps?: typeof depsOverride; measure?: typeof measureOverride;
-  selfHealDelaysMs?: readonly number[]; selfHealTimer?: SelfHealTimer } | null): void {
-  depsOverride = seams?.deps ?? null;
-  measureOverride = seams?.measure ?? null;
-  selfHealDelays = seams?.selfHealDelaysMs ?? SELF_HEAL_DELAYS_MS;
-  selfHealTimer = seams?.selfHealTimer ?? realSelfHealTimer;
-  for (const state of selfHeals.values()) { try { state.cancelTimer?.(); } catch { /* gone */ } }
-  flights.clear(); stopped.clear(); selfHeals.clear();
-}
 
 /**
  * The MCP bridge calls this when an agentlas-browser call returned an error. Returns null when the browser

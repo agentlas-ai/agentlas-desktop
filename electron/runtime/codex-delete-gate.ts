@@ -2,7 +2,7 @@
  * The `codex exec` fallback of a write run: the delete card for the shell.
  *
  * The app-server path asks the host about every command (approvalPolicy `untrusted`, codex.ts), but `codex exec` has no approval loop, so a write
- * run on that path (an older CLI, a custom CODEX_HOME, the app-server unavailable) ran `rm` unasked. codex runs PreToolUse hooks with the same wire
+ * run on that path (a one-shot run, a custom CODEX_HOME, the app-server unavailable) ran `rm` unasked. codex runs PreToolUse hooks with the same wire
  * as Claude Code (measured with codex 0.169: stdin `tool_name Bash` + `tool_input.command`; stdout `hookSpecificOutput.permissionDecision deny`
  * blocks the call). The hook is given inline (`-c hooks.PreToolUse=[...]`, nothing is written into any CODEX_HOME) together with
  * `--dangerously-bypass-hook-trust`, which trusts only what this process is started with - the same shared script as every executor.

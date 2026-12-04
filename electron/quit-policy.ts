@@ -21,7 +21,7 @@ export type QuitPlan =
 export interface QuitPolicyInput {
   /** Owner opted into login continuity (Settings / Full Autonomy). */
   continuity: boolean;
-  /** Running work items (GUI chats, Goals, automations, Alive, Science, service-owned work). */
+  /** Running work items (GUI chats, Goals, automations, Alive, service-owned work). */
   activeWork: number;
   /** A person already chose how to quit (dialog choice or tray "완전히 종료"). */
   fullQuitConfirmed: boolean;
@@ -63,7 +63,7 @@ export function planGuiQuit(input: QuitPolicyInput): QuitPlan {
 /**
  * One number for "work that quitting would stop": GUI census kinds (update-resume
  * census) plus service-owned work agentlasd reports (daemon.ping activeWork).
- * A Science turn appears on both sides; count it once. Run children and foreground
+ * Run children and foreground
  * invocation runs (the service counts the runs of every owner attached to it, this
  * GUI's included) belong to some run already counted, so they only count when
  * nothing else explains them. Background tasks are the service's own.
@@ -71,7 +71,6 @@ export function planGuiQuit(input: QuitPolicyInput): QuitPlan {
 export function quitWorkCount(guiKinds: readonly string[], serviceReasons: readonly string[]): number {
   let count = guiKinds.length;
   const service = new Set(serviceReasons);
-  if (service.has("science") && !guiKinds.includes("science")) count += 1;
   if (service.has("graph-run")) count += 1;
   if (service.has("local-model")) count += 1;
   if (service.has("background-tasks")) count += 1;

@@ -263,8 +263,6 @@ export const TELEGRAM_COMMANDS: readonly TelegramCommandEntry[] = [
   },
 ];
 
-export const TELEGRAM_COMMAND_NAME_RE = /^[a-z0-9_]{1,32}$/;
-
 const BY_TOKEN = new Map<string, TelegramCommandEntry>();
 for (const entry of TELEGRAM_COMMANDS) {
   BY_TOKEN.set(entry.name, entry);

@@ -809,23 +809,6 @@ function leaseDir(agentId: string, root: string, create = false): string {
   }
   return privateDirectory(root, ".agentlas/revision-run-leases", create);
 }
-/** Explicit original initialization, never a read fallback. A dedicated pending
- * registration must already own this exact new root and private ledger. */
-export function initializeDedicatedBusinessWorkWorkspace(agentId: string, expectedTreeDigest: string): AgentWorkspaceRevision {
-  return withLock(agentId, () => {
-    const db = getDb(), row = db.prepare("SELECT root_path, store_path, state, lineage FROM one_business_work_assets WHERE asset_id=?").get(agentId) as
-      { root_path: string; store_path: string; state: string; lineage: string } | undefined;
-    const store = agentWorkspaceStorePath(agentId), { root, writable } = rootFor(agentId);
-    if (!row || row.lineage !== "explicit-work-materialization-acceptance" || row.state !== "materializing" || row.root_path !== root
-      || row.store_path !== store || !writable || fs.existsSync(headFile(agentId)) || fs.existsSync(path.join(store,"operation.json"))
-      || db.prepare("SELECT id FROM memory_entries WHERE agent_id=? LIMIT 1").get(agentId) || agentStoreRowCount(agentId, false) > 0 || hasRunLease(agentId,root))
-      throw new AgentWorkspaceError("work_registration_changed", "The original WORK initialization is unavailable.");
-    const tree = snapshotAgentWorkspace(root);
-    if (tree.treeDigest !== expectedTreeDigest) throw new AgentWorkspaceError("work_registration_changed", "The reviewed WORK files changed.");
-    const revision = createRevision(agentId,tree,"baseline","Explicit WORK materialization");
-    const {tree: _tree,agentId: _agent,...metadata} = revision; return metadata;
-  });
-}
 /** Personal History has its own original acceptance namespace; no Business consent is inferred. */
 export function initializeDedicatedHistoryWorkWorkspace(agentId:string,expectedTreeDigest:string):AgentWorkspaceRevision{
  return withLock(agentId,()=>{const row=historyRegistration(agentId),store=agentWorkspaceStorePath(agentId),{root,writable}=rootFor(agentId),db=getDb();

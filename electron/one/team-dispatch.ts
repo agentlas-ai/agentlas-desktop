@@ -2268,22 +2268,6 @@ function cancelQueuedDispatch(item: OneDispatchRow, code: string, reason: string
   return true;
 }
 
-/** Cancel a queued job before it starts. A running session is stopped through the normal run cancel, not here. */
-export function oneTeamCancelQueued(caller: OneTeamCaller, input: { sessionId?: unknown }) {
-  const parentChatId = assertCaller(caller.chatId);
-  const dispatch = rowForSession(typeof input.sessionId === "string" ? input.sessionId : "", parentChatId);
-  if (dispatch.status !== "queued") {
-    throw new Error(`one-team-not-queued: ${ownerMessage(
-      "그 세션은 줄에 서 있지 않아요(이미 시작했거나 끝났어요). 아무것도 취소하지 않았어요.",
-      "That session is not queued (it already started or ended). Nothing was cancelled.",
-    )}`);
-  }
-  // With a run id of its own (queue-closed:…), like every queued row closed without running: the empty one made the cancelled row
-  // unreadable to one_team_session_status and hid it from one_team_list (session-handoff.ts validRef).
-  const cancelled = cancelQueuedDispatch(dispatch, "queue_cancelled", ownerMessage("시작 전에 취소했어요.", "Cancelled before it started."));
-  return { ...view(row(dispatch.id)!), cancelled };
-}
-
 export function oneTeamSteer(caller: OneTeamCaller, input: { sessionId?: unknown; message?: unknown }) {
   assertManagedOneTeamAvailable();
   const parentChatId = assertCaller(caller.chatId);

@@ -72,7 +72,6 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
   [/^chat\.(stop|ownerInputs|closeQuestion|reopenQuestion|pruneQuestions|importClosedQuestions)$/, "stopping a conversation and reading the person's own unsent messages are the owner's own act; the handler refuses an app call", "write"],
   [/^(surfaces\.(approve|revokeApproval)|automations\.decideNodeApproval|browser\.resolveApproval)$/, "approvals are the owner's decision", "consent"],
   [/^(computerHistory\.setConsent|browser\.(credentialConsent|revokeCredentialConsent))$/, "consent is the owner's own act", "consent"],
-  [/^science\.(toolApprovals\.(resolve|setAlwaysApproved)|approvalPolicy\.set|questions\.answer|journals\.(confirmHumanAttestation|confirmIdentity))$/, "Science approvals, attestations and answers are the owner's own act", "consent"],
   // Credentials, sign-in and money.
   [/^(secrets|env|auth|billing|browserAutofill|browserProfileImport|credentialRecovery)\./, "credentials, keys and sign-in stay with the owner", "consent"],
   [/^(browser\.(importCredentials|refreshCredentials|scanCredentials|openLogin)|workLiveView\.importBrowserCookies)$/, "credentials and sign-in stay with the owner", "consent"],
@@ -92,12 +91,10 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
   // computer-use grant and window scope. The screen is seen through the run's own computer-use tools; a document through document.render.
   [/^computerUse\.capturePreview$/, "a screen capture needs this run's Computer Use grant: use the run's computer-use screenshot tool, or document.render for a document", "read"],
   [/^oneDiscussion\.(post|stop|setEnabled)$/, "the owner's own room screen opens, stops and configures a group discussion; never speak as the owner", "write"],
-  [/^science\.composer\./, "use one_supervisor_start_science / one_supervisor_control to work in Science", "write"],
   // Views, live frames, watchers and leases belong to a screen that opened them.
   [/^(workLiveView|browserUi|browserAnnotation)\./, "operates a browser view on the owner's screen", "write"],
   [/^(browser\.(startLiveView|stopLiveView|captureLiveFrame|captureTaskFrame|dispatchLiveInput|focusLiveTarget)|fs\.(watchFile|unwatchFile))$/, "belongs to a screen's live view", "write"],
-  [/^(marketplace\.(openProfileView|closeProfileView|setProfileViewBounds)|productExtensions\.(openScienceView|closeScienceView|setScienceViewBounds)|appFactory\.(startLivePreview|stopLivePreview|releaseLivePreview))$/, "belongs to a screen's live view", "write"],
-  [/^science\.(renderers\.|researcherQuestions\.register$|shell\.(?:backToWork|openCapabilityManager)$|researchCapabilities\.catalog$|artifacts\.capture$)/, "belongs to the Science view on screen", "write"],
+  [/^(marketplace\.(openProfileView|closeProfileView|setProfileViewBounds)|appFactory\.(startLivePreview|stopLivePreview|releaseLivePreview))$/, "belongs to a screen's live view", "write"],
   // The Document tab is the owner's own hand: an app.call here would journal an AI edit as the owner's. The AI edits,
   // saves and opens live documents through the harness document.* ports (actor ai, run permission checked).
   [/^liveDocument\.(apply|save|close|pickAndOpen|reveal)$/, "the Document tab is the owner's hand; edit, open and save through harness document.*", "write"],
@@ -131,7 +128,7 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
 //          re-verifies DNS), automations.proposeGraphPatch (INSERT proposal), analysisSpecs.review (approves).
 //   write  everything else that used to fall through to the default. Same effect class as before: callable on any One
 //          turn. Some of these look destructive or consent-like (fs.openPath, telegram.start, site.exportScreenCode,
-//          hephaestus.runUpdate, science.manuscripts.revertTransaction); they stay "write" so no operation changes what
+//          hephaestus.runUpdate); they stay "write" so no operation changes what
 //          One may call. Tightening one is an owner decision, not a side effect of declaring it.
 const EXPLICIT_READ_PATHS: ReadonlySet<string> = new Set([
   // agent-mail/ipc.ts
@@ -147,15 +144,6 @@ const EXPLICIT_READ_PATHS: ReadonlySet<string> = new Set([
   "automations.computerUsePermissions", "chats.agentRoomWork", "chats.messagesPage", "experience.cloudList", "harness.uiList",
   "hephaestus.updateJournal", "migration.scan", "runLedger.chatTimeline", "site.agentAppMcpRecommendation",
   "site.agentAppRuntimeStatus", "site.agentAppThumbnail", "site.operationStatus", "site.prepareRender",
-  // main.ts
-  "productExtensions.scienceStatus", "productExtensions.scienceSuiteStatus", "productExtensions.scienceOutputScope", "science.artifacts.resolveConversationRoute",
-  "science.manuscripts.blueprintAssessment", "science.manuscripts.coherenceAssessment", "science.manuscripts.scholarlyAssessment",
-  // science-host/daemon-ipc.ts
-  "science.researchLifecycle.revisions",
-  // science-host/style-library-ipc.ts
-  "science.styles.templateCatalog",
-  // science-host/workbook-intake-ipc.ts
-  "science.datasets.workbook",
   // toolchains/ipc.ts
   "toolchains.assetHistory", "toolchains.assetRuns",
 ]);
@@ -218,34 +206,7 @@ const EXPLICIT_WRITE_PATHS: ReadonlySet<string> = new Set([
   // local-model-hub/migration-ipc.ts
   "localModelMigration.commitOneSelection", "localModelMigration.reconcile",
   // main.ts
-  "mobileBridge.retry", "mobileBridge.revealLog", "productExtensions.setScienceEnabled", "science.analysisSpecs.review",
-  "science.artifacts.exportNumericSurfacePng", "science.artifacts.exportStatisticsFigurePdf", "science.artifacts.exportStatisticsFigurePng",
-  "science.artifacts.exportStatisticsFigureSvg", "science.artifacts.exportStatisticsFigureTiff", "science.artifacts.materializeStatisticsFigure",
-  "science.artifacts.materializeStatisticsNumericSurface", "science.artifacts.persistNumericSurfaceViewState", "science.artifacts.persistViewState",
-  "science.artifacts.updateVega", "science.datasets.importCsv", "science.datasets.importCsvFromPath", "science.decisions.defer",
-  "science.decisions.present", "science.evidenceGraph.materialize", "science.evidenceGraph.propose", "science.evidenceGraph.refresh",
-  "science.evidenceGraph.review", "science.labs.upsertBinding", "science.manuscripts.appendVersion", "science.manuscripts.applyEditProposal",
-  "science.manuscripts.applyTransaction", "science.manuscripts.createEditProposal", "science.manuscripts.createSelectionContext",
-  "science.manuscripts.recordBlueprintAssessment", "science.manuscripts.revertTransaction", "science.projects.bindFolder", "science.projects.create",
-  "science.projects.specifyFolder", "science.projects.updateOutputLanguage", "science.projects.updateRelatedDomains", "science.resultReviews.record",
-  "science.validations.validate",
-  // science-host/daemon-ipc.ts
-  "science.projects.updateDeliverable", "science.projectSpace.link", "science.researchCompute.beginSession", "science.researchCompute.interrupt",
-  "science.researchCompute.runConsole", "science.researchCompute.runSession", "science.researchLoops.start", "science.researchLoops.transition",
-  "science.runtime.select", "science.workspace.replaceTabs", "science.workspace.updateNavigation",
-  // science-host/math-ipc.ts
-  "science.math.command",
-  // science-host/project-data-ipc.ts
-  "science.datasets.importCandidate", "science.projects.activate", "science.projects.discoverData", "science.projects.refreshData",
-  // science-host/publication-ipc.ts
-  "science.journals.createProfile", "science.journals.recordGuidelineText", "science.journals.useNeutralProfile", "science.journals.validate",
-  "science.manuscripts.createRenderJob", "science.manuscripts.editNode", "science.manuscripts.prepareRenderJob", "science.manuscripts.render",
-  "science.manuscripts.retryRenderJob", "science.submissions.createExport",
-  // science-host/style-library-ipc.ts
-  "science.styles.applyTemplate", "science.styles.applyToProject", "science.styles.import", "science.styles.openForEditing", "science.styles.rename",
-  "science.styles.saveEdited",
-  // science-host/workbook-intake-ipc.ts
-  "science.datasets.projectWorkbook",
+  "mobileBridge.retry", "mobileBridge.revealLog",
   // toolchains/ipc.ts
   "toolchains.addVersion", "toolchains.createAsset", "toolchains.generateAsset", "toolchains.runAsset",
 ]);
@@ -264,7 +225,7 @@ const DENIED_READ_PATHS: ReadonlySet<string> = new Set([
   "onePersonalData.connectorCatalog", "onePersonalData.gmailCatalog", "onePersonalData.gmailSourceSettings", "onePersonalData.historySnapshot",
   "onePersonalData.historyWorkStatus", "onePersonalData.listTargets", "onePersonalData.snapshot", "oneProvider.bootstrap", "oneProvider.status",
   "oneSupervisor.budgets", "oneSupervisor.journal", "oneSupervisor.receipt", "oneSupervisor.snapshot", "oneSupervisor.supervisedRooms", "oneVault.recoverableOperations",
-  "oneWindow.getState", "workStart.get", "science.researchCapabilities.catalog", "runLedger.outputsAfter", "oneArtifacts.listEarlier", "runLedger.settleRowsAfter",
+  "oneWindow.getState", "workStart.get", "runLedger.outputsAfter", "oneArtifacts.listEarlier", "runLedger.settleRowsAfter",
   "liveDocument.snapshot", "liveDocument.entries", "liveDocument.list",
 ]);
 const DENIED_DESTRUCTIVE_PATHS: ReadonlySet<string> = new Set([
@@ -273,7 +234,7 @@ const DENIED_DESTRUCTIVE_PATHS: ReadonlySet<string> = new Set([
   "env.remove", "mcpTools.oauthDisconnect", "oneContext.revoke", "oneDiscussion.stop",
   "onePersonalData.cancelInference", "onePersonalData.cancelProposal", "onePersonalData.gmailRevoke", "onePersonalData.gmailRevokeSource",
   "onePersonalData.historyWorkRevoke", "oneSupervisor.stopReply", "oneSupervisor.stopTask", "revokeCapabilityGrant", "revokeChatAlwaysApproval",
-  "science.composer.cancel", "secrets.deleteApiKey", "site.removePublishProviderToken", "surfaces.revokeApproval",
+  "secrets.deleteApiKey", "site.removePublishProviderToken", "surfaces.revokeApproval",
 ]);
 
 const CONSENT_SEGMENT = /^(approve|answer|decide|accept|reject|attest|confirm|publish|send|submit|install|upload|unseal|transfer|reauthorize|setTokenLimit|setPrices|bugReportSend|purchase|resume)/;
@@ -292,7 +253,7 @@ export interface AppControlPolicyClassification {
   effect?: AppControlEffect;
 }
 
-const SCREEN_VIEW_REASONS = new Set(["operates a browser view on the owner's screen", "belongs to a screen's live view", "belongs to the Science view on screen"]);
+const SCREEN_VIEW_REASONS = new Set(["operates a browser view on the owner's screen", "belongs to a screen's live view"]);
 
 export function appControlPolicy(entry: Pick<AppControlCatalogEntry, "path">): AppControlPolicy {
   return classifyAppControlPolicy(entry).policy;
@@ -309,20 +270,9 @@ export function appControlOmittedFromModelCatalog(entry: Pick<AppControlCatalogE
 const TERMINAL_APP_OPERATIONS = new Set([
   "invoke.cancel", "invoke.unsteer", "automations.stopRun", "automations.terminalClose",
 ]);
-// These are recognized only at dispatch for an exact stop; their existing
-// catalog classification and normal Science admission remain unchanged.
-const SCIENCE_TERMINAL_OPERATIONS = new Set([
-  "science.composer.cancel", "science.manuscripts.cancelRenderJob", "science.math.cancel",
-  "science.researchCompute.interrupt", "science.researchCompute.stopSession",
-]);
 /** The existing terminal handler still validates its exact target and current caller. */
-export function isAppControlTerminalOperation(operation: string, args?: unknown): boolean {
-  if (TERMINAL_APP_OPERATIONS.has(operation) || SCIENCE_TERMINAL_OPERATIONS.has(operation)) return true;
-  const inner = args && typeof args === "object" && !Array.isArray(args) ? (args as {input?:unknown}).input : null;
-  if (!inner || typeof inner !== "object" || Array.isArray(inner)) return false;
-  const input=inner as {intent?:unknown;action?:unknown};
-  return (operation === "science.composer.steer" && input.intent === "stop") ||
-    (operation === "science.researchLoops.transition" && (input.action === "cancel" || input.action === "pause"));
+export function isAppControlTerminalOperation(operation: string, _args?: unknown): boolean {
+  return TERMINAL_APP_OPERATIONS.has(operation);
 }
 
 export function classifyAppControlPolicy(entry: Pick<AppControlCatalogEntry, "path">): AppControlPolicyClassification {
@@ -337,7 +287,6 @@ export function classifyAppControlPolicy(entry: Pick<AppControlCatalogEntry, "pa
   // This only reads the evidence needed to close an old occurrence; it neither
   // closes it nor changes execution authority.
   if (entry.path === "automations.terminalCloseCandidate") return explicit("read");
-  if (/^science\.composer\.(attach|receipt|steering)$/.test(entry.path)) return explicit("read");
   // Connection state and key presence contain no credential material. They are necessary to operate Settings.
   if (/^(secrets\.hasApiKey|auth\.getSession|runtime\.connectGet|mcpTools\.oauthStatus)$/.test(entry.path)) return explicit("read");
   // Owner 2026-10-11 ("볼트 입력이나 저장된 것 중 있는지 AI가 찾고 물어보면 되지"): One looks for a stored key a tool can use

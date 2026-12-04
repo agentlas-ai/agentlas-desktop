@@ -407,14 +407,3 @@ export function requiredPermissionFor(
   if (because.length === 0) return null;
   return { needs: "write", current: now, because };
 }
-
-/** 사람이 읽는 한 화면. 무엇이 왜 틀렸고 어디로 옮기면 되는지까지 말한다. */
-export function renderGraphContradictions(name: string, items: GraphContradiction[]): string {
-  if (items.length === 0) return `${name}: 평상시 실패로 이어지는 모양은 없습니다.`;
-  const lines = [`${name}: ${items.length}건`];
-  for (const item of items) {
-    lines.push(`  ✗ ${item.nodeLabel} — ${item.reason}`);
-    lines.push(`    고치는 법: ${item.fix}`);
-  }
-  return lines.join("\n");
-}

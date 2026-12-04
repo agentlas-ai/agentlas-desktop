@@ -25,8 +25,6 @@ export const MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS = [
   // XS-1: a conversation that belongs to no project, and the personal agent's character.
   "chat.start", "profile.character",
 ] as const;
-export type MobileWorkspaceV2ReadOperation = (typeof MOBILE_WORKSPACE_V2_READ_OPERATIONS)[number];
-export type MobileWorkspaceV2CommandOperation = (typeof MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS)[number];
 
 /** Bounds the Desktop enforces on every answer. A phone never needs more than one page at a time. */
 export const MOBILE_WORKSPACE_V2_LIMITS = {
@@ -57,7 +55,7 @@ export const MOBILE_WORKSPACE_V2_LIMITS = {
 /**
  * The one safety cap of a `skill` answer: UTF-8 bytes of the body after redaction (`truncated: true` says it was cut). The folder itself admits a file of at most
  * 512 KiB (MAX_WORKSPACE_FILE_BYTES); half of that is far above a real SKILL.md and, even with every character escaped as a six-byte JSON `\uXXXX`, stays near
- * 1.5 MiB: inside the Cloud Relay's 8 MiB message cap (shared/mobile-bridge.ts MOBILE_BRIDGE_VISUAL_FRAME_MAX_BYTES comment; relay.ts MAX_PENDING_BYTES) and the
+ * 1.5 MiB: inside the Cloud Relay's 8 MiB message cap (relay.ts MAX_PENDING_BYTES) and the
  * bridge's 30 MiB one (MOBILE_BRIDGE_MAX_MESSAGE_BYTES). Not part of `limits`: that object is what a phone reads key by key, and no existing reply gains a key.
  */
 export const MOBILE_WORKSPACE_V2_SKILL_BODY_BYTES = 256 * 1024;
@@ -195,4 +193,3 @@ export interface MobileWorkspaceV2Tree {
   /** The Desktop's tree has a row limit: true when older conversations are not counted. */
   truncated: boolean;
 }
-export interface MobileWorkspaceV2Unchanged { schemaVersion: typeof MOBILE_WORKSPACE_V2_SCHEMA; unchanged: true; revision: string }

@@ -63,9 +63,3 @@ export function classifyStartupNavigationFailure(
   }
   return "unexpected";
 }
-
-export function isExpectedStartupNavigationFailure(
-  input: StartupNavigationFailureInput,
-): boolean {
-  return classifyStartupNavigationFailure(input) !== "unexpected";
-}

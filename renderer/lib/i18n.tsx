@@ -59,8 +59,6 @@ const dict = {
     "sidebar.apps_vault": "전역 Env",
     "sidebar.apps_engines": "플러그인",
     "sidebar.studio": "에이전트 앱",
-    "sidebar.oberon": "Oberon 영화 스튜디오",
-    "sidebar.oberon_hint": "AI 영화 운영체제",
     "sidebar.agents": "에이전트",
     "sidebar.manage_agents": "에이전트 관리",
     "sidebar.cloud_publish": "클라우드 등록",
@@ -109,7 +107,6 @@ const dict = {
     "nav.telegram": "텔레그램",
     "nav.group.agent_cloud": "에이전트 클라우드",
     "nav.agent_upload": "에이전트 업로드",
-    "nav.oberon": "오베론",
     "nav.trex": "티렉스",
     "nav.group.hub": "허브",
     "nav.agent_hub": "에이전트 허브",
@@ -910,7 +907,7 @@ const dict = {
     "auto.trigger.chain.after": "이 자동화 완료 후 실행",
     // Desktop 로컬 런타임 수명
     "settings.launchd.title": "로컬 작업 실행 범위",
-    "settings.launchd.note": "One, Work, Science의 로컬 작업은 앱이 열려 있을 때만 실행되고, 앱을 종료하면 멈춰요. 다시 열면 One·Work는 안전하게 확정된 지점에서 자동으로 이어지고 결과가 불확실한 작업은 확인을 기다리며, Science는 프로젝트 상태를 확인해 주세요.",
+    "settings.launchd.note": "One, Work의 로컬 작업은 앱이 열려 있을 때만 실행되고, 앱을 종료하면 멈춰요. 다시 열면 안전하게 확정된 지점에서 자동으로 이어지고 결과가 불확실한 작업은 확인을 기다려요.",
     "settings.launchd.on": "앱과 함께 실행",
     "settings.launchd.off": "꺼짐",
     "settings.launchd.enable": "켜기",
@@ -1517,7 +1514,6 @@ const dict = {
     "one.mode.menu_aria": "Agentlas 제품",
     "one.mode.one_sub": "말하고 맡기면, 결과까지 준비해요",
     "one.mode.work_sub": "팀과 도구를 직접 다루는 작업공간",
-    "one.mode.science_sub": "대화로 연구하고 재현 가능한 결과를 만들어요",
     "one.mode.current_aria": "현재 제품",
 
     // One · one.onb
@@ -2279,7 +2275,6 @@ const dict = {
     "one.shell.searchhit.kind.artifact": "파일",
     "one.shell.searchhit.kind.conversation": "대화",
     "one.shell.searchhit.kind.team": "참여 팀",
-    "one.shell.searchhit.pack.science": "Science",
     "one.shell.searchhit.match.task_title": "일 제목",
     "one.shell.searchhit.match.conversation_title": "대화 제목",
     "one.shell.searchhit.match.conversation_text": "대화",
@@ -2473,8 +2468,6 @@ const dict = {
     "sidebar.apps_vault": "Global Env",
     "sidebar.apps_engines": "Plugins",
     "sidebar.studio": "Agent Apps",
-    "sidebar.oberon": "Oberon Film Studio",
-    "sidebar.oberon_hint": "AI Film Operating System",
     "sidebar.agents": "Agents",
     "sidebar.manage_agents": "Manage agents",
     "sidebar.cloud_publish": "Cloud publish",
@@ -2523,7 +2516,6 @@ const dict = {
     "nav.telegram": "Telegram",
     "nav.group.agent_cloud": "Agent Cloud",
     "nav.agent_upload": "Upload agents",
-    "nav.oberon": "Oberon",
     "nav.trex": "T-rex",
     "nav.group.hub": "Hub",
     "nav.agent_hub": "Agent Hub",
@@ -3324,7 +3316,7 @@ const dict = {
     "auto.trigger.chain.after": "Run after this automation",
     // Desktop local-runtime lifetime
     "settings.launchd.title": "Local work lifetime",
-    "settings.launchd.note": "Local One, Work, and Science run only while Agentlas is open. Quitting stops their processes. On reopening, One and Work automatically continue from verified settled checkpoints; work with uncertain external results waits for review. Check Science's project state separately.",
+    "settings.launchd.note": "Local One and Work run only while Agentlas is open. Quitting stops their processes. On reopening, they automatically continue from verified settled checkpoints; work with uncertain external results waits for review.",
     "settings.launchd.on": "Runs with app",
     "settings.launchd.off": "Off",
     "settings.launchd.enable": "Turn on",
@@ -3931,7 +3923,6 @@ const dict = {
     "one.mode.menu_aria": "Agentlas products",
     "one.mode.one_sub": "Talk, delegate, and get the result",
     "one.mode.work_sub": "Workspace for teams and tools",
-    "one.mode.science_sub": "Research by conversation with reproducible results",
     "one.mode.current_aria": "Current product",
 
     // One · one.onb
@@ -4693,7 +4684,6 @@ const dict = {
     "one.shell.searchhit.kind.artifact": "File",
     "one.shell.searchhit.kind.conversation": "Conversation",
     "one.shell.searchhit.kind.team": "Team",
-    "one.shell.searchhit.pack.science": "Science",
     "one.shell.searchhit.match.task_title": "Work title",
     "one.shell.searchhit.match.conversation_title": "Conversation title",
     "one.shell.searchhit.match.conversation_text": "Conversation",

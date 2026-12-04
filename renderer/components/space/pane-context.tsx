@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef } from "react";
 /*
  * "This conversation is drawn in a pane of the Workspace" (Agentlas 2.0 F-D5). Space provides it around each pane's body; the shared composer
  * (ChatInput) reads it to take the pane's one shape, and the conversation surface hands the pane's head the actions it owns (the head is the pane's
- * only head: the old conversation head is not drawn). Anything outside the Workspace (Finance, Science, the personal agent's own screen, Build) is
+ * only head: the old conversation head is not drawn). Anything outside the Workspace (Finance, the personal agent's own screen, Build) is
  * not inside this provider and keeps its own composer and head exactly as they were. The value is only where the conversation is drawn: it never
  * reaches a model call, a send or a stored value.
  */

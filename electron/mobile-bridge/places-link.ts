@@ -58,8 +58,6 @@ let last: PluralAnswer | null = null;
 export function onPluralAnswer(listener: (answer: PluralAnswer) => void): () => void { listeners.add(listener); return () => listeners.delete(listener); }
 /** The newest parsed answer of this process (null before the first). */
 export function lastPluralAnswer(): PluralAnswer | null { return last; }
-/** Test hook. */
-export function __resetPluralAnswersForTest(): void { listeners.clear(); last = null; runningProvider = null; }
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -100,7 +98,6 @@ export function onPlacePathsChanged(listener: () => void): () => void { pathsLis
 export function notifyPlacePathsChanged(): void { for (const listener of [...pathsListeners]) { try { listener(); } catch { /* a listener never changes the answer */ } } }
 /** True once a server refused a report that carried `paths` (an older service): they are not sent again in this process, so the place is reported exactly as it always was. */
 let pathsRefused = false;
-export function __resetPlacePathsForTest(): void { pathsRefused = false; pathsProvider = null; }
 function withReportablePaths(values: PlaceValues, allowed: boolean): PlaceValues {
   const { paths: _own, ...rest } = values;
   const paths = allowed ? (values.paths ?? pathsProvider?.() ?? []) : [];

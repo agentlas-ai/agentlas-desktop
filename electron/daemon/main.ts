@@ -196,16 +196,13 @@ function invocationOwnerObservation(): { count: number; known: boolean } {
 }
 
 function residencyInput(): DaemonResidencyInput {
-  const science = scienceService?.status() ?? null;
   const local = localModelService?.status() ?? null;
   return {
     desktopAttached: desktopParentPid !== null,
     supervisorDomain: daemonNativeInvocation?.supervisorActive ?? false,
-    hostGoalDomain: science?.hostGoalWakePending ?? false,
     loginContinuity: loginContinuityEnabled(),
     graphRuns: graphRunsInFlight + graphLoginWaits.size,
     runChildren: liveRunChildCount(),
-    science: science ? { state: science.state, settled: science.settled, activeToolRequests: science.activeToolRequests } : null,
     localModel: local ? { state: local.state, pendingOperations: local.pendingOperations, settled: local.settled } : null,
     backgroundTasks: backgroundTasks?.running() ?? 0,
     invocationRuns: Math.max(invocationOwnerObservation().count, daemonInvocationService?.activeRunIds().length ?? 0,
@@ -223,9 +220,6 @@ let socketFence: (() => void) | null = null;
 let selfDiagnostics: DaemonDiagnosticLog | null = null;
 /** The service's own runtime log (agentlasd-runtime.log): console lines and uncaught errors as typed codes (I-D1). */
 let runtimeDiagnostics: DaemonDiagnosticLog | null = null;
-let scienceService: ReturnType<typeof import("./science-service")["createDaemonScienceService"]> | null = null;
-type ScienceAskScope = { projectId: string; conversationId: string };
-const scienceSubscribers = new Map<ControlSocketPeer, readonly ScienceAskScope[]>();
 let localModelService: import("./local-model-service").DaemonLocalModelService | null = null;
 let localModelRpc: ReturnType<typeof import("./local-model-rpc")["createDaemonLocalModelRpc"]> | null = null;
 let localModelServicePromise: Promise<import("./local-model-service").DaemonLocalModelService> | null = null;
@@ -238,7 +232,7 @@ function recordServicePhase(phase: string): void {
 function assertServiceOwner(): void {
   if (!controlSocket || !socketFence) throw new Error("daemon_service_ownership_lost");
   // Admission closes before shutdown, but the owner fence remains valid until
-  // Science has persisted its terminal receipts and released the store.
+  // the services have persisted their terminal receipts and released the store.
   socketFence();
 }
 
@@ -278,33 +272,6 @@ function getLocalModelService(): Promise<import("./local-model-service").DaemonL
     return service;
   })().catch(error => { localModelServicePromise = null; throw error; });
   return localModelServicePromise;
-}
-
-async function getScienceService() {
-  if (closing) throw new Error("daemon_shutting_down");
-  assertServiceOwner();
-  if (!scienceService) {
-    const { createDaemonScienceService } = await import("./science-service");
-    if (closing) throw new Error("daemon_shutting_down");
-    assertServiceOwner();
-    scienceService ??= createDaemonScienceService({ ownerEpoch: bootId, ownerServiceIdentity: serviceIdentity!, assertOwner: assertServiceOwner, shutdownTimeoutMs: 8_000,
-      onEvent: event => {
-        assertServiceOwner();
-        let delivered = false;
-        for (const [subscriber, askUserScopes] of scienceSubscribers) {
-          if (event.kind === "ask-user") {
-            const payload = event.payload as Partial<ScienceAskScope> | null;
-            if (!payload || !askUserScopes.some(scope => scope.projectId === payload.projectId
-              && scope.conversationId === payload.conversationId)) continue;
-          }
-          if (subscriber.notify("science.event", event)) delivered = true;
-          else scienceSubscribers.delete(subscriber);
-        }
-        return delivered;
-      },
-    });
-  }
-  return scienceService;
 }
 
 function restartMetadata(): { restartCount: number; lastExitReason: string } {
@@ -453,7 +420,6 @@ async function handleControlMethod(method: string, params: unknown, peer: Contro
       serviceProtocolVersion: 2,
       lifetime: "service",
       storeSchemaVersion: getDb().pragma("user_version", { simple: true }),
-      science: scienceService?.status() ?? null,
       localModel: localModelService?.status() ?? null,
       // Work that a stop would cut now. The GUI quit prompt counts it.
       activeWork: daemonActiveWorkReasons(residencyInput()),
@@ -568,7 +534,7 @@ async function handleControlMethod(method: string, params: unknown, peer: Contro
       throw new Error("daemon_diagnostics_store_identity_mismatch");
     }
     // A client without a broker capability must not erase an already attached
-    // Main capability when a science/local-model observer repeats attach.
+    // Main capability when a local-model observer repeats attach.
     if (request.browserCapability !== undefined) configureCanonicalNativeBrowserCapability(request.browserCapability,
       { daemonPid: process.pid, mainPid: pid, bootId });
     else if (desktopParentPid !== pid) clearCanonicalNativeBrowserCapability();
@@ -593,7 +559,7 @@ async function handleControlMethod(method: string, params: unknown, peer: Contro
     return { ok: true, detached: true, pid: process.pid, bootId };
   }
   if (method.startsWith("backgroundTasks.")) {
-    // A shell command on the owner's machine: the same service-control proof as Science (identity + boot id).
+    // A shell command on the owner's machine: the same service-control proof as the other services (identity + boot id).
     assertServiceControl(params);
     if (!backgroundTasks) throw new Error("background_tasks_unavailable");
     const input = (params ?? {}) as { id?: unknown; chatId?: unknown; status?: unknown; tailBytes?: unknown; task?: unknown };
@@ -615,13 +581,6 @@ async function handleControlMethod(method: string, params: unknown, peer: Contro
     }
     throw new Error(`unknown_method:${method}`);
   }
-  if (method === "science.start") {
-    assertServiceControl(params);
-    // Configure the in-process port before discovery. Construction is lazy:
-    // a broken/missing local engine cannot block CLI or API research runtimes.
-    await getLocalModelService();
-    return (await getScienceService()).start();
-  }
   if (method === "localModel.start") {
     assertServiceControl(params);
     return (await getLocalModelService()).start();
@@ -634,34 +593,6 @@ async function handleControlMethod(method: string, params: unknown, peer: Contro
     assertServiceControl(params);
     await getLocalModelService();
     return localModelRpc!.dispatch((params as { command: Parameters<NonNullable<typeof localModelRpc>["dispatch"]>[0] }).command);
-  }
-  if (method === "science.subscribe") {
-    assertServiceControl(params);
-    assertServiceOwner();
-    if (closing) throw new Error("daemon_shutting_down");
-    const request = params as { askUserScopes?: unknown } | null;
-    const scopes = request?.askUserScopes ?? [];
-    if (!Array.isArray(scopes) || scopes.length > 128 || scopes.some(scope =>
-      !scope || typeof scope !== "object" || Array.isArray(scope)
-      || Object.keys(scope).sort().join(",") !== "conversationId,projectId"
-      || typeof scope.projectId !== "string" || !/^[0-9a-f-]{36}$/i.test(scope.projectId)
-      || typeof scope.conversationId !== "string" || !/^[0-9a-f-]{36}$/i.test(scope.conversationId))) {
-      throw new Error("science_ask_user_scope_invalid");
-    }
-    if (!scienceSubscribers.has(peer)) {
-      peer.onClose(() => { scienceSubscribers.delete(peer); });
-    }
-    scienceSubscribers.set(peer, scopes as ScienceAskScope[]);
-    return { subscribed: true, ownerEpoch: bootId };
-  }
-  if (method === "science.status") {
-    assertServiceControl(params);
-    return (await getScienceService()).status();
-  }
-  if (method === "science.command") {
-    assertServiceControl(params);
-    const service = await getScienceService();
-    return service.dispatch((params as { command: Parameters<typeof service.dispatch>[0] }).command);
   }
   if (method === "daemon.diagnostics") {
     const { openedStorePath } = await import("../store/db");
@@ -934,19 +865,7 @@ function performShutdown(reason: string): Promise<void> {
     });
     terminalBrowserGrants.close();
     invocationBroker?.close();
-    // Science closes while it still holds the fence, so it can persist final
-    // receipts. A non-settling service must not make explicit stop permanent.
-    if (scienceService) {
-      let serviceTimeout: NodeJS.Timeout | null = null;
-      try {
-        await Promise.race([scienceService.close(), new Promise<never>((_resolve, reject) => {
-          serviceTimeout = setTimeout(() => reject(new Error("science_shutdown_unsettled")), 10_000);
-        })]);
-      } catch (error) { console.error("[agentlasd] science shutdown failed:", error); }
-      finally { if (serviceTimeout) clearTimeout(serviceTimeout); }
-    }
-    // Science is given the deadline above to persist receipts before the shared
-    // local engine stops. An unsettled deadline is reported, never a drain proof.
+    // The shared local engine stops last. An unsettled deadline is reported, never a drain proof.
     // Only explicit service shutdown reaches this path; GUI detach never does.
     await localModelServicePromise?.catch(() => {});
     if (localModelService || localModelRpc) {
@@ -1196,7 +1115,6 @@ export async function startDaemon(options: DaemonStartupOptions = {}): Promise<v
     socketFence = captureDaemonSocketFence(socket.address);
     // A duplicate helper must not retire the active daemon's approvals before
     // it wins ownership. No await separates this fence from policy installation.
-    // Science's existing session handoff updates this host's authenticated cache.
     installHostToolPermissionPolicy({ hostKind: "daemon", getAuthenticatedActorIds });
     // Winning the socket also proves the service that held older daemon run leases is gone (crash, forced reboot).
     // Left in place, each one refuses every later turn of its chat with invocation_cleanup_pending.
@@ -1247,7 +1165,7 @@ export async function startDaemon(options: DaemonStartupOptions = {}): Promise<v
     throw error;
   }
 
-  // Optional general invocation host beside Science. Protected credentials and
+  // Optional general invocation host. Protected credentials and
   // service imports follow the exact winning socket fence/shared policy.
   // No default producer size cap is invented here: the application must supply
   // its explicit resource admission before this endpoint is configured.
@@ -1286,21 +1204,13 @@ export async function startDaemon(options: DaemonStartupOptions = {}): Promise<v
           recordServicePhase("owner_changed");
           void performShutdown("the signed-in person's One is not the one this service adopted");
         },
-        resources, adoptSession: auth.adoptHostSessionHandoff, clearDetectCache: detect.clearDetectCache,
-        science:{commandObserved:async(command,request)=>{
-          assertServiceOwner();
-          if(request?.signal?.aborted)throw new Error("science_daemon_wait_aborted");
-          // Domain discovery never opens or starts an unrequested Science host.
-          if(!scienceService || scienceService.status().state!=="ready")throw new Error("science_daemon_not_ready");
-          if(request?.observationDeadlineMs!==undefined && performance.now()>=request.observationDeadlineMs)throw new Error("science_observation_deadline");
-          return scienceService.dispatch(command);
-        }} });
+        resources, adoptSession: auth.adoptHostSessionHandoff, clearDetectCache: detect.clearDetectCache });
       nativeInvocationUnavailableCode = null;
       recordServicePhase("native_invocation_socket_ready");
     } catch (error) {
       nativeInvocationUnavailableCode = typeof (error as { code?: unknown })?.code === "string"
         ? (error as { code: string }).code : "native_invocation_bootstrap_failed";
-      // Preserve existing Science/control service behavior while exposing exact
+      // Preserve existing control service behavior while exposing exact
       // native readiness failure. No native request has been issued/replayed.
       console.warn("[agentlasd] native invocation unavailable:", nativeInvocationUnavailableCode);
       // The service's stdout is discarded (app-launcher stdio "ignore"), so the warning above is never seen: the closed code goes to the diagnostics file
@@ -1362,26 +1272,19 @@ export async function startDaemon(options: DaemonStartupOptions = {}): Promise<v
 
   if (daemonNativeInvocation && daemonInvocationService && !closing) {
     const waits = await import("../long-run/wait-subscriptions");
-    const waitOwners = await import("../long-run/canonical-owner-waits");
     const target: import("../long-run/wait-subscriptions").GoalWaitHost = {
       owner: { kind: "daemon", epoch: bootId },
       dispatch: request => { if (closing) throw new Error("daemon_shutting_down"); assertServiceOwner();
         return daemonInvocationService!.resumeGoalWait(request); },
       isChatBusy: chatId => closing || daemonInvocationService!.activeChatIds().includes(chatId),
     };
-    let nextCheckAt = 0, inFlight = false, scienceReconciled = false;
+    let nextCheckAt = 0, inFlight = false;
     goalWaitHeartbeat = () => {
       if (closing || inFlight) return;
-      const now = Date.now(), scienceReady = scienceService?.status().state === "ready";
-      // Opening an unrelated service never opens/restarts Science.
-      if (now < nextCheckAt && (!scienceReady || scienceReconciled)) return;
+      const now = Date.now();
+      if (now < nextCheckAt) return;
       try { assertServiceOwner(); } catch { return; }
       nextCheckAt = now + 60_000;
-      if (scienceReady && !scienceReconciled) {
-        const result = waitOwners.reconcileCanonicalGoalWaits(target.owner!);
-        if (!result.ok) return;
-        scienceReconciled = true;
-      }
       inFlight = true;
       void waits.pollGoalWaitSubscriptions({ host: target }).catch(error => {
         console.error("[agentlasd] goal wait observation failed:", error);

@@ -50,8 +50,6 @@ export interface SessionScopeInput {
   /** The conversation's kind and parent as the caller read them: the old formula is computed from these, whatever fails here. */
   kind: string | null;
   parentChatId: string | null;
-  /** The alive controller's own domain; never scoped. */
-  aliveController: boolean;
   /** The account/install part of the journal identity: assignments are made per owner scope. */
   ownerScope: string;
   /** The conversation's row as the caller already read it: with it a failure while resolving still knows whether the conversation is a seat conversation. */
@@ -202,8 +200,8 @@ export function assertWorkingSessionBindingCurrent(db:Pick<Database.Database,"pr
   }catch(error){if(error instanceof Error&&error.message.startsWith("session_scope_work_binding_"))throw error;throw new Error("session_scope_work_binding_read_failed",{cause:error});}
 }
 /** Host facts for ordinary Desktop Work. No renderer DTO or read-side write can
- * register a project range. Internal Science transports have no desktop project
- * and continue through their existing explicit registration. */
+ * register a project range. Transports with no desktop project continue through
+ * their existing explicit registration. */
 export interface ProjectWorkSessionFacts {
   chatId: string; agentId: string; rootChatId: string; taskId: string;
   projectId: string; scope: WorkingSessionScope;
@@ -258,7 +256,7 @@ export function assertProjectWorkSessionFacts(db: Pick<Database.Database, "prepa
 function projectWorkCandidateDomains(db: Pick<Database.Database, "prepare">, input: SessionScopeInput, facts: ProjectWorkSessionFacts): string[] {
   // A rooted conversation can adopt only its own former transport journal.
   // Do not inspect unrelated project peers: their stale custody cannot refuse this turn.
-  if(facts.scope.rootChatId){const row=facts.rows[0];return [legacyVisibilityDomain({chatId:row.id,kind:row.kind,parentChatId:row.parent},false)];}
+  if(facts.scope.rootChatId){const row=facts.rows[0];return [legacyVisibilityDomain({chatId:row.id,kind:row.kind,parentChatId:row.parent})];}
   const candidates = db.prepare("SELECT id FROM chats WHERE agent_id=? AND project_id=? AND origin_surface='work' AND archived_at IS NULL").all(input.agentId, facts.projectId) as { id: string }[];
   const domains: string[] = [];
   for (const candidate of candidates) {
@@ -269,7 +267,7 @@ function projectWorkCandidateDomains(db: Pick<Database.Database, "prepare">, inp
       throw error;
     }
     if (!other || other.scope.projectId !== facts.scope.projectId || other.scope.rootChatId !== facts.scope.rootChatId || other.scope.subSessionId !== facts.scope.subSessionId) continue;
-    const row = other.rows[0]; domains.push(legacyVisibilityDomain({chatId: row.id, kind: row.kind, parentChatId: row.parent}, false));
+    const row = other.rows[0]; domains.push(legacyVisibilityDomain({chatId: row.id, kind: row.kind, parentChatId: row.parent}));
   }
   return domains;
 }
@@ -432,9 +430,8 @@ export function sessionScopeBusyCause(scope: ResolvedSessionScope): unknown { re
  * The domain every conversation had before scopes existed, byte for byte. The two places that derived it
  * (agent-context-admission.ts and memory/context-generation.ts) now call this through the resolver.
  */
-export function legacyVisibilityDomain(row: { chatId: string; kind: string | null; parentChatId: string | null }, aliveController: boolean): string {
-  return aliveController ? `alive-controller:${row.chatId}`
-    : row.kind === "division" && row.parentChatId ? `one-team:${row.parentChatId}:session:${row.chatId}` : `chat:${row.chatId}`;
+export function legacyVisibilityDomain(row: { chatId: string; kind: string | null; parentChatId: string | null }): string {
+  return row.kind === "division" && row.parentChatId ? `one-team:${row.parentChatId}:session:${row.chatId}` : `chat:${row.chatId}`;
 }
 
 type ChatRow = { agent_id: string | null; kind: string | null; parent_chat_id: string | null; origin_surface: string | null; seat_id: string | null; seat_kind: string | null };
@@ -478,8 +475,7 @@ const isGroupRoom = (row: ChannelRow): boolean => row.origin_surface === "one" &
  * computed beside the journal's domain and changes neither it nor any adoption. A failure answers `other`, which tells no
  * agent anything.
  */
-export function deriveSessionChannel(db: Pick<Database.Database, "prepare">, chatId: string, aliveController: boolean): SessionChannel {
-  if (aliveController) return otherChannel();
+export function deriveSessionChannel(db: Pick<Database.Database, "prepare">, chatId: string): SessionChannel {
   try {
     const work = workingSessionScope(db, chatId);
     const read = (id: string): ChannelRow | undefined => db.prepare("SELECT kind,parent_chat_id,origin_surface,seat_kind,title FROM chats WHERE id=?").get(id) as ChannelRow | undefined;
@@ -990,15 +986,14 @@ export function resolveSessionScope(db: Database.Database, input: SessionScopeIn
   const old = (mode: SessionScopeMode, fallback: "error" | null, failure: string | null = null, unavailable = false): ResolvedSessionScope => ({
     kind: "legacy", mode, shared: false, scopeId: null, actorKey: null, seat: null, assignment: null, fallback, unavailable,
     failure: failure ? { causeCode: failure } : null,
-    channel: deriveSessionChannel(db, input.chatId, input.aliveController),
-    visibilityDomain: legacyVisibilityDomain({ chatId: input.chatId, kind: input.kind, parentChatId: input.parentChatId }, input.aliveController) });
+    channel: deriveSessionChannel(db, input.chatId),
+    visibilityDomain: legacyVisibilityDomain({ chatId: input.chatId, kind: input.kind, parentChatId: input.parentChatId }) });
   // Known as soon as the conversation row is: a failure after that point concerns a seat conversation or a member's dispatch child.
   let seatId: string | null = input.chat ? seatOf(input.chat, input) : null;
   let member = !!input.chat && rosterShape(input.chat, input);
   let working = input.workingScopeRequired === true;
   try {
     const mode = sessionScopeMode(db);
-    if (input.aliveController) return old(mode, null);
     // Explicit working ranges are independent of the legacy seat rollout switch.
     // They are read by recall and admission in both hosts from the same store.
     const registration = workingRegistration(db,input.chatId);
@@ -1019,24 +1014,24 @@ export function resolveSessionScope(db: Database.Database, input: SessionScopeIn
     if (work) return { ...resolveAssignment(db, input, mode, { kind: "work", scopeId: workDomain(work),
       actorKey: `agent:${input.agentId}`, seat: null, candidates: () => chooseWorkingCandidates(db,input,work,
         projectWork ? projectWorkCandidateDomains(db,input,projectWork) : []) },
-      deriveSessionChannel(db, input.chatId, input.aliveController)), ...(projectWork ? { projectWork } : {}), ...(workBinding ? {workBinding} : {}) };
+      deriveSessionChannel(db, input.chatId)), ...(projectWork ? { projectWork } : {}), ...(workBinding ? {workBinding} : {}) };
     if (mode === "chat") return old(mode, null);
     const row = db.prepare("SELECT agent_id,kind,parent_chat_id,origin_surface,seat_id,seat_kind FROM chats WHERE id=?").get(input.chatId) as ChatRow | undefined;
     if (!row) return old(mode, null);
-    const tf=resolveTaskforce(db,input,mode,row,deriveSessionChannel(db,input.chatId,false));if(tf)return tf;
+    const tf=resolveTaskforce(db,input,mode,row,deriveSessionChannel(db,input.chatId));if(tf)return tf;
     seatId = seatOf({ agentId: row.agent_id, kind: row.kind, origin: row.origin_surface, seatId: row.seat_id, seatKind: row.seat_kind }, input);
     member = rosterShape({ agentId: row.agent_id, kind: row.kind, origin: row.origin_surface }, { ...input, parentChatId: row.parent_chat_id });
     // A room marked isolated at birth (new Agent Chat) answers the old per-conversation formula, never the seat's shared scope.
     if (seatId && isolatedChild(db, input.chatId)) return old(mode, null);
-    if (seatId) return resolveSeat(db, input, mode, seatId, deriveSessionChannel(db, input.chatId, false));
+    if (seatId) return resolveSeat(db, input, mode, seatId, deriveSessionChannel(db, input.chatId));
     if (member) {
-      const scoped = resolveRosterChild(db, input, mode, row, deriveSessionChannel(db, input.chatId, false));
+      const scoped = resolveRosterChild(db, input, mode, row, deriveSessionChannel(db, input.chatId));
       if (scoped) return scoped;
     }
     return old(mode, null);
   } catch (error) {
     const cause = sessionScopeFailureCause(error);
-    const refused = (working || cause.startsWith("session_scope_work_binding_") || cause.startsWith("session_scope_project_work_") || cause.startsWith("session_scope_taskforce_") || seatId !== null || member) && !input.aliveController;
+    const refused = (working || cause.startsWith("session_scope_work_binding_") || cause.startsWith("session_scope_project_work_") || cause.startsWith("session_scope_taskforce_") || seatId !== null || member);
     console.warn("[session-scope] resolve failed", {
       causeCode: cause,
       operation: input.persist ? "turn-admission" : "read-only-lookup",
@@ -1091,7 +1086,7 @@ export function assignedSeatDomains(db: Pick<Database.Database, "prepare">, owne
  * Reading only: never stores an assignment, whatever the switches say now (turns that ran under a scope stay readable after a rollback).
  */
 export function journalDomainsOfConversation(db: Pick<Database.Database, "prepare">, input: { ownerScope: string; agentId: string; chatId: string; kind: string | null; parentChatId: string | null }): string[] {
-  const own = legacyVisibilityDomain({ chatId: input.chatId, kind: input.kind, parentChatId: input.parentChatId }, false);
+  const own = legacyVisibilityDomain({ chatId: input.chatId, kind: input.kind, parentChatId: input.parentChatId });
   let retiredSharedDomain:string|null=null;
   let assigned: string[] = [];
   try { if(isolatedChild(db,input.chatId) && ((input.kind!=="division"&&!input.parentChatId) || registeredTaskforceScope(db,input.kind==="division"&&input.parentChatId?input.parentChatId:input.chatId)))return [own];
@@ -1113,7 +1108,7 @@ export function journalDomainsOfConversation(db: Pick<Database.Database, "prepar
     const record=workingRegistration(db,input.chatId);
     const facts = work && (!record?.witness || record.witness.provenance.kind==="external-logical") ? null : projectWorkSessionFacts(db, input);
     if (facts) {
-      const preview = resolveSessionScope(db as Database.Database, {...input, aliveController:false, persist:false, workingScopeRequired:true});
+      const preview = resolveSessionScope(db as Database.Database, {...input, persist:false, workingScopeRequired:true});
       if (preview.unavailable) throw new Error("session_scope_project_work_read_failed");
       assigned.push(preview.visibilityDomain);
     } else if (work) {

@@ -299,10 +299,3 @@ export function listParkedRelays(chatId: string, budgetChars: number, causePrefi
   }
   return kept;
 }
-
-/** True while the chat still holds an undelivered, unclaimed parked relay. */
-export function hasParkedRelays(chatId: string, db?: Database.Database): boolean {
-  return Boolean(table(db).prepare(
-    "SELECT 1 FROM deferred_system_relays WHERE chat_id = ? AND delivered_at IS NULL AND claimed_run_id IS NULL LIMIT 1",
-  ).get(chatId));
-}

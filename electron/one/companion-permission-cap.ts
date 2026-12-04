@@ -45,13 +45,6 @@ export function companionWorkPermission(serverValue: unknown, intent: "task" | "
   return narrowerPermission(serverValue, companionPermissionCap(intent));
 }
 
-/** The permission for the run of `commandId`: when that command is a server handoff (a row in `one_companion_handoffs`) the narrower of `requested` and this computer's ceiling, else `requested` untouched. */
-export function narrowCompanionRun(db: Database.Database, commandId: string, requested: CompanionPermission): CompanionPermission {
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='one_companion_handoffs'").get()) return requested;
-  if (!db.prepare("SELECT 1 FROM one_companion_handoffs WHERE command_id=?").get(commandId)) return requested;
-  return companionWorkPermission(requested);
-}
-
 /** How long a start waits for the owner window to answer. Not a new number: the same 5 s the front executor gives its one local read before a start (companion-front-executor.ts memoryCurrent).
  * If the window does not answer in that time the last copy is used; with no copy at all the cap is `read` (see companionPermissionCap) - never the wider default. */
 export const OWNER_WINDOW_READ_WAIT_MS = 5_000;

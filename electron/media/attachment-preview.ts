@@ -82,11 +82,6 @@ export async function videoPoster(bytes: Buffer, mediaType: string, maxEdge: num
   }
 }
 
-/** A preview of stored bytes: pictures resized, videos as a poster frame, anything else null. */
-export async function previewOfBytes(source: { mediaType: string; bytes: Buffer; sha256: string }, maxEdge?: number): Promise<{ mediaType: string; bytes: Buffer } | null> {
-  return previewOf({ mediaType: source.mediaType, sha256: source.sha256, readBytes: () => source.bytes }, maxEdge);
-}
-
 /**
  * The cache is keyed by the stored sha256, which the store keeps beside the bytes: a hit never reads the bytes. Only a
  * miss reads (and the store verifies) them, once per sha256 and size (D-1).

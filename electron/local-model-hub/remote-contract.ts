@@ -23,15 +23,13 @@ export const LOCAL_MODEL_PROCESS_LOCAL_FIELDS = {
   agentContext: "consumed-by-sender",
   beforeMcpToolResult: "relay",
   canonicalWorkRecovery: "relay",
-  scienceRecoveryCapability: "refuse",
-  scienceCollectionCapability: "refuse",
   onAgentAppMcpRuntimeUnavailable: "refuse",
   historyRuntimeFence: "refuse",
 } as const satisfies { readonly [K in keyof RunnerRequest]?: "sender-owned" | "consumed-by-sender" | "relay" | "refuse" };
 type ProcessLocalField = keyof typeof LOCAL_MODEL_PROCESS_LOCAL_FIELDS;
 
 /** An authenticated Desktop host sends this, never a renderer or model tool.
- * Opaque Science capabilities cannot be JSON-cloned. Such runs must enter the
+ * Opaque process-local capabilities cannot be JSON-cloned. Such runs must enter the
  * daemon's invocation service, which mints/binds its own process-local grants.
  * Prepared MCP transports likewise require admission in the receiving host. */
 export type RemoteLocalModelRunRequest = Omit<RunnerRequest, ProcessLocalField> & { [K in ProcessLocalField]?: never };

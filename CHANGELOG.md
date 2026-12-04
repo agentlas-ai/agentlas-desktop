@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.17 — 2026-12-04
+
+- Phone notices: a finished answer's notice shows the conversation's name and the first two lines of the answer; a question shows the question and an approval shows what it approves. A run rings once, at its end.
+- Engine: the app ships Agentlas OS 1.2.101, the three-command engine (`agentlas-build`, `agentlas-cloud`, `agentlas-network`), and reads it only from `~/.agentlas/os-runtime`.
+- Science and the Oberon film studio are no longer part of the desktop app until they ship on their own.
+- Older versions: paths kept for unsupported CLI versions and for older phone apps are removed; update the phone app to the latest version. A store older than October 2026 (schema below 127) is moved aside, not deleted, and the app starts a new one.
+- Long inputs that could grow to hundreds of thousands of tokens are now capped with the caps already in use.
+
+This release binds Agentlas OS v1.2.101 at 96cbfdf8bdd52df57192a012500abba834769e1e; public runtime asset `agentlas-os-runtime-v1.2.101.tar.gz` is pinned at SHA-256 `4715ed3a1aab1ddc237b0f737c54edaace577ede93200cd1f73473ce214acbfe`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.16 — 2026-11-29
 
 - Pasted keys: a key, token or password you paste into a conversation is no longer copied by the model into what it hands on. The brief of a hand-off or a Work session, a message into another conversation, a check-in and a teammate's brief go out with the value replaced by `[removed]`.

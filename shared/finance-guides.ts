@@ -7,7 +7,7 @@
  * scripts/test-finance-guides.cjs, so a guide cannot send the model to a tool or a metric that does not exist.
  * A guide is a method, not advice: it never names a security to buy or sell.
  */
-import { canvasFit, canvasLayout } from './canvas/fit';
+import { canvasLayout } from './canvas/fit';
 export type FinanceGuideTool = 'search' | 'query' | 'query.save' | 'load' | 'calculate' | 'portfolio.value' | 'portfolio.propose' | 'dashboard.feeds' | 'report.create' | 'report.read' | 'report.export' | 'apply' | 'monitor.create';
 export interface FinanceGuideStep {
   tool: FinanceGuideTool;
@@ -282,9 +282,4 @@ export function financeGuide(topic: string): FinanceGuide | undefined { return F
 /** The layout of a guide's card that these block types follow in order (at most one block left out, none added or reordered), as type:width; null when none does, undefined when the guide sets no layout. The check itself is the canvas's (shared/canvas/fit.ts); Finance passes its guide's layouts. */
 export function financeGuideLayout(topic: string, types: readonly string[]): string[] | null | undefined {
   return canvasLayout(financeGuide(topic)?.layouts, types);
-}
-
-/** When the blocks are not one of the guide's layouts as sent, the card the guide describes that can be made from them (shared/canvas/fit.ts). */
-export function financeGuideFit(topic: string, types: readonly string[]): { order: number[]; slots: string[]; dropped: number[] } | null | undefined {
-  return canvasFit(financeGuide(topic)?.layouts, types);
 }

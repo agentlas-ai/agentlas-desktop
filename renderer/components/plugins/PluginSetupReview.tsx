@@ -3,7 +3,7 @@
 import { BUNDLED_HUB_CATALOG_REVISION, getBundledHubManifest } from "../../../shared/bundled-hub-catalog";
 import { useEffect, useState } from "react";
 import { ipc } from "@/lib/ipc";
-import type { InstalledMcpServer, MarketplaceListing } from "@/lib/types";
+import type { MarketplaceListing } from "@/lib/types";
 import styles from "./PluginSetupReview.module.css";
 
 type ServerDefinition = { name?: string; transport?: string; command?: string; args?: string[]; url?: string; envKeys?: string[]; env?: Record<string, unknown> };
@@ -25,16 +25,6 @@ export function runtimePrerequisite(command: string | null | undefined, ko: bool
   if (executable === "uv" || executable?.startsWith("python")) return ko ? "설정된 Python 실행 환경과 필요한 패키지가 있어야 합니다. 이 명령의 의존성을 먼저 확인하세요." : "The configured Python environment and packages must be available. Review this command's dependencies first.";
   if (executable === "docker") return ko ? "Docker가 필요합니다. 첫 연결 때 지정한 컨테이너 이미지를 준비합니다." : "Docker is required. The specified image is prepared on first connection.";
   return ko ? "이 명령과 필요한 실행 환경을 확인하세요. 연결 버튼을 누르면 로컬에서 실행합니다." : "Review this command and its runtime. Connecting executes it locally.";
-}
-
-export function LocalExecutionReview({ server, ko }: { server: InstalledMcpServer; ko: boolean }) {
-  return <section className={styles.review} aria-label={ko ? "로컬 실행 검토" : "Review local execution"}>
-    <h3>{ko ? "실행할 로컬 패키지" : "Local execution package"}</h3>
-    <code>{executionCommand(server.command, server.args)}</code>
-    <p>{runtimePrerequisite(server.command, ko)}</p>
-    {server.envKeys.length > 0 && <p>{ko ? "필수 키 이름" : "Required key names"}: <code>{server.envKeys.join(", ")}</code></p>}
-    {!server.enabled && <p>{ko ? "아래 버튼을 누르면 이 명령의 실행을 허용하고 연결을 확인합니다." : "The button below authorizes this command and checks the connection."}</p>}
-  </section>;
 }
 
 export function usesLiveSetup(listing: MarketplaceListing): boolean {

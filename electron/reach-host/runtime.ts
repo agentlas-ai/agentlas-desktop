@@ -43,7 +43,7 @@ export async function reachStateDir(): Promise<string> {
   if (process.env.AGENTLAS_REACH_STATE_DIR && path.isAbsolute(process.env.AGENTLAS_REACH_STATE_DIR)) return process.env.AGENTLAS_REACH_STATE_DIR;
   // loaded lazily: the module pulls in the install identity, which the daemon resolves differently
   const { installedPluginsRoot } = await import("../plugins/materialize");
-  return reachStateDirFor(installedPluginsRoot({ configureScience: false }));
+  return reachStateDirFor(installedPluginsRoot());
 }
 
 export function buildRuntime(stateDir: string, over: Partial<ReachRuntime> = {}): ReachRuntime {

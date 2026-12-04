@@ -2,13 +2,8 @@
  * Site-learning core (agentlas.site-learning.v1): pure validation and domain matching for per-site browser
  * learnings (domain-matched notes + typed tools). Design: docs/2026-10-24-browser-site-learnings-design.md.
  *
- * ONE source, two launchers. This block is embedded byte-for-byte in
- *   - the Desktop launcher (browser-cdp-launcher.ts, interpolated into LAUNCHER_SOURCE), and
- *   - the Agentlas-OS launcher (agentlas_cloud/research/adapters/agentlas_browser_launcher.mjs and its two plugin
- *     mirrors, which scripts/sync-adapters.sh keeps identical).
- * The two launchers are independent implementations (contract 24 / writer agentlas-desktop vs contract 10 / writer
- * agentlas-core), so parity is held by marker text, not by a shared import: scripts/test-site-learning-core.cjs
- * compares the marked block in all four places.
+ * This block is embedded byte-for-byte in the Desktop launcher (browser-cdp-launcher.ts, interpolated into
+ * LAUNCHER_SOURCE).
  *
  * Rules the text obeys (docs/2026-10-13-native-harness/04 §6, ratchet scripts/test-no-host-word-judgment.cjs):
  *   - exact grammars only (character classes, lengths, enumerations, URL parsing); no word lists and no meaning
@@ -19,8 +14,8 @@
  *   - no backtick and no dollar-brace sequence (this text lives inside String.raw templates).
  *
  * Prompt modules (docs/PROMPT-COMPOSITION-POLICY.md): the four modules below are declared here, once. The order the
- * launchers inject them in is COMPUTED from these declarations (SITE_LEARNING_RESULT_ORDER) and handed to both
- * launchers as a literal; scripts/test-site-learning-core.cjs compares that literal in every copy. Ledger rows:
+ * launcher injects them in is COMPUTED from these declarations (SITE_LEARNING_RESULT_ORDER) and handed to it as a
+ * literal. Ledger rows:
  * docs/2026-10-13-native-harness/prompt-audit/composition-ledger.json (formula desktop.browser.site-learning.tool-result)
  * and agentlas_desktop/prompt-audit/composition-ledger.json (modules + recipe).
  */

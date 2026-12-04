@@ -12,8 +12,6 @@ export interface InvocationErrorDiagnosticContext {
   phase: "completion-chain-catch" | "undispatched-start" | "runner-catch-all";
   executionSource?: string;
   runtimeKind?: string;
-  scienceProjectId?: string;
-  scienceTurnId?: string;
 }
 
 /** Read only data properties. Diagnostic collection must not invoke an error's
@@ -77,7 +75,7 @@ export function invocationErrorDiagnostic(error: unknown, options: {
     diagnostic.exceptionStackFrames = lines.slice(0, 20).map(line => line.slice(0, 240));
     diagnostic.exceptionStackTruncated = lines.length > 20 || lines.some(line => line.length > 240);
   }
-  for (const field of ["executionSource", "runtimeKind", "scienceProjectId", "scienceTurnId"] as const) {
+  for (const field of ["executionSource", "runtimeKind"] as const) {
     const value = text(options.context[field], 160);
     if (value !== undefined) diagnostic[field] = value;
   }

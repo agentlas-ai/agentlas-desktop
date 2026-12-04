@@ -19,7 +19,6 @@ import {
   applySeatSnapshotToChats,
   dissolveSeat,
   ensureGroupSeatForTaskforce,
-  renameSeat,
   seatSessionCount,
   syncGroupSeatOccupants,
 } from "../store/seats";
@@ -391,15 +390,6 @@ function ensureOneTaskforceForChat(input: { chatId: string; memberAgentIds: stri
 
 type PromotionListener = (event: { chatId: string; taskforceId: string }) => void;
 const promotionListeners = new Set<PromotionListener>();
-/**
- * Called inside the caller's reservation transaction, once, when a one-to-one conversation becomes a group room. The listener (the
- * Main send state machine) holds the preparations that were opened for the room it used to be (state machine row 12: held, room_changed);
- * it must not touch the submission that is being reserved right now. Returns an unsubscribe function.
- */
-export function onOneTaskforcePromoted(listener: PromotionListener): () => void {
-  promotionListeners.add(listener);
-  return () => { promotionListeners.delete(listener); };
-}
 
 export function notifyOneTaskforceFromPreflight(receipt: OneTaskforceReceipt): void {
   emitTaskforceChanged(receipt.id);

@@ -11,7 +11,6 @@ import { builtinEgressReceipt, claudeBuiltinEgressDenial } from "./runtime-built
 import { mcpToolSurfaceDenial } from "../mcp-tools/hephaestus-tool-surface";
 import { recordClaudeCapabilityRequest, recordClaudeCapabilityInit } from "./capability-receipt";
 import { claudeBrowserSurfaceArgs, claudeEngineBrowserEnabled } from "./claude-browser-surface";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 import { waitForRetiredCliExit } from "./retired-cli-exit";
 // Claude Code CLI — 감지 + 실호출.
 // 사용자의 Claude Pro/Max 구독으로 돌아간다 (PRD §3.1 6-A).
@@ -65,7 +64,6 @@ import {
   claudeSessionPool,
   createNdjsonLineReader,
   openClaudeResidentSession,
-  residencyDisabledFor,
   retireClaudeModelSiblings,
   retireSupersededClaudeSessions,
   captureClaudeExecutableOwner,
@@ -372,7 +370,7 @@ export function claudeAgentPackageReadRules(agentId: string | null | undefined, 
  */
 export function claudeInstalledPluginReadRules(platform: NodeJS.Platform = process.platform): string[] {
   let root: string | null = null;
-  try { root = (require("../plugins/materialize") as typeof import("../plugins/materialize")).installedPluginsRoot({ configureScience: false }); } catch { root = null; }
+  try { root = (require("../plugins/materialize") as typeof import("../plugins/materialize")).installedPluginsRoot(); } catch { root = null; }
   if (!root) return [];
   const rules: string[] = [];
   for (const folder of ["skills", "references"]) {
@@ -524,7 +522,7 @@ export function claudePermissionArgs(
   if (permission === "full") return ["--permission-mode", "bypassPermissions"];
   if (permission === "write") {
     // 쓰기 실행은 프로젝트 폴더 밖 임시 파일(/tmp/claude-<uid>/…, TMPDIR)을 쓰려다 "requested permissions
-    // to write … but you haven't granted it yet" 로 헤드리스 거절을 맞았다(Science 연구 실측 2026-09-13,
+    // to write … but you haven't granted it yet" 로 헤드리스 거절을 맞았다(실측 2026-09-13,
 
     return ["--permission-mode", "acceptEdits", ...claudeScratchDirArgs()];
   }
@@ -811,9 +809,6 @@ async function materializeWindowsAgentAppMcpConfig(
   }
 }
 
-// 구형 claude CLI가 --include-partial-messages를 거부하면 false로 전환해(관측한 실행 파일 세대마다
-// 1회 학습) 이후 실행은 플래그 없이 — 메시지 덩어리 스트리밍으로 — 동작한다.
-
 const CANDIDATES = [
   // Windows: `.cmd`/`.exe`를 bare `claude`보다 먼저 시도한다. bare `claude`는
   // cross-spawn이 PATHEXT로 해석하다 `claude.ps1`을 잡으면 PowerShell 실행정책
@@ -860,8 +855,6 @@ function getExecutable(source?: string, cwd = process.cwd(), env = process.env):
 }
 
 type ClaudeExecutableCapabilities = {
-  includePartialMessagesSupported: boolean;
-  residencySupported: boolean;
   /** This executable refused the mcp_set_servers control request: a resident keeps its per-invocation MCP config identity. */
   mcpSwapUnsupported?: boolean;
   efforts?: Array<{ id: string; label: string }>;
@@ -871,7 +864,7 @@ const executableCapabilities = new Map<string, ClaudeExecutableCapabilities>();
 function capabilitiesFor(identity: CliExecutableIdentity): ClaudeExecutableCapabilities {
   let capabilities = executableCapabilities.get(identity.generation);
   if (!capabilities) {
-    capabilities = { includePartialMessagesSupported: true, residencySupported: true };
+    capabilities = {};
     executableCapabilities.set(identity.generation, capabilities);
     if (executableCapabilities.size > 128) executableCapabilities.delete(executableCapabilities.keys().next().value!);
   }
@@ -1154,17 +1147,6 @@ export function claudeFailureFromEvent(
   return prior;
 }
 
-/**
- * 이 CLI 는 `--input-format stream-json` 을 모른다(구형) — 관측한 실행 파일 세대마다 1회 학습해
- * 해당 세대에서 1회성 `-p` 경로를 사용한다. `--include-partial-messages` 학습과 같은 모양.
- */
-
-/** 구형 CLI 판별 — 상주 스폰이 아무 이벤트도 못 내고 죽었을 때 stderr 로만 판정한다. */
-function looksLikeUnknownInputFormat(stderr: string): boolean {
-  // Argument-parser rejection of the flag itself (clap/commander wording), not any message that mentions it.
-  return /input-format/i.test(stderr) && /unknown|unrecognized|unexpected|invalid|no such|not (?:a )?(?:valid|supported|recognized)/i.test(stderr);
-}
-
 /** Result origins (SDKMessageOrigin kinds) raised by work that is not the owner's turn. */
 const CLAUDE_BACKGROUND_ORIGINS = new Set(["task-notification", "observer", "observer-activity", "coordinator"]);
 /** A result or frame the CLI attributes to background work (its origin kind), read from a data property only. */
@@ -1310,7 +1292,6 @@ const runClaudeTurn = async (
   allowResidency: boolean,
   observeNativeFile: NativeFileProofObserver,
 ): Promise<RunnerResult> => {
-  assertScienceRecoveryRequest(req, "claude-code");
   // Tool-call evidence of this attempt for the shared normal-end rule (R-065).
   const toolEvidence = trackReportedToolCalls(events);
   events = toolEvidence.events;
@@ -1326,7 +1307,7 @@ const runClaudeTurn = async (
   // Canonical host identity only keys resident/cache resources. Observable
   // chat ids, approval closures, effects and runtime-session FK rows stay actual.
   const canonicalContextKey = req.agentContext && !req.minimalObservation && !req.untrustedNoTools
-    && !req.scienceRecoveryCapability && !req.restrictedReadBoundary && !req.judgmentOnly
+    && !req.restrictedReadBoundary && !req.judgmentOnly
     ? agentContextSessionKey(req.agentContext) : undefined;
   const contextChatId = canonicalContextKey ?? req.chatId;
   const executableOwner = req.chatId ? {
@@ -1337,17 +1318,10 @@ const runClaudeTurn = async (
   } : null;
   const retainExecutableOwner = executableOwner && allowResidency
     && !req.untrustedNoTools && !req.workforceRuntimeToolGrant
-    && !residencyDisabledFor(KIND, req.env ?? process.env)
     ? captureClaudeExecutableOwner(executableOwner) : () => true;
 
   // No-tools observations must carry pixels inline; a staged file would require a denied Read tool.
   const inlineNoToolsImages = req.untrustedNoTools && req.images?.length ? req.images : [];
-  if (inlineNoToolsImages.length && !executableState.residencySupported) {
-    return { text: "", turnDelivery: "not-dispatched", failure: {
-      kind: "unsupported", runtime: KIND, source: "marker",
-      providerCode: "claude_no_tools_images_unsupported", message: "claude_no_tools_images_unsupported",
-    } };
-  }
   const stagedImages = inlineNoToolsImages.length
     ? { userPrompt: req.userPrompt, images: [] }
     : await stageCliImageAttachments(req);
@@ -1409,20 +1383,15 @@ const runClaudeTurn = async (
     undefined,
     runReq.surfaceGate,
     "claude-code",
-    runReq.sciencePromptProfile,
     runReq.judgmentOnly === true ? "host-judgment" : undefined,
       undefined,
       runReq.systemPromptComposition,
       runReq.unattendedNoAsk,
       runReq.uiPresentationDecided,
   );
-  const sessionFingerprint = (executableFingerprint: string) => !runReq.untrustedNoTools && runReq.chatId
-    ? systemFingerprint(runReq, executableFingerprint) : null;
-  const fingerprint = sessionFingerprint(executableIdentity.fingerprint);
-  // Read-only: a session an older build saved under the device-number fingerprint (no reboot since) resumes once; the
-  // turn then saves it under `fingerprint` (cli-executable-identity.ts).
-  const savedFingerprintMatches = (saved: string) => saved === fingerprint || saved === sessionFingerprint(executableIdentity.legacyFingerprint);
-  const savedSession = !assertScienceRecoveryRequest(runReq, "claude-code") && !runReq.untrustedNoTools && runReq.chatId
+  const fingerprint = !runReq.untrustedNoTools && runReq.chatId ? systemFingerprint(runReq, executableIdentity.fingerprint) : null;
+  const savedFingerprintMatches = (saved: string) => saved === fingerprint;
+  const savedSession = !runReq.untrustedNoTools && runReq.chatId
     ? getRuntimeSession(runReq.chatId, KIND, runtimeSessionOwnerId, { isolateOwner: isolateRuntimeSessionOwner })
     : null;
   const storedSessionId =
@@ -1728,9 +1697,8 @@ const runClaudeTurn = async (
 
   // stream-json + verbose: tool_use / 텍스트 / 토큰(usage) 이벤트를 NDJSON으로 받아
   // Claude Code식 tool-use 블록 + 토큰 표시를 가능하게 한다.
-  // --include-partial-messages: 텍스트를 메시지 블록 덩어리가 아니라 토큰 델타로 받아
-  // 타자기 스트리밍을 가능하게 한다(미지원 구형 CLI는 close 핸들러에서 자동 폴백).
-  const partialFlagArgs = executableState.includePartialMessagesSupported ? ["--include-partial-messages"] : [];
+  // --include-partial-messages: 텍스트를 메시지 블록 덩어리가 아니라 토큰 델타로 받아 타자기 스트리밍을 가능하게 한다.
+  const partialFlagArgs = ["--include-partial-messages"];
   const systemPromptFileFlag = runReq.untrustedNoTools
     ? "--system-prompt-file"
     : "--append-system-prompt-file";
@@ -1829,8 +1797,6 @@ const runClaudeTurn = async (
   if (resumeSessionId) { try { adoptClaudeSessionIntoProductHome(runEnv, resumeSessionId, runCwd); } catch { /* resume falls back below */ } }
   const residencyEligible =
     allowResidency &&
-    executableState.residencySupported &&
-    !residencyDisabledFor(KIND, runEnv) &&
     !runReq.untrustedNoTools &&
     // Browser and isolated MCP grants are per-turn authority. A resident
     // process must never retain one after this turn has completed.
@@ -1857,8 +1823,6 @@ const runClaudeTurn = async (
    */
   const turnScopedResidency = !residencyEligible &&
     allowResidency &&
-    executableState.residencySupported &&
-    !residencyDisabledFor(KIND, runEnv) &&
     Boolean(runReq.browserOnly || runReq.isolatedMcpConfig || runReq.ephemeralToolGrant) &&
     !runReq.untrustedNoTools && !runReq.singleUse && !runReq.minimalObservation && !runReq.judgmentOnly &&
     !hostAuthorityWorkforce && !req.unattended && Boolean(events.onNativeTurnController) &&
@@ -2009,7 +1973,7 @@ const runClaudeTurn = async (
   /*
    * A reused resident still runs the previous invocation's MCP servers, whose launch handles and capability files Main
    * revoked when that invocation ended. Swap in this invocation's servers (same grant: the pool key matched) and wait for
-   * the acknowledgement before the turn. Identical config bytes (a Science session grant) need no swap. Anything short of
+   * the acknowledgement before the turn. Identical config bytes (a session-scoped grant) need no swap. Anything short of
    * success with no per-server error discards the resident; the turn then runs one-shot with this config, as before.
    */
   if (lease && !lease.fresh && mcpSwap && lease.session.mcpConfigDigest !== mcpSwap.digest) {
@@ -2071,7 +2035,7 @@ const runClaudeTurn = async (
   }
 
   /*
-   * A one-shot turn speaks the same uuid'd stream-json input as a resident one whenever this executable reads it.
+   * A one-shot turn speaks the same uuid'd stream-json input as a resident one.
    * Measured offline on the installed 2.1.302: a uuid'd stream-json message is queued, run and answered before the CLI
    * exits on stdin EOF, and that turn's init, assistant and result frames carry the uuid as user_message_uuid(s); the
    * result of a plain-text prompt carries none. Production 2026-10-18 (Yotube Goal turn fd5f52e7, 1.3.67): a resumed
@@ -2081,7 +2045,7 @@ const runClaudeTurn = async (
    * background subagent finished (28 and 39 minutes), and the last result, a background one, left the pass "uncertain".
    * Both passes went unsettled and the Goal turn failed red with runtime_turn_unsettled.
    */
-  const oneShotJson = !session && executableState.residencySupported;
+  const oneShotJson = !session;
   /** A process of this turn that may outlive its settlement (background work): ended and awaited in finally. */
   let lingeringChild: ChildProcess | null = null;
   /** Background tasks this turn's process still runs (AD-3): visible at the root result, ended with the process. */
@@ -3188,19 +3152,6 @@ const runClaudeTurn = async (
         });
         return;
       }
-      // A resident process that exits on its own argument parser ("unknown option '--input-format'") never read the
-      // turn from stdin: arg parsing precedes any model or tool work, so degrading to the one-shot path cannot act
-      // twice. This must run BEFORE the dispatched-without-result rule below, which would otherwise make a renamed or
-      // removed flag a permanent runtime_turn_unsettled for every turn (G35).
-      if ((session || oneShotJson) && !sawResult && !combined() && !finalText && (!session || session.completedTurns === 0)
-        && looksLikeUnknownInputFormat((stderr || session?.stderrTail || "").slice(-500))) {
-        broken = true;
-        executableState.residencySupported = false;
-        console.warn(`[residency] claude-code degraded to one-shot: ${(stderr || session?.stderrTail || "").slice(-500).trim().slice(0, 200)}`);
-        events.onStatus(`[residency] disabled kind=${KIND} reason=input-format-unsupported`);
-        void runClaudeTurn(req, events, false, observeNativeFile).then(resolve, reject);
-        return;
-      }
       // A resident whose process never started (its spawn failed) read nothing from the pipe the turn was written into.
       const residentNotStarted = turnDispatchAttempted && !sawResult && session?.spawnError
         ? spawnStartFailureRefusal(session.child, session.spawnError, { runtimeKind: KIND, cwd: runCwd, locale: req.locale }) : null;
@@ -3224,13 +3175,6 @@ const runClaudeTurn = async (
       }
       if (session && !sawResult && !combined() && !finalText) {
         broken = true;
-        const why = (stderr || session.stderrTail).slice(-500);
-        if (session.completedTurns === 0 && looksLikeUnknownInputFormat(why)) {
-          // 구형 CLI 는 `--input-format` 자체를 모른다 — 해당 실행 파일 세대에서 1회성 경로로 전환.
-          executableState.residencySupported = false;
-          console.warn(`[residency] claude-code degraded to one-shot: ${why.trim().slice(0, 200)}`);
-          events.onStatus(`[residency] disabled kind=${KIND} reason=input-format-unsupported`);
-        }
         void runClaudeTurn(req, events, false, observeNativeFile).then(resolve, reject);
         return;
       }
@@ -3321,8 +3265,7 @@ const runClaudeTurn = async (
         }
         // 표시 본문은 스트리밍 전사본(모든 assistant 메시지 \n-join) 우선 — result 이벤트의
         // finalText는 '마지막 메시지'만 담아, 이걸 우선하면 도구 사이 중간 해설이 완료 순간
-        // 통째로 사라지고 인터리브 앵커가 전부 틀어진다. finalText는 델타 스트리밍이 전혀
-        // 없었던 폴백(구형 CLI 등)에서만 쓴다.
+        // 통째로 사라지고 인터리브 앵커가 전부 틀어진다. finalText는 스트리밍 전사본이 비었을 때만 쓴다.
         const streamed = combined();
         // Schema-bound runs answer on the structured channel; prose streamed around it is not the answer.
         const display = runReq.outputSchema ? (structuredAnswer ?? (finalText.trim() || streamed)) : (streamed || finalText);
@@ -3419,13 +3362,6 @@ const runClaudeTurn = async (
           // After a connected receipt, never issue a second model request: it
           // could duplicate output/cost after a later provider/runtime error.
           rejectRuntime(new Error("Agent App runtime process exited unsuccessfully."));
-          return;
-        }
-        // 구형 CLI가 --include-partial-messages를 모르면 그 플래그만 빼고 즉시 재시도 —
-        // 델타 스트리밍만 포기하고 채팅 자체는 살린다(전역 1회 학습).
-        if (executableState.includePartialMessagesSupported && /include-partial-messages/i.test(stderr)) {
-          executableState.includePartialMessagesSupported = false;
-          void runClaudeTurn(req, events, false, observeNativeFile).then(resolve, reject);
           return;
         }
         // Build continuation recovery is Main-owned and can change the exact
@@ -3590,7 +3526,6 @@ const runClaudeTurn = async (
           if (echoed.length === 0 && turnUuid) answeredUuids.add(turnUuid);
           dispatchEvent(ev);
           sawResult = true;
-          if (session) session.completedTurns += 1;
           // A direction taken in after this result runs as the next CLI turn: its result ends this runner turn.
           if (unansweredUuids().length > 0 && !req.signal?.aborted) return;
           turnClosing = true;

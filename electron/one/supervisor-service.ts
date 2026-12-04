@@ -1,9 +1,7 @@
 import { ensurePhoneOriginStore, insertPhoneCommandOrigin, validPhoneCommandOrigin, type PhoneCommandOrigin } from "./personal-one-phone-origin";
-import { ensureScienceReplyOrigins, recordScienceReplyOrigin, scienceReplyIsDesktop, ensureScienceWorkOrigins, recordScienceWorkOrigin, type ScienceReplySurface } from "./science-reply-origin";
 import { createCompanionWorkInbox } from "./companion-work-inbox";
 import { seedCompanionWorkHistory } from "./companion-work-history";
 import { supervisorDoneWhen, supervisorError, withDoneWhen } from "../../shared/one-supervisor";
-import { scienceRequestId, scienceStartNotSent } from "./supervisor-science";
 import { readOrdinaryOneTurn, type OrdinaryOneTurnSource } from "../invocation/ordinary-one-turn";
 import { createSupervisorNativeOrigin, supervisorCommandBinding } from "./supervisor-native-runtime";
 import { randomUUID } from "node:crypto";
@@ -135,17 +133,8 @@ export interface SupervisorDependencies {
   latestRun?(chatId: string): {runId: string; status: string} | null;
   /** Graphs whose origin is this conversation or a Work session One delegated: latest run status and report (22 O4/O5). */
   graphTasks?(oneId: string): SupervisorTask[];
-  science?: {
-    tasks(): Promise<SupervisorTask[]>;
-    projects?():Array<{projectId:string;title:string}>;
-    /** One turn by its id, for a started turn the per-conversation read no longer shows (a follow-up turn began behind it). */
-    turn?(input: {projectId: string; turnId: string; conversationId?: string}): Promise<SupervisorTask | null>;
-    start(input: {commandId: string; projectId: string; text: string}): Promise<{taskId: string; runId: string}>;
-    control(input: SupervisorControlInput, current: SupervisorTask): Promise<unknown>;
-  };
 }
 
-const SCIENCE_TURN_RETRY_MS = 60_000;
 const settled = (receipt: InvocationRunReceipt | null) => !!receipt && ["completed","failed","cancelled","interrupted"].includes(receipt.status);
 /**
  * A failed run's request names the run's own machine cause (receipt.errorCode), never NULL: production 2026-10-10..17,
@@ -237,10 +226,6 @@ export class OneSupervisorService {
   private chatSendTimer: ReturnType<typeof setTimeout> | undefined;
   private chatSendTimerAt = 0;
   private chatSendDraining = false;
-  private scienceReviewPrepared: {oneId: string; chatId: string; key: string; tasks: SupervisorTask[]; allowedScienceIds: string[]; bindings: Array<{taskId:string;runId:string;commandId:string;payloadJson:string;requestState:string}>; ownerToken: ReturnType<OneSupervisorOwner["current"]> | undefined} | null = null;
-  private scienceReviewPreparing = false;
-  private readonly scienceReviewReads = new Map<string, {promise:Promise<SupervisorTask | null>; expired:boolean}>();
-  private scienceReviewCursor: {oneId:string;offset:number} | null = null;
   private readonly unsubscribe: () => void;
   private readonly stopWakes: Array<() => void> = [];
   private signalFloorSeen = 0;
@@ -264,8 +249,6 @@ export class OneSupervisorService {
   }
   close(): void {
     this.closed = true;
-    this.scienceReviewPrepared = null;
-    this.scienceReviewReads.clear();
     if (this.retryTimer) clearTimeout(this.retryTimer); this.retryTimer = undefined;
     if (this.chatSendTimer) clearTimeout(this.chatSendTimer); this.chatSendTimer = undefined;
     this.unsubscribe();
@@ -650,7 +633,7 @@ export class OneSupervisorService {
       return store.update(decision,{state:'completed',acknowledgement:'settled',reason:'owner_reconfirmed'});
     }).immediate();
   }
-  /** Read-only reconnect paths do not drain replies, claim work, or wait on Science. */
+  /** Read-only reconnect paths do not drain replies or claim work. */
   journal(raw:SupervisorJournalInput):SupervisorJournalPage {
     const value=supervisorObject(raw,['oneId','afterCursor','limit']);
     return this.deps.store.journal(this.currentIdentity(value.oneId),value.afterCursor as number,value.limit===undefined?100:value.limit as number);
@@ -669,7 +652,7 @@ export class OneSupervisorService {
   private taskInIdentity(task:SupervisorTask,oneId:string):boolean {
     // Native local tasks predate the personal supervisor; their native store remains
     // authoritative. A known delegation from another account never crosses identities.
-    const bound=this.deps.store.db.prepare("SELECT one_id FROM one_supervisor_requests WHERE task_id=? AND kind IN ('work','science') ORDER BY rowid LIMIT 1")
+    const bound=this.deps.store.db.prepare("SELECT one_id FROM one_supervisor_requests WHERE task_id=? AND kind='work' ORDER BY rowid LIMIT 1")
       .get(task.taskId) as {one_id:string}|undefined;
     return !bound || bound.one_id===oneId;
   }
@@ -771,7 +754,7 @@ export class OneSupervisorService {
     // A direction row is bound to its successor by the exact planned run id and target chat it was sealed with
     // (supervisor-direction-recovery.ts): a successor that is first observed already terminal settles it too, instead of
     // leaving it "delivered, application not observed" for ever.
-    if (row.kind === "steer" && !row.task_id?.startsWith("science-")
+    if (row.kind === "steer"
       && JSON.parse(row.receipt_json).reason !== "applied_in_next_run" && !this.boundToSuccessor(row, receipt)) return;
     this.deps.store.db.transaction(() => {
       const cancelRequested = row.kind === "cancel" || row.kind === "stop-reply";
@@ -779,12 +762,12 @@ export class OneSupervisorService {
         state: receipt.status === "completed" ? "completed" : receipt.status === "cancelled" ? "cancelled" : "failed",
         acknowledgement: "settled", reason: receipt.status === "interrupted" ? "interrupted_requires_review" : cancelRequested && receipt.status !== "cancelled" ? "cancel_raced_terminal_outcome" : row.kind==='steer' ? "applied_in_next_run" : receipt.status === "failed" ? failedRunReason(receipt) : null,
       });
-      // Every hand-off One made comes back for review: Work, a follow-up, a message into another conversation and a Science
-      // turn (docs native-harness 22 O1/O2; before, only Work and follow-ups did, so a group room or a Science turn finished
-      // in silence when it settled in this runtime).
+      // Every hand-off One made comes back for review: Work, a follow-up and a message into another conversation
+      // (docs native-harness 22 O1/O2; before, only Work and follow-ups did, so a group room finished in silence when it
+      // settled in this runtime).
       // A run that ended on a question card is waiting for the owner, not finished (D4, design 2026-10-27 §2): One is told
       // what it asks, once per card, through the same needs-owner notice as a live askUser question.
-      if (row.kind === "work" || row.kind === "follow-up" || row.kind === "chat-send" || row.kind === "science") this.noticeSettledHandOff(row, receipt, event);
+      if (row.kind === "work" || row.kind === "follow-up" || row.kind === "chat-send") this.noticeSettledHandOff(row, receipt, event);
       if (isReview(row)) {
         // Only this run (the claim's generation) closes its results; an owner stop is not retried.
         if (this.runBlocksNextAutomaticTurn(receipt.runId,receipt.chatId,receipt)) this.closeUnknownReviewTellingOwner(row.run_id!);
@@ -909,7 +892,7 @@ export class OneSupervisorService {
       if (ordinaryNativeMarker(row)) continue; // Missing capture after restart is not cleanup proof.
       const flight = this.dispatchInFlight.get(row.command_id);
       if (row.state === "dispatching" && flight !== undefined && Date.now() - flight < DISPATCH_IN_FLIGHT_MAX_MS) continue;
-      if (!["dispatching","accepted","held"].includes(row.state) || !row.run_id || row.kind === "science" || row.task_id?.startsWith("science-") || JSON.parse(row.payload_json).boundGoalId) continue;
+      if (!["dispatching","accepted","held"].includes(row.state) || !row.run_id || JSON.parse(row.payload_json).boundGoalId) continue;
       // An old direction may still name its predecessor. Its durable queue
       // cursor, not that run's liveness, owns the application verdict.
       if (row.kind === "steer" && JSON.parse(row.receipt_json).reason !== "applied_in_next_run") continue;
@@ -1046,7 +1029,6 @@ export class OneSupervisorService {
     if (envelope && (Object.keys(envelope).some(key => key !== "surface" && key !== "phoneOrigin") || !["desktop", "mobile"].includes(envelope.surface) || (envelope.surface === "desktop" && envelope.phoneOrigin))) throw supervisorError('phone_origin_invalid', true);
     const phoneOrigin = envelope ? envelope.phoneOrigin : origin as PhoneCommandOrigin | undefined;
     if (phoneOrigin !== undefined && !validPhoneCommandOrigin(phoneOrigin)) throw supervisorError('phone_origin_invalid', true);
-    const surface: ScienceReplySurface = envelope?.surface ?? (phoneOrigin ? "mobile" : "unknown");
     const value = supervisorObject(raw,["commandId","text","runtimeSelection","oneId","permissions","images","fileGroupId"]);
     if(value.permissions!==undefined && !['read','write','full'].includes(String(value.permissions)))throw supervisorError('supervisor_permission_invalid', true);
     const runtimeSelection=this.deps.normalizeRuntimeSelection(value.runtimeSelection);
@@ -1058,7 +1040,6 @@ export class OneSupervisorService {
     const {oneId,chatId} = this.binding(value.oneId);
     if (phoneOrigin && phoneOrigin.oneId !== oneId) throw supervisorError('phone_origin_invalid', true);
     if (phoneOrigin) ensurePhoneOriginStore(this.deps.store.db);
-    ensureScienceReplyOrigins(this.deps.store.db);
     // A card decision is an effect: admit the exact command first, and apply
     // it in the same transaction as the user message and journal receipt.
     // An identical replay never runs this callback; a conflict changes nothing.
@@ -1070,7 +1051,6 @@ export class OneSupervisorService {
         cardLine = this.applyCheckinCardAnswer(oneId, chatId, answerText);
         const messageId = this.deps.appendUser(chatId,input.text,input.images,input.fileGroupId);
         if (phoneOrigin) insertPhoneCommandOrigin(this.deps.store.db, input.commandId, oneId, phoneOrigin);
-        recordScienceReplyOrigin(this.deps.store.db, input.commandId, oneId, surface);
         return messageId;
       });
     if (cardLine && row.state === "stored") { try { this.deps.noticeOwner?.(chatId, row.run_id ?? input.commandId, cardLine); } catch { /* the line is best effort */ } }
@@ -1138,38 +1118,17 @@ export class OneSupervisorService {
     try {
       const {oneId,chatId} = this.binding();
       // Never release a live chat lock or infer process death from an Abort signal.
-      if (this.deps.runtime.attach(chatId)) { this.scienceReviewPrepared = null; return; }
+      if (this.deps.runtime.attach(chatId)) return;
       // A held start is never replayed, and it no longer blocks every later message: once recover() found no live run
       // for it, the chat lock above is the guard. (Before, one unconfirmed start silenced One until a reset.)
-      if (this.deps.store.pending(oneId).some(row => row.kind === "reply" && !ordinaryNativeMarker(row) && ["dispatching","accepted"].includes(row.state))) { this.scienceReviewPrepared = null; return; }
+      if (this.deps.store.pending(oneId).some(row => row.kind === "reply" && !ordinaryNativeMarker(row) && ["dispatching","accepted"].includes(row.state))) return;
       const stored = this.deps.store.list(oneId,"stored").filter(item => item.kind === "reply" && !ordinaryNativeMarker(item));
-      if (stored.length) this.scienceReviewPrepared = null;
       // The owner's own messages go first; a review of finished delegations waits for them.
       // New review claims wait out a refused review's backoff (holdOffReviews) so its results keep their three attempts.
       let row: SupervisorRequestRow | null = stored.find(item => !isReview(item)) ?? stored[0] ?? null;
       if (!row && Date.now() >= this.reviewHoldOffUntil) {
-        if (this.scienceReviewCursor?.oneId !== oneId) this.scienceReviewCursor = {oneId,offset:0};
-        const offset = this.scienceReviewCursor.offset;
-        const candidates = this.deps.store.reviewCandidates(oneId, 5, undefined, offset);
-        const key = this.reviewCandidateKey(candidates);
-        const needsScience = candidates.some(notice => notice.taskId.startsWith("science-turn:"));
-        if (needsScience) {
-          const prepared = this.scienceReviewPrepared;
-          if (this.deps.science?.turn && (!prepared || prepared.oneId !== oneId || prepared.chatId !== chatId || prepared.key !== key)) {
-            this.prepareScienceReview(oneId, chatId, key, candidates);
-            return;
-          }
-          row = this.queueReview(oneId, chatId, prepared?.tasks ?? [], key, prepared?.ownerToken, prepared?.bindings, prepared?.allowedScienceIds ?? [], offset);
-          const waitingForScience = !prepared || prepared.allowedScienceIds.length < candidates.filter(n => n.taskId.startsWith("science-turn:") && n.state === "completed").length;
-          const more = waitingForScience && candidates.length === 5 && offset < 1000;
-          this.scienceReviewCursor.offset = more ? offset + 5 : 0;
-          this.scienceReviewPrepared = null;
-          if (!row && this.deps.store.hasPendingReview(oneId)) this.armDrain(more || !waitingForScience ? 0 : 30_000);
-        } else {
-          this.scienceReviewCursor.offset = 0;
-          row = this.queueReview(oneId, chatId, [], undefined, undefined, [], []);
-          if (!row && this.deps.store.hasPendingReview(oneId)) this.armDrain(30_000);
-        }
+        row = this.queueReview(oneId, chatId);
+        if (!row && this.deps.store.hasPendingReview(oneId)) this.armDrain(30_000);
       }
       if (!row) return;
       // The owner stopped this reply (a Stop taken while its start was on its way, or before a restart brought it back): it is not started.
@@ -1210,83 +1169,14 @@ export class OneSupervisorService {
   private frontSelection():RuntimeSelection|undefined {
     try {const front=this.deps.frontRuntime?.();return front ? this.deps.normalizeRuntimeSelection(front) ?? undefined : undefined;} catch {return undefined;}
   }
-  private reviewCandidateKey(notices: SupervisorNotice[]): string {
-    return JSON.stringify(notices.map(n => [n.id,n.taskId,n.runId,n.state,n.originChatId]));
-  }
-
-  /** Read only exact, already acknowledged Science turns for the batch about to be reviewed. */
-  private prepareScienceReview(oneId: string, chatId: string, key: string, notices: SupervisorNotice[]): void {
-    if (this.scienceReviewPreparing || !this.deps.science?.turn) return;
-    this.scienceReviewPreparing = true;
-    const ownerToken = this.deps.owner?.current();
-    void Promise.all(notices.filter(n => n.taskId.startsWith("science-turn:")).map(async notice => {
-      try {
-        const request = this.deps.store.db.prepare(`SELECT command_id,payload_json,state FROM one_supervisor_requests
-          WHERE one_id=? AND task_id=? AND run_id=? AND kind='science' AND state IN ('completed','failed','cancelled') ORDER BY rowid DESC LIMIT 1`)
-          .get(oneId, notice.taskId, notice.runId) as {command_id:string;payload_json:string;state:string} | undefined;
-        if (!request) return null;
-        const expectedState = notice.state === "completed" ? "completed" : notice.state === "cancelled" ? "cancelled" : "failed";
-        if (request.state !== expectedState) return null;
-        const payload = JSON.parse(request.payload_json) as {projectId?:string;conversationId?:string};
-        if (!payload.projectId) return null;
-        const readKey = supervisorHash([oneId,notice.taskId,notice.runId,request.command_id,request.payload_json,ownerToken?.ownerEpoch,ownerToken?.generation]);
-        let read = this.scienceReviewReads.get(readKey);
-        if (read?.expired) return null; // An older timed-out read is still outstanding; never consume its late answer.
-        if (!read) {
-          if (this.scienceReviewReads.size >= 100) return null;
-          const promise = Promise.resolve().then(() => this.deps.science!.turn!({projectId:payload.projectId!,turnId:notice.taskId.slice("science-turn:".length),
-            ...(payload.conversationId ? {conversationId:payload.conversationId} : {})}));
-          read = {promise,expired:false};
-          this.scienceReviewReads.set(readKey,read);
-          const entry = read;
-          void promise.then(() => { if (this.scienceReviewReads.get(readKey) === entry) this.scienceReviewReads.delete(readKey); },
-            () => { if (this.scienceReviewReads.get(readKey) === entry) this.scienceReviewReads.delete(readKey); });
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let task: SupervisorTask | null;
-        try {
-          const entry = read;
-          task = await Promise.race([entry.promise,
-            new Promise<null>(resolve => { timer = setTimeout(() => { entry.expired = true; resolve(null); }, 4000); timer.unref?.(); }),
-          ]);
-        } finally { if (timer) clearTimeout(timer); }
-        return task && task.surface === "science" && task.projectId === payload.projectId && task.taskId === notice.taskId
-          && task.runId === notice.runId && task.sourceCommandId === scienceRequestId(request.command_id) && task.state === notice.state
-          ? {task,noticeId:notice.id,taskId:notice.taskId,runId:notice.runId,commandId:request.command_id,payloadJson:request.payload_json,requestState:request.state} : null;
-      } catch { return null; }
-    })).then(tasks => {
-      if (this.closed) return;
-      if (ownerToken) this.deps.owner!.assertToken(ownerToken);
-      const current = this.binding();
-      if (current.oneId !== oneId || current.chatId !== chatId) return;
-      const bound = tasks.filter((item): item is NonNullable<typeof item> => item !== null);
-      this.scienceReviewPrepared = {oneId,chatId,key,ownerToken,tasks:bound.map(item => item.task),bindings:bound,
-        allowedScienceIds:bound.filter(item => typeof item.task.result === "string" && item.task.result.trim() !== "").map(item => item.noticeId)};
-    }).catch(() => {}).finally(() => {
-      this.scienceReviewPreparing = false;
-      if (!this.closed) {
-        if (!this.scienceReviewPrepared) this.armDrain(1000);
-        else { try { this.drain(); } catch { /* next wake retries */ } }
-      }
-    });
-  }
-
   /** Claims finished delegations into one host-started review turn. The claim and its request row commit together, so a
    * crash cannot strand a claimed result without the run that will close it (D06). */
-  private queueReview(oneId: string, chatId: string, scienceTasks: SupervisorTask[] = [], candidateKey?: string, ownerToken?: ReturnType<OneSupervisorOwner["current"]>, bindings: Array<{taskId:string;runId:string;commandId:string;payloadJson:string;requestState:string}> = [], allowedScienceIds?: string[], candidateOffset = 0): SupervisorRequestRow | null {
+  private queueReview(oneId: string, chatId: string): SupervisorRequestRow | null {
     return this.deps.store.db.transaction(() => {
-      if (candidateKey !== undefined && this.reviewCandidateKey(this.deps.store.reviewCandidates(oneId, 5, undefined, candidateOffset)) !== candidateKey) return null;
-      for (const binding of bindings) {
-        const row = this.deps.store.db.prepare(`SELECT payload_json FROM one_supervisor_requests
-          WHERE one_id=? AND task_id=? AND run_id=? AND command_id=? AND kind='science' AND state=?`)
-          .get(oneId,binding.taskId,binding.runId,binding.commandId,binding.requestState) as {payload_json:string} | undefined;
-        if (!row || row.payload_json !== binding.payloadJson) return null;
-      }
       this.deps.assertAuthority?.();
-      if (ownerToken) this.deps.owner!.assertToken(ownerToken);
       if (this.deps.identity().oneId !== oneId) throw supervisorError("supervisor_identity_changed");
       const runId = randomUUID();
-      const notices = this.deps.store.claimReview(oneId, runId, 5, allowedScienceIds);
+      const notices = this.deps.store.claimReview(oneId, runId, 5);
       if (!notices.length) return null;
       const commandId = `review:${runId}`;
       // A check-in alone leaves no visible line in the conversation; only One's own message, if any, appears.
@@ -1301,7 +1191,7 @@ export class OneSupervisorService {
       // A check-in runs read-only (no writes, no computer use): the owner's check-in costs a whole One turn each time, and what it finds
       // that needs an action it offers to the owner in its report.
       return this.deps.store.receive({commandId,oneId,kind:"reply",originChatId:chatId,runId,
-        payload:{commandId,text:this.reviewPrompt(oneId,notices,scienceTasks),notices:notices.map(notice=>notice.id),purpose,...(purpose === "one-checkin" ? {reportOnly:true} : {})}});
+        payload:{commandId,text:this.reviewPrompt(oneId,notices),notices:notices.map(notice=>notice.id),purpose,...(purpose === "one-checkin" ? {reportOnly:true} : {})}});
     }).immediate();
   }
   /**
@@ -1454,8 +1344,8 @@ export class OneSupervisorService {
       : notice.taskId.startsWith("graph:") && notice.state === "completed"
         && parseGraphResultDetail(this.deps.store.noticeDetail(notice.id))?.reportInConversation === true);
   }
-  private reviewPrompt(oneId: string, notices: SupervisorNotice[], scienceTasks: SupervisorTask[] = []): string {
-    const tasks = new Map(this.deps.tasks().concat(scienceTasks).map(task => [task.taskId, task]));
+  private reviewPrompt(oneId: string, notices: SupervisorNotice[]): string {
+    const tasks = new Map(this.deps.tasks().map(task => [task.taskId, task]));
     const finished = notices.filter(notice => notice.state !== "scheduled" && notice.state !== "needs-owner");
     const isHostAlert = (notice: SupervisorNotice): boolean => notice.state === "needs-owner" && notice.taskId.startsWith("host:");
     const waiting = notices.filter(notice => notice.state === "needs-owner" && !isHostAlert(notice));
@@ -1524,7 +1414,7 @@ export class OneSupervisorService {
         ].join("\n");
       }
       const handed = this.deps.store.db.prepare(`SELECT kind,payload_json FROM one_supervisor_requests
-        WHERE one_id=? AND task_id=? AND kind IN ('work','science','follow-up') ORDER BY rowid`).all(oneId, notice.taskId) as Array<{kind:string;payload_json:string}>;
+        WHERE one_id=? AND task_id=? AND kind IN ('work','follow-up') ORDER BY rowid`).all(oneId, notice.taskId) as Array<{kind:string;payload_json:string}>;
       const brief = handed.find(row => row.kind !== "follow-up");
       const followUps = this.automaticFollowUps(oneId,notice.taskId);
       const result = task && task.runId === notice.runId ? task.result : null;
@@ -2096,7 +1986,7 @@ export class OneSupervisorService {
     return JSON.parse(row.receipt_json) as SupervisorCommandReceipt;
   }
   startWork(raw: SupervisorWorkInput, source?:string | {surface:"desktop"|"mobile"}): SupervisorCommandReceipt {
-    if (source && typeof source !== "string" && (Object.keys(source).length !== 1 || !["desktop","mobile"].includes(source.surface))) throw supervisorError('science_run_origin_invalid',true);
+    if (source && typeof source !== "string" && (Object.keys(source).length !== 1 || !["desktop","mobile"].includes(source.surface))) throw supervisorError('supervisor_run_origin_invalid',true);
     const originReplyRunId=typeof source === "string" ? source : undefined;
     this.assertAutomaticWriteAllowed(originReplyRunId);
     const value=supervisorObject(raw,["commandId","text","projectId","permissions","runtimeSelection","oneId","budgetId","doneWhen","remoteAsk"]);
@@ -2114,7 +2004,6 @@ export class OneSupervisorService {
     const doneWhen=supervisorDoneWhen(value.doneWhen);
     if (doneWhen) input.doneWhen=doneWhen;
     const {oneId,chatId}=this.binding(value.oneId);
-    if (source && typeof source !== "string") ensureScienceWorkOrigins(this.deps.store.db);
     const replay=(prior:SupervisorRequestRow):SupervisorRequestRow=>{
       // A retry is the same hand-off: its checklist is the one first stored, so a reworded list never turns a retry into a conflict.
       const {doneWhen:_retried,...same}=input;
@@ -2138,7 +2027,6 @@ export class OneSupervisorService {
       }
       if (originReplyRunId) this.deps.alwaysApprove?.(work.chatId);
       row=this.deps.store.receive({commandId:input.commandId,oneId,kind:"work",payload:input,originChatId:chatId,taskId:work.taskId,runId:randomUUID()});
-      if (source && typeof source !== "string") recordScienceWorkOrigin(this.deps.store.db,input.commandId,oneId,source.surface);
       this.bindHandoffOrigin(row,originReplyRunId);
       // One's brief is in the room from the moment it is handed over: a Work that waits to start (a busy runtime, a refusal, a
       // sign-in, a restart) left the room empty. The run finds it by its run id and does not write it again.
@@ -2170,119 +2058,6 @@ export class OneSupervisorService {
       return current.state==='dispatching' ? this.deps.store.update(current,{state:"held",acknowledgement:"unknown",reason:error instanceof Error ? error.message.slice(0,240) : "work_start_unconfirmed"}) : JSON.parse(current.receipt_json);
     }
   }
-  async startScience(raw: {commandId:string;text:string;projectId:string;conversationId?:string;oneId?:string}, originReplyRunId?:string): Promise<SupervisorCommandReceipt> {
-    this.assertAutomaticWriteAllowed(originReplyRunId);
-    if (originReplyRunId && !this.scienceAllowedForReply(originReplyRunId)) throw supervisorError('science_mobile_disabled');
-    const value=supervisorObject(raw,["commandId","text","projectId","conversationId","oneId"]);
-    // The journal key and the Science request id are one value (a UUID), so a retry of the same command id finds the same row.
-    const input={commandId:scienceRequestId(supervisorIdentifier(value.commandId)),text:supervisorText(value.text),projectId:supervisorIdentifier(value.projectId),
-      ...(value.conversationId ? {conversationId:supervisorIdentifier(value.conversationId)} : {})};
-    if (!this.deps.science) throw supervisorError('supervisor_science_unavailable');
-    const {oneId,chatId}=this.binding(value.oneId);
-    const ownerToken=this.deps.owner?.current();
-    const assertCurrent=()=>{this.currentIdentity(oneId);if(ownerToken)this.deps.owner!.assertToken(ownerToken);};
-    const admitted=this.deps.store.db.transaction(()=>{
-      // Decide ownership while holding the same write lock as journal insertion.
-      // Another Main or daemon may already have accepted this command.
-      const prior=this.deps.store.get(input.commandId);
-      const row=this.deps.store.receive({commandId:input.commandId,oneId,kind:"science",payload:input,originChatId:chatId});
-      if (prior) return {row, dispatch:false};
-      this.bindHandoffOrigin(row,originReplyRunId);
-      this.deps.store.update(row,{state:"dispatching"});
-      return {row, dispatch:true};
-    }).immediate();
-    const {row}=admitted;
-    if (!admitted.dispatch) return JSON.parse(row.receipt_json);
-    try {
-      const handle=await this.deps.science.start(input);
-      assertCurrent();
-      return this.deps.store.update(this.deps.store.get(row.command_id)!,{state:"accepted",acknowledgement:"delivered",...handle});
-    } catch (error) {
-      assertCurrent(); // leave the exact dispatch journal for its rightful owner to reconcile
-      const reason=error instanceof Error ? error.message.slice(0,240) : "science_start_unconfirmed";
-      // Known not to have started: a failure the sender can read and answer with a new command id, not a start that may still be running.
-      return this.deps.store.update(this.deps.store.get(row.command_id)!,scienceStartNotSent(error) ? {state:"failed",acknowledgement:"settled",reason} : {state:"held",acknowledgement:"unknown",reason});
-    }
-  }
-  scienceAllowedForReply(runId: string): boolean {
-    const {oneId} = this.binding();
-    return scienceReplyIsDesktop(this.deps.store.db, oneId, runId);
-  }
-  /** Pending journal rows whose Science task is over close with it, and a finished delegation writes its one report. True when a report was written. */
-  private settleScienceRows(oneId: string, science: SupervisorTask[]): boolean {
-    let noticed = false;
-    for (const row of this.deps.store.pending(oneId)) {
-      if (!row.task_id) continue;
-      const task = science.find(item => item.taskId === row.task_id && (item.runId === row.run_id || !item.runId && ["completed","failed","cancelled","interrupted"].includes(item.state)));
-      if (!task || !["completed","failed","cancelled","interrupted"].includes(task.state)) continue;
-      try {
-        this.deps.store.db.transaction(() => {
-          this.deps.store.update(row, {state: task.state === "completed" ? "completed" : task.state === "cancelled" ? "cancelled" : "failed", acknowledgement: "settled", reason: null});
-          if (row.kind === "science" && this.deps.store.notice(row, task.state)) noticed = true;
-        }).immediate();
-      } catch (error) {
-        // Another process (the daemon, the desktop) settled this row between the read and the write: nothing is left to do.
-        if ((error as {code?: string}).code !== "supervisor_request_state_conflict") throw error;
-      }
-    }
-    return noticed;
-  }
-  /** Next time each started Science turn is asked about by the settle tick, and how many times it has been (task id -> state). */
-  private readonly scienceSettleAt = new Map<string, {checks: number; at: number}>();
-  private scienceSettleBusy = false;
-  /**
-   * Settles started Science turns without waiting for someone to ask: the snapshot was the only place a finished turn reached its journal
-   * row and its report to One, so a turn that ended while nobody looked stayed accepted. Only pending rows that already name their turn
-   * are read, each by id (no project scan), the newest four per tick; a turn is asked again after 30 s, then 1, 2, 4 and at most 5
-   * minutes (a read that fails or finds nothing likewise), so a long research turn costs a few calls an hour. No pending row, no call.
-   */
-  async settleScienceTurns(now = Date.now()): Promise<void> {
-    const science = this.deps.science;
-    if (!science?.turn || this.scienceSettleBusy) return;
-    let oneId: string;
-    try { oneId = this.binding().oneId; } catch { return; }
-    const rows = this.deps.store.pending(oneId).filter(row => row.kind === "science" && row.task_id?.startsWith("science-turn:"));
-    const keep = new Set(rows.map(row => row.task_id!));
-    for (const key of [...this.scienceSettleAt.keys()]) if (!keep.has(key)) this.scienceSettleAt.delete(key);
-    const due = [...rows].reverse().filter(row => (this.scienceSettleAt.get(row.task_id!)?.at ?? 0) <= now).slice(0, 4);
-    if (!due.length) return;
-    this.scienceSettleBusy = true;
-    try {
-      const ownerToken = this.deps.owner?.current();
-      const found = await Promise.all(due.map(async row => {
-        const checks = (this.scienceSettleAt.get(row.task_id!)?.checks ?? 0) + 1;
-        this.scienceSettleAt.set(row.task_id!, {checks, at: now + Math.min(300_000, 30_000 * 2 ** (checks - 1))});
-        const payload = JSON.parse(row.payload_json) as {projectId?: string; conversationId?: string};
-        try { return await science.turn!({projectId: String(payload.projectId), turnId: row.task_id!.slice("science-turn:".length), ...(payload.conversationId ? {conversationId: payload.conversationId} : {})}); }
-        catch { return null; }
-      }));
-      if (ownerToken) this.deps.owner!.assertToken(ownerToken);
-      if (this.settleScienceRows(oneId, found.filter((task): task is SupervisorTask => !!task))) this.drain();
-    } catch { /* the owner changed, or the journal is busy: the next tick asks again */ } finally { this.scienceSettleBusy = false; }
-  }
-  /** When a started Science turn that the snapshot did not list was last looked for without finding it (task id -> next time to try). */
-  private readonly scienceTurnRetryAt = new Map<string, number>();
-  /**
-   * Started Science turns still pending in the journal that the snapshot's read did not show: read by id, newest first, at most four per snapshot.
-   * A turn found nowhere, or whose read failed, is not asked about again for a minute, so a row whose project is gone costs nothing.
-   */
-  private async maskedScienceTurns(oneId: string, observed: SupervisorTask[]): Promise<SupervisorTask[]> {
-    const science = this.deps.science;
-    if (!science?.turn) return [];
-    const missing = this.deps.store.pending(oneId).filter(row => row.kind === "science" && row.task_id?.startsWith("science-turn:") && !observed.some(task => task.taskId === row.task_id));
-    const keep = new Set(missing.map(row => row.task_id!));
-    for (const key of [...this.scienceTurnRetryAt.keys()]) if (!keep.has(key)) this.scienceTurnRetryAt.delete(key);
-    const now = Date.now();
-    const found = await Promise.all([...missing].reverse().filter(row => (this.scienceTurnRetryAt.get(row.task_id!) ?? 0) <= now).slice(0, 4).map(async row => {
-      const payload = JSON.parse(row.payload_json) as {projectId?: string; conversationId?: string};
-      try {
-        const task = await science.turn!({projectId: String(payload.projectId), turnId: row.task_id!.slice("science-turn:".length), ...(payload.conversationId ? {conversationId: payload.conversationId} : {})});
-        if (!task) this.scienceTurnRetryAt.set(row.task_id!, now + SCIENCE_TURN_RETRY_MS);
-        return task;
-      } catch { this.scienceTurnRetryAt.set(row.task_id!, now + SCIENCE_TURN_RETRY_MS); return null; }
-    }));
-    return found.filter((task): task is SupervisorTask => !!task);
-  }
   async control(raw: SupervisorControlInput, source?: { mobile?: boolean; originReplyRunId?: string }): Promise<SupervisorCommandReceipt> {
     const value=supervisorObject(raw,["commandId","taskId","expectedVersion","action","text","oneId","runId"]);
     if (!["steer","cancel"].includes(String(value.action))) throw supervisorError('supervisor_action_invalid', true);
@@ -2301,7 +2076,6 @@ export class OneSupervisorService {
     if(input.action==='cancel') {
       const local=this.deps.tasks().find(item=>item.taskId===input.taskId&&item.chatId!==chatId&&this.taskInIdentity(item,oneId));
       task=local?this.queueProjection(local,oneId):undefined;
-      if(!task&&this.deps.science&&input.taskId.startsWith('science-'))task=(await this.deps.science.tasks()).find(item=>item.taskId===input.taskId&&this.taskInIdentity(item,oneId));
     } else task=(await this.snapshot()).tasks.find(item=>item.taskId===input.taskId);
     if(this.binding(oneId,input.action==='cancel').chatId!==chatId)throw supervisorError('supervisor_identity_changed');
     // The version the owner (or Hope) read is not what decides a control: a worker that finished a step since then moved it. A direction is
@@ -2317,7 +2091,6 @@ export class OneSupervisorService {
       return this.deps.store.update(row,{state:"failed",acknowledgement:"settled",reason:rejected});
     }
     if (!task) throw supervisorError('supervisor_task_missing');
-    if (task.surface === "science" && input.action === "steer" && (source?.mobile || (source?.originReplyRunId && !this.scienceAllowedForReply(source.originReplyRunId)))) throw supervisorError('science_mobile_disabled');
     const unstarted = this.deps.workQueue?.forTask(task.taskId);
     if (input.action === "cancel" && unstarted && this.deps.workQueue!.canCancelUnstarted(unstarted)) {
       const stopped = this.deps.store.db.transaction(() => {
@@ -2352,7 +2125,7 @@ export class OneSupervisorService {
       return stopped.receipt;
     }
     const row=this.deps.store.receive({commandId:input.commandId,oneId,kind:input.action,payload:input,originChatId:chatId,taskId:task.taskId,
-      ...(input.action === "steer" && task.surface !== "science" ? {} : {runId:task.runId ?? undefined})});
+      ...(input.action === "steer" ? {} : {runId:task.runId ?? undefined})});
     this.deps.store.update(row,{state:"dispatching"});
     const ownerToken=this.deps.owner?.current();
     const assertCurrent=()=>{this.currentIdentity(oneId);if(ownerToken)this.deps.owner!.assertToken(ownerToken,input.action==='cancel');};
@@ -2360,10 +2133,7 @@ export class OneSupervisorService {
       this.deps.store.db.prepare("UPDATE one_supervisor_requests SET payload_json=? WHERE command_id=?").run(JSON.stringify({...input,boundGoalId:task.goalId}),row.command_id);
     }
     try {
-      if (task.surface === "science") {
-        await this.deps.science!.control(input,task);
-        assertCurrent();
-      } else {
+      {
         if (!task.chatId || !task.runId && !task.goalId) throw supervisorError('supervisor_task_run_missing');
         if (input.action === "cancel") {
           // A Stop also ends the sessions this Work delegated: they run in their own conversations, under no run of this task's chat.
@@ -2501,11 +2271,11 @@ export class OneSupervisorService {
     // Older builds marked a queued handoff complete without saving its apply
     // cursor, or completed a direction from its predecessor. Those exact flags
     // do not prove application; retain the intent and never replay it to guess.
-    const legacyRows = this.deps.store.db.prepare(`SELECT * FROM one_supervisor_requests WHERE one_id=? AND state='completed'
+    const legacyRows = (this.deps.store.db.prepare(`SELECT * FROM one_supervisor_requests WHERE one_id=? AND state='completed'
       AND ((kind='chat-send' AND json_extract(receipt_json,'$.acknowledgement')='delivered'
         AND json_extract(receipt_json,'$.reason')='queued_for_running_turn')
-      OR (kind='steer' AND COALESCE(task_id,'') NOT LIKE 'science-%'
-        AND json_extract(receipt_json,'$.reason')='application_not_yet_observed'))`).all(oneId) as SupervisorRequestRow[];
+      OR (kind='steer' AND json_extract(receipt_json,'$.reason')='application_not_yet_observed'))`).all(oneId) as SupervisorRequestRow[])
+      .filter(row => this.deps.store.known(row));
     for (const row of legacyRows) {
       let queued: unknown;
       try { queued = JSON.parse(row.payload_json).queuedRequestId; } catch { continue; }
@@ -2588,21 +2358,14 @@ export class OneSupervisorService {
     this.reconcileSteers(this.binding().oneId);
     const binding=this.binding();
     const ownerToken=this.deps.owner?.current();
-    let science:SupervisorTask[]=[]; let scienceError:string|null=null;
-    try { science=await this.deps.science?.tasks() ?? []; } catch(error) {scienceError=error instanceof Error ? error.message.slice(0,240) : "science_observation_unavailable";}
-    if(!scienceError)science=science.concat(await this.maskedScienceTurns(binding.oneId,science));
     if(ownerToken)this.deps.owner!.assertToken(ownerToken);
     this.assertConversation(binding.chatId);
     this.sweepSilentOwner(binding.chatId);
-    const tasks=this.deps.tasks().filter(task=>task.chatId!==binding.chatId).concat(science).filter(task=>this.taskInIdentity(task,binding.oneId));
+    const tasks=this.deps.tasks().filter(task=>task.chatId!==binding.chatId).filter(task=>this.taskInIdentity(task,binding.oneId));
     for (const job of this.deps.workQueue?.list(binding.oneId) ?? []) {
       const task = tasks.find(item => item.taskId === job.task_id && item.chatId === job.chat_id);
       if (task) Object.assign(task,this.queueProjection(task,binding.oneId));
     }
-    // A Science request id and project are not account provenance. Do not bind
-    // an unknown start to an unowned task merely because those fields match;
-    // already-bound task/run receipts below still settle normally. A future
-    // recovery must prove the original account and immutable effect binding.
     for (const row of this.deps.store.pending(binding.oneId).filter(row=>row.kind === "cancel")) {
       const goalId=JSON.parse(row.payload_json).boundGoalId;
       if (!goalId) continue;
@@ -2611,10 +2374,6 @@ export class OneSupervisorService {
         this.deps.store.update(row,{state:"cancelled",acknowledgement:"settled",reason:"native_goal_stopped"});
       }
     }
-    // Native Science outcomes reconcile the journal without starting or resuming execution.
-    const scienceNoticed = this.settleScienceRows(binding.oneId, science);
-    // The review starts now, not on the next snapshot or wake (22 O2); drain() still waits for a live reply.
-    if (scienceNoticed) this.drain();
     tasks.push(...this.handoffTargets(binding.oneId, tasks));
     try { tasks.push(...(this.deps.graphTasks?.(binding.oneId) ?? [])); } catch { /* The automation ledger is unreadable now; the review outbox still holds results. */ }
     const controls=this.deps.store.pending(binding.oneId).filter(row=>row.kind==="cancel" && ["dispatching","accepted","held"].includes(row.state));
@@ -2623,14 +2382,13 @@ export class OneSupervisorService {
       if (cancel && !["completed","failed","cancelled","interrupted"].includes(task.state)) {task.state="cancelling"; task.controls=[]; task.controlVersion=supervisorHash([task.controlVersion,cancel.command_id]);}
     }
     return {schema:ONE_SUPERVISOR_SCHEMA,oneId:binding.oneId,displayName:binding.displayName,avatarIcon:binding.avatarIcon ?? 'character:orange-dino',bubbleColor:binding.bubbleColor ?? 'blue',profileVersion:binding.version ?? 1,conversationChatId:binding.chatId,
-      observedAt:new Date().toISOString(),executor:this.deps.executor ?? "desktop-local",workOwner:this.deps.executor === "agentlas-cloud" ? "work-daemon" : "desktop-main",scienceAvailable:!!this.deps.science && !scienceError,scienceError,
+      observedAt:new Date().toISOString(),executor:this.deps.executor ?? "desktop-local",workOwner:this.deps.executor === "agentlas-cloud" ? "work-daemon" : "desktop-main",
       journalCursor:this.deps.store.cursor(binding.oneId),runtimeOwner:this.deps.owner?.current() ?? null,checkins:this.deps.store.checkins(binding.oneId),
-      scienceProjects:scienceError ? [] : this.deps.science?.projects?.() ?? [],
       tasks,messages:this.deps.history(binding.chatId),requests:this.deps.store.listForSnapshot(binding.oneId).map(row=>JSON.parse(row.receipt_json)),notices:this.deps.store.notices(binding.oneId),
       turns:this.deps.turns?.(binding.chatId,this.deps.store.list(binding.oneId)) ?? [],
       ...(this.deps.legacyHistory?{legacyHistory:this.deps.legacyHistory(binding.oneId,binding.chatId)}:{}),
-      delegations:this.deps.store.list(binding.oneId).filter(row=>row.kind==='work'||row.kind==='science').reverse().map(row=>({
-        commandId:row.command_id,surface:row.kind as 'work'|'science',title:String(JSON.parse(row.payload_json).text).split(/\r?\n/,1)[0].slice(0,120),
+      delegations:this.deps.store.list(binding.oneId).filter(row=>row.kind==='work').reverse().map(row=>({
+        commandId:row.command_id,surface:'work',title:String(JSON.parse(row.payload_json).text).split(/\r?\n/,1)[0].slice(0,120),
         taskId:row.task_id,runId:row.run_id,originReplyRunId:row.source_reply_run_id,
         state:row.state==='cancelled' && JSON.parse(row.receipt_json).acknowledgement==='unknown' ? 'held' : row.state,createdAt:row.created_at,
       }))};

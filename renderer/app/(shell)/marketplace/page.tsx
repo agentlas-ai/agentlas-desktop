@@ -441,7 +441,7 @@ function MarketplacePage() {
   /* 호출어 복사는 slug 하나면 된다 — 목록 행에서도 같은 알림 경로를 쓰려고 인자를 좁힌다. */
   async function copyHubCall(slug: string) {
     try {
-      await navigator.clipboard.writeText(`/hep-call ${slug}`);
+      await navigator.clipboard.writeText(`/agentlas-network ${slug}`);
       setImportNotice({
         tone: "ok",
         text: ko
@@ -866,7 +866,7 @@ function MarketplacePage() {
                   <span style={{ fontSize: 12, color: "var(--rd-ink-3)" }}>
                     {hepFallback.status === "loading"
                       ? ko ? "Hub 검색 0건 · 엔진에서 후보를 찾는 중…" : "No Hub hits · searching the engine…"
-                      : ko ? "Hub 검색 0건 · 엔진(hep-search) 후보" : "No Hub results · engine (hep-search) candidates"}
+                      : ko ? "Hub 검색 0건 · 엔진 검색 후보" : "No Hub results · engine search candidates"}
                   </span>
                 </div>
                 {hepFallback.status === "done" && hepFallback.items.length === 0 && (
@@ -895,7 +895,7 @@ function MarketplacePage() {
                       )}
                     </div>
                     <RdTag dashed size="s">{item.scope}</RdTag>
-                    <RdTag className="hub-command-chip" dashed size="s">{`/hep-call ${item.slug}`}</RdTag>
+                    <RdTag className="hub-command-chip" dashed size="s">{`/agentlas-network ${item.slug}`}</RdTag>
                     <button
                       type="button"
                       className="btn sm"

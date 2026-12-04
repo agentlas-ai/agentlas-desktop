@@ -385,18 +385,3 @@ export function callControlSocket(
     socket.on("close", () => finish(() => reject(Object.assign(new Error("daemon_control_connection_closed"), { code: "ECONNRESET" }))));
   });
 }
-
-/** 데몬이 지금 떠 있는가 — 클라이언트가 "직접 할지 데몬에 시킬지" 를 정하는 근거. */
-export async function daemonIsReachable(address: string): Promise<boolean> {
-  try {
-    await callControlSocket(address, "daemon.ping", undefined, 2_000);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** 기본 소켓 경로를 계산할 때 쓰는 홈 — 테스트가 갈아끼운다. */
-export function controlSocketHome(): string {
-  return os.homedir();
-}

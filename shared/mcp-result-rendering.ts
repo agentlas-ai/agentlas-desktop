@@ -465,7 +465,3 @@ export function parseMcpResult(raw: string | undefined | null, toolName?: string
   void sawStructuredData;
   return { blocks, isMcpEnvelope, ...(status ? { status } : {}), ...(jobId ? { jobId } : {}), warnings: [...new Set(warnings)].slice(0, 4) };
 }
-
-export function hasMcpResultPreview(raw: string | undefined | null, toolName?: string): boolean {
-  return parseMcpResult(raw, toolName).blocks.length > 0;
-}

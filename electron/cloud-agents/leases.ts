@@ -40,18 +40,6 @@ export async function purchaseAgentLease(_input: AgentLeasePurchaseInput): Promi
   return { ok: false, code: "marketplace_leases_retired", message: "Paid Hub leases are retired." };
 }
 
-export async function listAgentLeases(): Promise<AgentLeaseRow[]> {
-  return [];
-}
-
-export function invalidateAgentLeaseCache(): void {
-  // No lease cache remains after marketplace settlement closure.
-}
-
 export async function listAgentLeasesCached(): Promise<AgentLeaseRow[]> {
   return [];
-}
-
-export async function activeLeasedSlugs(): Promise<Set<string>> {
-  return new Set();
 }

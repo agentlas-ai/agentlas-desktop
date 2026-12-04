@@ -15,7 +15,6 @@ function broadcast(channel: string, value: unknown): void {
     try { window.webContents.send(channel, value); } catch { /* UI viewer loss is not daemon Stop. */ }
   }
 }
-export function nativeGuiObservedActiveChatIds(): string[] { return [...nativeChatIds]; }
 export function combinedInvocationActiveChatIds(): string[] { return [...new Set([...legacyChatIds, ...nativeChatIds, ...recoveredChatIds])]; }
 function publishActiveChats(): void { broadcast("invoke:activeChats", combinedInvocationActiveChatIds()); }
 export function publishNativeRecoveryActiveChats(chatIds: string[]): void { recoveredChatIds = [...chatIds]; publishActiveChats(); }

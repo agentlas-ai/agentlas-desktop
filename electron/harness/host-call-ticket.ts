@@ -49,9 +49,6 @@ export function consumeHostCall(tool: string, args: unknown, now = Date.now()): 
   return false;
 }
 
-/** For a gate. */
-export function hostCallTicketCount(): number { return tickets.size; }
-
 /*
  * What the host DECLARED about each tool of a live bundle for the approval rule: the marks the bridge lists (readOnlyHint, destructiveHint, openWorldHint) and, for a tool the server declares
  * as costing money, `costsMoneyHint`. The MCP SDK drops every annotation key it does not know when it parses a tool list (measured: SDK 1.32.1 keeps four keys and strips `costsMoneyHint`),
@@ -66,7 +63,6 @@ export function hostToolMarks(serverKey: string, tool: string): ApprovalToolAnno
   for (const marks of toolMarks.values()) { const found = marks.get(tool); if (found) return found; }
   return null;
 }
-export function clearHostCallTickets(): void { tickets.clear(); }
 
 /*
  * Contract section 14: the server may list, on the `web__request` tool, the exact API hosts of the services the person saved a key for AND whose public price page bills every call to that person

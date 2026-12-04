@@ -10,7 +10,7 @@ import styles from "./AnswerCards.module.css";
 
 /**
  * What the chat does with the SHAPE of an answer the model has already written (shared/canvas/from-markdown.ts): a table of numbers can be switched to a
- * chart, drawn by the same card renderer as every other card (desktop, phone panel and Science panel read the same HTML). The model is not asked and the
+ * chart, drawn by the same card renderer as every other card (desktop and phone panel read the same HTML). The model is not asked and the
  * text is not changed; the switch only changes how this screen draws it. Off unless a chat answer turns it on (a file preview, a skill page or a
  * notice keeps drawing its tables as they are), and off for a turn that already has a result card of its own (one card, not two).
  */
@@ -19,10 +19,6 @@ const AnswerCardsContext = createContext(false);
 export function AnswerCardsProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   return <AnswerCardsContext.Provider value={enabled}>{children}</AnswerCardsContext.Provider>;
 }
-
-/** On for an answer that has no result card of its own; `instances` are the cards the conversation holds for this reply. */
-export const answerCardsEnabledFor = (instances: readonly { presentation: { viewId: string; fallbackText?: string } }[] | undefined): boolean =>
-  !(instances ?? []).some(isResultCardInstance);
 
 /**
  * The cards a conversation holds, read once per conversation however many answers ask (one `uiList` and one change subscription per chat, shared; the chat

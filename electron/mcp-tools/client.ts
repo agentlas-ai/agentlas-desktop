@@ -884,13 +884,13 @@ export interface McpToolContentResult {
   images: Array<{ mediaType: "image/png" | "image/jpeg"; data: string }>;
   /** Bounded ordinary event payload for the existing result UI; never model input. */
   presentationResult?: string;
-  /** Exact received response for Main: Science opt-in or an omitted presentation original. */
+  /** Exact received response for Main: a host opt-in or an omitted presentation original. */
   rawResult?: Record<string, unknown>;
 }
 
 /** The ordinary adapter keeps its established model admission limits. If presentation omits
  * received bytes, Main retains that original separately. This is not durable artifact storage
- * or an access grant. Science still opts into full text before model projection. */
+ * or an access grant. A host caller may opt into full text before model projection. */
 export function normalizeMcpToolContentResult(value: unknown, maxTextChars: number, retainFullResult = false): McpToolContentResult {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("mcp_tool_result_invalid");
   const res = value as Record<string, unknown>;
@@ -924,7 +924,7 @@ export interface McpToolCallOptions {
   onToolSchemaInvalidated?: () => void;
   timeoutMs?: number;
   maxTextChars?: number;
-  /** Main-owned Science opt-in; preserve the received result before model projection. */
+  /** Main-owned opt-in; preserve the received result before model projection. */
   retainFullResult?: true;
   signal?: AbortSignal;
   /** Called once right before tools/call is written: from then on the call may have happened, so a caller that tied

@@ -139,9 +139,6 @@ export function ticketRulesLoaded(): boolean { return rules() !== null; }
 
 /** The exact tool text of the loaded ruleset, or null. */
 export function ticketToolText(): string | null { return rules()?.tk.tool.text ?? null; }
-export function ticketToolName(): string { return rules()?.tk.tool.name ?? "memory_ticket"; }
-export function ticketToolAliases(): string[] { return rules()?.tk.tool.aliases ?? ["memory_note"]; }
-export function ticketMaxTickets(): number { return rules()?.tk.tool.maxTickets ?? 5; }
 
 const ACTIONS: TicketAction[] = ["add", "rewrite", "condense", "remove"];
 const SCOPES: TicketScope[] = ["user_identity", "project", "agent_repo"];

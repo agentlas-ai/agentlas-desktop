@@ -209,7 +209,7 @@ export interface McpConfigBuildOptions {
   /** Resolve the same Main claim for every final installed row, including fixed
    * assignments and required-tool unions that did not run a selection probe. */
   nativeScopedSelectionForServer?: (server: Readonly<InstalledMcpServer>) => OneOriginalMcpSelection;
-  /** Main-only personal One reply origin for exact Work/Science handoff attribution. */
+  /** Main-only personal One reply origin for exact Work handoff attribution. */
   supervisorReplyRunId?: string;
   /** Exact host-owned Work main invocation; tool arguments cannot supply it. */
   workSession?: { runId: string; runtimes?: RuntimeStatus[]; runtimeSelection?: RuntimeSelection; workspace?: string };
@@ -247,7 +247,7 @@ export interface McpConfigBuildOptions {
   turnRunId?: string;
   /** Main-minted borrowed Taskforce child; only these capabilities record a send-effect witness. */
   taskForceMailEffectWitness?: boolean;
-  /** Main-minted per-turn tool servers of a product domain (host-tool-servers.ts; Science). Serialized beside the selected
+  /** Main-minted per-turn tool servers (host-tool-servers.ts). Serialized beside the selected
    *  installed servers on the same path; never persisted, never delegated to another host. */
   hostToolServers?: readonly HostToolServer[];
   /** Goal turns: also offer goal_wait / goal_complete from agentlas-turn. */
@@ -255,8 +255,8 @@ export interface McpConfigBuildOptions {
   /** Host-only condition wait capability for a canonical owner outside Chat Goal state.
    * The resolver remains in Main memory; the child receives only goal_wait. */
   turnGoalWaitOnly?: { resolveGoalWait: TurnScopedGoalWaitResolver;
-    /** The turn's other agentlas-turn tools (harness, ask_form) stay: goal_wait is added beside them (a Science author turn
-     *  on the shared chain), instead of being the server's only tool (the old Science bridge's scoped wait server). */
+    /** The turn's other agentlas-turn tools (harness, ask_form) stay: goal_wait is added beside them, instead of being the
+     *  server's only tool. */
     alongside?: true };
   /** Attended runs (a person can answer): also offer ask_form. Never set for unattended or mobile-durable runs. */
   turnAskTool?: true;
@@ -338,7 +338,7 @@ export function agentlasBrowserCodexMainGated(gate: McpConfigBuildOptions["toolG
 }
 
 export interface BrowserApprovalScope {
-  surface: "one" | "work" | "science";
+  surface: "one" | "work";
   chatId: string;
 }
 
@@ -654,62 +654,6 @@ function writePrivateFile(file: string, content: string): void {
   } finally {
     fs.rmSync(temp, { force: true });
   }
-}
-
-function overwriteAndRemovePrivateFile(file: string): void {
-  const fd = fs.openSync(file, "r+");
-  try {
-    const size = fs.fstatSync(fd).size;
-    const zeros = Buffer.alloc(64 * 1024);
-    for (let offset = 0; offset < size; offset += zeros.length) {
-      fs.writeSync(fd, zeros, 0, Math.min(zeros.length, size - offset), offset);
-    }
-    fs.ftruncateSync(fd, 0);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.rmSync(file, { force: true });
-}
-
-/**
- * A pre-Keychain build could serialize an OpenCrab path credential into the
- * generated Claude MCP config. Delete that derived file at startup; it will be
- * recreated from the current registry on the next runtime invocation.
- */
-export function scrubLegacyOpenCrabMcpConfig(): boolean {
-  const dir = userDataPath("mcp");
-  if (!fs.existsSync(dir)) return false;
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(dir);
-  } catch {
-    return false;
-  }
-  const names = entries.filter(
-    (name) => name === "agentlas-mcp.json" || /^agentlas-mcp\.json\.\d+\.[0-9a-f-]+\.tmp$/i.test(name),
-  );
-  let removed = false;
-  let failure: unknown;
-  for (const name of names) {
-    const candidate = path.join(dir, name);
-    try {
-      const stat = fs.lstatSync(candidate);
-      if (!stat.isFile() || stat.isSymbolicLink()) continue;
-      const raw = fs.readFileSync(candidate, "utf8");
-      const containsCredential = /ocm_[A-Za-z0-9_-]{12,}/.test(raw)
-        || /https:\/\/(?:[a-z0-9-]+\.)*opencrab\.sh(?::\d+)?(?:\/|["'\s])/i.test(raw);
-      if (!containsCredential) continue;
-      overwriteAndRemovePrivateFile(candidate);
-      removed = true;
-    } catch (error) {
-      // Keep scanning sibling derived files, then fail closed so startup logs
-      // that at least one candidate could not be proven clean.
-      failure ??= error;
-    }
-  }
-  if (failure) throw failure;
-  return removed;
 }
 
 function ensureMcpChildEnvWrapper(dir: string): string {
@@ -1246,7 +1190,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
       if (s.catalogId === "agentlas-browser" && opts?.toolGate) {
         const scope = opts.toolGate.approvalScope;
         if (!scope || !scope.chatId || scope.chatId !== opts.toolGate.chatId
-          || (scope.surface !== "one" && scope.surface !== "work" && scope.surface !== "science")) {
+          || (scope.surface !== "one" && scope.surface !== "work")) {
           throw new Error("browser-approval-scope-missing");
         }
         browserAuthority = registerBrowserApprovalAuthority({
@@ -1558,7 +1502,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
           toolSurfaces.push(narrowedSurface);
         }
         if (hostServer) {
-          // A slow first launch must not read as "no tools" (the Science child loads a large signed catalogue).
+          // A slow first launch must not read as "no tools" (a child that loads a large catalogue).
           pushCodexConfig(codexConfigArgs, key, "startup_timeout_sec", "120");
           // A server that declares how long one of its tools may take (a connected app on the server: its 60 s plus 5) is not cut by Codex's own 60 s.
           if (typeof hostServer.toolTimeoutSec === "number" && hostServer.toolTimeoutSec > 0) pushCodexConfig(codexConfigArgs, key, "tool_timeout_sec", String(Math.floor(hostServer.toolTimeoutSec)));

@@ -5,7 +5,7 @@ import type Database from "better-sqlite3";
  * 그래프가 아니다").
  *
  * From 897ed935 (06-27, Stormbreaker) and 74c75be3 (08-11, Goal) a turn that ended with work left wrote a hidden
- * prompt automation ("Goal continuation · <chat>", prompt marked STORMBREAKER_LONG_RUN_MARKER, goal_id set) and the
+ * prompt automation ("Goal continuation · <chat>", prompt marked with the long-run marker below, goal_id set) and the
  * host treated an enabled one as the owner of the Goal's next step. On the owner's store (2026-10-20, read-only) 4 of
  * the 5 rows were enabled with next_run_at NULL, so they woke nobody, and "X Marketing" had two rows for one chat.
  * The host already wakes a Goal by itself (InvocationService.scheduleGoalContinuation → blocked-goal sweep), so the
@@ -17,7 +17,7 @@ import type Database from "better-sqlite3";
  * writer of `goal_id` (IPC refuses it: automation_workspace_goal_association_untrusted).
  */
 
-/** Same literal as hephaestus/loop-engineering.ts STORMBREAKER_LONG_RUN_MARKER (a gate asserts they match). */
+/** The literal the old continuation writer put in the prompt (the writer is gone; the value only identifies those rows). */
 export const GOAL_CONTINUATION_PROMPT_MARKER = "<<stormbreaker-long-run>>";
 
 /** SQL predicate over an `automations` row (optional alias) that is a Goal continuation. */

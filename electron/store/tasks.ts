@@ -681,11 +681,6 @@ export function ensurePairingVerificationTask(
   return getCanonicalTask(id) as CanonicalTask;
 }
 
-export function getPairingVerificationTask(hostId: string): CanonicalTask | null {
-  if (!/^host_[a-f0-9]{32}$/.test(hostId)) return null;
-  return listPairingVerificationTasks(hostId)[0] ?? null;
-}
-
 /**
  * Keep independent receipts for concurrently paired devices. The snapshot is
  * bounded, while exact taskId/version matching lets each phone ignore receipts

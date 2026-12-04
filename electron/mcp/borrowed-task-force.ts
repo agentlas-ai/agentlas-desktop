@@ -6,7 +6,6 @@ import { composeDeclaredPrompt, composeDeclaredPromptDetailed, registerDeclaredP
 import { getMeta } from "../store/meta";
 import { borrowedSessionMode, borrowedSessionOutgrewWindow, borrowedWorkerSessionIsShared, borrowedWorkerSessionSeed, planBorrowedWorkerTurn, releaseIdleSharedWorkerSession, placeWorkerTurnContext, runClaimedWorkerTurn, splitWorkerSystemParts } from "./borrowed-worker-session";
 import { dropOwnerNativeSession } from "../runtime/shared-session-drop";
-import { acpDisabledFor } from "../runtime/acp";
 import { runtimeContextWindow } from "../runtime/session-generation";
 import { toolObservationDigest } from "../automation-progress-guard";
 import { selectTaskForceConversationContext } from "./task-force-history";
@@ -102,7 +101,6 @@ import {
   reconcileWorkloadRunnerResult,
   resolveWorkloadAllocationAcrossRuntimes,
   workloadAllocationInventoryPrompt,
-  workloadAllocationPromptExample,
   workloadAllocationReceipt,
   workloadRuntimeInventory,
   workloadRuntimeCatalogContentKey,
@@ -136,7 +134,6 @@ import {
 } from "../invocation/workspace-binding";
 import {
   workforceExecutionContextDigest,
-  workforcePermissionPolicyDigest,
   type WorkforceExecutionContext,
   type WorkforcePermissionPolicy,
   type WorkforceSelectionReceipt,
@@ -985,10 +982,6 @@ function uniqSpecs(specs: BorrowedAgentSpec[] | undefined): BorrowedAgentSpec[] 
     });
   }
   return out;
-}
-
-function taskForceLabel(p: BorrowedTaskForceParams): string {
-  return p.taskForceName?.trim() || "Hub task-force";
 }
 
 function taskForcePrepareStatus(p: BorrowedTaskForceParams, slugs: string[]): string {
@@ -2029,10 +2022,11 @@ export function taskForceCoordinatorReply(text: string): string {
     .trim();
 }
 
-/** Peer reviewers need more evidence than the compact UI preview, while still
+const TASK_FORCE_PEER_CONTEXT_MAX_CHARS = 2_400;
+/** Peer reviewers (and the final synthesis) need more evidence than the compact UI preview, while still
  * avoiding replay of a tool-heavy worker transcript into every reviewer. */
 export function boundedTaskForcePeerContext(text: string): string {
-  return boundedTaskForceText(text, 2_400);
+  return boundedTaskForceText(text, TASK_FORCE_PEER_CONTEXT_MAX_CHARS);
 }
 
 /** A follow-up Taskforce turn must not replay an entire long-lived chat into
@@ -2977,28 +2971,17 @@ function taskForceCallIsProvablyLocal(call: TaskForceObservedOutwardCall): boole
  * "not-attempted" when every outward-class call of the unit is provably local (taskForceCallIsProvablyLocal: navigation, reads,
  * UI-only clicks, read-only shell), "uncertain" otherwise. "uncertain" stays whenever the host cannot show that: a call that
  * commits by name (browser_file_upload, effect_item_record, agent_mail_send/reply) or by declaration (a send/publish/pay/delete
- * click, an external write verb), a shell command or page script it cannot read as read-only, a call list that overflowed its bound,
- * or a runner that reports no tool rows at all (the legacy cursor hand driver, ACP disabled). A worker's own typed `effectState`
+ * click, an external write verb), a shell command or page script it cannot read as read-only, or a call list that overflowed its
+ * bound. A worker's own typed `effectState`
  * never comes through here: it is read as stated. Before this, every required step that said nothing was recorded "uncertain": a
  * step that only opened a page and found the owner signed out ended its turn as a failed run ("완료 여부가 불확실", owner DB
  * 2026-10-30 04:24 and 04:34).
  */
 export function taskForceUnreportedEffectState(input: {
-  calls: readonly TaskForceObservedOutwardCall[]; dropped?: boolean; runtimeKinds?: readonly string[];
+  calls: readonly TaskForceObservedOutwardCall[]; dropped?: boolean;
 }): "not-attempted" | "uncertain" {
   if (input.dropped) return "uncertain";
-  if (taskForceRunnerReportsNoToolRows(input.runtimeKinds)) return "uncertain";
   return input.calls.every(taskForceCallIsProvablyLocal) ? "not-attempted" : "uncertain";
-}
-
-/**
- * A runner that reports no tool rows at all (the legacy cursor hand driver, with ACP disabled): the host sees no call from it, so "no
- * call seen" proves nothing there. One definition for both questions asked of a unit's observed calls: the state of an effect the worker
- * said nothing about (taskForceUnreportedEffectState) and whether the step may be run again after the app's own exception (the team's
- * `unitActedOutward`: a blind runner is treated as having acted, regression review C11).
- */
-export function taskForceRunnerReportsNoToolRows(runtimeKinds: readonly string[] | undefined): boolean {
-  return (runtimeKinds ?? []).some((kind) => kind === "cursor" && acpDisabledFor("cursor"));
 }
 
 export type TaskForceReviewRepairSkip = "step_missing" | "unit_not_completed" | "review_not_completed"
@@ -3800,13 +3783,6 @@ function packetPromptParts(
   ];
 }
 
-export function packetToPrompt(
-  packet: BorrowedInputPacket, originalRequest: string, workforceResponsibility?: WorkforceResponsibility,
-  background = "", typedHandoff = false,
-): string {
-  return composeDeclaredPrompt(packetPromptParts(packet, originalRequest, workforceResponsibility, background, typedHandoff), "\n");
-}
-
 registerDeclaredPromptModule({ id: "taskforce.worker.response-schema", revision: 5, stability: "fixed-policy", changeTriggers: ["release"], order: 0 });
 /**
  * Typed final response, rendered back to the installed appendix/UI contract.
@@ -4405,14 +4381,6 @@ function plannerSystemPromptParts(
   ];
 }
 
-function buildPlannerSystemPrompt(
-  orchestrator: InstalledAgent, orchestratorEffectivePrompt: string | undefined, locale: RuntimeLocale,
-  permission: RunnerRequest["permission"], runtimes: RuntimeStatus[], requireExactRoster: boolean,
-  specs: BorrowedAgentSpec[], semanticSubset = false, nativeOutputSchema = false,
-): string {
-  return composeDeclaredPrompt(plannerSystemPromptParts(orchestrator, orchestratorEffectivePrompt, locale, permission, runtimes, requireExactRoster, specs, semanticSubset, nativeOutputSchema), "\n");
-}
-
 function plannerPromptParts(
   specs: BorrowedAgentSpec[], userPrompt: string, workingFolder?: string | null,
   executionContext?: WorkforceExecutionContext, activeGoalContext?: string, background = "",
@@ -4427,12 +4395,6 @@ function plannerPromptParts(
   ];
 }
 
-export function buildPlannerPrompt(
-  specs: BorrowedAgentSpec[], userPrompt: string, workingFolder?: string | null,
-  executionContext?: WorkforceExecutionContext, activeGoalContext?: string, background = "",
-): string {
-  return composeDeclaredPrompt(plannerPromptParts(specs, userPrompt, workingFolder, executionContext, activeGoalContext, background), "\n");
-}
 
 
 
@@ -4699,13 +4661,6 @@ function borrowedAgentCapabilityPromptParts(
   ];
 }
 
-export function buildBorrowedAgentCapabilityGuidance(
-  allowedTools: readonly string[] | undefined,
-): string | null {
-  const parts = borrowedAgentCapabilityPromptParts(allowedTools);
-  return parts.length ? composeDeclaredPrompt(parts, "\n") : null;
-}
-
 function borrowedAgentDirectivePromptParts(spec: BorrowedAgentSpec, nested?: { node: string; package: string }): DeclaredPromptPart[] {
   const isLocal = spec.source === "installed" || spec.source === "firm" || spec.source === "firm-node";
   if (!nested) return [
@@ -4776,12 +4731,6 @@ function borrowedAgentSystemPromptParts(
   ];
 }
 
-export function buildBorrowedAgentSystemPrompt(
-  spec: BorrowedAgentSpec, permission: RunnerRequest["permission"], materializedMcpTools?: readonly string[],
-): string {
-  return composeDeclaredPrompt(borrowedAgentSystemPromptParts(spec, permission, materializedMcpTools), "\n");
-}
-
 function synthesisSystemPromptParts(
   orchestrator: InstalledAgent, orchestratorEffectivePrompt: string | undefined, locale: RuntimeLocale,
   permission: RunnerRequest["permission"], requireOneSurface: boolean,
@@ -4798,13 +4747,6 @@ function synthesisSystemPromptParts(
     { id: "taskforce.synthesis.system.locale", revision: 1, stability: "configuration", changeTriggers: ["locale"], order: 10, text: locale === "ko" ? "language: Korean" : "language: user's requested language, else request language, else English" },
     { id: "taskforce.synthesis.system.permission", revision: 1, stability: "final-boundary", changeTriggers: ["permission"], order: 0, text: `permission: ${taskForcePermissionLabel(permission)}` },
   ];
-}
-
-function buildSynthesisSystemPrompt(
-  orchestrator: InstalledAgent, orchestratorEffectivePrompt: string | undefined, locale: RuntimeLocale,
-  permission: RunnerRequest["permission"], requireOneSurface: boolean,
-): string {
-  return composeDeclaredPrompt(synthesisSystemPromptParts(orchestrator, orchestratorEffectivePrompt, locale, permission, requireOneSurface), "\n");
 }
 
 function taskForceApprovalGatePromptParts(
@@ -4834,13 +4776,6 @@ function taskForceApprovalGatePromptParts(
   ];
 }
 
-function taskForceApprovalGateSystemPrompt(
-  locale: RuntimeLocale,
-  deferredCount: number,
-): string {
-  return composeDeclaredPrompt(taskForceApprovalGatePromptParts(locale, deferredCount), "\n");
-}
-
 function synthesisPromptParts(input: {
   originalRequest: string; planText: string; packets: BorrowedInputPacket[];
   results: BorrowedAgentResult[]; artifacts: NonNullable<McpInvocationEvent["oneArtifacts"]>;
@@ -4853,17 +4788,11 @@ function synthesisPromptParts(input: {
     { id: "taskforce.synthesis.user.validated-packets", revision: 1, stability: "task-context", changeTriggers: ["plan-revision"], order: 0, text: "Validated dispatch packets (authoritative plan projection):\n" + JSON.stringify(input.packets.map(taskForcePacketModelData)) },
     { id: "taskforce.synthesis.user.output-evidence", revision: 1, stability: "turn-context", changeTriggers: ["attachments"], order: 0, text: "Host-verified One Outputs evidence:\n" + JSON.stringify({ count: input.artifacts.length, artifacts: input.artifacts.map(artifact => ({ label: artifact.label, type: artifact.type, sizeBytes: artifact.sizeBytes })) }) },
     // A step the room marked FAILED carries its typed cause (team-step-settlement.ts), not the runner's prose.
-    { id: "taskforce.synthesis.user.worker-results", revision: 3, stability: "turn-context", changeTriggers: ["plan-revision", "child-result", "model-output"], order: 10, text: "Borrowed agent results:\n" + input.results.map(result => [`## ${result.spec.name} (${result.spec.slug})`, `status: ${result.ok ? "ok" : "failed"}`, result.workforceResponsibility ? `AUTHORITATIVE_WORKFORCE_RESPONSIBILITY: ${JSON.stringify(result.workforceResponsibility)}` : "", !result.ok && result.stepFailure ? `failure: ${JSON.stringify(result.stepFailure)}` : result.text, result.failureReports?.length || result.externalEffects?.some(effect => effect.requiresFollowup) ? JSON.stringify(taskForceFailureReport([result])) : ""].filter(Boolean).join("\n")).join("\n\n") },
+    // A result over the peer-review bound reaches the synthesis as the peers see it (start, end, handoff facts); a shorter one is unchanged.
+    { id: "taskforce.synthesis.user.worker-results", revision: 3, stability: "turn-context", changeTriggers: ["plan-revision", "child-result", "model-output"], order: 10, text: "Borrowed agent results:\n" + input.results.map(result => [`## ${result.spec.name} (${result.spec.slug})`, `status: ${result.ok ? "ok" : "failed"}`, result.workforceResponsibility ? `AUTHORITATIVE_WORKFORCE_RESPONSIBILITY: ${JSON.stringify(result.workforceResponsibility)}` : "", !result.ok && result.stepFailure ? `failure: ${JSON.stringify(result.stepFailure)}` : result.text.length > TASK_FORCE_PEER_CONTEXT_MAX_CHARS ? boundedTaskForcePeerContext(result.text) : result.text, result.failureReports?.length || result.externalEffects?.some(effect => effect.requiresFollowup) ? JSON.stringify(taskForceFailureReport([result])) : ""].filter(Boolean).join("\n")).join("\n\n") },
     { id: "taskforce.synthesis.user.owner-request", revision: 2, stability: "turn-context", changeTriggers: ["owner-input"], order: 20, text: "This turn's request (the one to answer; the conversation above is history):\n" + input.originalRequest },
     { id: "taskforce.synthesis.user.output-boundary", revision: 1, stability: "final-boundary", changeTriggers: ["attachments"], order: 0, text: input.artifacts.length > 0 ? "Outputs: only the files listed above, exact labels" : "Outputs: none bound; never say a file, document, PRD, or artifact was saved, created, attached, shown, or available in Outputs/the output panel" },
   ];
-}
-
-function buildSynthesisPrompt(input: {
-  originalRequest: string; planText: string; packets: BorrowedInputPacket[];
-  results: BorrowedAgentResult[]; artifacts: NonNullable<McpInvocationEvent["oneArtifacts"]>;
-}): string {
-  return composeDeclaredPrompt(synthesisPromptParts(input), "\n");
 }
 
 function requiredSurfaceRepairPromptParts(input: {
@@ -4884,12 +4813,6 @@ function requiredSurfaceRepairPromptParts(input: {
 { id: "taskforce.synthesis.surface-repair.previous", revision: 1, stability: "turn-context", changeTriggers: ["model-output"], order: 10, text: "Previous synthesis to repair:\n" + input.priorSynthesis.slice(0, 24_000) }
   ];
 }
-
-function buildRequiredSurfaceRepairPrompt(input: {
-  locale: RuntimeLocale;
-  originalRequest: string;
-  priorSynthesis: string;
-}): string { return composeDeclaredPrompt(requiredSurfaceRepairPromptParts(input), "\n"); }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -5504,12 +5427,12 @@ taskForceCheckpointPromptPart(p.goalCheckpoint ? compileLongRunCheckpoint(p.goal
     if (observedOutwardCalls.length < 2_000) observedOutwardCalls.push(call);
     else outwardCallsDropped = true;
   };
-  const unitActedOutward = (...runtimeKinds: string[]): { actedOutward?: true } =>
-    outwardCallsDropped || taskForceRunnerReportsNoToolRows([active.kind, ...runtimeKinds]) || taskForceUnitActedOutward({ calls: observedOutwardCalls })
+  const unitActedOutward = (): { actedOutward?: true } =>
+    outwardCallsDropped || taskForceUnitActedOutward({ calls: observedOutwardCalls })
       ? { actedOutward: true } : {};
   /** What a required outside effect the worker said nothing about is recorded as: the host's own observation of this unit's calls. */
-  const unreportedEffectState = (...runtimeKinds: string[]): "not-attempted" | "uncertain" =>
-    taskForceUnreportedEffectState({ calls: observedOutwardCalls, dropped: outwardCallsDropped, runtimeKinds: [active.kind, ...runtimeKinds] });
+  const unreportedEffectState = (): "not-attempted" | "uncertain" =>
+    taskForceUnreportedEffectState({ calls: observedOutwardCalls, dropped: outwardCallsDropped });
   const observedReviewDrafts: TaskForceObservedReviewDraft[] = [];
   const observedMailEffects: TaskForceObservedMailEffect[] = [];
   const recordReviewDrafts = (artifacts: McpInvocationEvent["oneArtifacts"]): void => {
@@ -6132,7 +6055,7 @@ taskForceCheckpointPromptPart(p.goalCheckpoint ? compileLongRunCheckpoint(p.goal
           // A nested worker that did not complete is a failed worker of its team, never the end of the room: the team's
           // manager synthesizes over the workers that finished (same rule as a direct teammate, runBorrowedAgentTurn).
           // The app's own exception is not a provider failure (see the direct catch below): no runtime pool walk, no wrapper guess.
-          const ownException = unitActedOutward(observedWorkerRuntime.kind).actedOutward ? null : taskForceInternalException(error);
+          const ownException = unitActedOutward().actedOutward ? null : taskForceInternalException(error);
           const typedRuntimeFailure = ownException ? null : error instanceof TaskForceRuntimeFailureError ? error
             : error instanceof RuntimeTurnUnsettledError
               ? (() => {
@@ -6459,7 +6382,7 @@ taskForceCheckpointPromptPart(p.goalCheckpoint ? compileLongRunCheckpoint(p.goal
       const sharedCandidate = borrowedWorkerSessionIsShared({
         mode: borrowedSessionMode(getMeta), role, review: taskForcePacketIsReview(packet),
         runtimeKind: observedDirectRuntime.kind, agentAppMode: p.req.agentAppMode === true,
-        acpDisabled: acpDisabledFor(observedDirectRuntime.kind), acpAgentId: observedDirectRuntime.acpAgentId ?? null,
+        acpAgentId: observedDirectRuntime.acpAgentId ?? null,
       });
       // One session takes one turn at a time: a second ready packet of the same agent keeps a session of its own (borrowed-worker-session.ts).
       const sharedSessionBase = taskForceSessionId(p, `borrow:${spec.slug}`);
@@ -6473,7 +6396,7 @@ taskForceCheckpointPromptPart(p.goalCheckpoint ? compileLongRunCheckpoint(p.goal
         observedDirectEscalationAttempt = 1;
         // The worker kept breaking the handoff contract: its shared session holds those replies. Dropped while no parallel packet is in it.
         if (borrowedWorkerSessionIsShared({ mode: borrowedSessionMode(getMeta), role: "worker", review: taskForcePacketIsReview(packet), runtimeKind: active.kind,
-          agentAppMode: p.req.agentAppMode === true, acpDisabled: acpDisabledFor(active.kind), acpAgentId: active.acpAgentId ?? null })) {
+          agentAppMode: p.req.agentAppMode === true, acpAgentId: active.acpAgentId ?? null })) {
           releaseIdleSharedWorkerSession(sharedSessionBase, (ownerId) => dropOwnerNativeSession({ chatId: p.chat.id, kind: active.kind, ownerId, acpAgentId: active.acpAgentId ?? null }));
         }
       }
@@ -6592,7 +6515,7 @@ taskForceCheckpointPromptPart(p.goalCheckpoint ? compileLongRunCheckpoint(p.goal
       ownerScopeKey: p.borrowedCareerOwnerScopeKey ?? activeBorrowedOwnerScopeKey(), signal: link.signal });
     // A first-party sent-mail witness settles only its exact observed choice. Other external choices stay open.
     const { outcome: packetOutcome, applied: appliedOwnerChoices } = settleTaskForceOwnerChoices(
-      candidateOutcome, verifiedMailEffects, packet.externalEffectRequirement, unreportedEffectState(observedDirectRuntime.kind),
+      candidateOutcome, verifiedMailEffects, packet.externalEffectRequirement, unreportedEffectState(),
     );
     // The access request is typed state for the room (liftTaskForceWorkerAccess); its marker line is not room prose.
     const accessNeeded = runtimeOutcome.accessNeeded || curatedOutcome.accessNeeded || directSandboxDeath.observed();
@@ -6716,7 +6639,7 @@ taskForceCheckpointPromptPart(p.goalCheckpoint ? compileLongRunCheckpoint(p.goal
     // The app's own exception (a TypeError, a SQLite driver error, a syscall error) is not a provider failure: the runner wrapper
     // typed it "exit" from its message, which would walk the room's runtime pool and replay the step elsewhere, and could read
     // "login" out of a word in the message. A step that already acted outward keeps the old reading (its effects are unknown).
-    const ownException = unitActedOutward(observedDirectRuntime.kind).actedOutward ? null : taskForceInternalException(err);
+    const ownException = unitActedOutward().actedOutward ? null : taskForceInternalException(err);
     const typedRuntimeFailure = ownException ? null : err instanceof TaskForceRuntimeFailureError ? err
       : (err instanceof ObservedRunnerFailureError && runtimeFailureBlocksReplay(err.failure)) || err instanceof RuntimeTurnUnsettledError
         ? (() => {
@@ -7604,8 +7527,8 @@ async function grantRequestedRunWorkspace(
     payload: { schemaVersion: RUN_WORKSPACE_GRANT_SCHEMA, source: "planner", chip, writeStep, ...payload },
   });
   const bindingSource = p.workspaceBinding?.source ?? null;
-  if (p.req.agentAppMode || p.restrictedReadBoundary || bindingSource === "automation" || bindingSource === "science") {
-    // App/restricted runs have no owner folder authority; an automation or Science run is bound to its own folder.
+  if (p.req.agentAppMode || p.restrictedReadBoundary || bindingSource === "automation") {
+    // App/restricted runs have no owner folder authority; an automation run is bound to its own folder.
     record({ decision: "denied", reason: p.req.agentAppMode ? "agent_app" : p.restrictedReadBoundary ? "restricted_boundary" : "bound_surface" });
     return { params: p, ownerApprovedWrite: false };
   }

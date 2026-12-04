@@ -1,5 +1,4 @@
 import { managedOneConfigured } from "../managed-one/auth";
-import { ownsHostGoalLoop } from "../long-run/host-goal-surface";
 import { normalizeLongRunUsage, readLongRunCostAccounting, type LongRunUsageInput, type LongRunCostAccounting } from "../long-run/budget";
 import { decodeRuntimeEvidence, runtimeEvidencePhase, type RuntimeCorrelation, type RuntimeEvidencePhase } from "../../shared/runtime-evidence";
 import { createHash, randomUUID } from "node:crypto";
@@ -12,6 +11,8 @@ import {
   isLongRunPauseReason,
   resolveNonBlockingGoalStatus,
   isLongRunStatus,
+  isKnownLongRunSurface,
+  KNOWN_LONG_RUN_SURFACE_SQL,
   normalizeLongRunCriteria,
   type ContinuityCapsule,
   type LongRunAttemptState,
@@ -34,13 +35,8 @@ import {
   evaluateSegmentBudget,
   parseSegmentBudgetState,
   startSegmentBudget,
-  observeSegmentUsage,
-  resumeSegmentHostWait,
-  suspendSegmentHostWait,
-  type SegmentBudgetExhaustReason,
   type SegmentBudgetLimits,
   type SegmentBudgetState,
-  type SegmentBudgetUsage,
 } from "../../shared/segment-budget";
 import { GOAL_OWNER_ANSWER_REQUIRED, GOAL_OWNER_HOLD_BLOCKED_REASONS, goalHeldForOwnerAnswer, goalHeldForOwnerGrant } from "../../shared/goal-display-state";
 import { NO_PROGRESS_RETRY_LIMIT, VERIFICATION_NO_PROGRESS_REASON } from "../../shared/long-run-checkpoint";
@@ -52,77 +48,6 @@ import { onRuntimeSignal } from "../runtime/runtime-signals";
 import { invocationProcessOwner } from "./invocation-run-owners";
 import { getChatGoalContract, getChatGoalRevision } from "./chat-goals";
 import { agentRunCwd } from "../runtime/exec";
-import { scienceLongRunId, type ScienceLoopLongRunProjection as CanonicalScienceLoopLongRunProjection } from "agentlas-science/dist/contracts/science-long-run";
-
-// Additive extension contract: the bundled SDK pin can precede the installed Science extension.
-// Keep the validator identical to the canonical SDK contract; no dependency repin is required.
-const SCIENCE_LONG_RUN_PROJECTION_SCHEMA = "agentlas.science-long-run-projection.v2" as const;
-export type ScienceLoopLongRunProjection = CanonicalScienceLoopLongRunProjection & {
-  authorCompletion?: ScienceAuthorCompletionProjection;
-};
-
-export interface ScienceAuthorCompletionProjection {
-  eventId: string;
-  eventSequence: number;
-  sourceVersion: number;
-  sourceStateSha256: string;
-  scientificVerification: "unchecked";
-  record: {
-    schema: "agentlas.science.author-completion-record.v2";
-    authorDeclaredCompletion: true;
-    loopSessionId: string;
-    contractId: string;
-    contractVersion: number;
-    contractContentSha256: string;
-    receipts: readonly { criterionIndex: number; receiptId: string; receiptSha256: string; provenanceSha256: string }[];
-    advisories: readonly { code: string; observed: string; nextAction: string }[];
-    manuscriptWritingChecklist: Record<string, unknown> | null;
-  };
-}
-
-/** Verify the exact canonical declaration, including its limitations, before mirroring it. */
-export function scienceAuthorCompletionProjectionValid(input: ScienceLoopLongRunProjection): boolean {
-  try {
-  const exact = (value: unknown, keys: string[]): value is Record<string, unknown> => Boolean(value && typeof value === "object"
-    && !Array.isArray(value) && Object.keys(value).sort().join("\0") === [...keys].sort().join("\0"));
-  const hash = /^[a-f0-9]{64}$/;
-  const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
-  const declaration = input.authorCompletion;
-  if (input.schema !== SCIENCE_LONG_RUN_PROJECTION_SCHEMA || input.status !== "completed"
-    || !exact(declaration, ["eventId", "eventSequence", "sourceVersion", "sourceStateSha256", "scientificVerification", "record"])
-    || !uuid.test(declaration.eventId) || !Number.isSafeInteger(declaration.eventSequence) || declaration.eventSequence < 1
-    || declaration.eventSequence > input.eventCursor || declaration.sourceVersion !== input.sourceVersion
-    || !Number.isSafeInteger(input.sourceVersion) || input.sourceVersion < 1 || !Number.isSafeInteger(input.eventCursor)
-    || declaration.sourceStateSha256 !== input.sourceStateSha256 || !hash.test(input.sourceStateSha256)
-    || declaration.scientificVerification !== "unchecked") return false;
-  const record = declaration.record;
-  if (!exact(record, ["schema", "authorDeclaredCompletion", "loopSessionId", "contractId", "contractVersion", "contractContentSha256",
-    "receipts", "advisories", "manuscriptWritingChecklist"])
-    || record.schema !== "agentlas.science.author-completion-record.v2" || record.authorDeclaredCompletion !== true
-    || !uuid.test(record.loopSessionId) || !uuid.test(record.contractId)
-    || record.loopSessionId !== input.loopSessionId || record.contractId !== input.contractId
-    || record.contractVersion !== input.contractVersion || !Number.isSafeInteger(record.contractVersion) || record.contractVersion < 1
-    || record.contractContentSha256 !== input.contractContentSha256 || !hash.test(record.contractContentSha256)
-    || !Array.isArray(record.receipts) || !Array.isArray(record.advisories)
-    || record.manuscriptWritingChecklist !== null && (typeof record.manuscriptWritingChecklist !== "object" || Array.isArray(record.manuscriptWritingChecklist))) return false;
-  let previousIndex = -1;
-  for (const receipt of record.receipts) {
-    if (!exact(receipt, ["criterionIndex", "receiptId", "receiptSha256", "provenanceSha256"])
-      || typeof receipt.criterionIndex !== "number" || !Number.isSafeInteger(receipt.criterionIndex) || receipt.criterionIndex <= previousIndex
-      || receipt.criterionIndex >= input.successCriteria.length || typeof receipt.receiptId !== "string" || !uuid.test(receipt.receiptId)
-      || typeof receipt.receiptSha256 !== "string" || !hash.test(receipt.receiptSha256)
-      || typeof receipt.provenanceSha256 !== "string" || !hash.test(receipt.provenanceSha256)) return false;
-    previousIndex = receipt.criterionIndex;
-  }
-  if (record.advisories.some(item => !item || typeof item !== "object" || typeof item.code !== "string"
-    || typeof item.observed !== "string" || typeof item.nextAction !== "string")) return false;
-  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
-    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])])) : value;
-  return typeof input.completionReceiptSetSha256 === "string" && hash.test(input.completionReceiptSetSha256)
-    && createHash("sha256").update(JSON.stringify(canonical(record)), "utf8").digest("hex") === input.completionReceiptSetSha256;
-  } catch { return false; }
-}
-
 export interface LongRunRecord {
   id: string;
   goalId: string;
@@ -132,7 +57,6 @@ export interface LongRunRecord {
   hostOwnerKind: LongRunHostOwnerKind;
   rootChatId: string | null;
   projectId: string | null;
-  scienceJobId: string | null;
   objective: string;
   acceptanceCriteria: string[];
   status: LongRunStatus;
@@ -154,23 +78,6 @@ export interface LongRunRecord {
   startedAt: string | null;
   pausedAt: string | null;
   completedAt: string | null;
-}
-
-export interface LongRunDomainBindingRecord {
-  longRunId: string;
-  domain: "science";
-  objectType: "loop_session";
-  objectId: string;
-  externalProjectId: string;
-  contractId: string | null;
-  contractVersion: number | null;
-  contractContentSha256: string | null;
-  objectVersion: number;
-  stateSha256: string;
-  eventCursor: number;
-  projectionStatus: "current" | "stale" | "error";
-  lastError: string | null;
-  syncedAt: string;
 }
 
 export interface LongRunTaskRecord {
@@ -216,7 +123,6 @@ type LongRunRow = {
   host_owner_kind: LongRunHostOwnerKind;
   root_chat_id: string | null;
   project_id: string | null;
-  science_job_id: string | null;
   objective: string;
   acceptance_criteria_json: string;
   status: string;
@@ -296,8 +202,9 @@ function segmentField(raw: string | null | undefined): { segment?: SegmentBudget
   return segment ? { segment } : {};
 }
 
+/** A row this app cannot read (an unknown status, or a surface it does not know: shared/long-run.ts isKnownLongRunSurface) is skipped. */
 function rowToLongRun(row: LongRunRow | undefined): LongRunRecord | null {
-  if (!row || !isLongRunStatus(row.status)) return null;
+  if (!row || !isLongRunStatus(row.status) || !isKnownLongRunSurface(row.surface)) return null;
   return {
     id: row.id,
     goalId: row.goal_id,
@@ -306,7 +213,6 @@ function rowToLongRun(row: LongRunRow | undefined): LongRunRecord | null {
     executionLocation: row.execution_location,
     rootChatId: row.root_chat_id,
     projectId: row.project_id,
-    scienceJobId: row.science_job_id,
     objective: row.objective,
     acceptanceCriteria: normalizeLongRunCriteria(stringArray(row.acceptance_criteria_json)),
     status: row.status,
@@ -475,7 +381,6 @@ export function createLongRun(input: {
   hostOwnerKind?: LongRunHostOwnerKind;
   rootChatId?: string | null;
   projectId?: string | null;
-  scienceJobId?: string | null;
   objective: string;
   acceptanceCriteria: readonly string[];
   status?: Extract<LongRunStatus, "draft" | "queued" | "running">;
@@ -516,11 +421,11 @@ export function createLongRun(input: {
     db.prepare(
       `INSERT INTO long_runs (
         id, goal_id, idempotency_key, surface, execution_location,
-        root_chat_id, project_id, science_job_id, objective, acceptance_criteria_json,
+        root_chat_id, project_id, objective, acceptance_criteria_json,
         status, runtime_fallback_policy, max_cycles, max_cost_usd,
         wallclock_deadline, max_workers, stall_window, app_instance_id,
         created_at, updated_at, started_at, host_owner_kind
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       goalId,
@@ -529,7 +434,6 @@ export function createLongRun(input: {
       executionLocation,
       input.rootChatId ?? null,
       input.projectId ?? null,
-      input.scienceJobId ?? null,
       objective,
       JSON.stringify(criteria),
       status,
@@ -624,166 +528,6 @@ export function getLongRunByGoalId(goalId: string): LongRunRecord | null {
   return rowToLongRun(row);
 }
 
-export function listLongRuns(input: {
-  statuses?: readonly LongRunStatus[];
-  executionLocation?: LongRunExecutionLocation;
-  limit?: number;
-} = {}): LongRunRecord[] {
-  const clauses: string[] = [];
-  const params: unknown[] = [];
-  if (input.statuses?.length) {
-    clauses.push(`status IN (${input.statuses.map(() => "?").join(",")})`);
-    params.push(...input.statuses);
-  }
-  if (input.executionLocation) {
-    clauses.push("execution_location = ?");
-    params.push(input.executionLocation);
-  }
-  const limit = Math.min(Math.max(Math.floor(input.limit ?? 100), 1), 500);
-  params.push(limit);
-  const rows = getDb().prepare(
-    `SELECT * FROM long_runs ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
-     ORDER BY updated_at DESC LIMIT ?`,
-  ).all(...params) as LongRunRow[];
-  return rows.flatMap((row) => rowToLongRun(row) ?? []);
-}
-
-type LongRunDomainBindingRow = {
-  long_run_id: string;
-  domain: "science";
-  object_type: "loop_session";
-  object_id: string;
-  external_project_id: string;
-  contract_id: string | null;
-  contract_version: number | null;
-  contract_content_sha256: string | null;
-  object_version: number;
-  state_sha256: string;
-  event_cursor: number;
-  projection_status: "current" | "stale" | "error";
-  last_error: string | null;
-  synced_at: string;
-};
-
-function rowToDomainBinding(row: LongRunDomainBindingRow | undefined): LongRunDomainBindingRecord | null {
-  return row ? {
-    longRunId: row.long_run_id,
-    domain: row.domain,
-    objectType: row.object_type,
-    objectId: row.object_id,
-    externalProjectId: row.external_project_id,
-    contractId: row.contract_id,
-    contractVersion: row.contract_version,
-    contractContentSha256: row.contract_content_sha256,
-    objectVersion: row.object_version,
-    stateSha256: row.state_sha256,
-    eventCursor: row.event_cursor,
-    projectionStatus: row.projection_status,
-    lastError: row.last_error,
-    syncedAt: row.synced_at,
-  } : null;
-}
-
-export function getLongRunDomainBinding(longRunId: string): LongRunDomainBindingRecord | null {
-  const row = getDb().prepare("SELECT * FROM long_run_domain_bindings WHERE long_run_id = ?")
-    .get(longRunId.trim()) as LongRunDomainBindingRow | undefined;
-  return rowToDomainBinding(row);
-}
-
-export function upsertLongRunDomainBinding(input: {
-  longRunId: string;
-  domain: "science";
-  objectType: "loop_session";
-  objectId: string;
-  externalProjectId: string;
-  contractId?: string | null;
-  contractVersion?: number | null;
-  contractContentSha256?: string | null;
-  objectVersion: number;
-  stateSha256: string;
-  eventCursor: number;
-  projectionStatus?: "current" | "stale" | "error";
-  lastError?: string | null;
-}): LongRunDomainBindingRecord {
-  const run = getLongRun(input.longRunId);
-  if (!run || run.surface !== "science" || run.scienceJobId !== input.objectId) {
-    throw new Error("science_projection_binding_scope_invalid");
-  }
-  if (!Number.isSafeInteger(input.objectVersion) || input.objectVersion < 1) {
-    throw new TypeError("science_projection_version_invalid");
-  }
-  if (!Number.isSafeInteger(input.eventCursor) || input.eventCursor < 0) {
-    throw new TypeError("science_projection_cursor_invalid");
-  }
-  if (!/^[0-9a-f]{64}$/i.test(input.stateSha256)) throw new TypeError("science_projection_state_hash_invalid");
-  if (input.contractContentSha256 && !/^[0-9a-f]{64}$/i.test(input.contractContentSha256)) {
-    throw new TypeError("science_projection_contract_hash_invalid");
-  }
-  const objectId = requiredText(input.objectId, "science_projection_object_id_required", 240);
-  const externalProjectId = requiredText(input.externalProjectId, "science_projection_project_id_required", 240);
-  const now = new Date().toISOString();
-  const db = getDb();
-  db.transaction(() => {
-    const existing = db.prepare("SELECT * FROM long_run_domain_bindings WHERE long_run_id = ?")
-      .get(run.id) as LongRunDomainBindingRow | undefined;
-    if (existing) {
-      if (existing.domain !== input.domain || existing.object_type !== input.objectType
-        || existing.object_id !== objectId || existing.external_project_id !== externalProjectId) {
-        throw new Error("science_projection_binding_identity_conflict");
-      }
-      if (input.objectVersion < existing.object_version) return;
-      if (input.objectVersion === existing.object_version && input.stateSha256 !== existing.state_sha256) {
-        db.prepare(`UPDATE long_run_domain_bindings
-          SET projection_status = 'error', last_error = 'science_projection_fork', synced_at = ?
-          WHERE long_run_id = ?`).run(now, run.id);
-        return;
-      }
-      db.prepare(`UPDATE long_run_domain_bindings SET
-        contract_id = ?, contract_version = ?, contract_content_sha256 = ?,
-        object_version = ?, state_sha256 = ?, event_cursor = ?,
-        projection_status = ?, last_error = ?, synced_at = ?
-        WHERE long_run_id = ?`).run(
-        input.contractId ?? null,
-        input.contractVersion ?? null,
-        input.contractContentSha256 ?? null,
-        input.objectVersion,
-        input.stateSha256.toLowerCase(),
-        Math.max(existing.event_cursor, input.eventCursor),
-        input.projectionStatus ?? "current",
-        input.lastError?.slice(0, 240) ?? null,
-        now,
-        run.id,
-      );
-      return;
-    }
-    db.prepare(`INSERT INTO long_run_domain_bindings (
-      long_run_id, domain, object_type, object_id, external_project_id,
-      contract_id, contract_version, contract_content_sha256,
-      object_version, state_sha256, event_cursor, projection_status, last_error, synced_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(
-        run.id,
-        input.domain,
-        input.objectType,
-        objectId,
-        externalProjectId,
-        input.contractId ?? null,
-        input.contractVersion ?? null,
-        input.contractContentSha256 ?? null,
-        input.objectVersion,
-        input.stateSha256.toLowerCase(),
-        input.eventCursor,
-        input.projectionStatus ?? "current",
-        input.lastError?.slice(0, 240) ?? null,
-        now,
-      );
-  }).immediate();
-  emitDesktopStoreChange({ entity: "long-run", id: run.id });
-  const binding = getLongRunDomainBinding(run.id);
-  if (!binding) throw new Error("science_projection_binding_readback_failed");
-  return binding;
-}
-
 /*
  * ★Owner stop is a boundary (owner 2026-09-25). A goal the owner/user paused stays paused until the owner
  * resumes it. Before this, a pause landed as a ledger fact only: pausing a `blocked` goal changed nothing,
@@ -830,17 +574,13 @@ export function transitionLongRun(input: {
   actorId?: string | null;
   appInstanceId?: string | null;
   expectedVersion?: number;
-  authority?: "generic" | "science-projection";
 }): LongRunRecord {
   const current = getLongRun(input.runId);
   if (!current) throw new Error(`long_run_not_found:${input.runId}`);
-  if (current.surface === "science" && input.authority !== "science-projection") {
-    throw new Error("science_projection_read_only");
-  }
-  if (input.to === "completed" && current.surface !== "science" && getChatGoalRevision(current.goalId)?.lifecycle === "ongoing") {
+  if (input.to === "completed" && getChatGoalRevision(current.goalId)?.lifecycle === "ongoing") {
     throw new Error("ongoing_goal_requires_user_stop");
   }
-  if (input.to === "completed" && current.surface !== "science"
+  if (input.to === "completed"
     && !require("../long-run/goal-obligation-context").currentGoalObligationsSatisfied(current.goalId)) {
     throw new Error("goal_execution_obligations_unmet");
   }
@@ -879,9 +619,8 @@ export function transitionLongRun(input: {
     throw new Error(LONG_RUN_OWNER_HOLD_CODE);
   }
   // An end state is written by the one close (store/goal-close.ts), never here: the legal-transition and version checks above still apply,
-  // then the close writes the end state with the contract, the chat link, the open tasks and the due line in one transaction. A Science
-  // run is a projection of Science's own state and keeps this function's own write.
-  if (LONG_RUN_TERMINAL_STATUSES.has(input.to) && current.surface !== "science" && !skipped) {
+  // then the close writes the end state with the contract, the chat link, the open tasks and the due line in one transaction.
+  if (LONG_RUN_TERMINAL_STATUSES.has(input.to) && !skipped) {
     (require("./goal-close") as typeof import("./goal-close")).closeGoal(current.goalId, input.to as "completed" | "cancelled" | "failed", "transition", // eslint-disable-line @typescript-eslint/no-require-imports
       { reason: input.reason ?? input.to, actorKind: input.actorKind === "user" ? "user" : "host" });
     const ended = getLongRun(current.id);
@@ -937,14 +676,14 @@ export function transitionLongRun(input: {
  * The run half of closeGoal (store/goal-close.ts), inside its transaction: moves a run that is not ended to completed / cancelled /
  * failed from whatever state it is in (the state machine of transitionLongRun is for the steps a live Goal takes; a close is not a
  * step) and writes the one ledger event. False when the run had already ended (another
- * process closed it first): nothing is written then. Never for a Science run (the caller checks).
+ * process closed it first): nothing is written then. Never for a row of a surface this app does not know.
  */
 export function endLongRunInTransaction(input: { runId: string; from: LongRunStatus; to: "completed" | "cancelled" | "failed"; by: string; reason: string;
   actorKind: "host" | "user"; at: string }): boolean {
   const db = getDb();
   const changed = db.prepare(
     `UPDATE long_runs SET status = ?, pause_reason = NULL, blocked_reason = NULL, paused_at = NULL, completed_at = ?, updated_at = ?, version = version + 1
-     WHERE id = ? AND status NOT IN ('completed','failed','cancelled') AND surface <> 'science'`,
+     WHERE id = ? AND status NOT IN ('completed','failed','cancelled') AND ${KNOWN_LONG_RUN_SURFACE_SQL}`,
   ).run(input.to, input.at, input.at, input.runId);
   if (changed.changes !== 1) return false;
   appendEventInDb({ runId: input.runId, kind: "run.status_changed", actorKind: input.actorKind,
@@ -995,31 +734,6 @@ function closeOpenTasksOfEndedRun(runId: string, now: string): void {
   }
 }
 
-/** Queue independent recovery after an uncertain startup wait. Its specific
- * external action stays unresolved; a user pause/Stop cannot match. */
-export function blockHostPausedClaimedGoalWait(runId: string, expectedVersion: number,
-  reason: "goal_wait_claimed_dispatch_uncertain" | "goal_wait_claimed_binding_changed"): LongRunRecord {
-  if (longRunOwnerHold(runId)) throw new Error(LONG_RUN_OWNER_HOLD_CODE);
-  const db = getDb();
-  db.transaction(() => {
-    const current = getLongRun(runId);
-    if (!current || current.surface === "science" || current.status !== "paused"
-      || !["app_closed", "crash_recovery"].includes(current.pauseReason ?? "")
-      || current.version !== expectedVersion) throw new Error("goal_wait_claimed_recovery_state_changed");
-    const now = new Date().toISOString();
-    const changed = db.prepare(`UPDATE long_runs SET status='queued', pause_reason=NULL, blocked_reason=NULL,
-      paused_at=NULL, updated_at=?, version=version+1 WHERE id=? AND status='paused' AND version=? AND pause_reason IN ('app_closed','crash_recovery')`)
-      .run(now, runId, expectedVersion);
-    if (changed.changes !== 1) throw new Error("goal_wait_claimed_recovery_state_changed");
-    appendEventInDb({ runId, kind: "run.status_changed", actorKind: "host",
-      payload: { from: "paused", to: "queued", skippedStatus: "blocked", reason }, at: now });
-  }).immediate();
-  emitDesktopStoreChange({ entity: "long-run", id: runId });
-  const blocked = getLongRun(runId);
-  if (!blocked) throw new Error("goal_wait_claimed_recovery_readback_failed");
-  return blocked;
-}
-
 /** Ledger kind of the host's "no Goal stays blocked" sweep (owner 2026-09-23). */
 export const BLOCKED_GOAL_SWEEP_EVENT_KIND = "run.blocked_sweep";
 export const BLOCKED_GOAL_SWEEP_SCHEMA = "agentlas.blocked-goal-sweep.v1";
@@ -1065,10 +779,6 @@ export function goalTurnFollowUpPlan(input: { repeats: number; requestedNotBefor
   const requested = input.requestedNotBefore ? Date.parse(input.requestedNotBefore) : Number.NaN;
   const asked = Number.isFinite(requested) ? Math.min(requested - now, 24 * 60 * 60_000) : 0;
   return { nextAt: new Date(now + Math.max(backoff, asked)).toISOString(), requestedBy: asked > backoff ? "model" : "host" };
-}
-
-export function goalTurnFollowUpAt(input: { repeats: number; requestedNotBefore?: string | null; now?: number }): string {
-  return goalTurnFollowUpPlan(input).nextAt;
 }
 
 /** A host-owned retry schedule that no later transition has superseded (a user pause, a new turn, a stop). */
@@ -1132,7 +842,7 @@ export function scheduleBlockedGoalRetry(input: {
     // accept it here so no failed dispatch is left waiting for a person.
     const hostDispatchPause = current?.status === "paused"
       && ["runtime_unavailable", "app_closed", "crash_recovery"].includes(current.pauseReason ?? "");
-    if (!current || current.surface === "science" || current.version !== input.expectedVersion
+    if (!current || current.version !== input.expectedVersion
       || !(["blocked", "queued", "running", "waiting_tool"].includes(current.status) || hostDispatchPause || pendingBlockedGoalRetry(current.id))) throw new Error("blocked_goal_retry_state_changed");
     if (liveLongRunAttemptCount(input.runId)) throw new Error("blocked_goal_retry_controller_live");
     const requestedAt = Date.parse(input.nextAt);
@@ -1193,11 +903,6 @@ function goalRestsOnHostRetry(run: Pick<LongRunRecord, "id" | "status" | "blocke
   return run.status === "waiting_tool" && (run.blockedReason ?? null) === null && pendingBlockedGoalRetry(run.id) !== null;
 }
 
-/** A Goal the host can rest for the owner's answer: running, or resting on its own scheduled retry (holdGoalForOwnerAnswer). */
-export function goalHoldableForOwnerAnswer(run: Pick<LongRunRecord, "id" | "status" | "blockedReason">): boolean {
-  return run.status === "running" || goalRestsOnHostRetry(run);
-}
-
 /**
  * running -> waiting_tool holding for the owner's answer. A Goal the owner stopped is never moved (that hold is the owner's).
  *
@@ -1212,7 +917,7 @@ export function holdGoalForOwnerAnswer(input: { runId: string; expectedVersion?:
   db.transaction(() => {
     const current = getLongRun(input.runId);
     const hostRetryResting = current ? goalRestsOnHostRetry(current) : false;
-    if (!current || current.surface === "science" || (current.status !== "running" && !hostRetryResting)
+    if (!current || (current.status !== "running" && !hostRetryResting)
       || (input.expectedVersion != null && current.version !== input.expectedVersion)) throw new Error("goal_owner_answer_hold_state_changed");
     if (longRunOwnerHold(input.runId)) throw new Error(LONG_RUN_OWNER_HOLD_CODE);
     if (liveLongRunAttemptCount(input.runId)) throw new Error("goal_owner_answer_hold_controller_live");
@@ -1276,7 +981,7 @@ export function queueOwnerHeldGoalForResume(input: { runId: string; appInstanceI
   const db = getDb();
   const queued = db.transaction((): boolean => {
     const current = getLongRun(input.runId);
-    if (!current || current.surface === "science" || !(goalHeldForOwnerAnswer(current) || goalHeldForOwnerGrant(current))) return false;
+    if (!current || !(goalHeldForOwnerAnswer(current) || goalHeldForOwnerGrant(current))) return false;
     if (liveLongRunAttemptCount(input.runId)) return false;
     const now = new Date().toISOString();
     const changed = db.prepare(`UPDATE long_runs SET status='queued', pause_reason=NULL, blocked_reason=NULL, paused_at=NULL,
@@ -1367,7 +1072,7 @@ export function reopenDueBlockedGoalRetry(runId: string, expectedVersion: number
 /** A provider floor is durable across retry consumption, host pauses and restart. */
 export function goalProviderRetryNotBefore(runId: string, now = Date.now()): number | null {
   const current = getLongRun(runId);
-  if (!current || current.surface === "science") return null;
+  if (!current) return null;
   const revision = getChatGoalRevision(current.goalId);
   return revision ? createRuntimeRetryStore(getDb).goalFloor({ goalId: current.goalId, revision: revision.revision }, now)?.until ?? null : null;
 }
@@ -1376,12 +1081,12 @@ export function goalProviderRetryNotBefore(runId: string, now = Date.now()): num
  * calling the failing executor either; it rests the Goal on a host retry schedule (waiting_tool, like every provider wait) for
  * the time after which the retry store admits one probe call (RUNTIME_RETRY_REOPEN_AFTER_MS, 0..5 min of jitter on top so a
  * burst of Goals does not wake together). Null when the Goal is not in a state this may schedule (owner hold, live attempt,
- * Science, finished, or another process moved it first). */
+ * finished, or another process moved it first). */
 export function scheduleGoalRuntimeRetryReopen(runId: string, invocationRunId: string, options: { nowMs?: number; random?: () => number } = {}):
   { nextAt: string } | null {
   const nowMs = options.nowMs ?? Date.now();
   const current = getLongRun(runId);
-  if (!current || current.surface === "science" || !["running", "queued", "waiting_tool", "blocked"].includes(current.status)
+  if (!current || !["running", "queued", "waiting_tool", "blocked"].includes(current.status)
     || longRunOwnerHold(runId) || goalOwnerAnswerHold(runId) || liveLongRunAttemptCount(runId)) return null;
   const jitter = Math.floor(Math.min(0.999999, Math.max(0, (options.random ?? Math.random)())) * 5 * 60_000);
   const nextAt = new Date(nowMs + RUNTIME_RETRY_REOPEN_AFTER_MS + jitter).toISOString();
@@ -1417,7 +1122,7 @@ const RUNTIME_SIGNAL_MIN_SPACING_MS = 3 * 60_000;
  */
 export function pullForwardRuntimeRetryReopens(options: { nowMs?: number } = {}): number {
   const nowMs = options.nowMs ?? Date.now();
-  const rows = getDb().prepare(`SELECT r.id AS runId FROM long_runs r WHERE r.status='waiting_tool' AND r.surface!='science' AND (
+  const rows = getDb().prepare(`SELECT r.id AS runId FROM long_runs r WHERE r.status='waiting_tool' AND r.${KNOWN_LONG_RUN_SURFACE_SQL} AND (
       SELECT json_extract(e.payload_json,'$.fromReason') FROM long_run_events e WHERE e.run_id=r.id AND e.kind=? ORDER BY e.seq DESC LIMIT 1
     ) = 'goal_pass_runtime_retry_reopen'`).all(BLOCKED_GOAL_SWEEP_EVENT_KIND) as { runId: string }[];
   let moved = 0;
@@ -1462,14 +1167,13 @@ onRuntimeSignal(() => {
 export const RUNTIME_RETRY_CLEANUP_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 /** Startup, once per store (idempotent query): a Goal an earlier build paused as `budget` because its runtime retry account was
- * spent (the latest status event says so) goes back onto a retry schedule. Science uses the same pause reason for its segment
- * budget and is never touched; a Goal idle for more than seven days stays paused, so a forgotten Goal does not suddenly resume
+ * spent (the latest status event says so) goes back onto a retry schedule. A Goal idle for more than seven days stays paused, so a forgotten Goal does not suddenly resume
  * its outside effects. Returns the number moved. */
 export function rescheduleExhaustedRuntimeRetryGoals(options: { nowMs?: number; random?: () => number } = {}): number {
   const nowMs = options.nowMs ?? Date.now();
   const since = new Date(nowMs - RUNTIME_RETRY_CLEANUP_WINDOW_MS).toISOString();
   const rows = getDb().prepare(`SELECT r.id AS id FROM long_runs r WHERE r.status='paused' AND r.pause_reason='budget'
-    AND r.surface!='science' AND r.updated_at>=? AND (
+    AND r.${KNOWN_LONG_RUN_SURFACE_SQL} AND r.updated_at>=? AND (
       SELECT json_extract(e.payload_json,'$.reason') FROM long_run_events e
       WHERE e.run_id=r.id AND e.kind='run.status_changed' ORDER BY e.seq DESC LIMIT 1) = 'runtime_retry_budget_exhausted'`)
     .all(since) as { id: string }[];
@@ -1505,7 +1209,6 @@ export const LONG_RUN_BUDGET_EXHAUSTED_CODE = "long_run_budget_exhausted";
 export function resumeLongRunByUser(runId: string, appInstanceId: string, expectedVersion: number): LongRunRecord {
   const current = getLongRun(runId);
   if (!current) throw new Error(`long_run_not_found:${runId}`);
-  if (current.surface === "science") throw new Error("science_projection_read_only");
   if (current.version !== expectedVersion) throw new Error("long_run_resume_version_conflict");
   if (!["paused", "blocked", "queued", "running", "waiting_tool", "verifying", "waiting_user"].includes(current.status)) {
     throw new Error(`long_run_resume_not_allowed:${current.status}`);
@@ -1530,12 +1233,7 @@ export function resumeLongRunByUser(runId: string, appInstanceId: string, expect
 // ── Segment budget (PLAN S7-3) ────────────────────────────────────────────────────────────────────────────────────────────
 // A run that opted in carries a segment allowance (shared/segment-budget.ts). When an allowance is spent the run parks `paused`
 // with pause reason `budget`; the owner extends it (explicit extend, or the ordinary Resume, which extends first) and the next
-// segment starts. A run without a segment is not touched by any of this. Science rows are mirrors of the research loop: the
-// loop's own execution budget decides there, and the projection copies its state in (mirrorScienceSegmentBudget).
-
-export const LONG_RUN_SEGMENT_EXHAUSTED_CODE = "long_run_segment_budget_exhausted";
-
-const SEGMENT_PARKABLE_STATUSES = new Set<LongRunStatus>(["queued", "running", "waiting_worker", "waiting_tool", "waiting_user", "verifying", "pausing"]);
+// segment starts. A run without a segment is not touched by any of this.
 
 function putSegmentInDb(runId: string, state: SegmentBudgetState | null, now: string): void {
   getDb().prepare("UPDATE long_runs SET budget_segment_epoch = ?, budget_segment_json = ?, updated_at = ?, version = version + 1 WHERE id = ?")
@@ -1548,84 +1246,6 @@ function segmentWithRunCounters(state: SegmentBudgetState, run: LongRunRecord): 
   return { ...state, usage: { ...state.usage,
     cycles: Math.max(0, run.cycleCount - state.baseline.cycles),
     costUsd: Math.max(0, run.costUsedUsd - state.baseline.costUsd) } };
-}
-
-/** Opts a run into segment budgeting: segment 1 starts now. A run that has one is extended, never re-begun. */
-export function beginLongRunSegment(input: { runId: string; limits?: Partial<SegmentBudgetLimits>; nowMs?: number }): LongRunRecord {
-  const nowMs = input.nowMs ?? Date.now();
-  const db = getDb();
-  db.transaction(() => {
-    const run = getLongRun(input.runId);
-    if (!run) throw new Error(`long_run_not_found:${input.runId}`);
-    if (!ownsHostGoalLoop(run.surface)) throw new Error("science_projection_read_only");
-    if (LONG_RUN_TERMINAL_STATUSES.has(run.status)) throw new Error(`long_run_segment_terminal:${run.status}`);
-    if (run.budget.segment) throw new Error("long_run_segment_already_begun");
-    const state = startSegmentBudget(null, { nowMs, limits: input.limits, baseline: { cycles: run.cycleCount, costUsd: run.costUsedUsd } });
-    const now = new Date(nowMs).toISOString();
-    putSegmentInDb(run.id, state, now);
-    appendEventInDb({ runId: run.id, kind: "run.segment_budget_started", actorKind: "host", payload: { epoch: state.epoch, limits: state.limits,
-      deadlineAt: state.deadlineAt }, at: now });
-  }).immediate();
-  emitDesktopStoreChange({ entity: "long-run", id: input.runId });
-  return getLongRun(input.runId)!;
-}
-
-/**
- * Re-reads the segment against the clock and the run's counters, records the usage given, and parks the run when an allowance
- * is spent. Parking waits for the live attempt (if any) to end: the run then reads `segment.status === "exhausted"` and
- * `longRunContinueDecision` refuses to continue, and the next call parks it. Nothing happens for a run without a segment.
- */
-export function evaluateLongRunSegment(runId: string, input: { nowMs?: number; usage?: Partial<SegmentBudgetUsage> } = {}):
-  { run: LongRunRecord | null; exhausted: SegmentBudgetExhaustReason | null; parked: boolean } {
-  const nowMs = input.nowMs ?? Date.now();
-  const db = getDb();
-  let changed = false;
-  let parked = false;
-  db.transaction(() => {
-    const run = getLongRun(runId);
-    const segment = run?.budget.segment;
-    if (!run || !segment || !ownsHostGoalLoop(run.surface)) return;
-    const now = new Date(nowMs).toISOString();
-    let next = segmentWithRunCounters(segment, run);
-    if (input.usage) next = observeSegmentUsage(next, input.usage, nowMs);
-    next = evaluateSegmentBudget(next, nowMs);
-    if (JSON.stringify(next) !== JSON.stringify(segment)) {
-      putSegmentInDb(run.id, next, now);
-      changed = true;
-      if (next.status === "exhausted" && segment.status !== "exhausted") {
-        appendEventInDb({ runId: run.id, kind: "run.segment_budget_exhausted", actorKind: "host", payload: { epoch: next.epoch,
-          reason: next.exhaustedReason, usage: next.usage, limits: next.limits }, at: now });
-      }
-    }
-    if (next.status !== "exhausted") return;
-    const fresh = getLongRun(run.id)!;
-    if (!SEGMENT_PARKABLE_STATUSES.has(fresh.status) || liveLongRunAttemptCount(run.id) > 0) return;
-    // No live attempt, so there is no turn to wind down: the run rests between turns and goes straight to paused, as the
-    // app-quit pause does (the pausing step exists to let a running turn stop first).
-    db.prepare("UPDATE long_runs SET status = 'paused', pause_reason = 'budget', paused_at = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?")
-      .run(now, now, run.id, fresh.version);
-    appendEventInDb({ runId: run.id, kind: "run.status_changed", actorKind: "host",
-      payload: { from: fresh.status, to: "paused", reason: "budget", segmentEpoch: next.epoch, segmentReason: next.exhaustedReason }, at: now });
-    parked = true;
-    changed = true;
-  }).immediate();
-  if (changed) emitDesktopStoreChange({ entity: "long-run", id: runId });
-  const run = getLongRun(runId);
-  return { run, exhausted: run?.budget.segment?.status === "exhausted" ? run.budget.segment.exhaustedReason : null, parked };
-}
-
-/** A host scheduling hold is not work: the segment clock stops while it is open and the deadline moves out when it closes. */
-export function setLongRunSegmentHostWait(runId: string, open: boolean, nowMs = Date.now()): LongRunRecord | null {
-  const db = getDb();
-  db.transaction(() => {
-    const run = getLongRun(runId);
-    const segment = run?.budget.segment;
-    if (!run || !segment || !ownsHostGoalLoop(run.surface)) return;
-    const next = open ? suspendSegmentHostWait(segment, nowMs) : resumeSegmentHostWait(segment, nowMs);
-    if (JSON.stringify(next) !== JSON.stringify(segment)) putSegmentInDb(run.id, next, new Date(nowMs).toISOString());
-  }).immediate();
-  emitDesktopStoreChange({ entity: "long-run", id: runId });
-  return getLongRun(runId);
 }
 
 /**
@@ -1641,7 +1261,6 @@ export function extendLongRunSegment(input: { runId: string; requestId: string; 
   db.transaction(() => {
     const run = getLongRun(input.runId);
     if (!run) throw new Error(`long_run_not_found:${input.runId}`);
-    if (!ownsHostGoalLoop(run.surface)) throw new Error("science_projection_read_only");
     const replay = db.prepare("SELECT 1 FROM long_run_events WHERE run_id = ? AND json_extract(payload_json, '$.runtimeEvidence.sourceEventId') = ? LIMIT 1")
       .get(run.id, sourceEventId);
     if (replay) return;
@@ -1668,26 +1287,6 @@ export function extendLongRunSegment(input: { runId: string; requestId: string; 
   }).immediate();
   emitDesktopStoreChange({ entity: "long-run", id: input.runId });
   return getLongRun(input.runId)!;
-}
-
-/**
- * Projection-only: the Science loop's own execution budget decided; this copies its state onto the mirror row so Work, One and
- * the phone read the same segment shape for every surface. Never evaluates, never parks, never starts anything.
- */
-export function mirrorScienceSegmentBudget(runId: string, state: SegmentBudgetState | null): boolean {
-  let wrote = false;
-  const db = getDb();
-  db.transaction(() => {
-    const run = getLongRun(runId);
-    if (!run || ownsHostGoalLoop(run.surface)) throw new Error("science_projection_binding_scope_invalid");
-    const parsed = state ? parseSegmentBudgetState(state) : null;
-    if (state && !parsed) throw new Error("science_projection_segment_budget_invalid");
-    if (JSON.stringify(parsed) === JSON.stringify(run.budget.segment ?? null)) return;
-    putSegmentInDb(run.id, parsed, new Date().toISOString());
-    wrote = true;
-  }).immediate();
-  if (wrote) emitDesktopStoreChange({ entity: "long-run", id: runId });
-  return wrote;
 }
 
 export function addLongRunTask(input: {
@@ -1747,7 +1346,7 @@ export function addLongRunTask(input: {
       now,
     );
     // A turn that was still writing when the Goal closed (store/goal-close.ts) must not leave open work behind a closed run.
-    if (runForTask.surface !== "science" && LONG_RUN_TERMINAL_STATUSES.has(getLongRun(input.runId)?.status ?? runForTask.status)) {
+    if (LONG_RUN_TERMINAL_STATUSES.has(getLongRun(input.runId)?.status ?? runForTask.status)) {
       db.prepare("UPDATE long_run_tasks SET state = 'cancelled', completed_at = ? WHERE run_id = ? AND id = ?").run(now, input.runId, id);
     }
     appendEventInDb({
@@ -1784,13 +1383,9 @@ export function setLongRunTaskState(input: {
   assignedWorkerId?: string | null;
   actorKind?: "host" | "user" | "worker" | "runtime" | "tool" | "system";
   actorId?: string | null;
-  authority?: "generic" | "science-projection";
 }): LongRunTaskRecord {
   const run = getLongRun(input.runId);
   if (!run) throw new Error(`long_run_not_found:${input.runId}`);
-  if (run.surface === "science" && input.authority !== "science-projection") {
-    throw new Error("science_projection_read_only");
-  }
   const db = getDb();
   const current = db.prepare("SELECT * FROM long_run_tasks WHERE run_id = ? AND id = ?")
     .get(input.runId, input.taskId) as LongRunTaskRow | undefined;
@@ -1798,7 +1393,7 @@ export function setLongRunTaskState(input: {
   const now = new Date().toISOString();
   db.transaction(() => {
     // A late writer after the Goal closed (store/goal-close.ts) cannot reopen a task of the ended run.
-    const endedRun = run.surface !== "science" && LONG_RUN_TERMINAL_STATUSES.has(getLongRun(input.runId)?.status ?? run.status);
+    const endedRun = LONG_RUN_TERMINAL_STATUSES.has(getLongRun(input.runId)?.status ?? run.status);
     if (endedRun && LONG_RUN_OPEN_TASK_STATES.has(input.state)) input = { ...input, state: "cancelled" };
     db.prepare(
       `UPDATE long_run_tasks
@@ -1835,7 +1430,6 @@ export function bindLongRunWorker(input: Omit<LongRunWorkerBinding, "attempt" | 
 }): LongRunWorkerBinding {
   const run = getLongRun(input.runId);
   if (!run) throw new Error(`long_run_not_found:${input.runId}`);
-  if (run.surface === "science") throw new Error("science_projection_read_only");
   // Native Main adapters all resolve an absent request cwd through the same
   // agentRunCwd() function. Persist that concrete path when the controller is
   // bound so a no-folder One run has an exact producer workspace after restart.
@@ -1948,7 +1542,6 @@ export function startLongRunWorkerAttempt(input: {
 }): { attemptId: string; attempt: number } {
   const run = getLongRun(input.runId);
   if (!run) throw new Error(`long_run_not_found:${input.runId}`);
-  if (run.surface === "science") throw new Error("science_projection_read_only");
   const db = getDb();
   let attempt = 0;
   const attemptId = `attempt_${randomUUID()}`;
@@ -2185,64 +1778,6 @@ function goalRevisionIsCurrent(run: LongRunRecord): boolean {
   return goal ? getChatGoalContract(run.goalId)?.status === "active" && binding?.revision === goal.revision : binding === null;
 }
 
-/** Complete proof for a finite Goal, never a partial or earlier verifier round.
- * Read again inside any settlement transaction: revision bindings, receipts and
- * canonical reference ownership can change after a caller prepares its input. */
-export function currentCompleteGoalVerificationEvidence(runId: string): { refs: string[]; receiptIds: string[] } | null {
-  const run = getLongRun(runId);
-  if (!run || run.surface === "science" || !goalRevisionIsCurrent(run) || !run.acceptanceCriteria.length) return null;
-  const goal = getChatGoalRevision(run.goalId), binding = getLongRunGoalRevisionBinding(runId);
-  if (!goal || !binding || goal.lifecycle === "ongoing" || goal.chatId !== run.rootChatId) return null;
-  if (!require("../long-run/goal-obligation-context").currentGoalObligationsSatisfied(run.goalId)) return null;
-  const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
-  if (normalize(goal.objective) !== normalize(run.objective)
-    || goal.acceptanceCriteria.length !== run.acceptanceCriteria.length
-    || goal.acceptanceCriteria.some((criterion, index) => normalize(criterion.text) !== normalize(run.acceptanceCriteria[index]))) return null;
-  if (listLongRunTasks(runId, true).length > 0) return null;
-  const db = getDb();
-  const newest = db.prepare(`SELECT verifier_worker_id FROM long_run_verification_receipts
-    WHERE run_id = ? AND rowid > ? ORDER BY rowid DESC LIMIT 1`).get(runId, binding.receiptCursor) as
-    { verifier_worker_id: string | null } | undefined;
-  if (!newest?.verifier_worker_id) return null;
-  const latestVerifier = db.prepare(`SELECT a.worker_id FROM long_run_worker_attempts a
-    JOIN long_run_workers w ON w.id = a.worker_id WHERE a.run_id = ? AND w.role = 'verifier'
-    ORDER BY a.rowid DESC LIMIT 1`).get(runId) as { worker_id: string } | undefined;
-  const unsettled = db.prepare("SELECT COUNT(*) AS n FROM long_run_worker_attempts WHERE run_id = ? AND state IN ('running','uncertain')")
-    .get(runId) as { n: number };
-  if (latestVerifier?.worker_id !== newest.verifier_worker_id || unsettled.n > 0) return null;
-  const worker = db.prepare("SELECT run_id, role, permission_profile FROM long_run_workers WHERE id = ?")
-    .get(newest.verifier_worker_id) as { run_id: string; role: string; permission_profile: string } | undefined;
-  const attempt = db.prepare(`SELECT id, state FROM long_run_worker_attempts
-    WHERE run_id = ? AND worker_id = ? ORDER BY rowid DESC LIMIT 1`).get(runId, newest.verifier_worker_id) as
-    { id: string; state: string } | undefined;
-  if (worker?.run_id !== runId || worker.role !== "verifier" || worker.permission_profile !== "read-only-verification"
-    || attempt?.state !== "completed" || getLongRunAttemptGoalRevision(runId, attempt.id) !== binding.revision) return null;
-  const rows = db.prepare(`SELECT id, criterion_index, verdict, evidence_refs_json, artifact_refs_json
-    FROM long_run_verification_receipts WHERE run_id = ? AND rowid > ? AND verifier_worker_id = ? ORDER BY rowid DESC`)
-    .all(runId, binding.receiptCursor, newest.verifier_worker_id) as Array<{
-      id: string; criterion_index: number; verdict: string; evidence_refs_json: string; artifact_refs_json: string;
-    }>;
-  const latest = new Map<number, typeof rows[number]>();
-  for (const row of rows) {
-    if (!Number.isSafeInteger(row.criterion_index) || row.criterion_index < 0 || row.criterion_index >= run.acceptanceCriteria.length) return null;
-    if (!latest.has(row.criterion_index)) latest.set(row.criterion_index, row);
-  }
-  const refs = new Set<string>(), receiptIds: string[] = [];
-  for (let index = 0; index < run.acceptanceCriteria.length; index += 1) {
-    const row = latest.get(index);
-    if (!row || row.verdict !== "passed") return null;
-    let evidenceRefs: unknown, artifactRefs: unknown;
-    try { evidenceRefs = JSON.parse(row.evidence_refs_json); artifactRefs = JSON.parse(row.artifact_refs_json); }
-    catch { return null; }
-    if (!Array.isArray(evidenceRefs) || !Array.isArray(artifactRefs)
-      || [...evidenceRefs, ...artifactRefs].some(ref => typeof ref !== "string" || !ref.trim())) return null;
-    if (!verificationReferencesResolve(run, { evidenceRefs, artifactRefs })) return null;
-    for (const ref of [...evidenceRefs, ...artifactRefs] as string[]) refs.add(ref);
-    receiptIds.push(row.id);
-  }
-  return { refs: [...refs], receiptIds };
-}
-
 /** Apply a user-authored revision only after work has stopped. Old tasks and
  * receipts remain audit records; none count toward the new contract.
  */
@@ -2257,7 +1792,7 @@ export function bindCurrentGoalRevisionToLongRun(runId: string, expectedVersion:
   let rebound = false;
   db.transaction(() => {
     const run = getLongRun(runId);
-    if (!run || run.surface === "science") throw new Error("long_run_goal_binding_not_allowed");
+    if (!run) throw new Error("long_run_goal_binding_not_allowed");
     const goal = getChatGoalRevision(run.goalId);
     if (!goal || goal.chatId !== run.rootChatId) throw new Error("long_run_goal_chat_mismatch");
     if (getChatGoalContract(run.goalId)?.status !== "active") throw new Error("long_run_goal_contract_not_active");
@@ -2350,12 +1885,10 @@ function latestCriterionVerdicts(runId: string): Map<number, { taskId: string | 
 
 /** Resolve required canonical links again at the durable write/complete boundary.
  * The verifier owns semantic and file-integrity checks; a dangling or foreign
- * ledger reference cannot survive those checks as a reusable passed receipt.
- * Science resolves its own references before projecting its signed receipt set. */
+ * ledger reference cannot survive those checks as a reusable passed receipt. */
 function verificationReferencesResolve(run: LongRunRecord, receipt: { evidenceRefs: readonly string[]; artifactRefs: readonly string[] }): boolean {
   const refs = [...receipt.evidenceRefs, ...receipt.artifactRefs];
   if (!refs.length) return false;
-  if (run.surface === "science") return true;
   const db = getDb(), binding = getLongRunGoalRevisionBinding(run.id);
   const ownsInvocation = (invocationRunId: string): boolean => {
     const attempts = db.prepare("SELECT id, run_id FROM long_run_worker_attempts WHERE invocation_run_id = ?")
@@ -2519,7 +2052,6 @@ export function recordLongRunVerification(input: {
   evidenceRefs?: readonly string[];
   artifactRefs?: readonly string[];
   summary: string;
-  authority?: "generic" | "science-projection";
   goalRevision?: number;
   background?: boolean;
 }): string {
@@ -2530,9 +2062,6 @@ export function recordLongRunVerification(input: {
     throw new Error("long_run_verification_goal_revision_conflict");
   }
   if (binding && run.status !== "verifying" && !(input.background && LONG_RUN_ACTIVE_STATUSES.has(run.status) && !longRunOwnerHold(run.id))) throw new Error("long_run_verification_not_active");
-  if (run.surface === "science" && input.authority !== "science-projection") {
-    throw new Error("science_projection_read_only");
-  }
   if (!Number.isSafeInteger(input.criterionIndex) || input.criterionIndex < 0 || input.criterionIndex >= run.acceptanceCriteria.length) {
     throw new RangeError("long_run_criterion_index_invalid");
   }
@@ -2587,161 +2116,6 @@ export function recordLongRunVerification(input: {
   return id;
 }
 
-/**
- * Applies a canonical Science snapshot to its read-only common projection.
- * This deliberately does not use the user-command transition graph: Science
- * has its own OCC/hash state machine and main only mirrors its settled state.
- */
-export function applyScienceLongRunProjectionStatus(input: {
-  runId: string;
-  to: Extract<LongRunStatus,
-    "queued" | "running" | "waiting_user" | "verifying" | "pausing" |
-    "paused" | "completed" | "failed" | "cancelled">;
-  pauseReason?: LongRunPauseReason | null;
-  sourceVersion: number;
-  sourceStateSha256: string;
-}): LongRunRecord {
-  const current = getLongRun(input.runId);
-  if (!current || current.surface !== "science") throw new Error("science_projection_run_invalid");
-  // Science owns execution and pause policy. This read-only projection must
-  // preserve its canonical state, including approval waits and failures; the
-  // host-owned Goal's nonblocking policy must not relabel them as runnable.
-  if (current.status === input.to) {
-    // Same status, new cause: a loop already resting for the host's sake (app closed, restart, a generic agent pause) that is then
-    // checkpointed by its budget is still paused, but resuming it now needs the owner's extension, so the row says "budget". Only
-    // that one upgrade: an owner pause or an approval wait is never relabelled, and no other cause is downgraded by a later snapshot
-    // (a truncated event window reports the generic cause).
-    if (input.to === "paused" && input.pauseReason === "budget"
-      && ["app_closed", "crash_recovery", "agent_paused"].includes(current.pauseReason ?? "")) {
-      const at = new Date().toISOString();
-      getDb().transaction(() => {
-        const changed = getDb().prepare("UPDATE long_runs SET pause_reason = ?, updated_at = ?, version = version + 1 WHERE id = ? AND status = 'paused' AND version = ?")
-          .run(input.pauseReason, at, current.id, current.version);
-        if (changed.changes !== 1) throw new Error("science_projection_status_conflict");
-        appendEventInDb({ runId: current.id, kind: "science.projection_status_changed", actorKind: "system", actorId: "science-projection",
-          payload: { from: "paused", to: "paused", pauseReason: input.pauseReason, previousPauseReason: current.pauseReason,
-            sourceVersion: input.sourceVersion, sourceStateSha256: input.sourceStateSha256 }, at });
-      }).immediate();
-      emitDesktopStoreChange({ entity: "long-run", id: current.id });
-      return getLongRun(current.id) ?? current;
-    }
-    return current;
-  }
-  if (LONG_RUN_TERMINAL_STATUSES.has(current.status)) {
-    throw new Error(`science_projection_terminal_conflict:${current.status}->${input.to}`);
-  }
-  if (input.to === "completed") {
-    if (listLongRunTasks(current.id, true).length > 0) throw new Error("science_projection_completion_tasks_open");
-    const latest = latestCriterionVerdicts(current.id);
-    const allPassed = current.acceptanceCriteria.every((_, index) => {
-      const receipt = latest.get(index);
-      return receipt?.verdict === "passed" && (receipt.evidenceRefs.length > 0 || receipt.artifactRefs.length > 0);
-    });
-    if (!allPassed) throw new Error("science_projection_completion_evidence_missing");
-  }
-  const now = new Date().toISOString();
-  const pauseReason = input.to === "paused" ? input.pauseReason ?? "agent_paused" : null;
-  const completedAt = LONG_RUN_TERMINAL_STATUSES.has(input.to) ? now : null;
-  const db = getDb();
-  db.transaction(() => {
-    const changed = db.prepare(`UPDATE long_runs SET
-      status = ?, pause_reason = ?, blocked_reason = NULL,
-      started_at = CASE WHEN ? = 'running' THEN COALESCE(started_at, ?) ELSE started_at END,
-      paused_at = CASE WHEN ? = 'paused' THEN ? ELSE NULL END,
-      completed_at = ?, updated_at = ?, version = version + 1
-      WHERE id = ? AND status = ? AND version = ?`).run(
-      input.to,
-      pauseReason,
-      input.to,
-      now,
-      input.to,
-      now,
-      completedAt,
-      now,
-      current.id,
-      current.status,
-      current.version,
-    );
-    if (changed.changes !== 1) throw new Error("science_projection_status_conflict");
-    appendEventInDb({
-      runId: current.id,
-      kind: "science.projection_status_changed",
-      actorKind: "system",
-      actorId: "science-projection",
-      payload: {
-        from: current.status,
-        to: input.to,
-        pauseReason,
-        sourceVersion: input.sourceVersion,
-        sourceStateSha256: input.sourceStateSha256,
-      },
-      at: now,
-    });
-  }).immediate();
-  emitDesktopStoreChange({ entity: "long-run", id: current.id });
-  const next = getLongRun(current.id);
-  if (!next) throw new Error("science_projection_status_readback_failed");
-  return next;
-}
-
-/** Mirror a validated author declaration without issuing any scientific verification receipt. */
-export function applyScienceAuthorCompletionProjection(input: ScienceLoopLongRunProjection, owner: {
-  hostOwnerKind: "desktop" | "daemon"; appInstanceId?: string; assertOwner?: () => void;
-}): LongRunRecord {
-  const assertOwner = () => {
-    if (owner.hostOwnerKind === "daemon") {
-      if (!owner.appInstanceId || typeof owner.assertOwner !== "function") throw new Error("science_projection_owner_invalid");
-      owner.assertOwner();
-    } else if (owner.hostOwnerKind !== "desktop") throw new Error("science_projection_owner_invalid");
-  };
-  assertOwner();
-  if (!scienceAuthorCompletionProjectionValid(input)) throw new Error("science_projection_author_completion_invalid");
-  const db = getDb();
-  const result = db.transaction(() => {
-    assertOwner();
-    const current = getLongRun(scienceLongRunId(input.loopSessionId));
-    const binding = current && getLongRunDomainBinding(current.id);
-    if (!current || current.surface !== "science" || current.scienceJobId !== input.loopSessionId
-      || current.hostOwnerKind !== owner.hostOwnerKind
-      || owner.hostOwnerKind === "daemon" && current.appInstanceId !== owner.appInstanceId
-      || !binding || binding.projectionStatus !== "current" || binding.domain !== "science" || binding.objectType !== "loop_session"
-      || binding.objectId !== input.loopSessionId || binding.externalProjectId !== input.scienceProjectId
-      || binding.contractId !== input.contractId || binding.contractVersion !== input.contractVersion
-      || binding.contractContentSha256 !== input.contractContentSha256 || binding.objectVersion !== input.sourceVersion
-      || binding.stateSha256 !== input.sourceStateSha256 || binding.eventCursor !== input.eventCursor) {
-      throw new Error("science_projection_author_completion_binding_invalid");
-    }
-    if (current.status === "completed") {
-      const previous = db.prepare("SELECT payload_json FROM long_run_events WHERE run_id=? AND kind='science.author_completion_projected' ORDER BY seq DESC LIMIT 1")
-        .get(current.id) as { payload_json: string } | undefined;
-      const payload = previous && JSON.parse(previous.payload_json);
-      if (payload?.completionReceiptSetSha256 !== input.completionReceiptSetSha256
-        || payload?.authorCompletion?.eventId !== input.authorCompletion?.eventId) throw new Error("science_projection_author_completion_terminal_conflict");
-      return current;
-    }
-    if (LONG_RUN_TERMINAL_STATUSES.has(current.status)) throw new Error("science_projection_author_completion_terminal_conflict");
-    if (listLongRunTasks(current.id, true).some(task => task.id !== "task:bootstrap")) {
-      throw new Error("science_projection_author_completion_tasks_open");
-    }
-    const now = new Date().toISOString();
-    db.prepare(`UPDATE long_run_tasks SET state='completed', evidence_ref=?, blocked_reason=NULL, updated_at=?, completed_at=?
-      WHERE run_id=? AND id='task:bootstrap' AND state IN ('todo','doing','waiting_worker','waiting_tool','waiting_user','verifying','blocked')`)
-      .run(`science-author-completion:${input.completionReceiptSetSha256}`, now, now, current.id);
-    const changed = db.prepare(`UPDATE long_runs SET status='completed', pause_reason=NULL, blocked_reason=NULL,
-      completed_at=?, updated_at=?, version=version+1 WHERE id=? AND status=? AND version=?`)
-      .run(now, now, current.id, current.status, current.version);
-    if (changed.changes !== 1) throw new Error("science_projection_status_conflict");
-    appendEventInDb({ runId: current.id, kind: "science.author_completion_projected", actorKind: "system", actorId: "science-projection",
-      payload: { from: current.status, to: "completed", completionMeaning: "author-declared", scientificVerification: "unchecked",
-        sourceVersion: input.sourceVersion, sourceStateSha256: input.sourceStateSha256,
-        completionReceiptSetSha256: input.completionReceiptSetSha256, authorCompletion: input.authorCompletion }, at: now });
-    assertOwner();
-    return getLongRun(current.id)!;
-  }).immediate();
-  emitDesktopStoreChange({ entity: "long-run", id: result.id });
-  return result;
-}
-
 export function tryCompleteVerifiedLongRun(runId: string): boolean {
   const run = getLongRun(runId);
   if (run && getChatGoalRevision(run.goalId)?.lifecycle === "ongoing") return false;
@@ -2755,7 +2129,6 @@ export function settleVerifiedLongRun(runId: string, options?: { background?: bo
     const run = getLongRun(runId);
     if (!run || (run.status !== "verifying" && !(options?.background && LONG_RUN_ACTIVE_STATUSES.has(run.status)))) return null;
     if (longRunOwnerHold(run.id) || liveLongRunAttemptCount(run.id)) return null;
-    if (run.surface === "science") return null;
     if (!goalRevisionIsCurrent(run)) return null;
     if (!require("../long-run/goal-obligation-context").currentGoalObligationsSatisfied(run.goalId)) return null;
     const latest = latestCriterionVerdicts(runId);
@@ -2788,10 +2161,8 @@ export function settleVerifiedLongRun(runId: string, options?: { background?: bo
         .get(runId) as { n: number };
       appendEventInDb({ runId, kind: "run.ongoing_cycle_verified", actorKind: "host", at: new Date().toISOString(),
         payload: { receiptCursor: cursor.n, goalRevision: getLongRunGoalRevisionBinding(runId)?.revision } });
-      // Legacy Work episodes reset here. One records exactly once after its
-      // settled checkpoint; keep the previous fingerprint/streak until that
+      // One and Work record exactly once after their settled checkpoint; the previous fingerprint/streak stays until that
       // evidence comparison occurs. Consumed cycles and cost stay intact.
-      if (!ownsHostGoalLoop(run.surface)) getDb().prepare("UPDATE long_runs SET last_progress_key = NULL, stall_streak = 0 WHERE id = ?").run(runId);
       transitionLongRun({ runId, to: "running", actorKind: "host", reason: "ongoing-cycle-verified" });
       return "cycle_completed";
     }
@@ -2876,7 +2247,7 @@ export function recordLongRunUsage(goalId: string, input: LongRunUsageInput): vo
   let changedRunId: string | null = null;
   db.transaction(() => {
     const run = getLongRunByGoalId(goalId);
-    if (!run || run.surface === "science") throw new Error("long_run_usage_scope_invalid");
+    if (!run) throw new Error("long_run_usage_scope_invalid");
     const invocation = (usage.scopeAnchorId
       ? db.prepare("SELECT chat_id,kind,payload_json,automation_id,node_id FROM run_events WHERE run_id=? AND id=? AND kind IN ('invoke_started','invoke_preflight_started','verifier_execution_started','goal_wait_replan_started','automation_usage_scope_started','automation_run_accounting_started')")
         .get(usage.invocationRunId, usage.scopeAnchorId)
@@ -2971,7 +2342,6 @@ export function recordLongRunCycle(input: {
   db.transaction(() => {
     const run = getLongRunByGoalId(input.goalId);
     if (!run) return;
-    if (run.surface === "science") throw new Error("science_projection_read_only");
     const usage = input.usage ? normalizeLongRunUsage(input.usage) : null;
     if (input.costUsd !== undefined && (!Number.isFinite(input.costUsd) || input.costUsd < 0)) {
       throw new Error("long_run_usage_cost_invalid");
@@ -2996,7 +2366,7 @@ export function recordLongRunCycle(input: {
     const sameProgress = input.progressState === "unknown"
       || Boolean(input.progressKey && run.lastProgressKey === input.progressKey);
     const stallStreak = sameProgress ? run.stallStreak + 1 : 0;
-    const replanRequired = stallStreak >= run.stallWindow && ownsHostGoalLoop(run.surface)
+    const replanRequired = stallStreak >= run.stallWindow
       && Boolean((input.verifiedCheckpointId || input.sourceInvocationId) && input.progressState)
       && getChatGoalRevision(run.goalId)?.lifecycle === "ongoing";
     const stalled = stallStreak >= run.stallWindow;
@@ -3027,7 +2397,6 @@ export function requestLongRunVerification(goalId: string, evidence?: string | n
   return getDb().transaction(() => {
     const run = getLongRunByGoalId(goalId);
     if (!run || !goalRevisionIsCurrent(run)) return false;
-    if (run.surface === "science") return false;
     if (options?.background) {
       if (!LONG_RUN_ACTIVE_STATUSES.has(run.status) || longRunOwnerHold(run.id)) return false;
       appendLongRunEvent({ runId: run.id, kind: "verification.requested", actorKind: "host",
@@ -3069,7 +2438,7 @@ function pauseDesktopRuns(reason: "app-quit" | "startup-recovery", appInstanceId
     const ownedRows = (db.prepare(
       `SELECT id, goal_id AS goalId, status FROM long_runs
        WHERE execution_location = 'desktop-local' AND host_owner_kind = 'desktop'
-         AND surface <> 'science' AND status IN (${placeholders})
+         AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND status IN (${placeholders})
          AND NOT (status = 'waiting_tool' AND IFNULL(blocked_reason, '') IN (${GOAL_OWNER_HOLD_BLOCKED_REASONS.map(() => "?").join(",")}))
          AND (? <> 'app-quit' OR ? IS NULL OR app_instance_id = ?)`,
     ).all(...LONG_RUN_ACTIVE_STATUSES, ...GOAL_OWNER_HOLD_BLOCKED_REASONS, reason, appInstanceId ?? null, appInstanceId ?? null) as Array<{ id: string; goalId: string; status: LongRunStatus }>)
@@ -3156,7 +2525,7 @@ export function recoverInterruptedDesktopLongRunsAtStartup(appInstanceId: string
     // longer live; a dormant Goal or elapsed time alone proves nothing.
     const stranded = db.prepare(`SELECT id, version, status, app_instance_id, root_chat_id FROM long_runs
       WHERE execution_location='desktop-local' AND host_owner_kind='desktop'
-        AND surface IN ('one','work') AND status IN ('paused','blocked')
+        AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND status IN ('paused','blocked')
         AND app_instance_id IS NOT NULL AND app_instance_id <> ?`)
       .all(appInstanceId) as Array<{ id: string; version: number; status: string; app_instance_id: string; root_chat_id: string | null }>;
     for (const row of stranded) {
@@ -3203,7 +2572,7 @@ export function recoverInterruptedDesktopLongRunsAtStartup(appInstanceId: string
     // a historical attempt, wait claim, user hold, or uncertain external effect.
     const dormant = db.prepare(`SELECT id, version, status, app_instance_id FROM long_runs
       WHERE execution_location='desktop-local' AND host_owner_kind='desktop'
-        AND surface IN ('one','work') AND status IN ('paused','blocked')
+        AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND status IN ('paused','blocked')
         AND app_instance_id IS NOT NULL AND app_instance_id <> ?
         AND NOT EXISTS (SELECT 1 FROM long_run_worker_attempts a WHERE a.run_id=long_runs.id AND a.state='running')`)
       .all(appInstanceId) as Array<{ id: string; version: number; status: string; app_instance_id: string }>;

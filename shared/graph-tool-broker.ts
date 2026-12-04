@@ -32,8 +32,6 @@ export type ToolBrokerLevel =
   /** 아무것도 못 막는다. 무엇을 불렀는지 나중에 영수증으로 볼 뿐이다. */
   | "observed";
 
-export const TOOL_BROKER_LEVELS: readonly ToolBrokerLevel[] = ["enforced", "cooperative", "observed"];
-
 /** 등급별로 사람에게 보여줄 한 줄. 화면·기록 어디서든 같은 문장을 쓴다. */
 export const TOOL_BROKER_LEVEL_LABEL: Record<ToolBrokerLevel, string> = {
   enforced: "강제됨 — 선언되지 않은 도구는 실행 직전에 막힙니다",

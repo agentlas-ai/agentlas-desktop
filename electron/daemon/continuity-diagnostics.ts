@@ -78,7 +78,7 @@ export function goalContinuityDiagnostics(
     throw new Error("daemon_diagnostics_process_identity_invalid");
   }
   const run = getLongRunByGoalId(goalId);
-  if (!run || run.surface === "science" || !run.rootChatId) {
+  if (!run || !run.rootChatId) {
     return { schemaVersion: "agentlas.daemon-diagnostics.v1", found: false,
       processRole: "desktop-daemon", appInstanceId: processIdentity.appInstanceId,
       bootId: processIdentity.bootId, pid: processIdentity.pid, goalId };

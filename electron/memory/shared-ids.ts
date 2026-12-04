@@ -58,14 +58,6 @@ export function deleteSharedIdRows(db: Database.Database, memoryIds: string[]): 
   const del = db.prepare("DELETE FROM memory_shared_ids WHERE memory_id=?");
   for (const id of memoryIds) del.run(id);
 }
-export function deleteAllSharedIdRowsOf(db: Database.Database, state: SharedIdState): void {
-  ensureSharedIdsTable(db);
-  db.prepare("DELETE FROM memory_shared_ids WHERE state=?").run(state);
-}
-export function sharedIdRowBySid(db: Database.Database, sid: string): SharedIdRow[] {
-  ensureSharedIdsTable(db);
-  return (db.prepare("SELECT memory_id, sid, state, said, fp, by_place, at FROM memory_shared_ids WHERE sid=?").all(sid) as Raw[]).map(rowOf);
-}
 
 // ───────────────────────── store meta (the cursor and the first merge's time) ─────────────────────────
 export const SHARED_META = Object.freeze({

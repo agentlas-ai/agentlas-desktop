@@ -61,12 +61,6 @@ export function candidatePaths(oldPath: readonly string[], allLeaves: readonly M
   return out.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
-// Kept for callers that only want the single clear answer.
-export function findMovedPath(oldPath: readonly string[], leaves: readonly MenuNode[]): { path: string[]; how: "same" | "moved" | "renamed" } | null {
-  const first = candidatePaths(oldPath, leaves).find((candidate) => !candidate.needsShapeCheck);
-  return first ? { path: first.path, how: first.how } : null;
-}
-
 // How alike are two dialogs, by the kinds and captions of what they ask for (the action button list is left out: it is the dialog's verb).
 export function shapeSimilarity(a: readonly CapabilityParameter[], b: readonly CapabilityParameter[]): number {
   const signature = (parameters: readonly CapabilityParameter[]): Map<string, number> => {

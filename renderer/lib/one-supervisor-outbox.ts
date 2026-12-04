@@ -1,9 +1,9 @@
 import type { OneSupervisorAPI, SupervisorCommandReceipt } from "../../shared/one-supervisor";
 
-export type SupervisorWrite = "send" | "startWork" | "startScience" | "control" | "stopReply" | "stopTask" | "appearance";
+export type SupervisorWrite = "send" | "startWork" | "control" | "stopReply" | "stopTask" | "appearance";
 export interface PendingSupervisorWrite { commandId: string; method: SupervisorWrite; input: Record<string, unknown> }
 type OutboxStorage = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem" | "key" | "length">>;
-const METHODS = new Set<string>(["send", "startWork", "startScience", "control", "stopReply", "stopTask", "appearance"]);
+const METHODS = new Set<string>(["send", "startWork", "control", "stopReply", "stopTask", "appearance"]);
 
 function readIntent(raw: string | null): PendingSupervisorWrite | null {
   if (raw === null || raw === "null") return null;

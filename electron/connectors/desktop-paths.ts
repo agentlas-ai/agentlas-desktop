@@ -87,7 +87,6 @@ export function driveFoldersOf(platform: NodeJS.Platform = process.platform, hom
 const scriptingResults = new Map<string, boolean>();
 /** A real call over a local-app road succeeded (true) or the OS refused it (false): the measurement of a permission this file never asks for. In memory only; a restart measures again with the next call. */
 export function noteDesktopRoadResult(pathId: string, ok: boolean): void { scriptingResults.set(pathId, ok); while (scriptingResults.size > 64) scriptingResults.delete(scriptingResults.keys().next().value as string); }
-export function __resetDesktopRoadResultsForTest(): void { scriptingResults.clear(); }
 
 /** The ids of the roads of `cards` that this computer has measured as ready, sorted (the same set reports the same bytes). */
 export async function measureDesktopPaths(cards: Record<string, ConnectorCard>, probes: DesktopPathProbes): Promise<string[]> {

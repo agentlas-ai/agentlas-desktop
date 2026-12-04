@@ -770,13 +770,3 @@ export function getTriggerEvent(id: string): TriggerEventRecord | null {
   ).get(id) as TriggerEventRow | undefined;
   return row ? toRecord(row) : null;
 }
-
-export function listTriggerEvents(automationId: string): TriggerEventRecord[] {
-  const rows = getDb().prepare(
-    `SELECT e.*, r.status AS run_status
-     FROM automation_trigger_events e
-     LEFT JOIN automation_runs r ON r.id = e.run_id
-     WHERE e.automation_id = ? ORDER BY e.created_at ASC, e.id ASC`,
-  ).all(automationId) as TriggerEventRow[];
-  return rows.map(toRecord);
-}

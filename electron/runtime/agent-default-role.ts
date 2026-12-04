@@ -4,7 +4,7 @@ import { getDb } from "../store/db";
  * Which global model order an agent follows when the owner chose nothing for it: the Worker order, in a one-to-one chat
  * too. Decided from rows only. What keeps the Orchestrator order (exactly as before): the personal agent and the Work controller (the
  * agents a person talks to as "the" assistant), Work sessions, group rooms and the sessions of their members, delegated and teammate turns
- * (those name their own role), a Hub-called agent, a Science or Finance conversation (a screen pack's own), an automation ledger.
+ * (those name their own role), a Hub-called agent, a screen pack's own conversation (e.g. Finance), an automation ledger.
  * Only the one-to-one chat of an ordinary agent follows Worker. The Dashboard order is read at the turn; nothing is copied.
  */
 const ASSISTANT_SLUGS = new Set(["agentlas-one", "agentlas-orchestrator"]);

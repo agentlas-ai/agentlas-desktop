@@ -1,4 +1,3 @@
-import { app } from "electron";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -740,19 +739,6 @@ export function teamProposalRequiresOneAttachments(proposalId: string): boolean 
     candidate.teamProposalId === proposalId
     && candidate.status !== "failed"
     && (candidate.status === "claimed" || Date.parse(candidate.expiresAt) > Date.now())
-  ));
-}
-
-/**
- * 만료돼 더 못 쓰는 팀 귀속 첨부가 있었는가 — 화면이 "다시 첨부하세요"라고 말할 근거다.
- * 사실을 감추지 않되, 실행을 영구히 막지도 않는다.
- */
-export function teamProposalHasExpiredOneAttachments(proposalId: string): boolean {
-  cleanupExpired();
-  return [...records.values()].some((candidate) => (
-    candidate.teamProposalId === proposalId
-    && candidate.status !== "claimed"
-    && (candidate.status === "failed" || Date.parse(candidate.expiresAt) <= Date.now())
   ));
 }
 

@@ -22,14 +22,6 @@ export function classifyInstalledAgent(agent: Pick<InstalledAgent, "kind">): Age
   return agent.kind === "team" ? "multi" : "single";
 }
 
-export function isSingleHubAgent(entity: EntityLike): boolean {
-  return classifyHubEntity(entity) === "single";
-}
-
-export function isSingleInstalledAgent(agent: Pick<InstalledAgent, "kind">): boolean {
-  return classifyInstalledAgent(agent) === "single";
-}
-
 export function entityClassLabel(kind: AgentEntityClass, locale: "ko" | "en"): string {
   if (kind === "plugin") return locale === "ko" ? "플러그인" : "Plugin";
   if (kind === "graph") return locale === "ko" ? "자동화 그래프" : "Automation graph";
@@ -41,10 +33,4 @@ export function entityClassShortLabel(kind: AgentEntityClass, locale: "ko" | "en
   if (kind === "plugin") return locale === "ko" ? "도구" : "Tool";
   if (kind === "graph") return locale === "ko" ? "그래프" : "Graph";
   return locale === "ko" ? "에이전트" : "Agent";
-}
-
-export function entityClassTone(kind: AgentEntityClass): string {
-  if (kind === "plugin") return "plugin";
-  if (kind === "graph") return "graph";
-  return kind === "multi" ? "multi" : "single";
 }

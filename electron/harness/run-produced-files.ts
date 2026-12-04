@@ -91,11 +91,6 @@ export function recordRunProducedFiles(runId: string, operationId: string, paths
   return recorded;
 }
 
-/** Read-only host diagnostics: the producing port and consumer must share the invocation owner. */
-export function runProducedFilesConsumerIsOpen(runId: string | null | undefined): boolean {
-  return Boolean(runId && runs.get(runId)?.holders);
-}
-
 export function hasRunProducedFiles(runId: string | null | undefined): boolean {
   return Boolean(runId && runs.get(runId)?.files.length);
 }

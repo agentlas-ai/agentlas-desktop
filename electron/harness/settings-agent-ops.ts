@@ -372,7 +372,7 @@ export async function trashAppOwnedFolder(folder: string | null | undefined): Pr
  */
 export async function performAgentUninstall(id: string, options?: AgentUninstallOptions): Promise<RosterRemovalResult> {
   const { uninstallAgent } = await import("../mcp/registry");
-  // Built-in agents (Finance, Science, ...) now own a memory folder: removing one here would delete that memory and the next start would make an empty one. The harness port refuses the same way (`agentUninstall`).
+  // Built-in agents (Finance, ...) now own a memory folder: removing one here would delete that memory and the next start would make an empty one. The harness port refuses the same way (`agentUninstall`).
   if ((await agentRevision(id)).builtin) return { removed: false, sourceMovedToTrash: false, refused: "builtin_agent" };
   const ctx = await captureAgentRemovalContext(id);
   if (!ctx) return { removed: false, sourceMovedToTrash: false };

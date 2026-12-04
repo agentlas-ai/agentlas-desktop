@@ -23,9 +23,6 @@ let inFlight = false;
 /** How many `home:lines` calls this window made - read by the gates, never by the app. */
 let calls = 0;
 
-export const homeLinesCallCount = (): number => calls;
-export function resetHomeLinesForTest(): void { cache.clear(); pending.clear(); calls = 0; inFlight = false; if (timer) clearTimeout(timer); timer = null; }
-
 /** What makes a row's line stale: the time of its last visible line, how many members it has, and who they are. */
 export function lineFingerprint(row: Pick<HomeTreeRow, "updatedAt" | "memberCount" | "agentNames">): string {
   return `${row.updatedAt}|${row.memberCount}|${row.agentNames.join(",")}`;

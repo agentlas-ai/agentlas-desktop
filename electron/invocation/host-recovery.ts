@@ -9,7 +9,7 @@ import { lastRuntimeSignalKind, onRuntimeSignal, runtimeSignalFloor, watchConnec
 import { isTransientSendRefusal } from "../../shared/transient-send-refusal";
 import { recordRunEvent } from "../store/run-events";
 import { getDb } from "../store/db";
-import type { InvocationWorkspaceBinding } from "./workspace-binding";
+import { isKnownInvocationSource, type InvocationWorkspaceBinding } from "./workspace-binding";
 import type { InvocationExecutionContext } from "../mcp/client";
 import { bindIdleRetrySignals, registerIdleRetry, type IdleRetryHandle, type IdleRetrySignals } from "./idle-retry";
 import { getInvocationRunReceipt } from "../store/run-events";
@@ -87,9 +87,9 @@ export function requestIsReplayable(request: McpInvocationRequest): boolean {
 }
 
 /** True for the turns whose words are the owner's: the composer, the phone, an owner card answer, a remote chat of the owner. */
-export function isOwnerTurnRequest(request: McpInvocationRequest, input: { background?: boolean; executionSource?: string | null; scienceTurn?: boolean }): boolean {
+export function isOwnerTurnRequest(request: McpInvocationRequest, input: { background?: boolean; executionSource?: string | null; hostOwnedTurn?: boolean }): boolean {
   if (input.background || request.promptOrigin === "system" || request.agentAppMode === true || request.oneTeamReportTurn === true) return false;
-  if (input.scienceTurn) return false;
+  if (input.hostOwnedTurn) return false;
   if (input.executionSource === "automation" || input.executionSource === "graph") return false;
   return true;
 }
@@ -181,7 +181,6 @@ export interface OwnerFailureDecision {
  * ends it: no source reports that a limit of unknown length lifted or that a provider outage is over, so a request must never wait forever.
  */
 export const HOST_RECOVERY_CHECK_LADDER_MS: readonly number[] = [2 * 3_600_000, 4 * 3_600_000, 8 * 3_600_000, 24 * 3_600_000];
-export const HOST_RECOVERY_BACKSTOP_MS = HOST_RECOVERY_CHECK_LADDER_MS[0]!;
 /** One waiter starts at most once per this when signals keep releasing it (a local model server that goes up and down). */
 export const HOST_RECOVERY_SIGNAL_SPACING_MS = 5 * 60_000;
 /** The same check for a failure inside the app, whose cause no runtime signal describes. */
@@ -650,8 +649,6 @@ function recoveryRunFailureCode(db: Db, originalRunId: string): string | null {
 const scheduledRecoveries = new Set<string>();
 /** The start port of this process, taken from its boot sweep: the same one the sweep uses, so a parked claim resumes without a restart. */
 let resumeParkedPort: ((job: HostRecoveryJob) => void) | null = null;
-/** The start port of this process for a kept recovery that is scheduled again in-process (the boot sweep sets it too). */
-export function setHostRecoveryResumePort(port: ((job: HostRecoveryJob) => void) | null): void { resumeParkedPort = port; }
 
 /**
  * The recovery failed with nothing sent: keep its restart data and wait again. An outside cause was armed by the decision itself (the claim
@@ -1046,7 +1043,7 @@ export const CUT_OFF_NOTICED_REASON = "cut_off_noted";
  * (a tool it had called could run twice) and must not stay a silent unanswered message. At the app's start, one plain line under the owner's message says it was
  * cut off and that sending it again is the next step (the same `host-status` row the other host lines use, so the desktop and the phone read it, no new table).
  * Machine facts only: the ledger's receipt (a started run with no end row, no host stop cause, no steering), the chat's last row (the owner's own, unanswered),
- * no run after it. A run of a room member, a peer turn, a background or Science run, a retry the host already owns, a personal-agent conversation (the supervisor
+ * no run after it. A run of a room member, a peer turn, a background run, a run of a source this app does not know, a retry the host already owns, a personal-agent conversation (the supervisor
  * has its own review) and a run another process still holds are left alone. At most once per run (an outcome row, the one at-most-once marker the retry claims use).
  * Returns how many lines were said.
  */
@@ -1066,8 +1063,8 @@ export function sweepCutOffOwnerTurns(db: Db, say: (chatId: string, plan: Intern
       seenChats.add(row.chatId);
       let payload: Record<string, unknown> = {};
       try { payload = JSON.parse(row.payloadJson) as Record<string, unknown>; } catch { /* a damaged row names no facts: the checks below decide */ }
-      // Not the owner's own message: a background, peer, Science, automation or graph run. A chat with a Goal is continued by the Goal's own recovery at start (it may run again).
-      if (payload.background === true || payload.peerChain || payload.invocationSource === "science" || payload.invocationSource === "automation" || payload.invocationSource === "graph") continue;
+      // Not the owner's own message: a background, peer or automation run, or one of a source this app does not know. A chat with a Goal is continued by the Goal's own recovery at start (it may run again).
+      if (payload.background === true || payload.peerChain || payload.invocationSource === "automation" || !isKnownInvocationSource(payload.invocationSource)) continue;
       const chat = db.prepare("SELECT kind, archived_at AS archivedAt, goal_id AS goalId FROM chats WHERE id = ?").get(row.chatId) as { kind: string | null; archivedAt: string | null; goalId: string | null } | undefined;
       if (!chat || chat.archivedAt || chat.goalId || (chat.kind !== "user" && chat.kind !== null)) continue;
       try {

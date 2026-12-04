@@ -90,10 +90,6 @@ export function isStormbreakerAutoEnabled(): boolean {
   return load().stormbreakerAuto === true;
 }
 
-export function isNetworkAutoEnabled(): boolean {
-  return load().networkAuto === true;
-}
-
 export function setEngineToggle(id: "stormbreaker" | "network", enabled: boolean): EngineAutoToggles {
   const s = load();
   persist(

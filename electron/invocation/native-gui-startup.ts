@@ -245,7 +245,6 @@ export function revokeNativeGuiStartAvailability(enrollment: NativeGuiEnrollment
   if (value.channel !== channel || value.identity !== identity) return false;
   value.ready = false; value.observationRevision = (value.observationRevision ?? 0) + 1; return true;
 }
-export function nativeGuiAttachGeneration(enrollment: NativeGuiEnrollment): number { return state(enrollment).generation; }
 export function nativeGuiEnrollmentChannel(enrollment: NativeGuiEnrollment): Channel | undefined { return state(enrollment).channel; }
 /** Sticky after enrollment: channel loss cannot silently choose legacy start. */
 export function configuredNativeGuiOwner(): Owner | undefined { return installed?.owner; }

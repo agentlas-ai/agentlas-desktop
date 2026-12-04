@@ -216,14 +216,6 @@ export function hepCall(
   });
 }
 
-/** hep-cloud: 소유자 본인 Cloud 패키지(보관함)만 라우팅. */
-export function hepCloud(query: string, opts: { project?: string } & HephaestusRunOptions = {}): Promise<HephaestusResult> {
-  return runHephaestus("agentlas_cloud", ["route", assertPositional(query, "query"), "--project", opts.project ?? ".", "--scope", "cloud"], {
-    timeoutMs: 180_000,
-    ...opts,
-  });
-}
-
 /**
  * hep-network: Hub GUI 숏컷(studio 등) 시도 → 실패 시 Hub 라우팅 자동실행.
  * bin/hephaestus 의 hep-network 분기를 그대로 재현한다.
@@ -384,27 +376,10 @@ export function securityScan(
   return runHephaestus("agentlas_cloud", args, { timeoutMs: 180_000, ...opts });
 }
 
-/** wizard: 폴더에 agentlas.json 매니페스트 생성/복구. */
-export function hepWizard(
-  folder: string,
-  opts: { name?: string } & HephaestusRunOptions = {},
-): Promise<HephaestusResult> {
-  const args = ["wizard", assertPositional(folder, "folder")];
-  if (opts.name) args.push("--name", opts.name);
-  return runHephaestus("agentlas_cloud", args, { timeoutMs: 120_000, ...opts });
-}
-
 /** AO 그래프 요약(정보 흐름 맵의 upstream/downstream 백킹 데이터). */
 export function aoGraph(opts: { agent?: string; dir?: string } & HephaestusRunOptions = {}): Promise<HephaestusResult> {
   const args = ["ao", "graph"];
   if (opts.agent) args.push("--agent", opts.agent);
-  if (opts.dir) args.push(assertPositional(opts.dir, "directory"));
-  return runHephaestus("agentlas_cloud", args, { timeoutMs: 60_000, ...opts });
-}
-
-/** AO 쿼리(에이전트 간 produces/consumes 관계 조회). */
-export function aoQuery(query: string, opts: { dir?: string } & HephaestusRunOptions = {}): Promise<HephaestusResult> {
-  const args = ["ao", "query", assertPositional(query, "query")];
   if (opts.dir) args.push(assertPositional(opts.dir, "directory"));
   return runHephaestus("agentlas_cloud", args, { timeoutMs: 60_000, ...opts });
 }
@@ -426,9 +401,4 @@ export function careerGraphIngest(project: string, opts: HephaestusRunOptions = 
 /** 네트워크 상태(카드 수, 벤치 상태, 자동라우팅 게이트). */
 export function networkStatus(opts: HephaestusRunOptions = {}): Promise<HephaestusResult> {
   return runHephaestus("agentlas_cloud", ["network", "status"], { timeoutMs: 60_000, ...opts });
-}
-
-/** 네트워크 구조 생성/마이그레이션(idempotent). 최초 1회 부트스트랩. */
-export function networkInit(opts: HephaestusRunOptions = {}): Promise<HephaestusResult> {
-  return runHephaestus("agentlas_cloud", ["network", "init"], { timeoutMs: 60_000, ...opts });
 }

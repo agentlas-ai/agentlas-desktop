@@ -1,5 +1,4 @@
 import { getDb } from "../store/db";
-import { randomUUID } from "node:crypto";
 import { roomMemberSessionIds } from "../store/room-purge";
 import { clearLeadRequestOpen, isLeadRoom, leadRequestHolderAlive, leadRequestStopMarked, markLeadRequestOpen, markLeadRequestResumed, markLeadRoom, openLeadRequests, requestLeadRequestStop } from "../runtime/session-scope";
 import { buildPeerEnvelope } from "../harness/peer-envelope";
@@ -244,8 +243,6 @@ function productionPorts(): LeadRouterPorts {
 
 let ports: LeadRouterPorts | null = null;
 let router: LeadRouter | null = null;
-/** A gate injects its own ports; the product never calls this. */
-export function setLeadRouterPortsForTest(next: LeadRouterPorts | null): void { ports = next; router = null; }
 function leadRouter(): LeadRouter {
   if (!router) router = createLeadRouter(ports ?? productionPorts());
   return router;
@@ -359,9 +356,6 @@ export function routeLeadRoomPeerMessage(input: { chatId: string; body: string; 
   const result = leadRouter().postPeer(input);
   return result.handled ? { runId: result.runId } : null;
 }
-
-/** Used by gates: wait for the chain of the last post. */
-export function leadRouterForTest(): LeadRouter { return leadRouter(); }
 
 /** What `recoverInterruptedLeadRooms` reads and writes (a gate injects its own). */
 export interface LeadRecoveryDeps {

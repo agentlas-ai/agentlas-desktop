@@ -1,4 +1,4 @@
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
 import { ONE_GRAPH_TOOLS, ONE_GRAPH_TOOL_NAMES } from "../../shared/graph-authoring";
 import { ONE_SUPERVISOR_TOOLS, ONE_SUPERVISOR_TOOL_NAMES } from "../../shared/one-supervisor-tools";
 import { ONE_PERSONAL_TOOLS, ONE_PERSONAL_TOOL_NAMES } from '../../shared/one-personal-tools';
@@ -34,11 +34,6 @@ export const PERSONAL_ROOM_TOOL_NAMES = ["one_team_new_chat", "one_team_add_to_c
 
 /** Offered only to a teammate working on a hand-off from a group room (its own capability), never to One. */
 export const ROOM_MEMBER_TOOL_NAMES = ["room_say"] as const;
-/**
- * A message to another conversation of the same project (Agentlas 2.0 N6). Granted per capability, never listed by default: only a conversation
- * of a project that has another conversation to write to carries it (electron/harness/peer-tool.ts), so every other turn's tool list is unchanged.
- */
-export const PEER_MESSAGE_TOOL_NAMES = ["message_send"] as const;
 /**
  * Per-item outside-effect tools (one/graph-effect-items.ts): offered only to a session acting for a room-saved graph
  * step (its graph-step grant, or a teammate on a dispatch that step owns), never to an unscoped One conversation.
@@ -192,15 +187,6 @@ const LAUNCH = defineBuiltinMcpLaunch("agentlas-one-team", SOURCE);
 
 export function oneTeamMcpLaunchArgs(): string[] {
   return LAUNCH.launchArgs();
-}
-
-/** Gate assertion only (not part of authenticity): the launch is a fixed loader and a path, whatever the source size. */
-export function oneTeamMcpLaunchWithinBudget(): boolean {
-  return JSON.stringify(oneTeamMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS;
-}
-
-export function oneTeamMcpSourceDigest(): string {
-  return LAUNCH.sourceSha256;
 }
 
 export function isAuthenticOneTeamMcpLaunch(command: string | null, args: readonly string[]): boolean {

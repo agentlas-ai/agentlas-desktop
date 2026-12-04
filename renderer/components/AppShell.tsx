@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { ProjectSidebar } from "./ProjectSidebar";
 import { ProjectSettingsHost } from "./ProjectSettingsHost";
 import { MenuBridge } from "./MenuBridge";
-import { ipc, ipcEvents, updaterEvents } from "@/lib/ipc";
+import { ipc } from "@/lib/ipc";
 import { SideNav } from "./SideNav";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { usePathname } from "next/navigation";
@@ -27,8 +27,6 @@ import { BrowserActionApprovalSheet } from "./BrowserActionApprovalSheet";
 import { AskUserSheet } from "./AskUserSheet";
 import { ToolApprovalSheet } from "./ToolApprovalSheet";
 import { WorkFirstRunOnboarding } from "./WorkFirstRunOnboarding";
-import { ScienceInstallExperience } from "./ScienceInstallExperience";
-import { SCIENCE_INSTALL_DISCOVERY_ENABLED } from "@/lib/science-install-entry";
 import { announceHubBookmarkChange } from "@/lib/hub-bookmark-events";
 import { useDismissibleLayer } from "@/lib/use-dismissible-layer";
 import {
@@ -68,7 +66,7 @@ function TelegramDialogHost() {
 }
 
 /**
- * 오너가 부르지 않은 창(페이지 투어·Science 소개·에이전트 가져오기)을 저절로 여는가.
+ * 오너가 부르지 않은 창(페이지 투어·에이전트 가져오기)을 저절로 여는가.
  * 오너 2026-09-29 "시트 띄우지말고 …" — 끈다. 각 창은 오너가 여는 길로만 남는다.
  */
 const UNINVITED_AUTO_OPEN = false;
@@ -95,11 +93,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false);
   const telegramOpen = useSyncExternalStore(subscribeTelegramOneDialog, () => getTelegramOneDialogSnapshot().open, () => getTelegramOneDialogServerSnapshot().open);
   const importRequested = useHasOpened(importOpen);
-  const [activeChatCount, setActiveChatCount] = useState<number | null>(null);
   const [multimodalJobs, setMultimodalJobs] = useState<MultimodalJob[]>([]);
-  const [appUpdateBusy, setAppUpdateBusy] = useState(true);
   const [workFirstRunVisible, setWorkFirstRunVisible] = useState(false);
-  const [sciencePromoVisible, setSciencePromoVisible] = useState(false);
   const router = useRouter();
   const pathname = usePathname() ?? "/";
   const previousPathname = useRef(pathname);
@@ -195,31 +190,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!SCIENCE_INSTALL_DISCOVERY_ENABLED) return;
-    let cancelled = false;
-    const apply = (chatIds: string[]) => {
-      if (!cancelled) setActiveChatCount(new Set(chatIds).size);
-    };
-    const api = ipc();
-    if (api?.invoke?.activeChats) {
-      void api.invoke.activeChats().then(apply).catch(() => {
-        // Unknown authority remains fail-closed for this optional modal.
-      });
-    } else {
-      setActiveChatCount(0);
-    }
-    const unsubscribe = ipcEvents()?.onActiveChats(apply);
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, []);
-
   /*
    * ★저절로 뜨는 창은 없다 (오너 2026-09-29 "시트 띄우지말고 …").
    *   예전에는 로컬 에이전트가 0개면 "내 에이전트 가져오기" 모달을 세션마다 한 번 저절로
-   *   띄웠다. 이제 이 모달은 오너가 여는 것만 남는다. 페이지 투어·Science 소개도 같은 이유로
+   *   띄웠다. 이제 이 모달은 오너가 여는 것만 남는다. 페이지 투어도 같은 이유로
    *   저절로 열지 않는다(투어는 도움말 버튼의 "투어 다시 보기"로 연다).
    */
   useEffect(() => {
@@ -245,52 +219,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!SCIENCE_INSTALL_DISCOVERY_ENABLED) return;
-    let cancelled = false;
-    const sync = (status: string) => {
-      if (cancelled) return;
-      setAppUpdateBusy([
-        "available",
-        "downloading",
-        "downloaded",
-        "installing",
-        "manual-required",
-        "incompatible",
-      ].includes(status));
-    };
-    const api = ipc();
-    if (api?.updater?.getState) {
-      void api.updater.getState().then((state) => sync(state.status)).catch(() => sync("idle"));
-    } else {
-      sync("idle");
-    }
-    const off = updaterEvents()?.onState((state) => sync(state.status));
-    return () => {
-      cancelled = true;
-      off?.();
-    };
-  }, []);
-
   const showWorkspaceSidebar = pathname.startsWith("/workspace") || pathname.startsWith("/project");
-  const sciencePromoPath = pathname.replace(/\.html$/, "");
-  const sciencePromoRouteEligible =
-    sciencePromoPath === "/"
-    || sciencePromoPath === "/dashboard"
-    || sciencePromoPath.startsWith("/library");
-  const sciencePromoEligible = SCIENCE_INSTALL_DISCOVERY_ENABLED
-    && sciencePromoRouteEligible
-    && !workFirstRunVisible
-    && pendingConfirmations === 0
-    && activeChatCount === 0
-    && !appUpdateBusy
-    && !multimodalJobs.some(isMultimodalJobActive)
-    && !importOpen;
   // 투어는 저절로 열지 않는다 — 도움말 버튼의 "투어 다시 보기"(replayCurrentPageTour)로만.
   const pageTourAutoOpenSuspended = !UNINVITED_AUTO_OPEN
-    || workFirstRunVisible
-    || sciencePromoVisible
-    || (SCIENCE_INSTALL_DISCOVERY_ENABLED && sciencePromoRouteEligible);
+    || workFirstRunVisible;
 
   return (
     <div
@@ -337,14 +269,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <PageTour pathname={pathname} autoOpenSuspended={pageTourAutoOpenSuspended} />
       {pathname.startsWith("/dashboard") && (
         <WorkFirstRunOnboarding onVisibilityChange={setWorkFirstRunVisible} />
-      )}
-      {SCIENCE_INSTALL_DISCOVERY_ENABLED && (
-        <ScienceInstallExperience
-          // 저절로 뜨는 소개 모달은 끈다. 설치는 전환기의 Science 항목(다운로드 필요)에서.
-          eligible={UNINVITED_AUTO_OPEN && sciencePromoEligible}
-          locale={locale === "ko" ? "ko" : "en"}
-          onVisibilityChange={setSciencePromoVisible}
-        />
       )}
       <AttentionCoveredSwitcherDot pathname={pathname} locale={locale === "ko" ? "ko" : "en"} />
       <BuildDoneToast />

@@ -19,7 +19,6 @@
  * implementation is in git history (last full version: 1180fda2).
  */
 import type { ParsedEffectObservation } from "../../shared/effect-observation";
-import { GOAL_RESUME_EFFECT_BOUNDARY_UNCERTAIN, isClaimedWaitRecoveryBlocker } from "../../shared/long-run";
 import {
   effectObservationTicket, registerAutomationObservationRuntime,
   type AutomationObservationRuntime, type EffectObservationDispatcher, type EffectObservationTicket,
@@ -34,19 +33,6 @@ export {
 export const EFFECT_OBSERVATION_TIME_LIMIT_MS = 5 * 60_000;
 
 const RETIRED = "effect_observation_retired";
-
-/** Blockers that state an external effect is unknown. Older installs may have left a Goal blocked on one; the
- * blocked-goal sweep continues such a Goal itself. No code produces these any more. */
-const EFFECT_UNCERTAIN_BLOCK_REASONS = new Set<string>([
-  GOAL_RESUME_EFFECT_BOUNDARY_UNCERTAIN,
-  "goal_wait_claimed_dispatch_uncertain",
-  "goal_wait_claimed_binding_changed",
-]);
-
-/** Whether this blocker is itself a statement that an external effect is unknown. */
-export function isEffectUncertainBlockReason(reason: string | null | undefined): boolean {
-  return EFFECT_UNCERTAIN_BLOCK_REASONS.has(reason ?? "") || isClaimedWaitRecoveryBlocker(reason);
-}
 
 export type EffectObservationDispatchResult =
   | { status: "dispatched"; runId: string }
@@ -63,11 +49,6 @@ export function maybeDispatchEffectObservation(
   _dispatcher: EffectObservationDispatcher, _goalId: string, _trigger: string, _options: { epoch?: number } = {},
 ): EffectObservationDispatchResult {
   return { status: "skipped", reason: RETIRED };
-}
-
-/** Retired: no Goal look is ever due. */
-export function sweepDueGoalEffectObservations(_dispatcher: EffectObservationDispatcher): EffectObservationDispatchResult[] {
-  return [];
 }
 
 /** No look run exists to settle. */

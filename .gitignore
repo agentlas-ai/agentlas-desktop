@@ -279,6 +279,9 @@ scripts/qa-one-decision-receipt-freshness.cjs
 #   npm run test:<name>   /   electron scripts/test-<name>.cjs
 # Release machinery stays tracked: scripts/*.mjs, scripts/release-*.mjs.
 scripts/test-*.cjs
+# The one kept check (npm run verify): the daemon must load without 'electron' (production 1.2.84 outage).
+!scripts/test-daemon-loads-without-electron.cjs
+scripts/lib/gate-root-owner.cjs
 scripts/test-*.mjs
 scripts/qa-*
 scripts/local/qa-*
@@ -329,8 +332,6 @@ plugins/design/references/apple-hig/.cache/
 # 이 기계에서만 도는 검증·도구. 폴더째 무시한다 — 파일마다 규칙을 늘리지 않는다.
 scripts/local/
 
-# Local operator notes are not public runtime package inputs.
-/agents/oberon-film-studio/memory.md
 # ── Public allowlist, strict (owner 2026-10-15: "깃이그노어 빡세게") ─────────────
 # Local main is pushed to the public repo as is. Only what users need to build,
 # install and run goes in; everything below stays on disk and is never committed.

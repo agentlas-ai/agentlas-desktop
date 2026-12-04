@@ -109,7 +109,6 @@ import {
 } from "../one/judged-decision";
 import {
   isOneValueClosureState,
-  type OneValueClosureState,
 } from "../../shared/one-value-closure";
 import {
   isOneImprovementProofState,
@@ -172,7 +171,6 @@ import {
   MOBILE_BRIDGE_SAFE_PAYLOAD_BYTES,
   MOBILE_BRIDGE_TRANSCRIPT_TEXT_BYTES,
   mobileBridgeDecisionTextCurrent,
-  mobileBridgeDecisionTextUnchanged,
   mobileBridgeJsonBytes,
   sanitizeMobileBridgeText,
   stripMobileBridgeControlFences,
@@ -350,9 +348,6 @@ export interface MobileBridgeProjectionOptions {
   /** Explicit client refreshes bypass the shared usage cache, subject to the provider cooldown. */
   forceUsageRefresh?: boolean;
   now?: Date;
-  /** Also project the Decision fields for a phone that reported decision.rowSkip.v1 + text.sanitize.v3
-   * (projectMobileBridgeSnapshotVariants). The default snapshot is always the one every phone in the field decodes. */
-  rowSkipVariant?: boolean;
 }
 
 function displayText(value: string, maxBytes = MOBILE_BRIDGE_DISPLAY_TEXT_BYTES): string {
@@ -378,12 +373,6 @@ const MOBILE_BRIDGE_ONE_IMPROVEMENT_PROOF_BYTES = 128 * 1024;
 const MOBILE_BRIDGE_ONE_EXPERIENCE_REUSE_LIMIT = 20;
 const MOBILE_BRIDGE_ONE_EXPERIENCE_REUSE_BYTES = 64 * 1024;
 
-function exactRecordKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const allowed = new Set(keys);
-  return Object.keys(value).length === keys.length
-    && Object.keys(value).every((key) => allowed.has(key));
-}
-
 /**
  * Validate the complete host/Task/View binding, not only the nested Decision.
  * This stays exported so the wire-contract test can prove that additive fields
@@ -391,17 +380,14 @@ function exactRecordKeys(value: Record<string, unknown>, keys: readonly string[]
  */
 export { isMobileBridgeOneDecisionDto } from "../../shared/mobile-question-decision";
 
-function deviceSafeOneDecision(value: MobileBridgeOneDecisionDto, rowSkip = false): boolean {
-  const textSafe = rowSkip ? mobileBridgeDecisionTextCurrent : mobileBridgeDecisionTextUnchanged;
+function deviceSafeOneDecision(value: MobileBridgeOneDecisionDto): boolean {
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const current = stack.pop();
     if (typeof current === "string") {
       // Rewriting a field would no longer be the exact Main Decision. Omit the
       // entire row instead of sending a sanitized-but-semantically-different approval.
-      // Also omit a row an older phone decoder would reject: it decodes the list atomically (sanitize.ts). A phone
-      // that skips a bad row and carries the current patterns needs only the current rule (rowSkip).
-      if (!textSafe(current)) return false;
+      if (!mobileBridgeDecisionTextCurrent(current)) return false;
       continue;
     }
     if (Array.isArray(current)) {
@@ -557,9 +543,6 @@ function hostDto(options: MobileBridgeProjectionOptions): MobileBridgeHostDto {
       "chat-attachments-v2",
       "remote-build-attachments-v1",
       "remote-build-options-v1",
-      // Science list/has accept `maxBytes` (up to 192 MiB) and the chunk path serves outputs that large.
-      // A phone that does not know this key ignores it and keeps the 64 MiB list.
-      "science-video-large-v1",
       "chat-runtime-selection",
       "hub-borrow",
       "route-preview",
@@ -992,7 +975,7 @@ export function projectMobileBridgeChat(
     // The phone keeps this row (its personal One reads approvals through it) but leaves it out of the One
     // session list, as Desktop's listRecentOneChats does (c210538f). Additive: older apps ignore it.
     ...(isPersonalSupervisorConversation(chat.id) ? { personalOneConversation: true as const } : {}),
-    // A room the personal agent runs (owner 2026-10-27; capability personalAgentRoomsV1). Additive: older apps ignore it.
+    // A room the personal agent runs (owner 2026-10-27): the phone leaves it out of its lists and shows it read-only.
     ...(chat.supervisedByPersonalAgent === true ? { supervisedByPersonalAgent: true as const } : {}),
     taskId: task?.id ?? chat.taskId ?? null,
     taskVersion: task?.version ?? null,
@@ -1043,24 +1026,24 @@ function chatsDto(
 /** Rows a page walked through (newest first), visible or not: the cursor anchors on the oldest one. */
 export interface MobileBridgeHistoryConsumption { consumed: number; oldest?: { id: string; createdAt: string } }
 
-/** What a history page may carry beyond the shape every phone in the field decodes (capability-gated, additive). */
+/** What a history page carries beyond the plain rows of a polled snapshot (history-page.ts sets all of them). */
 export interface MobileBridgeHistoryOptions {
-  /** The phone reported thread.composition.v1: system rows of a scheduled run's report carry their typed notice. */
+  /** System rows of a scheduled run's report carry their typed notice. */
   automationReportNotice?: boolean;
   /** The most a typed result row (a drawn card) may carry. A history page allows a whole card; a polled snapshot keeps the smaller default. */
   inlineUiTextBytes?: number;
-  /** The phone reported chat.file.v1: local file paths of a stored assistant answer become `[name](agentlas-file:<n>)` links. */
+  /** Local file paths of a stored assistant answer become `[name](agentlas-file:<n>)` links. */
   chatFileLinks?: boolean;
-  /** The phone reported handoff.card.v1: a hand-off card row is sent as the closed card value; every other phone gets one plain line of it. */
+  /** A hand-off card row is sent as the closed card value; otherwise one plain line of it. */
   handoffCard?: boolean;
-  /** The phone reported receipt.card.v1: a receipt row is sent as the marker + the closed value with the host's line inside; every other phone gets one plain `[Record] ...` line. */
+  /** A receipt row is sent as the marker + the closed value with the host's line inside; otherwise one plain `[Record] ...` line. */
   receiptCard?: boolean;
 }
 
 /**
- * The text a phone is given for a receipt row: the line is made HERE from the value and the object's state now (shared/receipt-card.ts
- * receiptPlainLine), so the phone, the desktop and the server say the same words. A phone that says receipt.card.v1 gets the marker + the closed value with `line`
- * beside it (it draws the line as it is and the value's kind/outcome as its icon); an older phone gets one plain line. Null when the text is not a receipt row.
+ * The text a phone is given for a receipt row (R1, rule 1 and 5): the line is made HERE from the value and the object's state now (shared/receipt-card.ts
+ * receiptPlainLine), so the phone, the desktop and the server say the same words. `closed`: the marker + the closed value with `line` beside it (the phone
+ * draws the line as it is and the value's kind/outcome as its icon); otherwise one plain line. Null when the text is not a receipt row.
  */
 /**-a: the zone this computer is in (the zone its schedules run in); a receipt time with no zone read as UTC (23:00 for 08:00 in Seoul). */
 function deviceTimeZone(): string | undefined {
@@ -1078,7 +1061,7 @@ function projectReceiptRow(text: string, closed: boolean): string | null {
   return `${RECEIPT_CARD_MARKER}${JSON.stringify({ ...shown.value, line: sanitizeMobileBridgeText(shown.line, 1200) })}`;
 }
 
-/** The text a phone is given for a hand-off card row: the marker + closed value (handoff.card.v1) or the seat-style plain line; null when the text is not a card row. */
+/** The text a phone is given for a hand-off card row: the marker + closed value or the seat-style plain line; null when the text is not a card row. */
 function projectHandoffCardRow(text: string, closed: boolean): string | null {
   const card = decodeHandoffCard(text);
   if (!card) return null;
@@ -1164,12 +1147,12 @@ export function projectMobileBridgeHistory(
               })) } } : {}),
           } } : {}) }
       : undefined;
-    // A scheduled run's report is a system row like the unmarked internal ones (which stay private). Only a phone that
-    // can draw it receives the marker; every other phone gets the row exactly as before and keeps hiding it.
+    // A scheduled run's report is a system row like the unmarked internal ones (which stay private). A history page marks it so the
+    // phone draws it; a polled snapshot sends the row unmarked and the phone keeps hiding it.
     const reportNotice = options.automationReportNotice && notice?.purpose === "automation-report"
       ? { purpose: "automation-report" as const, runId: notice.runId, automationId: notice.automationId }
       : undefined;
-    // chat.file.v1: a teammate's result carries its file links in `resultText` too (the phone draws that field in the result card
+    // A teammate's result carries its file links in `resultText` too (the phone draws that field in the result card
     // and the row text from it). The same source text and tokenizer as chat.file.open: chat-file-links.ts chatFileSourceText.
     const linkedResult = options.chatFileLinks && (message.role === "assistant" || message.role === "system") && notice && "dispatch" in notice && notice.dispatch?.resultText && hostNotice?.dispatch
       ? sanitizeMobileBridgeText(cutChatFileText(rewriteChatFilePaths(chatFileSourceText(message.text, notice), true).text, 12000), 12000 + 4096)
@@ -1196,7 +1179,7 @@ export function projectMobileBridgeHistory(
     };
     const remaining = budget - outBytes - mobileBridgeJsonBytes(shell) - 16;
     if (remaining <= 0) break;
-    // A hand-off card (a 'view' row of the personal agent's conversation): the closed value for a phone that draws it, else one plain line as the quiet notice every phone already draws. Never the raw row.
+    // A hand-off card (a 'view' row of the personal agent's conversation): the closed value on a history page, else one plain line as a quiet notice. Never the raw row.
     const handoff = message.role === "system" ? (projectReceiptRow(message.text, options.receiptCard === true) ?? projectHandoffCardRow(message.text, options.handoffCard === true)) : null;
     if (handoff !== null) {
       const cardText = sanitizeHandoffRowText(handoff, Math.min(MOBILE_BRIDGE_TRANSCRIPT_TEXT_BYTES, remaining));
@@ -1257,7 +1240,7 @@ export function projectMobileBridgeHistory(
         stripProjectedChatAttachmentMarkdown(
           stripProjectedChatFileMarkers(message.role === "user"
             ? messageText
-            // chat.file.v1: a stored answer's paths become file links (chat-file-links.ts); a row whose text the host made keeps the mask.
+            // A stored answer's paths become file links (chat-file-links.ts); a row whose text the host made keeps the mask.
             : options.chatFileLinks && message.role === "assistant" && linkedResult === undefined && messageText === message.text
               ? cutChatFileText(linkedAnswer ?? rewriteChatFilePaths(chatFileSourceText(message.text, notice), true).text, Math.min(MOBILE_BRIDGE_TRANSCRIPT_TEXT_BYTES, remaining))
               : stripMobileBridgeControlFences(answerOnly)),
@@ -1361,8 +1344,6 @@ interface MobileBridgeOneDecisionProjectionOptions {
   now?: Date;
   /** Test-only budget override. Production uses the closed 128 KiB aggregate cap. */
   maxBytes?: number;
-  /** Text rule for a phone that reported decision.rowSkip.v1 + text.sanitize.v3: the current rule only. */
-  rowSkip?: boolean;
 }
 
 /**
@@ -1440,7 +1421,7 @@ export function projectMobileBridgeOneDecisionsFromCurrent(
       || row.view.chatId !== confirmation.chatId
       || row.view.decisionId !== confirmation.sourceMessageId
       || row.view.createdAt !== confirmation.createdAt
-      || !deviceSafeOneDecision(row, options.rowSkip === true)
+      || !deviceSafeOneDecision(row)
     ) {
       continue;
     }
@@ -1449,21 +1430,6 @@ export function projectMobileBridgeOneDecisionsFromCurrent(
     out.push(row);
   }
   return out;
-}
-
-/**
- * Project only Main's current pending confirmations. Callers cannot supply a
- * pre-normalized or cached view, so Mobile receives no second Decision truth.
- */
-export function projectMobileBridgeOneDecisions(
-  hostIdentity: MobileBridgeHostIdentity,
-  options: MobileBridgeOneDecisionProjectionOptions = {},
-): MobileBridgeOneDecisionDto[] {
-  return projectMobileBridgeOneDecisionsFromCurrent(
-    hostIdentity,
-    listPendingConfirmations(),
-    options,
-  );
 }
 
 /**
@@ -1551,14 +1517,6 @@ export function projectMobileBridgeOneDecisionAnswersV3FromCurrent(
     out.push(row);
   }
   return out;
-}
-
-/** Additive owner authority; no model availability is required to publish this route. */
-export function projectMobileBridgeOneDecisionOwnerAnswersV4FromCurrent(
-  decisions: readonly MobileBridgeOneDecisionDto[],
-  confirmations: readonly PendingConfirmation[],
-): MobileBridgeOneDecisionOwnerAnswerV4Dto[] {
-  return projectMobileBridgeOneDecisionOwnerPairsFromCurrent(decisions, confirmations).oneDecisionOwnerAnswersV4;
 }
 
 /** A budget cannot strip the only owner-answer route from a visible Decision. */
@@ -2301,27 +2259,13 @@ export function projectMobileBridgeUsage(
   }));
 }
 
-/**
- * Build a secret-free projection from the currently initialized Desktop stores.
- *
- * DESKTOP_MOBILE_BRIDGE: This is an adapter, not a second source of truth. It
- * never seeds, catches an empty store with sample rows, or reads SQLite directly.
- * Active run ids must be supplied by the shared InvocationService authority.
- */
-export async function projectMobileBridgeSnapshot(
-  options: MobileBridgeProjectionOptions,
-): Promise<MobileBridgeSnapshot> {
-  return (await projectMobileBridgeSnapshotVariants(options)).snapshot;
-}
-
-/** Decision fields of one snapshot, projected from one read of pending confirmations for one phone text rule. */
+/** Decision fields of one snapshot, projected from one read of pending confirmations. */
 function projectSnapshotDecisionFields(
   hostIdentity: MobileBridgeHostIdentity,
   pendingConfirmations: readonly PendingConfirmation[],
   now: Date | undefined,
-  rowSkip: boolean,
 ) {
-  const projected = projectMobileBridgeOneDecisionsFromCurrent(hostIdentity, pendingConfirmations, { now, rowSkip });
+  const projected = projectMobileBridgeOneDecisionsFromCurrent(hostIdentity, pendingConfirmations, { now });
   const { oneDecisions, oneDecisionOwnerAnswersV4, omittedDecisions } = projectMobileBridgeOneDecisionOwnerPairsFromCurrent(
     projected, pendingConfirmations,
   );
@@ -2336,14 +2280,9 @@ function projectSnapshotDecisionFields(
   };
 }
 
-/**
- * `snapshot` is what every phone in the field decodes. `rowSkip` exists only when options.rowSkipVariant is set and the
- * Decision fields differ under the current text rule alone (sanitize.ts LEGACY_DECISION): the same snapshot with those
- * fields, for a phone that reported decision.rowSkip.v1 + text.sanitize.v3. Both come from one store read.
- */
-export async function projectMobileBridgeSnapshotVariants(
+export async function projectMobileBridgeSnapshot(
   options: MobileBridgeProjectionOptions,
-): Promise<{ snapshot: MobileBridgeSnapshot; rowSkip: MobileBridgeSnapshot | null }> {
+): Promise<MobileBridgeSnapshot> {
   if (
     options.hostIdentity.version !== MOBILE_BRIDGE_PROTOCOL_VERSION ||
     !/^host_[a-f0-9]{32}$/.test(options.hostIdentity.hostId) ||
@@ -2403,9 +2342,7 @@ export async function projectMobileBridgeSnapshotVariants(
   deferPrejudgeOneDecisions(
     pendingConfirmations.slice(0, MOBILE_BRIDGE_ONE_DECISION_LIMIT),
   );
-  const decisions = projectSnapshotDecisionFields(options.hostIdentity, pendingConfirmations, options.now, false);
-  const rowSkipDecisions = options.rowSkipVariant
-    ? projectSnapshotDecisionFields(options.hostIdentity, pendingConfirmations, options.now, true) : null;
+  const decisions = projectSnapshotDecisionFields(options.hostIdentity, pendingConfirmations, options.now);
   const boundOneEvidence = bindOneEvidenceToSnapshotTasks(taskProjections, {
     valueClosures: projectMobileBridgeOneValueClosures(options.hostIdentity),
     experienceReuseReceipts: projectMobileBridgeOneExperienceReuse(options.hostIdentity),
@@ -2500,9 +2437,5 @@ export async function projectMobileBridgeSnapshotVariants(
   if (mobileBridgeJsonBytes(snapshot) > MOBILE_BRIDGE_SAFE_PAYLOAD_BYTES) {
     throw new Error("Mobile Bridge snapshot exceeds the safe wire budget");
   }
-  if (!rowSkipDecisions || JSON.stringify(rowSkipDecisions) === JSON.stringify(decisions)) return { snapshot, rowSkip: null };
-  const rowSkip: MobileBridgeSnapshot = { ...snapshot, ...rowSkipDecisions };
-  // Over the wire budget even after trimming its own Decision pairs: that phone keeps the snapshot everyone decodes.
-  if (trimMobileBridgeDecisionMetadata(rowSkip) > MOBILE_BRIDGE_SAFE_PAYLOAD_BYTES) return { snapshot, rowSkip: null };
-  return { snapshot, rowSkip };
+  return snapshot;
 }

@@ -137,9 +137,6 @@ function fingerprintImplementation(source: Automation, contract: ToolchainAssetC
 export function toolchainImplementationFingerprint(input: ToolchainAssetCreateInput): string {
   return fingerprintImplementation(checkedSource(input), input.contract, input.outputBinding);
 }
-export function toolchainDefinitionFingerprint(input: ToolchainAssetCreateInput): string {
-  return sha256Value({ implementationFingerprint: toolchainImplementationFingerprint(input), examples: input.contract.examples });
-}
 /** Older releases are compared from their frozen snapshot without rewriting them. */
 export function matchingToolchainVersion(asset: ToolchainAsset, input: ToolchainAssetCreateInput): ToolchainAssetVersion | undefined {
   const implementationFingerprint = toolchainImplementationFingerprint(input);

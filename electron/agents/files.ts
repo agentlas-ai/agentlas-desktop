@@ -24,7 +24,6 @@ import {
 import { FsAccessDeniedError } from "../fs/access";
 import { agentHomeRootStatus, ensureAgentOwnerMarker, legacyAgentsRoot, resolveAgentHome } from "./home";
 import { isAgentLocalStatePath } from "../../shared/agent-local-state";
-import { SCIENCE_RESEARCH_DIRECTOR_SLUG } from "../architecture/manifest";
 import { specialFolderAgentForSlug } from "../../shared/special-folder-agents";
 import { assertAgentWorkspaceActivationReady } from "./workspace-guard";
 import { isWorkspaceAsset } from "./workspace-snapshot";
@@ -147,11 +146,7 @@ function writeStubFiles(row: AgentRow): string {
   // folder copy follows the row. writeIfMissing kept a July copy of the Orchestrator ("Announce the route before doing the work:
   // 사용 에이전트: …") alive after the manifest dropped that line, and the run read the file before the row: every Finance answer
   // opened with "Using agent: Agentlas Orchestrator." Installed packages keep the owner's edits (writeIfMissing).
-  // A built-in whose own package writes its prompt file byte-exact keeps that file: the Science package writes the research director's
-  // prompt (research-director.ts writeExactBuiltinPrompt) and then requires buildEffectiveAgentSystemPrompt to return exactly those bytes,
-  // before and after it updates the row. Following the row restored the September copy and added a "\n", and every Science research
-  // turn failed with science-research-director-effective-prompt-mismatch (11-05, since 844f26ef3 in 1.3.125).
-  if (row.builtin && !PACKAGE_WRITTEN_BUILTIN_PROMPTS.has(row.slug)) writeBuiltinPromptFile(path.join(dir, "system-prompt.md"), row.system_prompt || "");
+  if (row.builtin) writeBuiltinPromptFile(path.join(dir, "system-prompt.md"), row.system_prompt || "");
   else writeIfMissing(path.join(dir, "system-prompt.md"), row.system_prompt || "");
 
   // A special agent (a built-in whose tools, skills and data stay with its plugin, shared/special-folder-agents.ts): a cover document that says so, and the
@@ -224,9 +219,6 @@ function writeStubFiles(row: AgentRow): string {
 
   return dir;
 }
-
-/** Built-ins whose prompt file is written by their own package, not synced from the row (see materializeAgentFiles). */
-const PACKAGE_WRITTEN_BUILTIN_PROMPTS: ReadonlySet<string> = new Set([SCIENCE_RESEARCH_DIRECTOR_SLUG]);
 
 function writeBuiltinPromptFile(file: string, content: string): void {
   const next = content.endsWith("\n") ? content : content + "\n";
@@ -653,7 +645,7 @@ export const AGENT_SKILL_ROOTS = ["skills", ".claude/skills", ".codex/skills", "
 export function listAgentSkillEntries(dir: string): Array<{ root: string; name: string }> {
   const entries: Array<{ root: string; name: string }> = [];
   const seen = new Set<string>();
-  // Unreviewed legacy candidates in the native root are left out of the list, not a reason to refuse the run (skill-candidates.ts).
+  // Unreviewed registry candidates are left out of the list, not a reason to refuse the run (skill-candidates.ts).
   const leftOut = skillsLeftOut(dir);
   for (const root of AGENT_SKILL_ROOTS) {
     // An optional root we cannot safely read is simply not a source of skills.

@@ -285,7 +285,7 @@ export function captureGoalEpisode(input: { captureId: string; goalId: string; p
     try {
       try { assertDesktopLongRunAdmissionOpen(); } catch { throw new Error("goal_episode_admission_closed"); }
       const run = getLongRunByGoalId(input.goalId), plan = readGoalPlan(input.goalId), revision = getChatGoalRevision(input.goalId);
-      if (!run || !run.rootChatId || run.surface === "science" || !plan?.mutationIdentity || !revision
+      if (!run || !run.rootChatId || !plan?.mutationIdentity || !revision
         || plan.revision !== revision.revision || getChat(run.rootChatId)?.goalId !== input.goalId) throw new Error("goal_episode_custody_missing");
       const worker = latestGoalEpisodeProducer(run.id);
       if (!worker?.invocation_run_id || (input.producerInvocationId && worker.invocation_run_id !== input.producerInvocationId)) throw new Error("goal_episode_producer_missing");

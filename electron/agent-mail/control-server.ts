@@ -135,7 +135,6 @@ const capabilities = new Map<string, AgentMailCapabilityBinding>();
 const capabilityMailScopes = new Map<string, AgentMailExecutionScope>();
 export interface CompanyAgentMailGate { assertCurrent(): Promise<void>; runBoundary<T>(operation: () => Promise<T>): Promise<T>; allowedOperations: readonly string[]; threadId: string }
 const companyGates = new Map<string, Readonly<{ assertCurrent: () => Promise<void>; runBoundary: CompanyAgentMailGate['runBoundary']; allowed: ReadonlySet<string>; threadId: string }>>();
-const COMPANY_OPERATIONS = new Set(["thread", "read", "reply", "draft"]);
 async function assertCompanyMailEffect(binding: AgentMailCapabilityBinding): Promise<void> {
   const scope = capabilityMailScopes.get(binding.capabilityId), gate = companyGates.get(binding.capabilityId);
   if (scope?.kind !== "organization") return;
@@ -167,10 +166,6 @@ export function isAgentMailAutoRunChat(chatId: string | null | undefined): boole
 
 /** MCP catalog ids an inbound-mail run may see. */
 export const AGENT_MAIL_AUTO_RUN_MCP = new Set(["agent-mail", "agentlas-time"]);
-
-export function agentMailAutoRunUsed(chatId: string): boolean {
-  return autoRuns.get(chatId)?.used === true;
-}
 
 /** The machine code the server refused this run's reply with (null = none). Read before release. */
 export function agentMailAutoRunRefusal(chatId: string): string | null {
@@ -789,20 +784,4 @@ export function removeAgentMailCapability(configKey: string, capabilityId: strin
   capabilityMailScopes.delete(capabilityId);
   companyGates.delete(capabilityId);
   try { fs.rmSync(capabilityPath(configKey, capabilityId), { force: true }); } catch { /* best effort */ }
-}
-
-/** Main-only company runner factory. Its original effect grant remains an opaque
- * live callback; no role/body/serialized capability file can create this gate. */
-export async function createCompanyAgentMailCapability(input: Omit<AgentMailCapabilityBinding, "capabilityId">,
-  configKey: string, gate: CompanyAgentMailGate): Promise<{ path: string; binding: AgentMailCapabilityBinding }> {
-  const scope = currentAgentMailExecutionScope();
-  if (scope?.kind !== "organization" || !gate || typeof gate.assertCurrent !== "function" || typeof gate.runBoundary !== "function" || !Array.isArray(gate.allowedOperations)
-    || !isAgentMailId(gate.threadId) || gate.allowedOperations.length < 1 || gate.allowedOperations.length > 4 || gate.allowedOperations.some(op => !COMPANY_OPERATIONS.has(op)))
-    throw Error("organization-mail-work-gate-required");
-  const assertCurrent = gate.assertCurrent.bind(gate), runBoundary=gate.runBoundary.bind(gate), allowed = new Set(gate.allowedOperations), threadId = gate.threadId;
-  await assertCurrent();
-  const result = await createAgentMailCapability(input, configKey);
-  companyGates.set(result.binding.capabilityId, Object.freeze({ assertCurrent, runBoundary, allowed, threadId }));
-  try { await assertCurrent(); return result; }
-  catch (error) { removeAgentMailCapability(configKey, result.binding.capabilityId); throw error; }
 }

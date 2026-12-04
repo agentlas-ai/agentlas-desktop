@@ -92,11 +92,6 @@ const identityCache = new Map<string, { at: number; identity: string | null }>()
 const inFlight = new Map<string, Promise<ExternalToolJudgmentReceipt | null>>();
 const lastFailureAt = new Map<string, number>();
 
-/** Test seam only. */
-export function __setExternalToolJudgmentDepsForTest(next: ExternalToolJudgmentDeps | null): void {
-  depsOverride = next; identityCache.clear(); inFlight.clear(); lastFailureAt.clear();
-}
-
 export function isExternalJudgeKind(kind: string): kind is ExternalJudgeKind {
   return MEASURED_KINDS.has(kind);
 }

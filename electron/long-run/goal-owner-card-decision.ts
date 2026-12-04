@@ -65,7 +65,7 @@ export interface HostOwnerCardAnswer {
 export function hostOwnerCardAnswer(input: { goalId: string | null | undefined; chatId: string; reply: unknown; sourceMessageId?: string | null }): HostOwnerCardAnswer | null {
   if (!input.goalId) return null;
   const run = getLongRunByGoalId(input.goalId);
-  if (!run || run.surface === "science" || run.rootChatId !== input.chatId || LONG_RUN_TERMINAL_STATUSES.has(run.status)) return null;
+  if (!run || run.rootChatId !== input.chatId || LONG_RUN_TERMINAL_STATUSES.has(run.status)) return null;
   const card = pendingHostOwnerCard(run.id);
   if (!card) return null;
   if (input.sourceMessageId && input.sourceMessageId !== card.sourceMessageId) return null;

@@ -51,7 +51,7 @@
 .paneIcon:hover { background: var(--rd-surface-2, #eee); color: var(--rd-ink, #111); }
 .paneTitle:focus-visible, .paneIcon:focus-visible { outline: 2px solid var(--rd-ink-3, #777); outline-offset: -2px; }
 
-/* ---- F-D5: a conversation in a pane has one head (the pane's) and one composer shape. Everything below is scoped to .pane, so Finance, Science,
+/* ---- F-D5: a conversation in a pane has one head (the pane's) and one composer shape. Everything below is scoped to .pane, so Finance,
    the personal agent's own screen and Build (none of them inside a pane) keep their own head and composer. ---- */
 .paneSub { flex: 0 0 auto; color: var(--rd-ink-3, #777); font-size: 12.5px; white-space: nowrap; }
 .paneSubButton { border: 0; background: transparent; padding: 4px 6px; border-radius: 7px; font: inherit; font-size: 12.5px; cursor: pointer; }

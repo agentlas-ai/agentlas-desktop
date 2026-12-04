@@ -73,9 +73,8 @@ export function goalControlErrorText(input: { code: string | null; kind: "observ
       return ko ? "앱이 시작하거나 종료하는 중이라 목표 작업을 받지 않았어요. 준비가 끝나면 다시 누를 수 있어요."
         : "The app is starting up or shutting down, so it did not take goal actions. Press again once it is ready.";
     case "goal_control_scope_mismatch":
-    case "science_projection_read_only":
-      return ko ? "이 목표는 Science가 관리해요. Science 화면에서 멈추거나 이어가 주세요."
-        : "Science manages this goal. Pause or continue it from the Science screen.";
+      return ko ? "이 목표는 다른 대화가 관리해요. 그 대화에서 멈추거나 이어가 주세요."
+        : "Another conversation manages this goal. Pause or continue it there.";
     case "goal_control_not_started":
       return ko ? "아직 시작되지 않은 목표라 멈출 것이 없어요." : "This goal has not started, so there is nothing to pause.";
     case "goal_edit_objective_required":

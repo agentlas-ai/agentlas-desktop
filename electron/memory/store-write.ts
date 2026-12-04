@@ -15,8 +15,20 @@ import { AGENT_LOCAL_STATE_FOLDER, AGENT_OWNER_FILE } from "../agents/home";
 import { isOneMemoryActor } from "../../shared/memory-actor-family";
 import { MEMORY_STORE_SCHEMA_SQL } from "./schema";
 import { specialStoreAgentId } from "./special-store-agents";
-import { CORE_SCHEMA_VERSION, accountDir, agentRef, findAgentHome, layoutOf, openStore, projectKeys, projectRef, STORE_FILE, workerRef,
-  type MemoryLayout, type StoreKind, type StoreRef } from "./stores";
+import {
+  CORE_SCHEMA_VERSION,
+  accountDir,
+  agentRef,
+  findAgentHome,
+  openStore,
+  projectKeys,
+  projectRef,
+  STORE_FILE,
+  workerRef,
+  type MemoryLayout,
+  type StoreKind,
+  type StoreRef,
+} from "./stores";
 import { COLUMNS_KEY, COLUMNS_VALUE, ensureK1Columns } from "./store-columns";
 
 const sha = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
@@ -89,7 +101,7 @@ export function storeForRow(context: RouteContext, row: RowShape, projectRefHint
   const owned = ownerScopeOf(row, context.layout === "split2");
   if (owned === null) return { store: root, stay: "never_stored" };
   if (owned.kind === "worker") return { store: workerRef(context.memoryRoot, context.owner), stay: null };
-  // 폴더 없는 프로젝트(Science 연구 등)의 프로젝트 줄: 프로젝트 id 가 키다. 엔진 `memory_runtime._store_target` 의 같은 예외 — 계약 JSON 의 소유자 계산은 id 만 있는 줄을 뿌리라 하지만
+  // 폴더 없는 프로젝트의 프로젝트 줄: 프로젝트 id 가 키다. 엔진 `memory_runtime._store_target` 의 같은 예외 — 계약 JSON 의 소유자 계산은 id 만 있는 줄을 뿌리라 하지만
   // 엔진 쓰기는 `projects/sha(id)` 에 쓰므로 데스크탑도 같은 곳에 쓴다(안 그러면 같은 문장이 두 저장소에 한 줄씩 생긴다, 감사 40 #9). 힌트가 프로젝트 id 일 때만(대화 id 는 키가 아니다).
   if (row.scope === "project" && !row.projectPath && !agentHub(row)) { // 엔진처럼 문자열의 진위로 본다(공백뿐인 경로는 "있는 경로")
     const keys = projectKeys(null, text(projectRefHint));
@@ -109,9 +121,6 @@ export function storeForRow(context: RouteContext, row: RowShape, projectRefHint
   return { store: root, stay: "legacy_shared" };
 }
 function agentHub(row: RowShape): boolean { return (text(row.agentId)?.trim().toLowerCase() ?? "").startsWith("hub:"); }
-
-/** 이 소유자·스위치로 새 행을 쓸 곳. `layout` 을 부르는 쪽이 읽어 넘긴다. */
-export function layoutFromRoot(rootDb: Database.Database): MemoryLayout { return layoutOf(rootDb); }
 
 // --- 저장소 만들기·쓰기용 열기 ------------------------------------------------------------------------------------------
 
@@ -264,4 +273,3 @@ export function clearWriteDegradesFor(ref: StoreRef): void {
   const prefix = `${ref.kind}\0${ref.key ?? ""}\0`;
   for (const key of [...degrades.keys()]) if (key.startsWith(prefix)) degrades.delete(key);
 }
-export function clearWriteDegradesForTests(): void { degrades.clear(); }

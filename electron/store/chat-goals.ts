@@ -143,12 +143,6 @@ export function defineChatGoalContract(input: {
   return getChatGoalContract(goalId);
 }
 
-/** A bound but undefined campaign is distinguishable from a missing row. */
-export function isChatGoalContractArmed(goalId: string): boolean {
-  const normalized = goalId.trim();
-  return Boolean(normalized && readRow(normalized)?.status === "active");
-}
-
 /** Revision APIs are model storage only, not a scheduler or a permission grant.
  * Intake adapters must opt into these APIs after their authoritative intent decision.
  */

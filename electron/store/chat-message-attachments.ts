@@ -517,11 +517,6 @@ export function persistChatFileSnapshot(input: ChatFileSnapshotInput): { groupId
   };
 }
 
-/** Main-only authenticated Mobile bytes; same durable snapshot and execution reader as Desktop. */
-export function persistChatFileBytes(input: { chatId: string; groupId?: string; files: Array<{ name: string; bytes: Buffer }> }): { groupId: string; files: StoredChatFile[] } {
-  return persistChatFileUploads({ chatId: input.chatId, groupId: input.groupId, files: input.files.map(file => ({ name: file.name, read: () => file.bytes })) });
-}
-
 /**
  * Main-only authenticated Mobile files staged on disk by the chunked upload (media-carousel). Bytes are read one
  * file at a time inside the write, so a group of many photos and a long video never sit in memory together.

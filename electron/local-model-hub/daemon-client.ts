@@ -76,7 +76,7 @@ function markNotDispatched<T>(error: T): T {
 }
 
 /** Native-host facade, not a renderer-accessible generic RPC client. Uses the
- * same installation/store inode, protocol-v2 and exact boot fence as Science. */
+ * same installation/store inode, protocol-v2 and exact boot fence as every daemon client. */
 export function createLocalModelDaemonClient(options: LocalModelDaemonClientOptions): LocalModelDaemonClient {
   if (!path.isAbsolute(options.userDataDir) || !path.isAbsolute(options.storePath)
     || !Number.isSafeInteger(options.requiredSchemaVersion) || options.requiredSchemaVersion < 1
@@ -171,7 +171,7 @@ export function createLocalModelDaemonClient(options: LocalModelDaemonClientOpti
     if (!ready) return startService();
     // What an earlier call attached to is not trusted blindly: the daemon may have died (memory pressure, a manual stop)
     // and been launched again on the same socket with a new boot id, and the service rejects every command that
-    // carries the old one. A new call looks at the daemon that is up now, as the Science client does on every call.
+    // carries the old one. A new call looks at the daemon that is up now.
     verifying ??= (async () => {
       const attached = daemon;
       const live = await inspect().then(value => value, () => null);

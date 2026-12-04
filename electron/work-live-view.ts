@@ -1371,30 +1371,3 @@ export async function captureWorkLiveView(ownerId: number, viewId: string, taskS
     return { ok: false, reason: !isCurrent(active) || active.navigationEpoch !== epoch ? "guest-changed" : "capture-failed" };
   }
 }
-
-/** Main-only observation adapter for the next tool layer. No renderer raw-CDP IPC. */
-export async function observeWorkLiveViewGuest(ownerId: number, viewId: string,
-  method: "DOM.getDocument" | "Accessibility.getFullAXTree" | "Page.getLayoutMetrics",
-  taskScopeId?: string,
-): Promise<{ ok: boolean; result?: unknown; reason?: string }> {
-  const active = registeredGuest(ownerId, viewId, taskScopeId);
-  if (!active || active.mode !== "browser" || active.state !== "ready") return { ok: false, reason: "guest-unavailable" };
-  if (!["DOM.getDocument", "Accessibility.getFullAXTree", "Page.getLayoutMetrics"].includes(method)) return { ok: false, reason: "command-not-allowed" };
-  const epoch = active.navigationEpoch;
-  const guest: WebContents = active.view.webContents;
-  let attachedHere = false;
-  const detached = () => { attachedHere = false; };
-  try {
-    if (guest.debugger.isAttached()) return { ok: false, reason: "guest-debugger-busy" };
-    guest.debugger.attach("1.3");
-    attachedHere = true;
-    guest.debugger.on("detach", detached);
-    const result: unknown = await guest.debugger.sendCommand(method);
-    return isCurrent(active) && active.navigationEpoch === epoch && active.state === "ready"
-      ? { ok: true, result } : { ok: false, reason: "guest-changed" };
-  } catch { return { ok: false, reason: "observation-failed" }; }
-  finally {
-    guest.debugger.removeListener("detach", detached);
-    if (attachedHere) { try { guest.debugger.detach(); } catch {} }
-  }
-}

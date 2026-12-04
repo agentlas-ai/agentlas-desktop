@@ -7,8 +7,6 @@
 // What it does not have: a character, a photo, copies of the plugin's bundled skills (the plugin is referenced, `skills/` holds only the owner's own),
 // a location marker for the plugin's data (the data is found where the plugin already finds it), or a turn of its own: the plugin keeps running
 // its turns, so the prompt below never reaches a model. If it does, the text says to stop.
-// The research director (Science) is also special but is not defined here: its row, prompt and package already exist and its folder is not
-// written by this file (the Science package writes it byte-exact and signs it).
 
 export interface SpecialFolderAgentDef {
   slug: string;

@@ -27,6 +27,7 @@
 import type Database from "better-sqlite3";
 import { GOAL_OWNER_ANSWER_REQUIRED } from "../../shared/goal-display-state";
 import { getDb } from "./db";
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 
 export interface HarnessDueRow {
   chatId: string;
@@ -111,7 +112,7 @@ export function backfillHarnessDue(): number {
     FROM long_runs r
     JOIN long_run_events e ON e.run_id = r.id AND e.seq = (SELECT MAX(x.seq) FROM long_run_events x WHERE x.run_id = r.id AND x.kind = 'run.blocked_sweep')
     WHERE (r.status = 'waiting_tool' OR (r.status = 'paused' AND r.pause_reason IN ('app_closed','crash_recovery')))
-      AND r.root_chat_id IS NOT NULL AND r.surface IN ('one','work') AND COALESCE(r.blocked_reason, '') != ?
+      AND r.root_chat_id IS NOT NULL AND r.${KNOWN_LONG_RUN_SURFACE_SQL} AND COALESCE(r.blocked_reason, '') != ?
       AND json_extract(e.payload_json, '$.action') = 'retry_scheduled' AND json_extract(e.payload_json, '$.nextAt') IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM long_run_events s WHERE s.run_id = r.id AND s.seq > e.seq AND (
         (s.kind = 'run.status_changed' AND json_extract(s.payload_json, '$.to') NOT IN ('waiting_tool','paused'))

@@ -21,33 +21,17 @@ export interface BackgroundHoldHost {
 let tray: Tray | null = null;
 let ticker: NodeJS.Timeout | null = null;
 let hold: { autoQuitWhenIdle: boolean } | null = null;
-let holdHost: BackgroundHoldHost | null = null;
-let lastStatus: string | null = null;
 
 export function backgroundHoldActive(): boolean {
   return hold !== null;
 }
 
-/** What the indicator shows now (QA reads it; the tray itself is native UI). */
-export function backgroundHoldSnapshot(): { active: boolean; trayVisible: boolean; status: string | null; autoQuitWhenIdle: boolean | null } {
-  return { active: hold !== null, trayVisible: tray !== null && !tray.isDestroyed(), status: lastStatus, autoQuitWhenIdle: hold?.autoQuitWhenIdle ?? null };
-}
-
-/** Same action as the tray's "완전히 종료" item. */
-export function quitFromBackgroundHold(): boolean {
-  if (!hold || !holdHost) return false;
-  holdHost.quitCompletely();
-  return true;
-}
-
 export function enterBackgroundHold(host: BackgroundHoldHost, options: { autoQuitWhenIdle: boolean; announce?: boolean }): void {
   hold = { autoQuitWhenIdle: options.autoQuitWhenIdle };
-  holdHost = host;
   if (process.platform === "darwin") app.dock?.hide();
   const render = (count: number) => {
     if (!tray) return;
     const text = backgroundTrayText(host.locale(), count);
-    lastStatus = text.status;
     tray.setToolTip(text.status);
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: text.status, enabled: false },
@@ -68,7 +52,7 @@ export function enterBackgroundHold(host: BackgroundHoldHost, options: { autoQui
   const tick = () => {
     void host.activeWork().then((count) => {
       render(count ?? 0);
-      // An unreadable census is not "the work finished": quitting on it stopped the service under a running Science turn.
+      // An unreadable census is not "the work finished": quitting on it stopped the service under a running turn.
       if (count !== null && hold && backgroundHoldShouldQuit({ autoQuitWhenIdle: hold.autoQuitWhenIdle, continuity: host.continuity() }, count)) {
         console.info("[quit] background work finished; quitting");
         host.quitCompletely();
@@ -95,8 +79,6 @@ function showBackgroundHoldNotice(locale: "ko" | "en"): void {
 export function leaveBackgroundHold(): void {
   if (hold) console.info("[quit] background mode ended");
   hold = null;
-  holdHost = null;
-  lastStatus = null;
   if (ticker) clearInterval(ticker);
   ticker = null;
   tray?.destroy();

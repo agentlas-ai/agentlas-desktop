@@ -3,13 +3,13 @@ import { assetByType, canvasExportHtml, isBaseCanvasBlock, type CanvasAssetBlock
 import '../../shared/canvas/blocks/registry'; // every asset block is known before a card is drawn
 import type { HarnessCallContext } from '../harness/capability-ports';
 import { writeCanvasExportFile } from './export-file';
-import { renderHtmlToPngInChromiumHelper } from '../science-host/chromium-print-client';
+import { renderHtmlToPngInChromiumHelper } from '../print/chromium-print-client';
 
 /**
  * ui.canvas.image: a card the conversation showed, saved as a PNG picture the owner keeps (the whole card, or one block of it).
  * A deck is not made here: the model designs its own decks with document.deck.build (the office plugin), and a picture saved here is one it can place
  * on a slide with addImage({ path }). The card is read back from the host's own record (finance/canvas-retained-card.ts), never taken from the model, so the picture is
- * what the owner saw. It is drawn by the owned Chromium helper process (science-host/chromium-print-client.ts), written under the generated-assets root the
+ * what the owner saw. It is drawn by the owned Chromium helper process (print/chromium-print-client.ts), written under the generated-assets root the
  * conversation's outputs already read (export-file.ts) and handed to the run as an output (`produced`); nothing is stored in a database. A failure never
  * leaves a half file and never ends the answer: every refusal says what to do next. No electron import (the daemon loads the harness).
  */

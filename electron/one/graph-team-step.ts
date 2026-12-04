@@ -207,8 +207,3 @@ async function endOwnedSessions(owner: string, reason: unknown): Promise<void> {
     if (timer) clearTimeout(timer);
   }
 }
-
-/** Test seam: steps currently open (contract gates only). */
-export function openGraphTeamStepOwners(): string[] {
-  return [...openSteps.keys()];
-}

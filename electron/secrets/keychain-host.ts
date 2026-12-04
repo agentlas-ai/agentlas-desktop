@@ -22,8 +22,6 @@ import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { assertKeychainServiceAvailable, recordKeychainServiceFailure, runWithCredentialRecovery } from "./recovery-state";
 
-export type KeychainCredential = { account: string };
-
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_TIMEOUT_MS = 120_000;
 /**

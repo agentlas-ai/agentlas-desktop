@@ -166,8 +166,3 @@ export class OneVaultNativeTrustLedger implements OneVaultNativeTrustPort {
   * records metadata only and makes no claim of provider/device/OS key deletion. */
  revokeCurrent():void{const owner=this.owner(),r=this.latest(owner.hostId);if(!r)return;const previous=r.state;r.state='revoked';r.metadata.revokedAt=this.now();r.metadataDigest=oneVaultDigest(r.metadata);this.save(r,previous);this.audit(r);}
 }
-let nativeTrust:OneVaultNativeTrustLedger|null=null;
-export function configureOneVaultNativePorts(ports:OneVaultNativeTrustPorts):OneVaultNativeTrustLedger {
- if(nativeTrust)throw new OneVaultError('secure_route_unavailable');nativeTrust=new OneVaultNativeTrustLedger(ports);return nativeTrust;
-}
-export function currentOneVaultNativeTrust():OneVaultNativeTrustLedger|null{return nativeTrust;}

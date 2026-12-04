@@ -157,17 +157,6 @@ function judgmentUnavailable(locale: "ko" | "en"): AutomationResultClassificatio
 }
 
 /**
- * Synchronous callers may establish only form: an empty result is not success.
- * Meaning is intentionally unresolved until classifyAutomationOutcome asks the
- * connected controller. No phrase, regex, keyword, or default-success route is
- * allowed here.
- */
-export function classifyAutomationOutput(text: string | null | undefined): AutomationResultClassification {
-  const value = text?.trim() ?? "";
-  return unresolved(value ? "judgment_required" : "missing_result", value ? value.slice(0, 240) : null);
-}
-
-/**
  * 이 실행에서 **호스트가 실제로 관측한** 도구 호출. 모델의 산문이 아니라 실행 원장에서
  * 온다(run_events 의 tool-use). 판정에 이걸 함께 싣는 이유는 실측 사고 때문이다:
  *

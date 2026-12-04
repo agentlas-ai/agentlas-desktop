@@ -30,7 +30,6 @@ export const APP_SCREEN_PAGES: readonly string[] = [
   "/project/detail",
   "/project/new",
   "/prompts",
-  "/science",
   "/settings",
   "/site",
   "/startup-founder-studio",

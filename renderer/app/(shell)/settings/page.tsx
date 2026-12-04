@@ -41,7 +41,6 @@ import QRCode from "qrcode";
 import type { HephaestusUpdateJournal, MobileBridgeDeviceSummary, MobileBridgeRuntimeStatus, RunAlertSettings } from "@shared/types";
 import type { MobileBridgePairingPayload } from "@shared/mobile-bridge";
 import { classifyHephaestusUpdateJournal, hephaestusPendingHostLabels } from "@shared/hephaestus-update-contract";
-import { ScienceExtensionPanel } from "@/components/settings/ScienceExtensionPanel";
 import { OllamaMigrationPanel } from "@/components/settings/OllamaMigrationPanel";
 import { PersonalAgentFrontPanel } from "@/components/settings/PersonalAgentFrontPanel";
 import { PersonalAgentHome, useOneHomeAvailable } from "@/components/settings/PersonalAgentHome";
@@ -573,7 +572,6 @@ export default function SettingsPage() {
         <div hidden={settingsSection !== "general"}>
         <Banner />
         <UpdatePanel />
-        <ScienceExtensionPanel />
         </div>
         <div hidden={settingsSection !== "mobile"}><MobileBridgePanel active={settingsSection === "mobile"} /></div>
         <div hidden={settingsSection !== "personal"}><PersonalAgentHome /></div>
@@ -2506,7 +2504,7 @@ function UpdatePanel() {
    * Desktop's own version is not the whole answer. Build, upload, routing and
    * the Workforce contract all belong to the attached Agentlas-OS Core, which
    * updates on its own release train and is resolved at runtime — managed
-   * `~/.agentlas/runtime/current` when healthy, the bundled copy otherwise.
+   * `~/.agentlas/os-runtime/current` when newer, the bundled copy otherwise.
    * Measured 2026-07-28: managed 1.1.73 vs bundled 1.1.62, and the bundled
    * fallback is missing five workforce goal-continuity tools outright. Showing
    * only the app version left no surface anywhere telling the user (or support)

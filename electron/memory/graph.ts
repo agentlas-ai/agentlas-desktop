@@ -27,48 +27,6 @@ export function memoryOwnerScopeKey(entry: Pick<MemoryEntry, "scope" | "agentId"
   return null;
 }
 
-/** The closed set of `relation_type` (the table's CHECK; engine twin: memory_relations.RELATION_TYPES). `similar_to` is stored once per pair (smaller id first); `supersedes` goes from the newer line to
- * the older, `contradicts` from the line that was written to the one it disagrees with. 2.0 K1 makes `contradicts` writable and readable; nothing calls the writer yet (K2c and the merge do). */
-export const MEMORY_RELATION_TYPES = ["similar_to", "supersedes", "contradicts"] as const;
-export type MemoryRelationType = (typeof MEMORY_RELATION_TYPES)[number];
-
-/**
- * The one validated, idempotent door to a relation edge (engine twin: memory_relations.write_edge). True when a row was added, false when that edge already existed. Does not commit (the caller's
- * transaction). Throws a machine code: relation_type_invalid · relation_same_line · relation_score_invalid · relation_owner_scope_missing · relation_line_missing.
- */
-export function writeMemoryRelationEdge(from: string, to: string, type: MemoryRelationType, input: { ownerScopeKey: string | null; score?: number | null;
-  embedding?: { model: string | null; adapter: string | null; modelSha256: string | null }; now?: string; db?: ReturnType<typeof getDb> }): boolean {
-  if (!(MEMORY_RELATION_TYPES as readonly string[]).includes(type)) throw new Error("relation_type_invalid");
-  if (!from || !to || from === to) throw new Error("relation_same_line");
-  const score = input.score ?? null;
-  if (score !== null && (typeof score !== "number" || !Number.isFinite(score) || score < -1 || score > 1)) throw new Error("relation_score_invalid");
-  if (!input.ownerScopeKey) throw new Error("relation_owner_scope_missing");
-  const db = input.db ?? getDb();
-  const pair = type === "similar_to" ? [from, to].sort() : [from, to];
-  for (const id of pair) if (!db.prepare("SELECT 1 FROM memory_entries WHERE id=?").get(id)) throw new Error("relation_line_missing");
-  return db.prepare(`INSERT OR IGNORE INTO memory_relation_edges(relation_id,from_memory_id,to_memory_id,relation_type,score,owner_scope_key,embedding_model,embedding_adapter,embedding_model_sha256,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(`mre_${randomUUID()}`, pair[0], pair[1], type, score, input.ownerScopeKey, input.embedding?.model ?? null, input.embedding?.adapter ?? null,
-    input.embedding?.modelSha256 ?? null, input.now ?? new Date().toISOString()).changes > 0;
-}
-
-/** `{line id: [the lines it contradicts or is contradicted by]}` for the live lines among `ids` (a superseded or forgotten line is not a counterpart). Reads only (engine twin: contradictions_of). */
-export function memoryContradictionsOf(ids: Iterable<string>, db: ReturnType<typeof getDb> = getDb()): Map<string, string[]> {
-  const list = [...new Set(ids)], found = new Map<string, string[]>(), wanted = new Set(list);
-  for (let start = 0; start < list.length; start += 300) {
-    const chunk = list.slice(start, start + 300), marks = chunk.map(() => "?").join(",");
-    const rows = db.prepare(`SELECT e.from_memory_id AS a,e.to_memory_id AS b FROM memory_relation_edges e
-      JOIN memory_entries x ON x.id=e.from_memory_id AND x.superseded_at IS NULL AND x.content<>''
-      JOIN memory_entries y ON y.id=e.to_memory_id AND y.superseded_at IS NULL AND y.content<>''
-      WHERE e.relation_type='contradicts' AND (e.from_memory_id IN (${marks}) OR e.to_memory_id IN (${marks}))`).all(...chunk, ...chunk) as Array<{ a: string; b: string }>;
-    for (const { a, b } of rows) for (const [mine, other] of [[a, b], [b, a]] as const) {
-      if (!wanted.has(mine)) continue;
-      const current = found.get(mine) ?? [];
-      if (!current.includes(other)) { current.push(other); found.set(mine, current); }
-    }
-  }
-  return found;
-}
-
 /** Create top-k embedding similarity edges inside the exact same owner scope. */
 export function linkMemoryEntryBySimilarity(entry: MemoryEntry): number {
   const ownerScopeKey = memoryOwnerScopeKey(entry);
@@ -111,10 +69,6 @@ export function linkMemoryEntryBySimilarity(entry: MemoryEntry): number {
   });
   transaction();
   return written;
-}
-
-export function countMemoryRelationEdges(): number {
-  return Number((getDb().prepare("SELECT COUNT(*) AS n FROM memory_relation_edges").get() as { n: number }).n);
 }
 
 /** Engine One block identity: lowercase + collapsed whitespace, without NFKC. */

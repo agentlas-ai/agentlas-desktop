@@ -30,8 +30,6 @@ const RESULT_MARKER = "__AGENTLAS_DECK_RESULT__";
 const FAILURE_MARKER = "__AGENTLAS_DECK_FAILURE__";
 /** Written on stdout the moment the model's script starts: a deadline before it is the runtime's, after it the script's. */
 const STARTED_MARKER = "__AGENTLAS_DECK_SCRIPT_STARTED__";
-/** The runner's stream markers (the gates write fake child output with them). */
-export const DECK_RUN_MARKERS = { result: RESULT_MARKER, failure: FAILURE_MARKER, started: STARTED_MARKER } as const;
 
 export type DeckIsolation = "os-sandboxed" | "process-isolated";
 

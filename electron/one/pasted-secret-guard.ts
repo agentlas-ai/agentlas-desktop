@@ -169,7 +169,6 @@ export function ownerSecretValues(chatId: string | null | undefined, read: Owner
  */
 export const REDACT_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
   ["one_supervisor_start_work", ["brief", "done_when"]],
-  ["one_supervisor_start_science", ["brief"]],
   ["one_chat_send", ["message"]],
   ["one_supervisor_follow_up", ["message"]],
   ["one_supervisor_checkin", ["instruction"]],

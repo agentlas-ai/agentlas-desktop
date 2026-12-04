@@ -120,12 +120,6 @@ export function revokeGraphTeamGrant(grant: GraphTeamGrant | null | undefined): 
   if (liveByOwner.get(key) === grant) liveByOwner.delete(key);
 }
 
-/** The current grant of the step whose own chat this is, or null (one/graph-effect-items.ts). */
-export function liveGraphTeamGrantForChat(chatId: string | null | undefined): GraphTeamGrant | null {
-  const grant = chatId ? liveByChat.get(chatId) : undefined;
-  return grant && graphTeamGrantCurrent(grant) ? grant : null;
-}
-
 /** The current grant of the step "<runId>#<nodeId>" (one_team_dispatches.graph_owner), or null. */
 export function liveGraphTeamGrantForOwner(owner: string | null | undefined): GraphTeamGrant | null {
   const grant = owner ? liveByOwner.get(owner) : undefined;

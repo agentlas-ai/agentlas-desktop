@@ -33,14 +33,6 @@ export function portableExecutableFile(platform: NodeJS.Platform, env: NodeJS.Pr
   return typeof file === "string" && file.trim() ? file : null;
 }
 
-/**
- * The executable the shell should start for Agentlas: the portable launcher file on a portable run
- * (process.execPath is the deleted-at-exit %TEMP% copy), otherwise process.execPath.
- */
-export function launcherExecPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, execPath: string): string {
-  return portableExecutableFile(platform, env) ?? execPath;
-}
-
 export interface ProtocolRegistrationApp {
   getApplicationNameForProtocol(url: string): string;
   isDefaultProtocolClient(protocol: string, path?: string, args?: string[]): boolean;

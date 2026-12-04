@@ -66,7 +66,7 @@ export function askOwnerOnce(input: OwnerAskInput): OwnerAskOutcome {
       try { recordHostOwnerCardPosted({ longRunId: input.longRunId, cardKind: input.kind as keyof typeof HOST_OWNER_CARD_DECISIONS, sourceMessageId: posted.id }); }
       catch (error) { console.warn("[owner-ask] the card could not be recorded on the Goal's ledger:", error instanceof Error ? error.message : String(error)); }
     }
-    reportOwnerAsk({ chatId: input.chatId, source: "goal", key: `${input.key}:${posted.id}` });
+    reportOwnerAsk({ chatId: input.chatId, source: "goal", key: `${input.key}:${posted.id}`, ...(input.line ? { question: locale === "ko" ? input.line.ko : input.line.en } : {}) });
     emitDesktopStoreChange({ entity: "chat", id: input.chatId });
     return "asked";
   } catch (error) {

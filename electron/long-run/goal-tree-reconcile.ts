@@ -13,13 +13,13 @@
  *  - tasks_follow_ended_run: open tasks under an ended run (transitionLongRun closes them on cancelled/failed only; model-
  *    declared completion left `waiting_worker` tasks under completed runs: production run_e7cb1b35, run_1cbd619c,
  *    run_00d45b3e; older cancelled runs predate the close).
- * Science runs are projections of Science's own state and are never touched here.
+ * Runs of a surface this app does not know (shared/long-run.ts isKnownLongRunSurface) are never touched here.
  */
 import { getDb } from "../store/db";
 import { appendLongRunEvent } from "../store/long-runs";
 import { closeGoal } from "../store/goal-close";
 import { emitDesktopStoreChange } from "../store/change-bus";
-import { LONG_RUN_OPEN_TASK_STATES } from "../../shared/long-run";
+import { KNOWN_LONG_RUN_SURFACE_SQL, LONG_RUN_OPEN_TASK_STATES } from "../../shared/long-run";
 
 export const GOAL_TREE_RECONCILED_KIND = "run.goal_tree_reconciled";
 
@@ -33,7 +33,7 @@ export function reconcileGoalTree(now = new Date()): GoalTreeRepair[] {
   const contracts = db.prepare(`SELECT c.goal_id AS goalId, c.chat_id AS chatId, c.status, c.updated_at AS updatedAt,
       l.id AS runId, l.status AS runStatus, ch.goal_id AS chatGoalId
     FROM chat_goal_contracts c JOIN long_runs l ON l.goal_id = c.goal_id LEFT JOIN chats ch ON ch.id = c.chat_id
-    WHERE c.status IN ('active','blocked') AND l.status IN ('completed','failed','cancelled') AND l.surface IN ('one','work')`)
+    WHERE c.status IN ('active','blocked') AND l.status IN ('completed','failed','cancelled') AND l.${KNOWN_LONG_RUN_SURFACE_SQL}`)
     .all() as Array<{ goalId: string; chatId: string; status: string; updatedAt: string; runId: string; runStatus: string; chatGoalId: string | null }>;
   for (const row of contracts) {
     const to = row.runStatus === "completed" ? "completed" : "cancelled";
@@ -54,7 +54,7 @@ export function reconcileGoalTree(now = new Date()): GoalTreeRepair[] {
 
   const states = [...LONG_RUN_OPEN_TASK_STATES];
   const runs = db.prepare(`SELECT DISTINCT l.id AS runId, l.goal_id AS goalId, l.status AS runStatus FROM long_run_tasks t JOIN long_runs l ON l.id = t.run_id
-    WHERE l.status IN ('completed','failed','cancelled') AND l.surface IN ('one','work') AND t.state IN (${states.map(() => "?").join(",")})`)
+    WHERE l.status IN ('completed','failed','cancelled') AND l.${KNOWN_LONG_RUN_SURFACE_SQL} AND t.state IN (${states.map(() => "?").join(",")})`)
     .all(...states) as Array<{ runId: string; goalId: string; runStatus: string }>;
   for (const run of runs) {
     db.transaction(() => {

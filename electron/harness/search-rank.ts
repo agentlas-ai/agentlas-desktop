@@ -154,7 +154,7 @@ function cosine(left: ArrayLike<number>, right: ArrayLike<number>): number {
 
 function meaningText(item: RankableHarnessItem): string {
   // What an entry IS (its name words, group, fields, artifact kinds) and the first sentence of what it does. A whole
-  // description dilutes the meaning with provenance and argument prose: measured on the Science catalogue (
+  // description dilutes the meaning with provenance and argument prose: measured on a large tool catalogue (2026-10-28,
   // 7 Korean/English structure queries) whole descriptions put a structure tool in the top 5 for 5 of 7, this for 7 of 7.
   const words = (value: string) => value.replace(/[_./:-]+/g, " ");
   const first = item.description.split(/(?<=[.!?。])\s/u)[0]!.slice(0, 120);

@@ -1,4 +1,4 @@
-/** Shared generation instructions for One, Supervisor, Work, Science, and relay clients. */
+/** Shared generation instructions for One, Supervisor, Work, and relay clients. */
 export const INTELLECT_UI_GENERATION_INSTRUCTIONS = `
 ## Intellect UI
 When an explanation benefits from a calculator, user choices or other controls the owner changes,

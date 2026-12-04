@@ -20,6 +20,7 @@ import { extractAskFences } from "../../shared/ask-fence-flatten";
 import { isOneOperationalRecoveryPrompt } from "../../shared/one-operational-recovery-prompt";
 import { getLastChatMessage, listRecentChats } from "../store/chats";
 import { getDb } from "../store/db";
+import { knownInvocationSourceSql } from "../invocation/workspace-binding";
 import { recordRunEvent, tryRecordRunEvent, getInvocationRunReceipt, getRunEventBySource } from "../store/run-events";
 import { ensureCanonicalTaskForChat } from "../store/tasks";
 import { onDesktopStoreChange } from "../store/change-bus";
@@ -787,57 +788,11 @@ export function readQuestionDecision(chatId: string, sourceMessageId?: string): 
 
 const HOST_QUESTION_OWNER_INTENT_KIND = "question_answer_owner_intent";
 const HOST_QUESTION_RECONFIRMED_KIND = "question_answer_host_reconfirmed";
-declare const questionOwnerIntentBrand: unique symbol;
-export interface QuestionHostOwnerIntent { readonly [questionOwnerIntentBrand]: true }
-const questionOwnerIntents = new WeakMap<object, {chatId:string;sourceMessageId:string;reply:string;requestId:string;fence:QuestionContinuationHostFence}>();
 
 function hostFenceFromPayload(payload:Record<string,unknown>):QuestionContinuationHostFence|null {
   return payload.continuationHostFenceVersion===1 ? parseQuestionContinuationHostFence({
     ownerSha256:payload.continuationHostOwnerSha256,scopeSha256:payload.continuationHostScopeSha256,
     controlSha256:payload.continuationHostControlSha256}) : null;
-}
-const hostFencePayload=(fence:QuestionContinuationHostFence)=>({continuationHostFenceVersion:1,
-  continuationHostOwnerSha256:fence.ownerSha256,continuationHostScopeSha256:fence.scopeSha256,
-  continuationHostControlSha256:fence.controlSha256});
-
-/** First observed human intent is durable even when its current control fence needs no renewal. */
-export function observeQuestionHostOwnerIntent(input:{chatId:string;sourceMessageId:string;reply:string;requestId:string;fence:QuestionContinuationHostFence}):QuestionHostOwnerIntent {
-  if(!UUID_RE.test(input.requestId) || !parseQuestionContinuationHostFence(input.fence) || !input.reply.trim()) throw new Error("question-owner-intent-invalid");
-  const runId=answerReceiptRunId(input.chatId),sourceEventId=`question-owner:${input.requestId}`;
-  const reply=input.reply.trim(),replySha256=continuationReplySha256(reply);
-  recordRunEvent({runId,chatId:input.chatId,kind:HOST_QUESTION_OWNER_INTENT_KIND,sourceEventId,
-    payload:{sourceMessageId:input.sourceMessageId,continuationRunId:questionContinuationRunId(input.chatId,input.sourceMessageId),
-      continuationReplySha256:replySha256,...hostFencePayload(input.fence)}});
-  const stored=getRunEventBySource(runId,sourceEventId);
-  if(!stored || stored.kind!==HOST_QUESTION_OWNER_INTENT_KIND || stored.chatId!==input.chatId
-    || stored.payload.sourceMessageId!==input.sourceMessageId || stored.payload.continuationReplySha256!==replySha256
-    || stored.payload.continuationRunId!==questionContinuationRunId(input.chatId,input.sourceMessageId)
-    || !questionContinuationHostFenceMatches(hostFenceFromPayload(stored.payload),input.fence)) throw new Error("question-owner-intent-stale");
-  const token=Object.freeze(Object.create(null)) as QuestionHostOwnerIntent;
-  questionOwnerIntents.set(token,{...input,reply,fence:Object.freeze({...input.fence})});
-  return token;
-}
-
-/** Fresh trusted human retry can acknowledge controls already restored by native Continue.
- * It never enables a lifetime, clears Stop, restores budget, or changes the stored reply/run. */
-export function reconfirmCommittedQuestionHostFence(token:QuestionHostOwnerIntent):void {
-  const input=token && typeof token==="object" ? questionOwnerIntents.get(token) : undefined;
-  if(!input) throw new Error("question-owner-intent-required");
-  const intent=getCommittedQuestionContinuation(input.chatId,input.sourceMessageId,input.reply);
-  const old=readCommittedQuestionHostFence(input.chatId,input.sourceMessageId);
-  if(!intent || !old || old.ownerSha256!==input.fence.ownerSha256 || old.scopeSha256!==input.fence.scopeSha256)
-    throw new Error("question-host-fence-not-reconfirmable");
-  const ownerSourceEventId=`question-owner:${input.requestId}`;
-  const observed=getRunEventBySource(answerReceiptRunId(input.chatId),ownerSourceEventId);
-  if(!observed || observed.kind!==HOST_QUESTION_OWNER_INTENT_KIND || observed.chatId!==input.chatId
-    || observed.payload.sourceMessageId!==input.sourceMessageId
-    || observed.payload.continuationReplySha256!==continuationReplySha256(input.reply)
-    || !questionContinuationHostFenceMatches(hostFenceFromPayload(observed.payload),input.fence)) throw new Error("question-owner-intent-stale");
-  recordRunEvent({runId:answerReceiptRunId(input.chatId),chatId:input.chatId,kind:HOST_QUESTION_RECONFIRMED_KIND,
-    sourceEventId:`question-reconfirm:${input.requestId}`,payload:{sourceMessageId:input.sourceMessageId,
-      continuationRunId:intent.runId,continuationRequestHash:intent.requestHash,
-      continuationReplySha256:continuationReplySha256(input.reply),ownerSourceEventId,...hostFencePayload(input.fence)}});
-  if(!questionContinuationHostFenceMatches(readCommittedQuestionHostFence(input.chatId,input.sourceMessageId),input.fence)) throw new Error("question-host-reconfirmation-not-durable");
 }
 
 /** Raw canonical answer row only; never synthesize missing legacy control custody. */
@@ -872,7 +827,7 @@ export function readCommittedQuestionHostFence(chatId: string, sourceMessageId: 
   return original;
 }
 
-/** Host-bound answers (including legacy Science sources) cannot enter the bare default starter. */
+/** Host-bound answers (and answers to a run of a source this app does not know: workspace-binding.ts isKnownInvocationSource) cannot enter the bare default starter. */
 export function committedQuestionRequiresHostPreparation(chatId:string,sourceMessageId:string):boolean {
   return Boolean(getDb().prepare(`SELECT 1 FROM run_events WHERE chat_id=? AND kind='question_answer_committed'
     AND json_valid(payload_json) AND json_extract(payload_json,'$.sourceMessageId')=?
@@ -881,5 +836,5 @@ export function committedQuestionRequiresHostPreparation(chatId:string,sourceMes
       ON started.chat_id=final.chat_id AND started.run_id=final.run_id AND started.kind='invoke_started'
       WHERE final.chat_id=? AND final.kind='mcp_final' AND json_valid(final.payload_json)
         AND json_extract(final.payload_json,'$.durableMessageId')=? AND json_valid(started.payload_json)
-        AND json_extract(started.payload_json,'$.invocationSource')='science' LIMIT 1`).get(chatId,sourceMessageId));
+        AND NOT ${knownInvocationSourceSql("json_extract(started.payload_json,'$.invocationSource')")} LIMIT 1`).get(chatId,sourceMessageId));
 }

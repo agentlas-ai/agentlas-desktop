@@ -40,16 +40,6 @@ export function recordTurnRoomContent(chatId: string | null | undefined, runId: 
   remember(chatId, runId || ANY_RUN, text, now);
 }
 
-/** Kept for callers that only know "this turn touched a room": marks the turn without text (its candidates are then judged by an empty record, i.e. kept). */
-export function markTurnMemoryExcluded(chatId: string | null | undefined, runId: string | null | undefined, now = Date.now()): void {
-  if (!chatId) return;
-  remember(chatId, runId || ANY_RUN, " ", now);
-}
-
-/** True when the turn recorded room content. Reading consumes nothing here; `forgetTurnMemoryExclusion` ends the record after the turn used it. */
-export function turnMemoryExcluded(chatId: string | null | undefined, runId: string | null | undefined): boolean {
-  return Boolean(chatId && (marks.has(keyOf(chatId, runId || ANY_RUN)) || marks.has(keyOf(chatId, ANY_RUN))));
-}
 export function forgetTurnMemoryExclusion(chatId: string | null | undefined, runId: string | null | undefined): void {
   if (!chatId) return;
   marks.delete(keyOf(chatId, runId || ANY_RUN));
@@ -95,9 +85,6 @@ export function roomContentToolCall(name: string, input: Record<string, unknown>
   }
   return false;
 }
-
-/** Superseded by roomContentToolCall (kept as an empty set so an old import compiles; nothing is excluded by tool name alone). */
-export const ROOM_CONTENT_SUPERVISOR_TOOLS: ReadonlySet<string> = new Set<string>();
 
 /** A word of the owner's message and a word of a candidate are the same when one begins with the other (Korean particles: "예산" / "예산을"). */
 const sameWord = (a: string, b: string): boolean => a === b || (a.length >= 2 && b.length >= 2 && (a.startsWith(b) || b.startsWith(a)));

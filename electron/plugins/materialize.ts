@@ -26,39 +26,64 @@ function bundledPluginsRoot(): string {
   }
   // A dev launch (`electron dist/electron/main.js`) reports dist/electron as the app path, and
   // dist/electron/dist/plugins does not exist -- so no dev app ever materialized a bundled plugin
-  // ("bundled packages unreadable", persona apps 2026-09-14) and the Research Director pin drifted.
+  // ("bundled packages unreadable", persona apps 2026-09-14).
   if (path.basename(appPath) === "electron" && path.basename(path.dirname(appPath)) === "dist") {
     // dist/plugins is a build product nobody refreshes on a source bump, so every service pin bump
     // bricked every dev/QA app on the machine until someone rebuilt (rounds 3·5·6, 2026-09-14). A dev
-    // launch reads the source tree, which is what the Science service constant was written against.
+    // launch reads the source tree (a bundled package that is always there marks it).
     const repositoryRoot = path.dirname(path.dirname(appPath));
     const sourcePlugins = path.join(repositoryRoot, "plugins");
-    if (fs.existsSync(path.join(sourcePlugins, RESEARCH_DIRECTOR_PLUGIN_SLUG, "plugin.json"))) return sourcePlugins;
+    if (fs.existsSync(path.join(sourcePlugins, "agentlas-browser", "plugin.json"))) return sourcePlugins;
     return path.join(path.dirname(appPath), "plugins");
   }
   return path.join(appPath, "dist", "plugins");
 }
 
-const RESEARCH_DIRECTOR_PLUGIN_SLUG = "agentlas-science-research-director";
-
 /**
  * Official packaged apps share the machine root. Local candidates and dev/QA apps
- * keep their own root under userData: two
- * desktop builds on one machine pin different Research Director versions, and whichever
- * materialized last would break the other's Science binding (production 1.2.6 vs a dev app
- * bundling 1.24.5, 2026-09-14). Science reads the same root through its env override.
+ * keep their own root under userData: two desktop builds on one machine bundle
+ * different package versions, and whichever materialized last would break the other
+ * (production 1.2.6 vs a dev app, 2026-09-14).
  */
-export function installedPluginsRoot(options: { configureScience?: boolean } = {}): string {
+export function installedPluginsRoot(): string {
   if (!isPackagedRuntime() || process.env.AGENTLAS_QA_USER_DATA_DIR
     || configuredIdentity()?.channel === "local-candidate"
     || configuredIdentity()?.channel === "managed-cloud") {
-    const root = userDataPath("plugins");
-    if (options.configureScience !== false && !process.env.AGENTLAS_SCIENCE_RESEARCH_DIRECTOR_PLUGIN_ROOT) {
-      process.env.AGENTLAS_SCIENCE_RESEARCH_DIRECTOR_PLUGIN_ROOT = path.join(root, RESEARCH_DIRECTOR_PLUGIN_SLUG);
-    }
-    return root;
+    return userDataPath("plugins");
   }
   return path.join(os.homedir(), ".agentlas", "plugins");
+}
+
+/**
+ * The one rule for an installed plugin this app does not know: a copy an app bundle materialized (the `.install.json` receipt below)
+ * whose slug this app's own bundle does not ship, i.e. an earlier build's plugin or another product's. The menus, the plugin router
+ * and the judge skip it (mcp-tools/domain-tool-menu.ts); nothing deletes it (the terminal engine reads the same root). Hub, local-build
+ * and hand-installed plugins carry no bundle receipt and are always known. A host that cannot read its own bundle skips nothing.
+ */
+export function isKnownInstalledPlugin(slug: string): boolean {
+  const bundled = bundledSlugs();
+  if (!bundled || bundled.has(slug)) return true;
+  const now = Date.now(), cached = knownCache.get(slug);
+  if (cached && now - cached.at < KNOWN_CACHE_MS) return cached.known;
+  let known = true;
+  try {
+    const receipt = path.join(installedPluginsRoot(), slug, ".install.json");
+    const stat = lstatIfPresent(receipt);
+    if (stat?.isFile()) known = (JSON.parse(fs.readFileSync(receipt, "utf8")) as { schema?: unknown }).schema !== "agentlas.plugin-install/v1";
+  } catch { known = true; }
+  knownCache.set(slug, { at: now, known });
+  return known;
+}
+const KNOWN_CACHE_MS = 5_000;
+const knownCache = new Map<string, { at: number; known: boolean }>();
+let bundledSlugCache: ReadonlySet<string> | null | undefined;
+function bundledSlugs(): ReadonlySet<string> | null {
+  if (bundledSlugCache !== undefined) return bundledSlugCache;
+  try {
+    bundledSlugCache = new Set(fs.readdirSync(bundledPluginsRoot(), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && validSlug(entry.name)).map((entry) => entry.name));
+  } catch { bundledSlugCache = null; }
+  return bundledSlugCache;
 }
 
 function isHostOwned(name: string): boolean {
@@ -351,18 +376,18 @@ export function bundledPluginRelease(slug: string): VerifiedInstalledPluginRelea
  * current real, symlink-free tree is the admission check.
  */
 const releaseVerificationCache = new Map<string, { signature: string; release: VerifiedInstalledPluginRelease }>();
-export function verifiedInstalledPluginRelease(destination: string, options: { configureScience?: boolean } = {}): VerifiedInstalledPluginRelease | null {
+export function verifiedInstalledPluginRelease(destination: string): VerifiedInstalledPluginRelease | null {
   // 트리 메타데이터가 마지막 성공 검증과 같으면 내용도 같다 — 매 실행 전 파일 sha256 을 다시 내지 않는다(tree-signature.ts).
   const signature = pluginTreeSignature(path.resolve(destination), isHostOwned);
   const cached = signature ? releaseVerificationCache.get(path.resolve(destination)) : undefined;
   if (cached && cached.signature === signature) return cached.release;
-  const release = computeVerifiedInstalledPluginRelease(destination, options);
+  const release = computeVerifiedInstalledPluginRelease(destination);
   if (release && signature) releaseVerificationCache.set(path.resolve(destination), { signature, release });
   return release;
 }
-function computeVerifiedInstalledPluginRelease(destination: string, options: { configureScience?: boolean }): VerifiedInstalledPluginRelease | null {
+function computeVerifiedInstalledPluginRelease(destination: string): VerifiedInstalledPluginRelease | null {
   try {
-    const root = path.resolve(installedPluginsRoot(options));
+    const root = path.resolve(installedPluginsRoot());
     const directory = path.resolve(destination);
     if (path.dirname(directory) !== root) return null;
     return verifyReleaseTree(directory);
@@ -631,8 +656,6 @@ function retireInstallerTree(parent: string, name: string, slug: string): { remo
 export interface InstallerLeftoverSweep { removed: number; keptWithState: number; skippedRecent: number }
 
 let startupSweepGraceMs = 10 * 60_000;
-/** Gate hook: a gate cannot age a tree's ctime, so it shortens the startup sweep's grace instead. */
-export function setInstallerLeftoverGraceMsForTests(graceMs: number): void { startupSweepGraceMs = graceMs; }
 
 /**
  * Startup sweep of the installed plugins root: removes every installer tree left by an earlier launch (backups kept by

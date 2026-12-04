@@ -228,15 +228,3 @@ export function materializeToolBroker(
   }
   return { plan, settingsPath, planPath, pluginDirPath };
 }
-
-/** 실행이 끝나면 이번 실행의 계획 파일을 치운다. 남겨 둘 이유가 없다. */
-export function clearToolBrokerArtifacts(runId: string): void {
-  try {
-    fs.rmSync(userDataPath("graph-tool-broker", runId), {
-      recursive: true,
-      force: true,
-    });
-  } catch {
-    /* 정리는 best effort — 실행 결과를 여기서 뒤집지 않는다. */
-  }
-}

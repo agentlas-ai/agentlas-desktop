@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import runtimeReleasePin from "../build-resources/runtime-release-pin.cjs";
+import embeddedCoreContract from "../build-resources/embedded-core-contract.cjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = process.env.HEPHAESTUS_DIR
@@ -115,7 +116,7 @@ function fail(message) {
 }
 
 function verifyPinnedVersion() {
-  const match = /^(?:os-)?v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.exec(ref);
+  const match = /^os-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.exec(ref);
   if (!match) return;
   let manifest;
   try {
@@ -205,10 +206,28 @@ function verifyHookManifestSchema() {
   }
 }
 
+// Tracked files unchanged; untracked files only as the generated plugin engine copies, and those only when they reproduce
+// from the tracked sources (embedded-core-contract sourceCheckoutFiles).
+function checkoutDirt() {
+  const tracked = capture("git", ["-C", dir, "status", "--porcelain", "--untracked-files=no"]);
+  if (tracked) return tracked;
+  try { embeddedCoreContract.sourceCheckoutFiles(dir); } catch (error) { return error instanceof Error ? error.message : String(error); }
+  return "";
+}
+
+// Canonical main does not track the engine copies inside the two plugin folders (the public tree does). Generate them with
+// the engine's own script so the embedded Core carries what a host plugin install needs (bash and rsync are required then).
+function generatePluginEngineCopies() {
+  const marker = path.join(dir, "claude", "plugins", "agentlas-core-engine-meta-agent", "agentlas_cloud", "__main__.py");
+  if (existsSync(marker) || !existsSync(path.join(dir, "scripts", "sync-adapters.sh"))) return;
+  run("bash", ["scripts/sync-adapters.sh"], { cwd: dir });
+  console.log("[ensure-engine] Generated the plugin engine copies (scripts/sync-adapters.sh).");
+}
+
 function verifyReady() {
   if (!existsSync(sentinel)) fail(`runtime entrypoint not found after preparation: ${sentinel}`);
-  const dirty = capture("git", ["-C", dir, "status", "--porcelain", "--untracked-files=normal"]);
-  if (dirty) fail(`embedded Agentlas OS checkout is dirty after preparation: ${dir}`);
+  const dirty = checkoutDirt();
+  if (dirty) fail(`embedded Agentlas OS checkout is dirty after preparation: ${dir}: ${dirty.split("\n")[0]}`);
   verifyNoIgnoredPackagingMaterial();
   verifyPinnedVersion();
   verifyHookManifestSchema();
@@ -224,9 +243,9 @@ if (existsSync(sentinel)) {
   }
   if (insideWorktree !== "true") fail(`${dir} is not a Git worktree`);
 
-  const dirty = capture("git", ["-C", dir, "status", "--porcelain", "--untracked-files=normal"]);
+  const dirty = checkoutDirt();
   if (dirty) {
-    fail(`embedded Agentlas OS checkout has local changes; refusing to overwrite ${dir}`);
+    fail(`embedded Agentlas OS checkout has local changes; refusing to overwrite ${dir}: ${dirty.split("\n")[0]}`);
   }
   verifyNoIgnoredPackagingMaterial();
 
@@ -242,11 +261,14 @@ if (existsSync(sentinel)) {
   materializeSourceBytes();
   const current = capture("git", ["-C", dir, "rev-parse", "HEAD^{commit}"]);
   if (current !== desired) {
+    // Generated plugin copies belong to the current commit; another commit may track the same paths.
+    run("git", ["-C", dir, "clean", "-fdq", "--", ...embeddedCoreContract.GENERATED_PLUGIN_ROOTS]);
     run("git", [...sourceByteCheckoutConfig, "-C", dir, "switch", "--detach", desired]);
     console.log(`[ensure-engine] Updated embedded Agentlas OS ${current.slice(0, 8)} → ${desired.slice(0, 8)}.`);
   } else {
     console.log(`[ensure-engine] Embedded Agentlas OS already pinned at ${desired.slice(0, 8)}.`);
   }
+  generatePluginEngineCopies();
   verifyReady();
   process.exit(0);
 }
@@ -262,5 +284,6 @@ try {
 }
 
 materializeSourceBytes();
+generatePluginEngineCopies();
 verifyReady();
 console.log("[ensure-engine] Hephaestus engine ready.");

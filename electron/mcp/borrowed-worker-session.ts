@@ -28,11 +28,9 @@ export type BorrowedSessionMode = "shared" | "off";
 /**
  * Runtimes that take a per-turn context apart from the system prompt. claude-code, codex, kimi and antigravity are the set the main
  * conversation path uses; grok, cursor and the open ACP seats (github-copilot-cli) run through the same ACP runner as kimi, which hands the
- * turn context over per turn for every spec. Their legacy hand drivers do not (grok bakes the context into a cold system text, cursor has no
- * session), so grok and cursor share only while the ACP runner is the one in use.
+ * turn context over per turn for every spec.
  */
 const SESSION_CONTEXT_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "codex", "kimi", "antigravity", "grok", "cursor", "acp"]);
-const ACP_ONLY_WHEN_ACTIVE: ReadonlySet<string> = new Set(["grok", "cursor"]);
 
 export function borrowedSessionMode(read: (key: string) => string | null): BorrowedSessionMode {
   try {
@@ -46,14 +44,11 @@ export function borrowedSessionMode(read: (key: string) => string | null): Borro
 /** Does this worker turn continue the agent's session? Never for a review step, a site agent app, or a runtime without a turn context. */
 export function borrowedWorkerSessionIsShared(input: {
   mode: BorrowedSessionMode; role: "worker" | "orchestrator"; review: boolean; runtimeKind: string; agentAppMode: boolean;
-  /** AGENTLAS_DISABLE_ACP restored this kind's legacy driver. */
-  acpDisabled?: boolean;
   /** The open ACP seat's spec id (kind "acp"): without it the session cannot be named or dropped. */
   acpAgentId?: string | null;
 }): boolean {
   if (!(input.mode === "shared" && input.role === "worker" && !input.review && !input.agentAppMode
     && SESSION_CONTEXT_RUNTIMES.has(input.runtimeKind))) return false;
-  if (ACP_ONLY_WHEN_ACTIVE.has(input.runtimeKind) && input.acpDisabled === true) return false;
   if (input.runtimeKind === "acp" && !(input.acpAgentId && input.acpAgentId.trim())) return false;
   return true;
 }

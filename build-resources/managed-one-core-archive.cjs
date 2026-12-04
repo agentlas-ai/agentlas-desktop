@@ -19,8 +19,8 @@ function releasePin(pkg) {
   const version = pkg.agentlasUpdateCompatibility?.bundledRuntimeVersion;
   if (typeof version !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(version)
       || source.repository !== "https://github.com/agentlas-ai/Agentlas-OS.git"
-      || source.ref !== `v${version}`
-      || source.assetName !== `hephaestus-runtime-v${version}.tar.gz`
+      || source.ref !== `os-v${version}`
+      || source.assetName !== `agentlas-os-runtime-v${version}.tar.gz`
       || !/^[a-f0-9]{64}$/.test(source.assetSha256 || "")
       || !/^[a-f0-9]{40}$/.test(source.commit || "")) {
     throw new Error("managed_one_archive_pin_invalid");

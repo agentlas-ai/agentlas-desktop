@@ -129,9 +129,6 @@ const when = (v: unknown, ko: boolean): string | null => {
 };
 const kb = (bytes: number): string => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
-/** The kinds this window knows, in the order the gate's callers define them. A kind not listed here is drawn with `unknownPlan` (cancel only, no yes). */
-export const CONFIRM_KINDS = ["trustPhone", "revokeKey", "approveMove", "approveClaim", "rejectClaim", "confirmHome", "revertHome", "takeover", "showCode", "sendLeftover", "mergeLeftover", "acceptHomeKey", "reviewWaiting"] as const;
-
 export function confirmPlan(kind: string, view: Record<string, unknown>, lang: Lang): ConfirmPlan {
   const w = (p: Pair): string => p[lang];
   const ko = lang === "ko";
@@ -140,11 +137,6 @@ export function confirmPlan(kind: string, view: Record<string, unknown>, lang: L
   const named = label || w(WORDS.anotherComputer);
   const desk = (text: string | null, extra?: string | null): ConfirmPlan["who"] => ({ icon: "computer", text: [text || named, w(WORDS.computer), extra].filter(Boolean).join(" · ") });
   switch (kind) {
-    case "trustPhone": {
-      const name = text(view.name);
-      return { ...base, title: ko ? "이 폰을 신뢰하는 기기로 등록할까요?" : "Trust this phone?", who: { icon: "phone", text: name ? `${name} · ${w(WORDS.phone)}` : w(WORDS.phone) },
-        code: code6(view.confirmCode), codeCaption: w(WORDS.sameNumber), yes: ko ? "신뢰하는 기기로 등록" : "Trust this phone" };
-    }
     case "revokeKey": {
       const name = text(view.name);
       const dk = view.deviceKind === "phone" ? w(WORDS.phone) : view.deviceKind === "desktop" || view.deviceKind === "computer" ? w(WORDS.computer) : "";

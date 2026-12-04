@@ -1,4 +1,3 @@
-import { ownsHostGoalLoop } from "./host-goal-surface";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { getDb } from "../store/db";
@@ -46,7 +45,7 @@ export function withAutomationNodeAccounting<T>(input: {
     throw new Error("accounting_automation_anchor_missing");
   }
   const goal = row.goal_id ? getLongRunByGoalId(row.goal_id) : null;
-  const goalId = goal && ownsHostGoalLoop(goal.surface) ? goal.goalId : null;
+  const goalId = goal?.goalId ?? null;
   const anchor = recordRunEvent({ runId: input.runId, chatId: input.chatId,
     automationId: input.automationId, nodeId: input.nodeId, kind: "automation_usage_scope_started",
     sourceEventId: `automation-usage-scope:${input.runId}:${input.nodeId}:${randomUUID()}`,
@@ -76,7 +75,7 @@ export function withAutomationRunAccounting<T>(input: {
     throw new Error("accounting_automation_anchor_missing");
   }
   const goal = row.goal_id ? getLongRunByGoalId(row.goal_id) : null;
-  const goalId = goal && ownsHostGoalLoop(goal.surface) ? goal.goalId : null;
+  const goalId = goal?.goalId ?? null;
   const anchor = recordRunEvent({ runId: input.runId, chatId: input.chatId ?? null,
     automationId: input.automationId, kind: "automation_run_accounting_started",
     sourceEventId: `automation-run-accounting:${input.runId}:${randomUUID()}`,
@@ -117,7 +116,7 @@ export function withInvocationPreflightAccounting<T>(input: { runId: string; cha
     throw new Error("accounting_preflight_already_admitted");
   }
   const goal = chat.goal_id ? getLongRunByGoalId(chat.goal_id) : null;
-  const goalId = goal && goal.surface !== "science" && goal.rootChatId === input.chatId ? goal.goalId : null;
+  const goalId = goal && goal.rootChatId === input.chatId ? goal.goalId : null;
   const anchor = recordRunEvent({ runId: input.runId, chatId: input.chatId, kind: "invoke_preflight_started",
     sourceEventId: `preflight:${input.runId}`, payload: { schemaVersion: "agentlas.invocation-preflight.v1", goalId } });
   // An existing marker retains its original owner even if the chat was steered.
@@ -138,7 +137,7 @@ export function withGoalWaitAccounting<T>(input: {
       .get(run.id) as { payload_json: string } | undefined : undefined;
     let wait: Record<string, unknown> | null = null;
     try { wait = row ? JSON.parse(row.payload_json).subscription : null; } catch { /* Refuse malformed host state. */ }
-    if (!run || !ownsHostGoalLoop(run.surface) || run.rootChatId !== input.chatId
+    if (!run || run.rootChatId !== input.chatId
       || !["waiting_tool", "paused"].includes(run.status)
       || (run.status === "paused" && !["app_closed", "crash_recovery"].includes(run.pauseReason ?? ""))
       || revision?.lifecycle !== "ongoing" || revision.revision !== input.goalRevision
@@ -181,7 +180,7 @@ export function beginAccountedInference(input: { kind: string; model?: string | 
   const owner = scope.readOwner();
   if (owner) {
     const goal = getLongRunByGoalId(owner.goalId);
-    if (!goal || goal.surface === "science") throw new Error("accounting_goal_owner_invalid");
+    if (!goal) throw new Error("accounting_goal_owner_invalid");
     if (["completed", "cancelled", "cancelling", "failed", "pausing"].includes(goal.status)
       || (goal.status === "paused" && !(scope.allowHostPausedWait
         && ["app_closed", "crash_recovery"].includes(goal.pauseReason ?? "")))) {

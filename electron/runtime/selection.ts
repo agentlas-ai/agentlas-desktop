@@ -28,9 +28,6 @@ import { agentlasServingRunnerLabel, runAgentlasServing } from "./agentlas-servi
 import { runClaudeCode } from "./claude-code";
 import { runCodex } from "./codex";
 import { runAntigravity } from "./antigravity";
-import { runKimi } from "./kimi";
-import { runGrok } from "./grok";
-import { runCursor } from "./cursor";
 import { runLMStudio, lmStudioHost } from "./lmstudio";
 import { runMLX } from "./mlx";
 import { ollamaHost, runOllama } from "./ollama";
@@ -39,7 +36,7 @@ import { acquireRunSlot, beginRunActivity, runSlotLendBudget } from "./run-slots
 import { createSlotLease, runWithSlotLease } from "./run-slot-lease";
 import { withHostNativeWriter } from "./native-writer-host";
 import { agentActivityKey, registerAgentResidency, touchAgentResidency } from "./agent-residency";
-import { ACP_AGENTS, acpDisabledFor, acpOrLegacyRunner, acpSessionKind, createAcpRunner, type AcpAgentSpec } from "./acp";
+import { ACP_AGENTS, acpBuiltinRunner, acpSessionKind, createAcpRunner, type AcpAgentSpec } from "./acp";
 import { resolveAcpAgentSpec } from "./acp-agents";
 import { acquireLocalInferenceSlot, localInferenceLendBudget } from "./local-inference-run-slots";
 import { markRefusedBeforeDispatch, tagPickedRunnerKind, withNativeBrowserGuidance, type Runner, type RunnerEvents, type RunnerFailure, type RunnerRequest, type RunnerResult } from "./runner";
@@ -175,7 +172,7 @@ function withRunSlot(runner: Runner, runtimeKind: string): Runner {
   return async (req, events) => {
     // The native handle namespace follows the actual transport, using the same inventory/switch as its dispatcher.
     const acp = ACP_AGENTS[runtimeKind];
-    const writerKind = acp && !acpDisabledFor(runtimeKind) ? acpSessionKind(acp.id) : runtimeKind;
+    const writerKind = acp ? acpSessionKind(acp.id) : runtimeKind;
     return withHostNativeWriter(writerKind, req, events, async () => {
     // 우선순위: 요청 명시값 → 호출 문맥(withRunPriority) → interactive.
     // 자동화 스케줄러·데몬 graph.run 이 background 문맥을 깔고, 채팅 턴은 기본값이다.
@@ -301,13 +298,10 @@ function withLocalInferenceSlot(runner: Runner): Runner {
 const runClaudeCodeSlotted = withRunSlot(runClaudeCode, "claude-code");
 const runCodexSlotted = withRunSlot(runCodex, "codex");
 const runAntigravitySlotted = withRunSlot(runAntigravity, "antigravity");
-// B-grade runtimes route through the generic ACP runner (PRD 2026-08-15 D-5):
-// cursor showed no tool calls, grok guessed tool kinds from `type` strings,
-// kimi was absent from the terminal. `AGENTLAS_DISABLE_ACP=1` (or a kind list)
-// restores the legacy hand drivers without a rebuild.
-const runKimiSlotted = withRunSlot(acpOrLegacyRunner("kimi", runKimi), "kimi");
-const runGrokSlotted = withRunSlot(acpOrLegacyRunner("grok", runGrok), "grok");
-const runCursorSlotted = withRunSlot(acpOrLegacyRunner("cursor", runCursor), "cursor");
+// cursor, grok and kimi run only through the generic ACP runner (PRD 2026-08-15 D-5).
+const runKimiSlotted = withRunSlot(acpBuiltinRunner("kimi"), "kimi");
+const runGrokSlotted = withRunSlot(acpBuiltinRunner("grok"), "grok");
+const runCursorSlotted = withRunSlot(acpBuiltinRunner("cursor"), "cursor");
 // The local loop imports the common selector through MCP; resolve the
 // exported const only at dispatch, after that module cycle has initialized.
 const runOllamaSlotted = withLocalInferenceSlot((req, events) => runOllama(req, events));
@@ -579,9 +573,9 @@ export function pickRecoveryRunner(selection: Pick<RuntimeStatus, "kind"> & { so
       label: RUNNER_LABEL.antigravity,
     };
   }
-  if (selection.kind === "kimi") return { runner: bindRuntimeSource(withRuntimeAuthProbe(acpOrLegacyRunner("kimi", runKimi), "kimi"), selection.source), label: RUNNER_LABEL.kimi };
-  if (selection.kind === "grok") return { runner: bindRuntimeSource(withRuntimeAuthProbe(acpOrLegacyRunner("grok", runGrok), "grok"), selection.source), label: RUNNER_LABEL.grok };
-  if (selection.kind === "cursor") return { runner: bindRuntimeSource(withRuntimeAuthProbe(acpOrLegacyRunner("cursor", runCursor), "cursor"), selection.source), label: RUNNER_LABEL.cursor };
+  if (selection.kind === "kimi") return { runner: bindRuntimeSource(withRuntimeAuthProbe(acpBuiltinRunner("kimi"), "kimi"), selection.source), label: RUNNER_LABEL.kimi };
+  if (selection.kind === "grok") return { runner: bindRuntimeSource(withRuntimeAuthProbe(acpBuiltinRunner("grok"), "grok"), selection.source), label: RUNNER_LABEL.grok };
+  if (selection.kind === "cursor") return { runner: bindRuntimeSource(withRuntimeAuthProbe(acpBuiltinRunner("cursor"), "cursor"), selection.source), label: RUNNER_LABEL.cursor };
   if (selection.kind === "acp") {
     const spec = resolveAcpAgentSpec(selection.acpAgentId);
     if (!spec) return null;

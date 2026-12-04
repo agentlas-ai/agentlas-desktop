@@ -9,23 +9,12 @@ import type { SegmentBudgetState } from "./segment-budget";
  * while keeping their process and persistence policies separate.
  */
 
-export const LONG_RUN_SCHEMA_VERSION = "agentlas.long-run.v1" as const;
 export const RUNTIME_ADAPTER_SCHEMA_VERSION = "agentlas.runtime-adapter.v1" as const;
-
-/** A durable wait claim may have reached the runtime before the host died.
- * Ordinary Resume does not authorize replaying that successor. Stop remains available. */
-export function isClaimedWaitRecoveryBlocker(reason: string | null | undefined): boolean {
-  return reason === "goal_wait_claimed_dispatch_uncertain" || reason === "goal_wait_claimed_binding_changed";
-}
 
 /** A host-startup replay was not proven to be between settled turns. The
  * durable blocker is deliberately distinct from a claimed wait: a completed
  * controller row alone cannot prove that its external effects were sealed. */
 export const GOAL_RESUME_EFFECT_BOUNDARY_UNCERTAIN = "goal_resume_effect_boundary_uncertain" as const;
-
-export function isGoalResumeEffectBoundaryUncertainBlocker(reason: string | null | undefined): boolean {
-  return reason === GOAL_RESUME_EFFECT_BOUNDARY_UNCERTAIN;
-}
 
 /** Uncertainty remains an audit fact; it never vetoes continuation of independent work. */
 export function goalResumeRecoveryBlockerCode(_reason: string | null | undefined): null {
@@ -56,8 +45,19 @@ export function resolveNonBlockingGoalStatus(from: LongRunStatus, requested: Lon
   return ["draft", "queued", "paused", "blocked"].includes(from) ? "queued" : "running";
 }
 
-export const LONG_RUN_SURFACES = ["one", "work", "science"] as const;
+export const LONG_RUN_SURFACES = ["one", "work"] as const;
 export type LongRunSurface = (typeof LONG_RUN_SURFACES)[number];
+
+/**
+ * The one rule for a long_runs row whose surface is not one this app knows (a row an earlier build or another product wrote):
+ * every reader skips it. It is not shown, not acted on, not rewritten and never deleted. The store's row reader applies it
+ * (store/long-runs.ts rowToLongRun returns null), and a SQL reader of long_runs adds KNOWN_LONG_RUN_SURFACE_SQL.
+ */
+export function isKnownLongRunSurface(value: unknown): value is LongRunSurface {
+  return typeof value === "string" && (LONG_RUN_SURFACES as readonly string[]).includes(value);
+}
+/** isKnownLongRunSurface for SQL over long_runs (prefix a table alias as `r.${KNOWN_LONG_RUN_SURFACE_SQL}`). */
+export const KNOWN_LONG_RUN_SURFACE_SQL = `surface IN (${LONG_RUN_SURFACES.map((surface) => `'${surface}'`).join(",")})`;
 
 export const LONG_RUN_EXECUTION_LOCATIONS = ["desktop-local", "web-hosted"] as const;
 export type LongRunExecutionLocation = (typeof LONG_RUN_EXECUTION_LOCATIONS)[number];

@@ -96,12 +96,12 @@ export const PERSISTENCE_MOVE_KINDS: readonly PersistenceMoveKind[] = [
 /** 같은 원인에 같은 수를 쓸 수 있는 최대 횟수(§6-4 잠정값 — P1-7 실측으로 확정). */
 export const MAX_SAME_MOVE_PER_CAUSE = 2;
 
-/** 리셋 시각 뒤 여유(Science 규칙: 리셋+15초, 최소 30초). */
+/** 리셋 시각 뒤 여유(리셋+15초, 최소 30초). */
 export const QUOTA_RESET_GRACE_MS = 15_000;
 export const MIN_RETRY_DELAY_MS = 30_000;
-/** 런타임이 알려준 리셋이라도 이보다 멀면 믿지 않는다(Science 와 같은 상한). */
+/** 런타임이 알려준 리셋이라도 이보다 멀면 믿지 않는다. */
 export const MAX_PROVIDER_RESET_WAIT_MS = 30 * 24 * 60 * 60_000;
-/** 리셋 힌트가 없을 때의 느린 탐침: 30분 → 2시간 → 6시간(Science quotaTurnRetryDelayMs). */
+/** 리셋 힌트가 없을 때의 느린 탐침: 30분 → 2시간 → 6시간. */
 export const QUOTA_PROBE_DELAYS_MS = [30 * 60_000, 2 * 60 * 60_000, 6 * 60 * 60_000] as const;
 /** 일시 오류 백오프: 30초 → 2분 → 8분(목표 턴 재시도와 같은 표). */
 export const TRANSIENT_DELAYS_MS = [30_000, 2 * 60_000, 8 * 60_000] as const;

@@ -4,8 +4,7 @@ import { ipc } from "@/lib/ipc";
 import { currentLocale } from "@/lib/i18n";
 import type { MultimodalVideoJob } from "@/lib/types";
 
-/** 멀티모달 생성 한 건의 종류. 스튜디오 전용 종류(plan/keyframe/render/motion)는
- * Oberon 삭제와 함께 사라졌다(2026-08-21). */
+/** 멀티모달 생성 한 건의 종류. */
 export type MultimodalJobKind = "image" | "video" | "audio";
 export type MultimodalJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 /** 지금은 비디오 잡만 라이브 폴링 대상이다(이미지는 한 번의 왕복). */
@@ -31,7 +30,6 @@ export const MULTIMODAL_JOBS_EVENT = "agentlas:multimodal-jobs-change";
 const STORAGE_KEY = "multimodal.background.jobs.v1";
 const DONE_KEEP_MS = 10 * 60 * 1000;
 const DONE_VISIBLE_MS = 90 * 1000;
-const PLAN_STALE_MS = 30 * 60 * 1000;
 const POLL_MS = 1_200;
 const terminalStatuses = new Set<MultimodalJobStatus>(["succeeded", "failed", "cancelled"]);
 
@@ -98,29 +96,6 @@ export function trackMultimodalJob(kind: MultimodalJobKind, job: MultimodalLiveJ
   return snapshot;
 }
 
-export function failMultimodalJob(kind: MultimodalJobKind, id: string, message: string): void {
-  const current = readJobs().find((job) => job.kind === kind && job.id === id);
-  if (!current) return;
-  const failed = withFailedLiveJob(current.job, message);
-  upsertJob({
-    ...current,
-    status: "failed",
-    percent: current.percent,
-    message,
-    phase: "failed",
-    job: failed,
-    updatedAtMs: Date.now(),
-  });
-}
-
-export function removeMultimodalJob(kind: MultimodalJobKind, id: string): void {
-  writeJobs(readJobs().filter((job) => !(job.kind === kind && job.id === id)));
-}
-
-export function clearMultimodalJobsForProduction(productionId: string): void {
-  writeJobs(readJobs().filter((job) => job.productionId !== productionId));
-}
-
 export function startMultimodalJobMonitor(): () => void {
   if (typeof window === "undefined") return () => {};
   monitorUsers += 1;
@@ -185,25 +160,6 @@ async function fetchLiveJob(kind: MultimodalJobKind, id: string): Promise<Multim
   return api.getVideoJob(id);
 }
 
-function updateJob(id: string, kind: MultimodalJobKind, patch: Partial<MultimodalJob>): void {
-  const current = readJobs().find((job) => job.kind === kind && job.id === id);
-  const now = Date.now();
-  upsertJob({
-    id,
-    kind,
-    title: patch.title ?? current?.title ?? "Multimodal",
-    label: patch.label ?? current?.label ?? labelForKind(kind),
-    status: patch.status ?? current?.status ?? "running",
-    percent: clampPercent(patch.percent ?? current?.percent ?? 0),
-    message: patch.message ?? current?.message ?? "",
-    phase: patch.phase ?? current?.phase,
-    productionId: patch.productionId ?? current?.productionId,
-    job: patch.job ?? current?.job,
-    createdAtMs: current?.createdAtMs ?? patch.createdAtMs ?? now,
-    updatedAtMs: now,
-  });
-}
-
 function upsertJob(snapshot: MultimodalJob): void {
   const jobs = readJobs();
   const key = jobKey(snapshot);
@@ -234,18 +190,6 @@ function fromLiveJob(kind: MultimodalJobKind, job: MultimodalLiveJob): Multimoda
     createdAtMs: job.createdAtMs,
     updatedAtMs: job.updatedAtMs || Date.now(),
   };
-}
-
-function withFailedLiveJob(job: MultimodalLiveJob | undefined, message: string): MultimodalLiveJob | undefined {
-  if (!job) return undefined;
-  return {
-    ...job,
-    status: "failed",
-    message,
-    error: message,
-    progress: { ...job.progress, phase: "failed" },
-    updatedAtMs: Date.now(),
-  } as MultimodalLiveJob;
 }
 
 function progressPercent(job: MultimodalLiveJob): number {

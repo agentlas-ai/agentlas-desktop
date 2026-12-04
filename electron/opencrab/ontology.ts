@@ -94,16 +94,6 @@ function findOpenCrabServer(): InstalledMcpServer | null {
   return servers.find((server) => server.enabled) ?? servers[0] ?? null;
 }
 
-/** Local-only pre-consent check. It never opens a network connection. */
-export async function hasConfiguredOpenCrab(): Promise<boolean> {
-  try {
-    const server = findOpenCrabServer();
-    return Boolean(server?.enabled && (await hasEnvVar(OPENCRAB_MCP_URL_KEY)));
-  } catch {
-    return false;
-  }
-}
-
 function cleanText(value: unknown, maxChars: number): string {
   if (typeof value !== "string") return "";
   const clean = value
@@ -215,7 +205,7 @@ export async function getOpenCrabReadiness(): Promise<OpenCrabReadiness> {
 
 /**
  * Fetch bounded read-only ontology context. Every unavailable/error path is a
- * normal `{ used:false }` result so Oberon/T-rex/Builder can preserve their
+ * normal `{ used:false }` result so Builder can preserve its
  * existing behavior when OpenCrab is not configured or temporarily offline.
  */
 export async function queryOpenCrabContext(

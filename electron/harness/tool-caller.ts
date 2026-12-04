@@ -117,8 +117,6 @@ function hubSeat(db: Database.Database, agentId: string | null): boolean {
 }
 
 let ownerTurnProbe: ((runId: string) => boolean | Promise<boolean>) | null = null;
-/** Test seam: the gate answers "the owner wrote this run" without a supervisor service. Never set in production. */
-export function setPersonalOwnerTurnProbe(probe: ((runId: string) => boolean | Promise<boolean>) | null): void { ownerTurnProbe = probe; }
 
 /** The owner wrote this turn of the personal agent: the same sealed provenance one_app_call and harness app.call read (harness/capability-ports.ts). */
 async function personalOwnerTurn(runId: string): Promise<boolean> {

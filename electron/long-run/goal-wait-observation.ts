@@ -4,8 +4,6 @@ import type {GoalWaitObservation} from "./wait-subscriptions";
 import type {OngoingStallReplan} from "../../shared/runtime-plan";
 export const GOAL_WAIT_OBSERVATION_MODULE={id:"goal.wait.observation",revision:1,stability:"turn-context",
   changeTriggers:["model-output","checkpoint","validation-result","child-result"]} as const satisfies PromptOrderingMetadata;
-export const GOAL_WAIT_OBSERVATION_FORMULA={channel:"goal.wait.successor.user",revision:1,
-  base:"actual-compiled-continuation-user-prompt",modules:[GOAL_WAIT_OBSERVATION_MODULE.id]} as const;
 export const goalWaitSubjectRef = (intent: GoalWaitIntent) => intent.subject.kind === "invocation"
   ? `invocation:${intent.subject.invocationRunId}` : intent.subject.kind === "artifact"
     ? `artifact:${intent.subject.artifactId}` : intent.subject.kind === "automation"

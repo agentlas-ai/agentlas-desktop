@@ -1,7 +1,5 @@
 import { nameEnField, projectAgentNamePairs } from "./agent-faces";
-import { createMobileBridgeFrontTransfer } from "./front-transfer";
 import { agentUsability, usabilityEnforced } from "../agents/usability";
-import { createMobileBridgeContinuity } from "./continuity";
 import { LongOpJoiner, MobileBridgeOutcomeUnknown, longOpJoinTarget } from "./long-ops";
 import { createPersonalOnePhoneTools, hasPhoneConnection, installPersonalOnePhoneBridge, type PhoneToolBinding } from "./personal-one-phone-tools";
 import { phoneOriginForRun, validPhoneCommandOrigin } from "../one/personal-one-phone-origin";
@@ -28,9 +26,9 @@ import { createBuildV2 } from "./build-v2";
 import { MOBILE_BUILD_V2_WRITE_METHODS, validateMobileBuildContinuation, type MobileBuildV2Method } from "../../shared/mobile-build-v2";
 import { buildWorkbenchAvailable, phoneBuildEnv } from "../hephaestus/build-workbench-ipc";
 import { oneSupervisor as localOneSupervisor, supervisorRunsInDaemon } from "../one/supervisor";
-import { callOneSupervisorRuntime, oneSupervisorEndpoint, supervisorRuntimeMode } from "../one/supervisor-native-runtime";
+import { oneSupervisorEndpoint } from "../one/supervisor-native-runtime";
 const oneSupervisor=()=>supervisorRunsInDaemon()?localOneSupervisor():oneSupervisorEndpoint();
-import { ONE_SUPERVISOR_SCHEMA, type SupervisorSendInput, type SupervisorWorkInput, type SupervisorControlInput, type SupervisorCommandReceipt } from "../../shared/one-supervisor";
+import { ONE_SUPERVISOR_SCHEMA, type SupervisorSendInput, type SupervisorControlInput, type SupervisorCommandReceipt } from "../../shared/one-supervisor";
 import { MOBILE_GOAL_CONTROL_CAPABILITY, isMobileGoalControlMethod } from "../../shared/mobile-goal-control";
 import { projectOneDecisionOwnerAnswerV4, validateOneDecisionOwnerAnswerV4, type OneDecisionOwnerAnswerV4Binding } from "./one-decision-owner-answer";
 import { parseHubReleasePin } from "../../shared/hub-release-pin";
@@ -55,7 +53,6 @@ import {
   onToolApprovalRequested,
   noteToolApprovalHandler,
   onToolApprovalResolved,
-  resolveToolApproval,
   resolveToolApprovalFrom,
 } from "../runtime/tool-approval";
 import { admitAnswer, admitView, appWideScopeStamp, scopeOfChat, type ScopeStamp } from "../scope/scope-gate";
@@ -82,7 +79,7 @@ import { desktopStoreTransaction, onDesktopStoreChange } from "../store/change-b
 import { assertChatRuntimeSelectionTicketCurrent, reserveChatRuntimeSelectionTicket } from "../store/chat-runtime-selection-ticket";
 import { handOffPinnedSelectionToOngoingGoal } from "../long-run/runtime-handoff";
 import { oneDispatchParentForRun } from "../one/dispatch-presentation";
-import { assertOwnerMayWriteRoom, isPersonalAgentRoom, PERSONAL_AGENT_ROOM_READ_ONLY } from "../one/personal-agent-rooms";
+import { assertOwnerMayWriteRoom, isPersonalAgentRoom } from "../one/personal-agent-rooms";
 import { routeLeadRoomOwnerMessage } from "../one/room-lead-runtime";
 import { markOwnerSpoke } from "../invocation/owner-spoke";
 import { attachChatToProject } from "../chat/chat-moves";
@@ -116,7 +113,6 @@ import { performOneMobileSuggestionAction } from "../one/mobile-suggestions";
 import { invocationService, invocationEventRequestsDecision } from "../invocation/service";
 import { onOwnerAsk } from "../owner-ask-alerts";
 import { nativeGuiActiveRuntimeSelection, nativeGuiActiveChatIds, onNativeGuiActiveChats, onNativeGuiApprovalRequested, onNativeGuiInvocationEvent, onNativeGuiSettled } from "../invocation/native-gui-events";
-import type { InvocationCurrentTurnPort } from "../runtime/invocation-owner-router";
 import { readMobileBridgeHistoryPage } from "./history-page";
 import { requirePersonalOneHistoryAuthority, assertPersonalOneHistoryUnchanged } from "./personal-one-history-access";
 import { projectMobileBridgeContext } from "./context-snapshot";
@@ -178,7 +174,6 @@ import { getEngineToggles } from "../hephaestus/supervisor";
 import { listHubAgentBookmarks } from "../store/hub-bookmarks";
 import {
   getAutomation,
-  listAutomations,
   listRunHistory,
   toggleAutomation,
 } from "../store/automations";
@@ -191,7 +186,6 @@ import {
   answerStartIn,
   getChat,
   getChatWorkingFolder,
-  listRecentChats,
   removeChat,
   storedAnswerStarts,
   renameChat,
@@ -215,7 +209,6 @@ import { hostRecoveryRequested } from "../invocation/host-recovery";
 import { resumeMobileOneAutoRecovery } from "../one/mobile-auto-recovery";
 import { autoResolveOneTeamPreflight, prepareOneTeamPreflight } from "../one/team-preflight";
 import {
-  iterateRecentChatOneArtifactEvents,
   latestOneArtifactBindingInRun,
   listRecentOneArtifactsForMobile,
   oneArtifactIdentityKey,
@@ -238,7 +231,6 @@ import {
 } from "./hub-market";
 import { getUsageSnapshot } from "../usage";
 import { getBillingCredits, getFreshProjectAgentLimitGrant } from "../billing";
-import { experienceChipsRetired } from "../experience/retired";
 import type {
   Chat,
   CloudAgentRegisteredUploadOption,
@@ -258,8 +250,6 @@ import type {
 } from "../../shared/types";
 import {
   MOBILE_BRIDGE_PROTOCOL_VERSION,
-  MOBILE_CURRENT_TURN_PARAM_KEYS,
-  validateMobileCurrentTurnParams,
   isMobileBridgeJsonValue,
   type MobileBridgeBuildEventDto,
   type MobileBridgeBuildQuestionDto,
@@ -276,34 +266,20 @@ import {
   type MobileBridgeBrowserApprovalDto,
   type MobileBridgeScopeDto,
   type MobileBridgeInvokeSteerParams,
-  type MobileBridgeCurrentTurnSteerReceipt,
   type MobileBridgeJsonValue,
   type MobileBridgeOneInvokeStartReceiptDto,
   type MobileBridgeOneDecisionClarifyReceiptDto,
   type MobileBridgeRpcRequest,
   type MobileBridgeSnapshot,
-  type MobileBridgeTerminalCancelDto,
-  type MobileBridgeTerminalDispatchDto,
-  type MobileBridgeTerminalPreviewDto,
-  type MobileBridgeTerminalReadDto,
-  type MobileBridgeTerminalRefusalDto,
-  type MobileBridgeTerminalWriteRefusalDto,
-  type MobileBridgeTerminalReleaseDto,
-  type MobileBridgeTerminalTakeoverDto,
   type MobileBridgeToolCallDisplayDto,
   type MobileBridgeToolPayloadSize,
   type MobileBridgeToolPayloadSummaryDto,
   type MobileBridgeUserInputDto,
-  type MobileBridgeVisualInputActionDto,
-  type MobileBridgeVisualSessionRefusalDto,
   ONE_SUPERVISOR_PARAM_KEYS,
-  MOBILE_SCIENCE_CHAT_PARAM_KEYS,
-  MOBILE_CLIENT_CAPABILITIES,
   MOBILE_ONE_FRONT_CAPABILITY,
   MOBILE_ONE_FRONT_PARAM_KEYS,
   MOBILE_ONE_FRONT_SETTABLE,
   mobileOneModelSource,
-  type MobileClientCapability,
 } from "../../shared/mobile-bridge";
 import { boundInvocationPlan } from "../../shared/invocation-plan";
 import { buildToolCallDisplay, normalizeToolCall } from "../../shared/tool-call-detail";
@@ -313,16 +289,13 @@ import {
   isMobileBridgeOneChat,
   projectMobileBridgeAutomation,
   projectMobileBridgeChat,
-  projectMobileBridgeConfirmations,
   projectMobileBridgeHistory,
   projectMobileBridgeOneProfile,
-  projectMobileBridgeProject,
   projectMobileBridgeProjectAsync,
   projectMobileBridgeRuntimeRolePool,
   projectMobileBridgeRuntimeSelection,
   projectMobileBridgeRuntimes,
-  projectMobileBridgeSnapshotVariants,
-  projectMobileBridgeUsage,
+  projectMobileBridgeSnapshot,
   onInitialProjectionLateSettled,
 } from "./projector";
 import { MobileProjectFilePreviewRegistry } from "./project-file-preview";
@@ -352,12 +325,14 @@ import {
   sanitizeMobileBridgeText,
   stripMobileBridgeControlFences,
 } from "./sanitize";
-import { MobileScienceChat } from "./science-chat";
 import { ChatFileRefusal, LegacyChatVideoTransfers } from "./legacy-chat-video";
 import { chatFileSourceText } from "./chat-file-links";
 import { ArtifactVideoTransfers } from "./artifact-video-transfers";
 import { ChatVideoTransfers, type ChatVideoPrincipal } from "./chat-video-transfers";
-import { parseMobileBridgeRequest, ONE_HOME_POSSESSION_HOST_CAPABILITY } from "../../shared/mobile-bridge";
+import { approvalLine, noticePreview } from "../../shared/notice-preview";
+import { resultIsLast } from "../../shared/notice-continuing";
+import { hasQueuedOwnerChatSend } from "../invocation/pending-chat-sends";
+import { hasQueuedOwnerSteer } from "../store/invocation-steers";
 import { inferOwnerLocale, isMachineAgentLabel, ownerActivityText, ownerAgentLabelOrNull } from "../../shared/owner-visible-activity-text";
 import { withMobileRequestTiming } from "./request-timing";
 import { MobileBridgeRefusal } from "../../shared/mobile-bridge-refusal";
@@ -368,15 +343,8 @@ import type {
   MobileBridgeConnectionContext,
   MobileBridgeConnectionLease,
 } from "./server";
-import {
-  MobileVisualSessionManager,
-  type MobileBridgeVisualBinaryFrame,
-  type MobileVisualSessionControl,
-} from "./visual-session";
 
 const REQUEST_ID_RE = /^[^\u0000-\u001f]{1,128}$/;
-/** Both together retire the LEGACY_DECISION text guard for that phone (shared/mobile-bridge.ts MOBILE_CLIENT_CAPABILITIES). */
-const ROW_SKIP_DECISION_CAPABILITIES: readonly MobileClientCapability[] = ["decision.rowSkip.v1", "text.sanitize.v3"];
 const IDENTIFIER_RE = /^[^\u0000-\u001f]{1,256}$/;
 const RUN_ID_RE = /^[^\u0000-\u001f]{1,160}$/;
 /** The closed key list of each build2 method (the wire check ran the same list; the authority guards the params again). */
@@ -387,12 +355,10 @@ const MOBILE_BUILD_V2_PARAM_KEYS: Readonly<Record<MobileBuildV2Method, readonly 
 const MOBILE_ONE_ARTIFACT_CURSOR_RE = /^[A-Za-z0-9_-]{1,512}$/;
 /** 도구 승인 id — tool-approval 이 발급하는 `approval:<t>:<rand>` / `denied:<t>:<rand>`. */
 const TOOL_APPROVAL_ID_RE = /^(approval|denied):[a-z0-9]{1,16}:[a-z0-9]{1,16}$/;
-const TERMINAL_APPROVAL_ID_RE = /^approval:[a-z0-9]{1,16}:[a-z0-9]{1,16}$/;
 const ASK_USER_REQUEST_ID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 const EVENT_TEXT_MAX_BYTES = 200_000;
 const EVENT_DELTA_MAX_BYTES = 64_000;
 const EVENT_ONE_ARTIFACT_LIMIT = 32;
-const RECENT_ONE_ARTIFACT_LIMIT = 10;
 const TOOL_COUNT_CAP = 1_000;
 const mobileToolPayloads = new MobileToolPayloadStore();
 const TOOL_ACTIVITY_PAGE_LIMIT = 100;
@@ -413,14 +379,6 @@ function runtimeCredentialUnavailable(runtime: RuntimeStatus): boolean {
 }
 const MOBILE_RUNTIME_ROLES = ["orchestrator", "worker"] as const;
 const BUILD_APPROVAL_TIMEOUT_MS = 90_000;
-const TERMINAL_PREVIEW_TTL_MS = 60_000;
-// A phone that went offline while holding a terminal has this long to come back before the terminal returns to the
-// Desktop agent. Only the owner can release a lease and the agent is paused while it is held, so without a limit a
-// killed app, a lost phone or a reinstall (new deviceId) froze the terminal for everyone until the bridge restarted.
-const TERMINAL_LEASE_ORPHAN_GRACE_MS = 10 * 60_000;
-// Pauses between hand-back attempts when the terminal controller refuses; after the last one the authority's own lease
-// is reset regardless, so a phone is never locked out by a controller that stays unreachable.
-const TERMINAL_LEASE_HANDBACK_RETRY_MS: readonly number[] = [15_000, 60_000, 300_000];
 // A paired phone can start a full-authority Hephaestus build. Keep that scarce
 // operation single-flight per Desktop authority so repeated requests cannot
 // fan out unbounded local model/tool processes. Desktop-native builds are not
@@ -453,8 +411,6 @@ export interface AgentlasDesktopMobileBridgeAuthorityOptions {
   /** Main-installed independent sender/original-command service; absent stays unavailable. */
   oneSecure?: () => OneMobileSecureAdapter | null;
   mobilePush?: MobilePushService;
-  /** Host composition routes the exact run to its leased process owner. */
-  currentTurnControl?: InvocationCurrentTurnPort;
   /** Cancellation remains callable independently of pending intake/receipts. */
   cancelInvocationRun?: (runId: string) => "requested" | "already-requested" | "not-found"
     | Promise<"requested" | "already-requested" | "not-found">;
@@ -474,17 +430,8 @@ export interface AgentlasDesktopMobileBridgeAuthorityOptions {
   cloudAgentActions?: MobileBridgeCloudAgentActions;
   /** Hephaestus build runner adapter. Same injection rule as cloudAgentActions. */
   buildActions?: MobileBridgeBuildActions;
-  /** Public Hub read adapter. Tests inject fixtures; production reuses Desktop's Hub and lease authorities. */
-  hubMarket?: Pick<MobileHubMarketService, "search" | "detail" | "leasePreview" | "requireCurrentRelease">;
-  /**
-   * Desktop-owned terminal authority. Production injects the persistent
-   * terminal controller (PTY capability is implementation-specific); tests may
-   * omit it to prove the structured refusal boundary remains honest on hosts
-   * that do not ship terminal support.
-   */
-  terminalControl?: MobileBridgeTerminalControl;
-  /** Optional bounded producer for the Agentlas main-window visual session. */
-  visualSessionControl?: MobileVisualSessionControl;
+  /** Public Hub read adapter. Tests inject fixtures; production reuses Desktop's Hub authority. */
+  hubMarket?: Pick<MobileHubMarketService, "search" | "detail" | "requireCurrentRelease">;
   /** One mailbox mirror. Tests inject a fake; production reuses Main's web mail client. */
   agentMail?: MobileBridgeAgentMailService;
   /**
@@ -539,50 +486,8 @@ function ownerIntakeResult(
     : { ...steer, runId: steer.runId ?? steer.activeRunId ?? fallbackRunId };
 }
 
-/**
- * Adapter boundary for a real, already-authoritative Desktop terminal.
- * Implementations own the process/session and must pause agent input during
- * takeover. The Mobile Bridge only supplies bounded protocol values; it never
- * derives an executable, cwd, environment, or process handle from the phone.
- */
-export interface MobileBridgeTerminalControl {
-  read(input: {
-    terminalId: string;
-    sinceSeq?: number;
-    limit?: number;
-  }, context: MobileBridgeConnectionContext): Promise<MobileBridgeTerminalReadDto>;
-  preview(input: {
-    terminalId: string;
-    command: string;
-    ownerEpoch: number;
-  }, context: MobileBridgeConnectionContext): Promise<MobileBridgeTerminalPreviewDto>;
-  takeover(input: {
-    terminalId: string;
-    expectedOwnerEpoch: number;
-    nextOwnerEpoch: number;
-  }, context: MobileBridgeConnectionContext): Promise<MobileBridgeTerminalTakeoverDto>;
-  release(input: {
-    terminalId: string;
-    ownerEpoch: number;
-    nextOwnerEpoch: number;
-  }, context: MobileBridgeConnectionContext): Promise<MobileBridgeTerminalReleaseDto>;
-  dispatch(input: {
-    terminalId: string;
-    ownerEpoch: number;
-    previewId: string;
-    approvalId?: string;
-  }, context: MobileBridgeConnectionContext): Promise<MobileBridgeTerminalDispatchDto>;
-  cancel(input: {
-    terminalId: string;
-    ownerEpoch: number;
-    requestId: string;
-  }, context: MobileBridgeConnectionContext): Promise<MobileBridgeTerminalCancelDto>;
-}
-
 export type MobileBridgeAuthorityHandle = MobileBridgeAuthority & {
   dispose(): void;
-  /** Hands the terminals a (revoked) device still holds back to the Desktop agent; resolves with how many. */
-  releaseTerminalLeasesForDevice(deviceId: string): Promise<number>;
   revokePhoneToolsForDevice(deviceId: string): void;
 };
 
@@ -590,24 +495,6 @@ type AuthorityListener = (event: MobileBridgeAuthorityEvent) => void;
 
 function errorOf(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
-}
-
-async function settleOptionalProjectionWithin<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  fallback: T,
-): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      promise.catch(() => fallback),
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(fallback), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -717,60 +604,10 @@ function requiredText(params: Record<string, unknown>, key: string, maxLength: n
   return value;
 }
 
-function terminalRefusal(
-  code: MobileBridgeTerminalRefusalDto["code"],
-  message: string,
-): MobileBridgeTerminalRefusalDto {
-  return { schemaVersion: 1, status: "refused", code, message };
-}
-
 /** The owner intake key of a phone message: its request idempotency key (hashed to the steer id alphabet), else a fresh id. */
 function mobileOwnerIntakeId(idempotencyKey: string | undefined, fallback: string): string {
   return typeof idempotencyKey === "string" && idempotencyKey
     ? `mobile-${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 40)}` : `mobile-${fallback}`;
-}
-
-function terminalWriteRefusal(
-  request: MobileBridgeRpcRequest,
-  terminalId: string,
-  code: MobileBridgeTerminalRefusalDto["code"],
-  message: string,
-): MobileBridgeTerminalWriteRefusalDto {
-  if (!request.idempotencyKey) {
-    throw new TypeError(`${request.method} requires an idempotencyKey`);
-  }
-  if (
-    request.method !== "terminal.takeover"
-    && request.method !== "terminal.release"
-    && request.method !== "terminal.dispatch"
-    && request.method !== "terminal.cancel"
-  ) {
-    throw new TypeError("terminal refusal method is not a protected write");
-  }
-  return {
-    ...terminalRefusal(code, message),
-    method: request.method,
-    terminalId,
-    idempotencyKey: request.idempotencyKey,
-  };
-}
-
-interface MobileTerminalPreviewState {
-  terminalId: string;
-  previewId: string;
-  ownerEpoch: number;
-  risk: "safe" | "dangerous";
-  expiresAt: string;
-  expiresAtMs: number;
-}
-
-interface MobileTerminalLeaseState {
-  owner: "agent" | "mobile";
-  ownerEpoch: number;
-  ownerDeviceId: string | null;
-  /** The connection the takeover was granted on; handed back to the controller when the lease is released for the owner. */
-  ownerContext: MobileBridgeConnectionContext | null;
-  previews: Map<string, MobileTerminalPreviewState>;
 }
 
 function optionalText(
@@ -949,9 +786,7 @@ function projectBorrowableHubAgents() {
     name: boundedRedactedText(bookmark.listing.name, 512),
     nameEn: boundedRedactedText(bookmark.listing.nameEn, 512),
     entityKind: bookmark.listing.entityKind === "team" ? "team" : "agent",
-    // Mobile's compatibility DTO must not surface pre-closure bookmark prices.
-    perCallCredits: 0,
-    // Agentlas 2.0 D6: registered here = usable (agents/usability.ts); only with the 2.0 switch on, an older phone ignores it.
+    // Agentlas 2.0 D6 (O78): registered here = usable (agents/usability.ts); only with the 2.0 switch on, an older phone ignores it.
     ...(usabilityEnforced() ? { registered: agentUsability({ slug: normalizedSlug(bookmark.slug || bookmark.listing.slug), source: "hub" }).usable } : {}),
   }));
 }
@@ -1509,9 +1344,9 @@ export function enforceMobileInvocationPermissionBoundary(
 }
 
 /**
- * Desktop repair 11 (P1/6-2): the write gate of the personal agent's home for the phone's doors that start or steer a turn in a One conversation
- * (`invoke.start`, `invoke.steer`; `one.invoke.start` checks it inline). `one_sealed` / `one_away` as a coded error (server.ts answers a phone that announced
- * `oneHome.v1` with the code itself and releases the stored word); `home` and `legacy`, and every chat that is not a One conversation: untouched.
+ * The write gate of the personal agent's home for the phone's doors that start or steer a turn in a One conversation
+ * (`invoke.start`, `invoke.steer`; `one.invoke.start` checks it inline). `one_sealed` / `one_away` as a coded error (server.ts answers authority_error and releases
+ * the stored word); `home` and `legacy`, and every chat that is not a One conversation: untouched.
  */
 function assertPersonalAgentHomeWritable(chatId: string): void {
   const chat = getChat(chatId);
@@ -1761,15 +1596,6 @@ async function bindMobileOneTurn(
     runId: resolved.ref.reservedRunId,
     oneTeamPreflightRef: resolved.ref,
   };
-}
-
-/** DESKTOP_MOBILE_BRIDGE: History strips in-memory data URLs; generic files cross as bounded metadata only. */
-function projectInvocationHistory(
-  history: ReturnType<typeof invocationService.history>,
-  limit: number,
-  chatId: string,
-): MobileBridgeJsonValue {
-  return asJsonValue(projectMobileBridgeHistory(history, limit, undefined, chatId), "invoke.history");
 }
 
 /** DESKTOP_MOBILE_BRIDGE: resultFolder is a local absolute path and is never projected. */
@@ -2117,6 +1943,18 @@ function heldGoalOfFinal(chatId: string, event: McpInvocationEvent): string | nu
   } catch { return null; }
 }
 
+/** The title (the conversation's name) and body (the first two lines of the answer) of a thread result's notice; {} when there is nothing to say. */
+function threadNoticeWords(chatId: string, event: Pick<McpInvocationEvent, "text" | "durableMessageId">): { title?: string; body?: string } {
+  try {
+    const answered = phoneAnswerText(typeof event.text === "string" ? event.text : "", chatId, typeof event.durableMessageId === "string" ? event.durableMessageId : null);
+    const preview = noticePreview(stripMobileBridgeControlFences(answered.text));
+    const title = (getChat(chatId) as { title?: unknown } | null)?.title;
+    return {
+      ...(typeof title === "string" && title.trim() ? { title: boundedRedactedText(title.trim(), 160) } : {}),
+      ...(preview ? { body: boundedRedactedText(preview, 600) } : {}),
+    };
+  } catch { return {}; }
+}
 export function observeMobilePushNotices(hostId: string, listener: (notice: MobilePushNotice, stillCurrent?: () => boolean) => void): () => void {
   // A Goal's runs each end with a final; the push for one waits until the Goal stops (goal-push.ts), so one Goal rings once per stop.
   const goalHold = createGoalPushHold({ hostId, emit: (notice) => listener(notice),
@@ -2153,10 +1991,15 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
     // final of the conversation is newer than a held one and rings as it always did.
     const heldGoalId = heldGoalOfFinal(chatId, event);
     if (heldGoalId) { goalHold.hold(heldGoalId, runId, chatId, asksOwner); return; }
+    // A final that is only a step (the owner already queued a message or a steer for this conversation) does not ring: the run that follows ends with the result that does. Machine state only; any doubt rings.
+    try { if (!resultIsLast({ queuedOwnerSend: hasQueuedOwnerChatSend(getDb(), chatId), queuedOwnerSteer: hasQueuedOwnerSteer(chatId) })) return; } catch { /* the result rings */ }
     goalHold.supersede(chatId);
+    // The lock screen says the first two lines of the answer (or of the question a decision card asks), titled with the conversation's name, redacted like every text a phone is sent. An older relay ignores both
+    // fields and shows the generic words; text it cannot make (no prose) stays generic too.
+    const words = threadNoticeWords(chatId, event);
     listener({ category: "resultReady", destination: "thread", hostId,
       entityId: chatId, dedupeKey: `run-result:${hostId}:${runId}`,
-      subject: "Agentlas", occurredAt: new Date().toISOString(), ...(asksOwner ? { reason: "ownerAnswer" as const } : {}) });
+      subject: "Agentlas", occurredAt: new Date().toISOString(), ...words, ...(asksOwner ? { reason: "ownerAnswer" as const } : {}) });
   };
   const stopMainMessages = invocationService.onEvent(onMessage);
   const stopNativeMessages = onNativeGuiInvocationEvent(onMessage);
@@ -2205,7 +2048,7 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
   const stopMainFailures = invocationService.onSettled(onSettledFailure);
   const stopNativeFailures = onNativeGuiSettled(onSettledFailure);
   const stopFailures = () => { stopMainFailures(); stopNativeFailures(); };
-  const onApprovalRequested = (request: Pick<ToolApprovalRequestEvent, "id" | "chatId" | "mode" | "agentId" | "requestedAt">) => {
+  const onApprovalRequested = (request: Pick<ToolApprovalRequestEvent, "id" | "chatId" | "mode" | "agentId" | "requestedAt" | "tool" | "detail">) => {
     const chatId = request.chatId;
     if (request.mode !== "live" || request.agentId || !chatId || !getChat(chatId) || isPersonalOneConversation(chatId)) return;
     // A question of a Work another agent handed over is on the row, and the row's own notice (one per question) reaches the phone: no second push from the bridge (the sender's phone reads the row; an older
@@ -2214,9 +2057,11 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
     // The durable row is shared: a daemon-hosted card is sealed by the daemon's ledger in the same table.
     const stillCurrent = () => durableMobileApprovalPending(request.id, chatId);
     if (!stillCurrent()) return;
+    // What is asked, one line: the tool and its target, redacted (a command line or a path may carry a secret) and bounded to 160 characters. None when there is nothing to say: the generic words.
+    const asked = approvalLine(request.tool, request.detail ? boundedRedactedText(request.detail, 400) : "");
     listener({ category: "approval", destination: "approvals", hostId,
       entityId: chatId, dedupeKey: `tool-approval:${hostId}:${request.id}`,
-      subject: "Agentlas", occurredAt: request.requestedAt }, stillCurrent);
+      subject: "Agentlas", occurredAt: request.requestedAt, ...(asked ? { body: boundedRedactedText(asked, 480) } : {}) }, stillCurrent);
   };
   const stopMainApprovals = onToolApprovalRequested(onApprovalRequested);
   const stopNativeApprovals = onNativeGuiApprovalRequested(onApprovalRequested);
@@ -2242,8 +2087,13 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
   // message id the relay checks, and a host card there has none to give.
   const stopOwnerAsk = onOwnerAsk((ask) => {
     if (!getChat(ask.chatId) || isPersonalOneConversation(ask.chatId) || personalAgentRoomPushWithheld(ask.chatId)) return;
+    // The question's own sentence on the lock screen (redacted and bounded like every text a phone is sent), under the conversation's name. Without a sentence: the generic words.
+    const asked = typeof ask.question === "string" ? noticePreview(ask.question, { lines: 2, maxChars: 160 }) : null;
+    const title = (getChat(ask.chatId) as { title?: unknown } | null)?.title;
     listener({ category: "resultReady", destination: "thread", hostId, entityId: ask.chatId,
-      dedupeKey: `owner-ask:${hostId}:${ask.key}`, subject: "Agentlas", occurredAt: new Date().toISOString(), reason: "ownerAnswer" });
+      dedupeKey: `owner-ask:${hostId}:${ask.key}`, subject: "Agentlas", occurredAt: new Date().toISOString(), reason: "ownerAnswer",
+      ...(typeof title === "string" && title.trim() ? { title: boundedRedactedText(title.trim(), 160) } : {}),
+      ...(asked ? { body: boundedRedactedText(asked, 480) } : {}) });
   });
   return () => { stopMessages(); stopFailures(); stopApprovals(); stopOwnerAsk(); };
 }
@@ -2323,7 +2173,7 @@ export function projectMobileBridgeInvocationEvent(
   context?: { taskId?: string | null; chatId?: string | null; runId?: string | null; syncedAt?: string; cwd?: string | null;
     /** Opt-in only after Main establishes this is not a personal One chat. */
     toolBodies?: boolean; toolBodyBytes?: number; historyPreview?: boolean;
-    /** The receiving phone reported "plan.checklist.v1": a plan event keeps its kind and checklist. */
+    /** A plan event keeps its kind and checklist (the live stream and invoke.attach); elsewhere it is a value-free thinking beat. */
     planChecklist?: boolean;
     /** One read of each run's bound outputs for a batch of events (invoke.attach); omitted, each event reads its own. */
     oneArtifactOutputs?: Map<string, OneArtifactRunOutputs> },
@@ -2612,53 +2462,14 @@ function projectMobileBridgeOneArtifacts(
 }
 
 /**
- * A recent-output row in the shape every shipped phone accepts: the keys its live One output rows carry (binding
- * identity, label, type, sizeBytes). The phone's row decoder admits only those plus contentSha256 and drops a page with
- * any other key (mobile web_socket_desktop_transport.dart _safeOneArtifacts and _decodeRecentOneArtifacts). Since 1.2.50
- * the index added occurredAt, so every shipped phone refused the whole page (invalid_authority_response) and restored no
- * output after a reconnect. contentSha256 is left out as well: live events carry none, so the phone keys a restored row
- * by runId+artifactRef like its live row and merges the two; with a hash it keyed them apart and showed both
- * (agentlas_screen.dart: the sha256 key wins when present). No phone reports a capability for either field (the closed
- * list is shared/mobile-bridge.ts MOBILE_CLIENT_CAPABILITIES); a phone that admits them reports one there first.
+ * A recent-output row: the keys the phone's live One output rows carry (binding identity, label, type, sizeBytes) plus
+ * `occurredAt`, so the phone places a restored output at its run. contentSha256 is left out: live events carry none, so the
+ * phone keys a restored row by runId+artifactRef like its live row and merges the two (with a hash it keyed them apart and
+ * showed both: agentlas_screen.dart, the sha256 key wins when present).
  */
-function mobileRecentOneArtifactRow(
-  item: MobileBridgeInvocationArtifactDto,
-  /** The phone reported thread.composition.v1: it reads `occurredAt` and places the output at its run, not at the chat's tail. */
-  withTime = false,
-): MobileBridgeInvocationArtifactDto {
+function mobileRecentOneArtifactRow(item: MobileBridgeInvocationArtifactDto): MobileBridgeInvocationArtifactDto {
   const { occurredAt, contentSha256: _contentSha256, ...row } = item;
-  return withTime && occurredAt ? { ...row, occurredAt } : row;
-}
-
-export function projectMobileBridgeRecentOneArtifacts(
-  chatId: string,
-  limit = RECENT_ONE_ARTIFACT_LIMIT,
-): MobileBridgeInvocationArtifactDto[] {
-  const boundedLimit = Math.max(1, Math.min(RECENT_ONE_ARTIFACT_LIMIT, Math.floor(limit)));
-  const newestFirst: MobileBridgeInvocationArtifactDto[] = [];
-  const seen = new Set<string>();
-  const runOutputs = new Map<string, OneArtifactRunOutputs>();
-  artifactEvents:
-  for (const event of iterateRecentChatOneArtifactEvents(chatId)) {
-    const projected = projectMobileBridgeOneArtifacts(event.payload.oneArtifacts, {
-      chatId,
-      runId: event.runId,
-      limit: EVENT_ONE_ARTIFACT_LIMIT,
-      runOutputs,
-    });
-    // The ledger event preserves creation order. Scan it backwards while the
-    // outer iterator walks newest-to-oldest, then reverse the bounded answer so
-    // Mobile renders the recent index chronologically.
-    for (let index = projected.length - 1; index >= 0; index -= 1) {
-      const artifact = projected[index];
-      const key = `${artifact.runId}\u0000${artifact.artifactRef}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      newestFirst.push(artifact);
-      if (newestFirst.length >= boundedLimit) break artifactEvents;
-    }
-  }
-  return newestFirst.reverse();
+  return occurredAt ? { ...row, occurredAt } : row;
 }
 
 /**
@@ -2671,8 +2482,6 @@ export function projectMobileBridgeRecentOneArtifacts(
  * projector before it reaches a phone.
  */
 export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthority {
-  private readonly continuity = createMobileBridgeContinuity();
-  private readonly frontTransfer = createMobileBridgeFrontTransfer();
   private readonly attachmentUploads = new MobileChatAttachmentUploads();
   private readonly phoneTools = createPersonalOnePhoneTools({ current: (binding) => this.phoneToolCurrent(binding) });
   private readonly uninstallPhoneBridge: () => void;
@@ -2682,12 +2491,10 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   private readonly cloudAgentActions: MobileBridgeCloudAgentActions;
   private readonly buildActions: MobileBridgeBuildActions;
   private readonly buildInterviewWitnessSource = createMobileBuildInterviewWitnessSource();
-  private readonly hubMarket: Pick<MobileHubMarketService, "search" | "detail" | "leasePreview" | "requireCurrentRelease">;
-  private readonly visualSessions: MobileVisualSessionManager;
+  private readonly hubMarket: Pick<MobileHubMarketService, "search" | "detail" | "requireCurrentRelease">;
   private readonly agentMail: MobileBridgeAgentMailService;
   private readonly goalControl: MobileGoalControl | null;
-  private readonly scienceChat: MobileScienceChat;
-  /** Redesigned Workspace / Agents / "What I know" reads and commands (workspace2.read, workspace2.command; decision). Built on first use. */
+  /** Redesigned Workspace / Agents / "What I know" reads and commands (workspace2.read, workspace2.command; owner O40). Built on first use. */
   private workspaceV2Instance: ReturnType<typeof createWorkspaceV2> | null = null;
   private workspaceV2(): ReturnType<typeof createWorkspaceV2> {
     return this.workspaceV2Instance ??= createWorkspaceV2({
@@ -2699,36 +2506,16 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   /** Saved Builds read by the phone (build2.list / open / files / file.read; redesign backend C). The window's environment is read when asked. */
   private readonly buildV2 = createBuildV2({ env: () => phoneBuildEnv() });
   private readonly mailAccountVerdicts = new Map<string, "ok" | "mismatch" | "signed-out" | "unknown">();
-  /** What each paired device reported it can decode (device.capabilities); absent means an older phone. */
-  private readonly clientCapabilities = new Map<string, ReadonlySet<MobileClientCapability>>();
   /** L1 C6: one running upload / Hub publish per agent and one Hub install per release; a second request for the same thing joins it. */
   private readonly longOpJoiner = new LongOpJoiner();
   private readonly longOpJoinInner = new WeakSet<MobileBridgeRpcRequest>();
 
-  clientHasCapability(deviceId: string, capability: MobileClientCapability): boolean {
-    return this.clientCapabilities.get(deviceId)?.has(capability) === true;
-  }
-
-  /** A phone that skips a bad Decision row and carries the current text patterns (sanitize.ts LEGACY_DECISION). */
-  private rowSkipDevice(deviceId: string): boolean {
-    return ROW_SKIP_DECISION_CAPABILITIES.every((capability) => this.clientHasCapability(deviceId, capability));
-  }
   private readonly projectFilePreviews = new MobileProjectFilePreviewRegistry();
-  /**
-   * Mobile terminal ownership is kept in the Desktop authority, not in the
-   * phone. A reconnect therefore cannot silently reuse an old takeover epoch.
-   */
-  private readonly terminalLeases = new Map<string, MobileTerminalLeaseState>();
-  /**
-   * Live connection ids per device. A phone keeps its terminal across a dropped connection (its reconnect must find the
-   * takeover intact), but only while it can still come back; see armTerminalLeaseTimer.
-   */
+  /** Live connection ids per device. */
   private readonly deviceConnectionIds = new Map<string, Set<string>>();
   private legacyChatVideoTransfers: LegacyChatVideoTransfers | null = null;
   private artifactVideoTransfers: ArtifactVideoTransfers | null = null;
   private chatVideoTransfers: ChatVideoTransfers | null = null;
-  /** One pending hand-back per device: the grace after its last connection closed, or a retry after the controller refused. */
-  private readonly terminalLeaseTimers = new Map<string, NodeJS.Timeout>();
   private readonly buildRuns = new Map<string, {
     status: InternalMobileBuildStatus;
     /** The initiating paired device owns the live run and its question set. */
@@ -2777,10 +2564,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     this.cloudAgentActions = options.cloudAgentActions ?? createDesktopMobileBridgeCloudAgentActions();
     this.buildActions = options.buildActions ?? createDesktopMobileBridgeBuildActions();
     this.hubMarket = options.hubMarket ?? createDesktopMobileHubMarketService();
-    this.visualSessions = new MobileVisualSessionManager(options.visualSessionControl);
     this.agentMail = options.agentMail ?? createMobileBridgeAgentMailService();
     this.goalControl = options.goalControl ? new MobileGoalControl(options.hostIdentity.hostId, options.goalControl) : null;
-    this.scienceChat = new MobileScienceChat(options.hostIdentity.hostId);
     let removePhoneAuth = () => {};
     try { removePhoneAuth = (require("../auth") as typeof import("../auth")).onAuthSessionOwnershipChanged(() => this.phoneTools.revoke(() => true)); } catch { /* the live run guard still refuses an unknown session */ }
     this.uninstallPhoneAuth = removePhoneAuth;
@@ -2851,8 +2636,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     this.assertAvailable();
     // The authority baseline is rebuilt from the live Desktop stores on every
     // connection. Provider usage is optional telemetry with its own shared
-    // cache; forcing its network refresh here used to hold bridge.ready (and
-    // therefore visualSessionV2) behind provider timeouts. Refresh it after the
+    // cache; forcing its network refresh here used to hold bridge.ready
+    // behind provider timeouts. Refresh it after the
     // baseline instead, then publish the result through the ordinary fresh
     // snapshot path. Server-side initialized remains false until this baseline
     // has been validated and sent, so no request gains early authority.
@@ -2899,61 +2684,30 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   capabilities(): MobileBridgeJsonValue {
     return {
       oneSupervisorV1: ONE_SUPERVISOR_SCHEMA,
-      currentTurnSteeringV1: true,
-      // Additive: runtime.resolveToolApproval / browser.resolveApproval accept `note` with a deny ("No, and do this instead").
+      // runtime.resolveToolApproval / browser.resolveApproval accept `note` with a deny ("No, and do this instead").
       approvalOwnerNoteV1: { maxLength: APPROVAL_OWNER_NOTE_MAX_CHARS },
-      // Additive (owner 2026-10-27): a chat row with supervisedByPersonalAgent is a room the personal agent runs. A phone
-      // that reads this key leaves it out of its lists, shows it read-only and sends the owner to the personal agent; an
-      // owner message into it is refused with the RPC error code below. Older apps ignore the key and the field.
-      personalAgentRoomsV1: { chatField: "supervisedByPersonalAgent", refusalCode: PERSONAL_AGENT_ROOM_READ_ONLY },
-      // Additive: apps that do not know the key ignore it; they keep the existing token summary.
       contextInspectV1: true,
       ...mobileDomainPorts.capabilities,
-      // Additive: the phone may report its decoder with device.capabilities (MOBILE_CLIENT_CAPABILITIES).
-      clientCapabilitiesV1: true,
       // Read-only question representation; not permission to answer or start a child.
       oneDispatchQuestionBankV1: { schemaVersion: 1, maxQuestions: 64 },
-      // Additive: the harness operations this phone may call (harness.call); older apps ignore the key.
+      // The harness operations this phone may call (harness.read / harness.command).
       harnessThreadV1: { read: [...MOBILE_HARNESS_READ_OPERATIONS], command: [...MOBILE_HARNESS_COMMAND_OPERATIONS] },
-      // Additive: the redesigned phone's Workspace list, Agents list and profile, and "What I know". Older apps ignore the key.
+      // Owner O40: the phone's Workspace list, Agents list and profile, and "What I know".
       workspaceV2: asJsonValue(workspaceV2Capability({ build: buildWorkbenchAvailable() }), "workspaceV2 capability"),
       ...(this.options.mobilePush ? { mobilePush: true } : {}),
-      visualSessionV2: this.visualSessions.capability(),
-      // The personal agent's front from the phone (one.front.get / one.front.set). A new key; a phone that does not know it ignores it.
+      // The personal agent's front from the phone (one.front.get / one.front.set).
       oneFrontV1: { schemaVersion: MOBILE_ONE_FRONT_CAPABILITY.schemaVersion, methods: [...MOBILE_ONE_FRONT_CAPABILITY.methods], settable: [...MOBILE_ONE_FRONT_CAPABILITY.settable] },
-      // O-M3a: the personal agent's home (contracts/one-home-desktop.md §1). A new key beside the others; a phone that does not know it ignores it.
-      oneHomeV1: { schemaVersion: 1, methods: ["status", "check", "deviceKey", ONE_HOME_POSSESSION_HOST_CAPABILITY] },
       ...(this.goalControl ? { goalControlV1: MOBILE_GOAL_CONTROL_CAPABILITY } : {}),
     };
   }
 
-  async visualFrame(
-    request: MobileBridgeRpcRequest,
-    context: MobileBridgeConnectionContext,
-  ): Promise<MobileBridgeVisualBinaryFrame | MobileBridgeVisualSessionRefusalDto> {
-    const params = guardedParams(request, ["visualSessionId", "sessionEpoch", "maxWidth", "maxHeight"]);
-    const maxWidth = optionalInteger(params, "maxWidth", 320, 1_600);
-    const maxHeight = optionalInteger(params, "maxHeight", 240, 1_200);
-    return this.visualSessions.frame({
-      visualSessionId: requiredIdentifier(params, "visualSessionId"),
-      sessionEpoch: requiredIdentifier(params, "sessionEpoch"),
-      ...(maxWidth === undefined ? {} : { maxWidth }),
-      ...(maxHeight === undefined ? {} : { maxHeight }),
-    }, context);
-  }
-
   connectionOpened(context: MobileBridgeConnectionContext, lease?: MobileBridgeConnectionLease): void {
-    // What a phone can decode is reported again after every bridge.ready; an app replaced since its last connection
-    // (a downgrade or a reinstall) must not inherit what the previous app reported.
-    this.clientCapabilities.delete(context.deviceId);
     this.options.nativeToolApprovals?.connectionOpened(context, lease);
     this.options.oneSecure?.()?.connectionOpened(context);
     // Counted only after the sinks above accepted it: a throw there makes the server discard the socket without a close.
     let connections = this.deviceConnectionIds.get(context.deviceId);
     if (!connections) this.deviceConnectionIds.set(context.deviceId, connections = new Set());
     connections.add(context.connectionId);
-    // The owner is back: whatever terminal it holds stays its own.
-    this.clearTerminalLeaseTimer(context.deviceId);
   }
 
   connectionClosed(context: MobileBridgeConnectionContext): void {
@@ -2961,417 +2715,11 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     this.legacyChatVideoTransfers?.closeConnection({deviceId:context.deviceId,connectionId:context.connectionId});
     this.artifactVideoTransfers?.closeConnection({deviceId:context.deviceId,connectionId:context.connectionId});
     this.chatVideoTransfers?.closeConnection({deviceId:context.deviceId,connectionId:context.connectionId});
-    this.scienceChat.closeVideoConnection({deviceId:context.deviceId,connectionId:context.connectionId});
     const connections = this.deviceConnectionIds.get(context.deviceId);
     connections?.delete(context.connectionId);
     if (connections && connections.size === 0) this.deviceConnectionIds.delete(context.deviceId);
-    if (!this.deviceConnectionIds.has(context.deviceId)) {
-      this.armTerminalLeaseTimer(context.deviceId, TERMINAL_LEASE_ORPHAN_GRACE_MS, 0, true);
-    }
     this.options.nativeToolApprovals?.connectionClosed(context);
     this.options.oneSecure?.()?.connectionClosed(context);
-    // By connection, not device: a phone on LAN and relay at once keeps the visual session its live connection drives.
-    this.visualSessions.closeConnectionSessions(context.connectionId);
-  }
-
-  private deviceHoldsTerminalLease(deviceId: string): boolean {
-    for (const lease of this.terminalLeases.values()) {
-      if (lease.owner === "mobile" && lease.ownerDeviceId === deviceId) return true;
-    }
-    return false;
-  }
-
-  private clearTerminalLeaseTimer(deviceId: string): void {
-    const timer = this.terminalLeaseTimers.get(deviceId);
-    if (timer) clearTimeout(timer);
-    this.terminalLeaseTimers.delete(deviceId);
-  }
-
-  /**
-   * Schedules the hand-back of a device's terminals (at most one pending per device). `onlyIfOffline` is the grace after
-   * its last connection closed: if it connected again meanwhile, nothing is taken from it.
-   */
-  private armTerminalLeaseTimer(deviceId: string, delayMs: number, attempt: number, onlyIfOffline: boolean): void {
-    if (this.disposed || this.terminalLeaseTimers.has(deviceId) || !this.deviceHoldsTerminalLease(deviceId)) return;
-    const timer = setTimeout(() => {
-      this.terminalLeaseTimers.delete(deviceId);
-      if (onlyIfOffline && this.deviceConnectionIds.get(deviceId)?.size) return;
-      void this.handBackTerminalLeases(deviceId, attempt, "owner_offline");
-    }, delayMs);
-    timer.unref?.();
-    this.terminalLeaseTimers.set(deviceId, timer);
-  }
-
-  /**
-   * Returns every terminal this device holds to the Desktop agent (owner "agent", next epoch) after asking the controller
-   * to release it. Used when the device is revoked (it can never come back to release anything) and, after a grace, when
-   * its owner stays offline. Resolves with the number of terminals handed back.
-   */
-  releaseTerminalLeasesForDevice(deviceId: string): Promise<number> {
-    this.clearTerminalLeaseTimer(deviceId);
-    return this.handBackTerminalLeases(deviceId, 0, "device_revoked");
-  }
-
-  private async handBackTerminalLeases(
-    deviceId: string,
-    attempt: number,
-    cause: "device_revoked" | "owner_offline",
-  ): Promise<number> {
-    const control = this.options.terminalControl;
-    // After the last retry the controller is not consulted: the lease must not outlive a controller that keeps refusing.
-    const resetOnly = attempt >= TERMINAL_LEASE_HANDBACK_RETRY_MS.length;
-    let handedBack = 0;
-    let refused = 0;
-    for (const [terminalId, lease] of [...this.terminalLeases]) {
-      if (lease.owner !== "mobile" || lease.ownerDeviceId !== deviceId) continue;
-      const ownerEpoch = lease.ownerEpoch;
-      const nextOwnerEpoch = ownerEpoch + 1;
-      if (control && !resetOnly) {
-        try {
-          await control.release({ terminalId, ownerEpoch, nextOwnerEpoch }, lease.ownerContext ?? {
-            connectionId: `terminal-lease-handback:${cause}`,
-            remoteAddress: null,
-            connectedAt: new Date().toISOString(),
-            deviceId,
-            deviceName: "",
-            devicePlatform: "dev",
-            devBootstrap: false,
-          });
-        } catch (error) {
-          refused += 1;
-          this.onError(errorOf(error));
-          continue;
-        }
-      }
-      // The owner may have released and taken over again while the controller answered: hand back only the lease seen above.
-      if (lease.owner !== "mobile" || lease.ownerDeviceId !== deviceId || lease.ownerEpoch !== ownerEpoch) continue;
-      lease.owner = "agent";
-      lease.ownerDeviceId = null;
-      lease.ownerContext = null;
-      lease.ownerEpoch = nextOwnerEpoch;
-      lease.previews.clear();
-      handedBack += 1;
-      console.info(`[mobile-bridge-authority] terminal lease handed back to the Desktop agent: cause=${cause} terminal=${terminalId}${resetOnly ? " controller=unreachable" : ""}`);
-    }
-    if (refused > 0) {
-      console.warn(`[mobile-bridge-authority] terminal lease hand-back refused by the controller: cause=${cause} terminals=${refused} attempt=${attempt + 1}`);
-      this.armTerminalLeaseTimer(deviceId, TERMINAL_LEASE_HANDBACK_RETRY_MS[attempt], attempt + 1, false);
-    }
-    return handedBack;
-  }
-
-  private terminalLease(terminalId: string): MobileTerminalLeaseState {
-    const current = this.terminalLeases.get(terminalId);
-    if (current) return current;
-    const created: MobileTerminalLeaseState = {
-      owner: "agent",
-      ownerEpoch: 0,
-      ownerDeviceId: null,
-      ownerContext: null,
-      previews: new Map(),
-    };
-    this.terminalLeases.set(terminalId, created);
-    return created;
-  }
-
-  private terminalUnavailableRead(terminalId: string): MobileBridgeTerminalReadDto {
-    return {
-      schemaVersion: 1,
-      terminalId,
-      status: "unavailable",
-      owner: "none",
-      ownerEpoch: 0,
-      lines: [],
-      nextSeq: 0,
-      truncated: false,
-      refusal: terminalRefusal(
-        "terminal_unavailable",
-        "This Desktop has no authoritative mobile terminal controller.",
-      ),
-    };
-  }
-
-  private async terminalRead(
-    params: Record<string, unknown>,
-    context: MobileBridgeConnectionContext,
-  ): Promise<MobileBridgeJsonValue> {
-    const terminalId = requiredIdentifier(params, "terminalId", RUN_ID_RE);
-    const sinceSeq = optionalInteger(params, "sinceSeq", 0, Number.MAX_SAFE_INTEGER);
-    const limit = optionalInteger(params, "limit", 1, 500);
-    const control = this.options.terminalControl;
-    if (!control) return asJsonValue(this.terminalUnavailableRead(terminalId), "terminal.read");
-    const lease = this.terminalLease(terminalId);
-    try {
-      const result = await control.read({ terminalId, ...(sinceSeq === undefined ? {} : { sinceSeq }), ...(limit === undefined ? {} : { limit }) }, context);
-      const normalized: MobileBridgeTerminalReadDto = {
-        ...result,
-        schemaVersion: 1,
-        terminalId,
-        owner: lease.owner,
-        ownerEpoch: lease.ownerEpoch,
-      };
-      return asJsonValue(normalized, "terminal.read");
-    } catch (error) {
-      this.onError(errorOf(error));
-      return asJsonValue({
-        ...this.terminalUnavailableRead(terminalId),
-        refusal: terminalRefusal(
-          "terminal_control_unavailable",
-          "The Desktop terminal controller did not answer.",
-        ),
-      }, "terminal.read");
-    }
-  }
-
-  private async terminalPreview(
-    params: Record<string, unknown>,
-    context: MobileBridgeConnectionContext,
-  ): Promise<MobileBridgeJsonValue> {
-    const terminalId = requiredIdentifier(params, "terminalId", RUN_ID_RE);
-    const command = requiredText(params, "command", 4_000);
-    if (command.trim().length === 0) throw new TypeError("command must contain visible text");
-    const control = this.options.terminalControl;
-    if (!control) return asJsonValue(terminalRefusal(
-      "terminal_unavailable",
-      "This Desktop has no authoritative mobile terminal controller.",
-    ), "terminal.preview");
-    const lease = this.terminalLease(terminalId);
-    try {
-      const result = await control.preview({ terminalId, command, ownerEpoch: lease.ownerEpoch }, context);
-      if (result.terminalId !== terminalId || !result.previewId || !result.expiresAt) {
-        throw new Error("Desktop terminal preview returned an invalid receipt");
-      }
-      const risk = result.risk === "dangerous" ? "dangerous" : "safe";
-      const expiresAtMs = Date.parse(result.expiresAt);
-      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
-        return asJsonValue(terminalRefusal(
-          "terminal_preview_expired",
-          "The Desktop returned an expired terminal preview.",
-        ), "terminal.preview");
-      }
-      lease.previews.set(result.previewId, {
-        terminalId,
-        previewId: result.previewId,
-        ownerEpoch: lease.ownerEpoch,
-        risk,
-        expiresAt: result.expiresAt,
-        expiresAtMs,
-      });
-      // A terminal may accumulate previews while a phone is offline. Keep the
-      // authority bounded and make every dispatch use the latest epoch.
-      for (const [previewId, preview] of lease.previews) {
-        if (preview.expiresAtMs <= Date.now() || previewId === result.previewId) continue;
-        lease.previews.delete(previewId);
-      }
-      return asJsonValue({
-        ...result,
-        schemaVersion: 1,
-        terminalId,
-        command,
-        risk,
-        requiresApproval: risk === "dangerous" || result.requiresApproval === true,
-        ownerEpoch: lease.ownerEpoch,
-      }, "terminal.preview");
-    } catch (error) {
-      this.onError(errorOf(error));
-      return asJsonValue(terminalRefusal(
-        "terminal_control_unavailable",
-        "The Desktop terminal controller did not produce a preview.",
-      ), "terminal.preview");
-    }
-  }
-
-  private async terminalTakeover(
-    params: Record<string, unknown>,
-    context: MobileBridgeConnectionContext,
-    request: MobileBridgeRpcRequest,
-  ): Promise<MobileBridgeJsonValue> {
-    const terminalId = requiredIdentifier(params, "terminalId", RUN_ID_RE);
-    const expectedOwnerEpoch = optionalInteger(params, "expectedOwnerEpoch", 0, Number.MAX_SAFE_INTEGER);
-    if (expectedOwnerEpoch === undefined) throw new TypeError("expectedOwnerEpoch is required");
-    const control = this.options.terminalControl;
-    if (!control) return asJsonValue(terminalWriteRefusal(request, terminalId,
-      "terminal_unavailable",
-      "This Desktop has no authoritative mobile terminal controller.",
-    ), "terminal.takeover");
-    const lease = this.terminalLease(terminalId);
-    if (lease.owner === "mobile") {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        lease.ownerDeviceId === context.deviceId ? "terminal_owner_conflict" : "terminal_owner_conflict",
-        lease.ownerDeviceId === context.deviceId
-          ? "This phone already owns the terminal."
-          : "Another paired phone currently owns the terminal.",
-      ), "terminal.takeover");
-    }
-    if (lease.ownerEpoch !== expectedOwnerEpoch) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_epoch_conflict",
-        "The terminal changed on Desktop. Reload it before taking control.",
-      ), "terminal.takeover");
-    }
-    const nextOwnerEpoch = lease.ownerEpoch + 1;
-    try {
-      await control.takeover({ terminalId, expectedOwnerEpoch, nextOwnerEpoch }, context);
-      lease.owner = "mobile";
-      lease.ownerDeviceId = context.deviceId;
-      lease.ownerContext = context;
-      lease.ownerEpoch = nextOwnerEpoch;
-      return asJsonValue({ schemaVersion: 1, terminalId, owner: "mobile", ownerEpoch: nextOwnerEpoch } satisfies MobileBridgeTerminalTakeoverDto, "terminal.takeover");
-    } catch (error) {
-      this.onError(errorOf(error));
-      // The controller may have applied the takeover before its response was
-      // lost. Surface an authority failure so Mobile reconciles terminal.read;
-      // never forge an exact negative receipt after mutation began.
-      throw errorOf(error);
-    }
-  }
-
-  private async terminalRelease(
-    params: Record<string, unknown>,
-    context: MobileBridgeConnectionContext,
-    request: MobileBridgeRpcRequest,
-  ): Promise<MobileBridgeJsonValue> {
-    const terminalId = requiredIdentifier(params, "terminalId", RUN_ID_RE);
-    const ownerEpoch = optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER);
-    if (ownerEpoch === undefined) throw new TypeError("ownerEpoch is required");
-    const control = this.options.terminalControl;
-    if (!control) return asJsonValue(terminalWriteRefusal(request, terminalId,
-      "terminal_unavailable",
-      "This Desktop has no authoritative mobile terminal controller.",
-    ), "terminal.release");
-    const lease = this.terminalLease(terminalId);
-    if (lease.owner !== "mobile" || lease.ownerDeviceId !== context.deviceId) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_owner_conflict",
-        "This phone does not own the terminal.",
-      ), "terminal.release");
-    }
-    if (lease.ownerEpoch !== ownerEpoch) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_epoch_conflict",
-        "The terminal changed before control was returned.",
-      ), "terminal.release");
-    }
-    const nextOwnerEpoch = lease.ownerEpoch + 1;
-    try {
-      await control.release({ terminalId, ownerEpoch, nextOwnerEpoch }, context);
-      lease.owner = "agent";
-      lease.ownerDeviceId = null;
-      lease.ownerContext = null;
-      lease.ownerEpoch = nextOwnerEpoch;
-      lease.previews.clear();
-      return asJsonValue({ schemaVersion: 1, terminalId, owner: "agent", ownerEpoch: nextOwnerEpoch } satisfies MobileBridgeTerminalReleaseDto, "terminal.release");
-    } catch (error) {
-      this.onError(errorOf(error));
-      throw errorOf(error);
-    }
-  }
-
-  private async terminalDispatch(
-    params: Record<string, unknown>,
-    context: MobileBridgeConnectionContext,
-    request: MobileBridgeRpcRequest,
-  ): Promise<MobileBridgeJsonValue> {
-    const terminalId = requiredIdentifier(params, "terminalId", RUN_ID_RE);
-    const ownerEpoch = optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER);
-    const previewId = requiredIdentifier(params, "previewId", RUN_ID_RE);
-    const approvalId = optionalIdentifier(params, "approvalId", 160);
-    if (ownerEpoch === undefined) throw new TypeError("ownerEpoch is required");
-    const control = this.options.terminalControl;
-    if (!control) return asJsonValue(terminalWriteRefusal(request, terminalId,
-      "terminal_unavailable",
-      "This Desktop has no authoritative mobile terminal controller.",
-    ), "terminal.dispatch");
-    const lease = this.terminalLease(terminalId);
-    if (lease.owner !== "mobile" || lease.ownerDeviceId !== context.deviceId) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_owner_conflict",
-        "Take over the terminal before sending a command.",
-      ), "terminal.dispatch");
-    }
-    if (lease.ownerEpoch !== ownerEpoch) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_epoch_conflict",
-        "The terminal changed before this command was sent.",
-      ), "terminal.dispatch");
-    }
-    const preview = lease.previews.get(previewId);
-    if (!preview || preview.terminalId !== terminalId) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_preview_required",
-        "Preview this command again before sending it.",
-      ), "terminal.dispatch");
-    }
-    if (preview.ownerEpoch !== lease.ownerEpoch) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_epoch_conflict",
-        "The command was previewed before the current takeover epoch.",
-      ), "terminal.dispatch");
-    }
-    if (preview.expiresAtMs <= Date.now()) {
-      lease.previews.delete(previewId);
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_preview_expired",
-        "The command preview expired. Preview it again.",
-      ), "terminal.dispatch");
-    }
-    if (preview.risk === "dangerous") {
-      if (!approvalId || !TERMINAL_APPROVAL_ID_RE.test(approvalId)) {
-        return asJsonValue(terminalWriteRefusal(request, terminalId,
-          "terminal_approval_required",
-          "Dangerous terminal commands require a separate approval.",
-        ), "terminal.dispatch");
-      }
-    }
-    try {
-      const result = await control.dispatch({ terminalId, ownerEpoch, previewId, ...(approvalId ? { approvalId } : {}) }, context);
-      if (result.terminalId !== terminalId || !result.requestId) {
-        throw new Error("Desktop terminal dispatch returned an invalid receipt");
-      }
-      return asJsonValue({ ...result, schemaVersion: 1, terminalId, ownerEpoch }, "terminal.dispatch");
-    } catch (error) {
-      this.onError(errorOf(error));
-      throw errorOf(error);
-    }
-  }
-
-  private async terminalCancel(
-    params: Record<string, unknown>,
-    context: MobileBridgeConnectionContext,
-    request: MobileBridgeRpcRequest,
-  ): Promise<MobileBridgeJsonValue> {
-    const terminalId = requiredIdentifier(params, "terminalId", RUN_ID_RE);
-    const ownerEpoch = optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER);
-    const requestId = requiredIdentifier(params, "requestId", RUN_ID_RE);
-    if (ownerEpoch === undefined) throw new TypeError("ownerEpoch is required");
-    const control = this.options.terminalControl;
-    if (!control) return asJsonValue(terminalWriteRefusal(request, terminalId,
-      "terminal_unavailable",
-      "This Desktop has no authoritative mobile terminal controller.",
-    ), "terminal.cancel");
-    const lease = this.terminalLease(terminalId);
-    if (lease.owner !== "mobile" || lease.ownerDeviceId !== context.deviceId) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_owner_conflict",
-        "Take over the terminal before cancelling a command.",
-      ), "terminal.cancel");
-    }
-    if (lease.ownerEpoch !== ownerEpoch) {
-      return asJsonValue(terminalWriteRefusal(request, terminalId,
-        "terminal_epoch_conflict",
-        "The terminal changed before this command was cancelled.",
-      ), "terminal.cancel");
-    }
-    try {
-      const result = await control.cancel({ terminalId, ownerEpoch, requestId }, context);
-      if (result.terminalId !== terminalId || result.requestId !== requestId) {
-        throw new Error("Desktop terminal cancel returned an invalid receipt");
-      }
-      return asJsonValue({ ...result, schemaVersion: 1, terminalId, requestId, ownerEpoch }, "terminal.cancel");
-    } catch (error) {
-      this.onError(errorOf(error));
-      throw errorOf(error);
-    }
   }
 
   /**
@@ -3431,121 +2779,12 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     if (mailRefusal) return mailRefusal;
 
     switch (request.method) {
-      case "science.video.has":
-      case "science.video.list":
-      case "science.video.open":
-      case "science.video.prepare":
-      case "science.video.chunk":
-      case "science.video.close": {
-        // Validate the exact wire shape even when this authority is invoked directly in-process.
-        const parsed = parseMobileBridgeRequest(request);
-        if (!parsed.ok) throw new TypeError("science_video_params_invalid");
-        const principal = { deviceId: context.deviceId, connectionId: context.connectionId };
-        return asJsonValue(await this.scienceChat.videoRequest(request.method, parsed.value.params, principal, () => {
-          this.assertAvailable();
-          if (!this.deviceConnectionIds.get(context.deviceId)?.has(context.connectionId)
-            || this.options.mailAccountGuard?.(context.deviceId) !== "ok") throw new Error("science_video_unavailable");
-        }), request.method);
-      }
-      case "science.chat.list":
-      case "science.chat.read":
-      case "science.chat.send":
-      case "science.chat.cancel": {
-        const params = guardedParams(request, MOBILE_SCIENCE_CHAT_PARAM_KEYS[request.method]);
-        return asJsonValue(await this.scienceChat.request(request.method, params, {
-          idempotencyKey: request.idempotencyKey,
-          assertAccount: () => {
-            // Pairing checks account ownership before opening the socket. Recheck on each await to close account-switch races.
-            const verdict = this.options.mailAccountGuard?.(context.deviceId);
-            if (verdict === "signed-out") throw new Error("sign_in_required");
-            if (verdict !== "ok") throw new Error("account_mismatch");
-          },
-        }), request.method);
-      }
-      case "visualSession.create": {
-        guardedParams(request, ["schemaVersion", "requestedWidth", "requestedHeight", "devicePixelRatio"]);
-        return asJsonValue(this.visualSessions.create(context), request.method);
-      }
-      case "visualSession.get": {
-        const params = guardedParams(request, ["visualSessionId", "sessionEpoch"]);
-        return asJsonValue(this.visualSessions.get(
-          requiredIdentifier(params, "visualSessionId"),
-          requiredIdentifier(params, "sessionEpoch"),
-          context,
-        ), request.method);
-      }
-      case "visualSession.close": {
-        const params = guardedParams(request, ["visualSessionId", "sessionEpoch"]);
-        return asJsonValue(this.visualSessions.close(
-          requiredIdentifier(params, "visualSessionId"),
-          requiredIdentifier(params, "sessionEpoch"),
-          context,
-        ), request.method);
-      }
-      case "visualSession.takeover": {
-        const params = guardedParams(request, [
-          "visualSessionId", "sessionEpoch", "sourceGeneration", "layoutId", "frameId", "expectedOwnerEpoch",
-        ]);
-        const expectedOwnerEpoch = optionalInteger(params, "expectedOwnerEpoch", 0, Number.MAX_SAFE_INTEGER);
-        if (expectedOwnerEpoch === undefined) throw new TypeError("expectedOwnerEpoch is required");
-        return asJsonValue(this.visualSessions.takeover({
-          visualSessionId: requiredIdentifier(params, "visualSessionId"),
-          sessionEpoch: requiredIdentifier(params, "sessionEpoch"),
-          sourceGeneration: requiredIdentifier(params, "sourceGeneration"),
-          layoutId: requiredIdentifier(params, "layoutId"),
-          frameId: requiredIdentifier(params, "frameId"),
-          expectedOwnerEpoch,
-        }, context), request.method);
-      }
-      case "visualSession.release": {
-        const params = guardedParams(request, ["visualSessionId", "sessionEpoch", "ownerEpoch"]);
-        const ownerEpoch = optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER);
-        if (ownerEpoch === undefined) throw new TypeError("ownerEpoch is required");
-        return asJsonValue(this.visualSessions.release({
-          visualSessionId: requiredIdentifier(params, "visualSessionId"),
-          sessionEpoch: requiredIdentifier(params, "sessionEpoch"),
-          ownerEpoch,
-        }, context), request.method);
-      }
-      case "visualSession.input": {
-        const params = guardedParams(request, [
-          "visualSessionId", "sessionEpoch", "sourceGeneration", "layoutId", "frameId",
-          "ownerEpoch", "inputSeq", "action",
-        ]);
-        const ownerEpoch = optionalInteger(params, "ownerEpoch", 1, Number.MAX_SAFE_INTEGER);
-        const inputSeq = optionalInteger(params, "inputSeq", 1, Number.MAX_SAFE_INTEGER);
-        if (ownerEpoch === undefined || inputSeq === undefined || !isRecord(params.action)) {
-          throw new TypeError("visualSession.input requires ownerEpoch, inputSeq, and action");
-        }
-        return asJsonValue(await this.visualSessions.input({
-          visualSessionId: requiredIdentifier(params, "visualSessionId"),
-          sessionEpoch: requiredIdentifier(params, "sessionEpoch"),
-          sourceGeneration: requiredIdentifier(params, "sourceGeneration"),
-          layoutId: requiredIdentifier(params, "layoutId"),
-          frameId: requiredIdentifier(params, "frameId"),
-          ownerEpoch,
-          inputSeq,
-          action: params.action as MobileBridgeVisualInputActionDto,
-        }, context), request.method);
-      }
-      case "visualSession.frame":
-        throw new Error("visualSession.frame must use the binary frame path");
       case "snapshot.get": {
         noParams(request);
         // A foreground/resume refresh must not keep showing the provider
         // values captured by an older Mobile session. Provider-side cooldowns
         // still coalesce reconnect bursts to one request per 10 seconds.
-        const rowSkip = this.rowSkipDevice(context.deviceId);
-        const variants = await this.projectSnapshotVariants(true, rowSkip);
-        return asJsonValue(rowSkip && variants.rowSkip ? variants.rowSkip : variants.snapshot, request.method);
-      }
-      case "host.status": {
-        noParams(request);
-        return asJsonValue((await this.projectSnapshot()).host, request.method);
-      }
-      case "team.list": {
-        noParams(request);
-        return asJsonValue((await this.projectSnapshot()).agents, request.method);
+        return asJsonValue(await this.projectSnapshot(true), request.method);
       }
       case "one.supervisor.snapshot": {
         noParams(request);
@@ -3571,8 +2810,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         const orchestratorModelSource = mobileOneModelSource({ front: frontSelection, chat: chatSelection, pool: poolSelection });
         return asJsonValue({...snapshot, orchestratorModel, orchestratorModelSource,
           displayName:boundedRedactedText(snapshot.displayName,240),
-          scienceError:snapshot.scienceError ? "science_observation_unavailable" : null,
-          scienceProjects:snapshot.scienceProjects.map(project=>({...project,title:boundedRedactedText(project.title,1_000)})),
           messages:projectMobileBridgeHistory(inline.history,100,undefined,snapshot.conversationChatId,inline.fallbackByMessageId),
           tasks:snapshot.tasks.map(task=>({...task,title:boundedRedactedText(task.title,1_000),result:task.result ? boundedRedactedText(task.result,24_000) : null})),
           requests:snapshot.requests.map(receipt=>({...receipt,reason:receipt.reason ? boundedRedactedText(receipt.reason,500) : null})),
@@ -3581,17 +2818,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           ...(snapshot.legacyHistory?{legacyHistory:{...snapshot.legacyHistory,linked:snapshot.legacyHistory.linked.map(source=>({...source,title:boundedRedactedText(source.title,1_000)}))}}:{}),
         },request.method);
         });
-      }
-      case "one.home.status":
-      case "one.home.check":
-      case "one.home.deviceKey": {
-        // Refusals are answers ({ ok:false, code }), not exceptions (contracts/one-home-desktop.md §3). The logic and the account checks live in one/home.ts.
-        const method = request.method;
-        const params = method === "one.home.status" ? (noParams(request), {}) : guardedParams(request, method === "one.home.check" ? ["reason"] : ["pub", "kind", "possession", "possessionTs", "label", "possessionHost"]);
-        return asJsonValue(await oneHome().bridge(method, params, {
-          deviceId: context.deviceId, devBootstrap: context.devBootstrap,
-          verdict: this.options.mailAccountGuard?.(context.deviceId) ?? "unknown",
-        }), method);
       }
       case "one.companion.publicKey":
       case "one.companion.proof": {
@@ -3632,148 +2858,11 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         guard();
         return asJsonValue({ publicKey, signature }, request.method);
       }
-      case "one.companion.continuity.request":
-      case "one.companion.continuity.status":
-      case "one.companion.continuity.cancel": {
-        if(process.env.AGENTLAS_COMPANION_CONTINUITY_V1!=="enabled" || process.env.ELECTRON_RUN_AS_NODE==="1" ||
-          !this.options.domainAccountAdmission || !this.options.companionAccountBinding)throw new Error("continuity_unavailable");
-        assertMobileOneDeviceAuthority(context);
-        const params=guardedParams(request,["binding"]),binding=params.binding;
-        const {companionContinuityBytes}=await import("../../shared/companion-continuity-proof");
-        companionContinuityBytes("desktop-consent",binding);
-        const b=binding as import("../../shared/companion-continuity-proof").CompanionContinuityBinding;
-        const admission=await this.options.domainAccountAdmission(context.deviceId);
-        const auth=await import("../auth"),profileModule=await import("../store/one-profile"),session=auth.getAuthenticatedSessionBinding(),
-          paired=this.options.companionAccountBinding(context.deviceId),profile=profileModule.peekOneProfile();
-        if(!session || !paired || profile.state!=="present" || !paired.issuedAt || b.userId!==session.userId || b.workspaceId!==session.workspaceId ||
-          b.accountSubject!==paired.accountSubject || paired.ownerUserId!==session.userId || paired.workspaceId!==session.workspaceId ||
-          b.deviceId!==context.deviceId || b.hostId!==this.options.hostIdentity.hostId || b.oneId!==profile.oneId ||
-          profile.userId!==session.userId || profile.workspaceId!==session.workspaceId)throw new Error("account_mismatch");
-        const guard=()=>{admission.assertCurrent();const now=auth.getAuthenticatedSessionBinding(),device=this.options.companionAccountBinding!(context.deviceId),
-          live=profileModule.peekOneProfile();
-          if(this.disposed || !now || !device || !this.deviceConnectionIds.get(context.deviceId)?.has(context.connectionId) ||
-            now.sessionId!==session.sessionId || now.userId!==session.userId || now.workspaceId!==session.workspaceId ||
-            device.issuedAt!==paired.issuedAt || device.accountSubject!==paired.accountSubject || device.ownerUserId!==paired.ownerUserId ||
-            device.workspaceId!==paired.workspaceId || live.state!=="present" || live.userId!==profile.userId || live.workspaceId!==profile.workspaceId ||
-            live.oneId!==profile.oneId || live.revision!==profile.revision || live.name!==profile.name)throw new Error("account_mismatch");};
-        guard();const owner=createHash("sha256").update(JSON.stringify([session.userId,session.workspaceId,session.sessionId,context.deviceId,context.connectionId,paired.issuedAt])).digest("hex");
-        if(request.method==="one.companion.continuity.status")return asJsonValue(this.continuity.status(binding,owner,guard),request.method);
-        if(request.method==="one.companion.continuity.cancel")return asJsonValue(this.continuity.cancel(binding,owner,guard),request.method);
-        { const refusal=computerSigningRefusal("consent",context.deviceId,context.devBootstrap,this.options.hostIdentity.hostId);if(refusal)throw new Error(refusal); }
-        if(this.frontTransfer.hasPending())return asJsonValue({status:"unavailable"},request.method);
-        const started=this.continuity.start(binding,owner,guard,async (fixed,stillCurrent)=>{
-          const native=await import("../daemon/native-auth-credentials"),credential=await native.loadNativeGuiCredential(native.captureNativeAuthBinding());stillCurrent();
-          const publicKey=native.nativeCompanionPublicKey(credential),keyObject=(await import("node:crypto")).createPublicKey({key:Buffer.from(publicKey,"base64url"),format:"der",type:"spki"});
-          const keyFingerprint=createHash("sha256").update(keyObject.export({type:"spki",format:"der"})).digest("hex"),serverKey=await (await import("../one/companion-work-key")).loadCompanionWorkKey();
-          stillCurrent();if(!serverKey)return null;
-          const client=(await import("../one/companion-continuity-client")).createCompanionContinuityClient({webOrigin:auth.webBaseUrl(),cookie:auth.getSessionCookieHeader,
-            assertCurrent:stillCurrent,signRequest:value=>native.signNativeContinuityAttestationRequest(credential,value)});
-          const target=()=>{stillCurrent();return {userId:session.userId,workspaceId:session.workspaceId,authEpoch:fixed.authEpoch,accountSubject:paired.accountSubject,
-            familyId:fixed.familyId,deviceId:context.deviceId,hostId:this.options.hostIdentity.hostId,oneId:profile.oneId,approvalId:fixed.approvalId,
-            challenge:fixed.challenge,scope:fixed.scope,deviceKeyFingerprint:keyFingerprint};};
-          const rawLabel=context.deviceName.trim(),deviceLabel=rawLabel && rawLabel.length<=80 && !/[\p{Cs}\p{Cf}\u0000-\u001f\u007f]/u.test(rawLabel)
-            ? rawLabel : `${context.devicePlatform === "ios" ? "iPhone" : "Android"} · ${context.deviceId.slice(-6)}`;
-          const permit=await (await import("../one/companion-continuity-consent")).requestCompanionContinuityConsent({binding:fixed,publicKey:serverKey,target,
-            assertCurrent:stillCurrent,deviceLabel:()=>deviceLabel,agentName:()=>profile.name,locale:(await import("../ui-locale")).currentUiLocale(),attest:client.attest});
-          stillCurrent();if(!permit)return null;const signature=native.signNativeContinuityConsent(credential,permit);stillCurrent();return {publicKey,signature};
-        });
-        return asJsonValue(started,request.method);
-      }
-      case "one.companion.frontTransfer.request":
-      case "one.companion.frontTransfer.status":
-      case "one.companion.frontTransfer.cancel": {
-        if(process.env.AGENTLAS_COMPANION_FRONT_TRANSFER_V1!=="enabled" || process.env.ELECTRON_RUN_AS_NODE==="1" ||
-          !this.options.domainAccountAdmission || !this.options.companionAccountBinding)throw new Error("front_transfer_unavailable");
-        assertMobileOneDeviceAuthority(context);
-        const params=guardedParams(request,["binding"]),binding=params.binding;
-        const {companionFrontTransferBytes}=await import("../../shared/companion-front-transfer-proof");
-        companionFrontTransferBytes("desktop-consent",binding);
-        const b=binding as import("../../shared/companion-front-transfer-proof").CompanionFrontTransferBinding;
-        const admission=await this.options.domainAccountAdmission(context.deviceId);
-        const auth=await import("../auth"),profileModule=await import("../store/one-profile"),session=auth.getAuthenticatedSessionBinding(),
-          paired=this.options.companionAccountBinding(context.deviceId),profile=profileModule.peekOneProfile();
-        if(!session || !paired || profile.state!=="present" || !paired.issuedAt || b.userId!==session.userId || b.workspaceId!==session.workspaceId ||
-          b.accountSubject!==paired.accountSubject || paired.ownerUserId!==session.userId || paired.workspaceId!==session.workspaceId ||
-          b.deviceId!==context.deviceId || b.hostId!==this.options.hostIdentity.hostId || b.oneId!==profile.oneId ||
-          profile.userId!==session.userId || profile.workspaceId!==session.workspaceId)throw new Error("account_mismatch");
-        const guard=()=>{admission.assertCurrent();const now=auth.getAuthenticatedSessionBinding(),device=this.options.companionAccountBinding!(context.deviceId),
-          live=profileModule.peekOneProfile();
-          if(this.disposed || !now || !device || !this.deviceConnectionIds.get(context.deviceId)?.has(context.connectionId) ||
-            now.sessionId!==session.sessionId || now.userId!==session.userId || now.workspaceId!==session.workspaceId ||
-            device.issuedAt!==paired.issuedAt || device.accountSubject!==paired.accountSubject || device.ownerUserId!==paired.ownerUserId ||
-            device.workspaceId!==paired.workspaceId || live.state!=="present" || live.userId!==profile.userId || live.workspaceId!==profile.workspaceId ||
-            live.oneId!==profile.oneId || live.revision!==profile.revision || live.name!==profile.name)throw new Error("account_mismatch");};
-        guard();const owner=createHash("sha256").update(JSON.stringify([session.userId,session.workspaceId,session.sessionId,context.deviceId,context.connectionId,paired.issuedAt])).digest("hex");
-        if(request.method==="one.companion.frontTransfer.status")return asJsonValue(this.frontTransfer.status(binding,owner,guard),request.method);
-        if(request.method==="one.companion.frontTransfer.cancel")return asJsonValue(this.frontTransfer.cancel(binding,owner,guard),request.method);
-        { const refusal=computerSigningRefusal("consent",context.deviceId,context.devBootstrap,this.options.hostIdentity.hostId);if(refusal)throw new Error(refusal); }
-        if(this.continuity.hasPending())return asJsonValue({status:"unavailable"},request.method);
-        const started=this.frontTransfer.start(binding,owner,guard,async (fixed,stillCurrent)=>{
-          const native=await import("../daemon/native-auth-credentials"),credential=await native.loadNativeGuiCredential(native.captureNativeAuthBinding());stillCurrent();
-          const publicKey=native.nativeCompanionPublicKey(credential),keyObject=(await import("node:crypto")).createPublicKey({key:Buffer.from(publicKey,"base64url"),format:"der",type:"spki"});
-          const keyFingerprint=createHash("sha256").update(keyObject.export({type:"spki",format:"der"})).digest("hex"),serverKey=await (await import("../one/companion-work-key")).loadCompanionWorkKey();
-          stillCurrent();if(!serverKey)return null;
-          const client=(await import("../one/companion-front-transfer-client")).createCompanionFrontTransferClient({webOrigin:auth.webBaseUrl(),cookie:auth.getSessionCookieHeader,
-            assertCurrent:stillCurrent,signRequest:value=>native.signNativeFrontTransferAttestationRequest(credential,value)});
-          const target=()=>{stillCurrent();return {userId:session.userId,workspaceId:session.workspaceId,authEpoch:fixed.authEpoch,accountSubject:paired.accountSubject,
-            familyId:fixed.familyId,deviceId:context.deviceId,hostId:this.options.hostIdentity.hostId,oneId:profile.oneId,approvalId:fixed.approvalId,
-            challenge:fixed.challenge,scope:fixed.scope,deviceKeyFingerprint:keyFingerprint};};
-          const rawLabel=context.deviceName.trim(),deviceLabel=rawLabel && rawLabel.length<=80 && !/[\p{Cs}\p{Cf}\u0000-\u001f\u007f]/u.test(rawLabel)
-            ? rawLabel : `${context.devicePlatform === "ios" ? "iPhone" : "Android"} · ${context.deviceId.slice(-6)}`;
-          const permit=await (await import("../one/companion-front-transfer-consent")).requestCompanionFrontTransferConsent({binding:fixed,publicKey:serverKey,target,
-            assertCurrent:stillCurrent,deviceLabel:()=>deviceLabel,agentName:()=>profile.name,locale:(await import("../ui-locale")).currentUiLocale(),attest:client.attest});
-          stillCurrent();if(!permit)return null;const signature=native.signNativeFrontTransferConsent(credential,permit);stillCurrent();return {publicKey,signature};
-        });
-        return asJsonValue(started,request.method);
-      }
-      case "one.companion.work.admit": {
-        if (process.env.AGENTLAS_COMPANION_WORK_V2 !== "enabled" || !this.options.domainAccountAdmission || !this.options.companionAccountBinding) throw new Error("companion_authority_unavailable");
-        assertMobileOneDeviceAuthority(context);
-        const params = guardedParams(request, ["grant", "binding", "payload"]);
-        const admission = await this.options.domainAccountAdmission(context.deviceId);
-        const { getAuthenticatedSessionBinding } = require("../auth") as typeof import("../auth");
-        const session = getAuthenticatedSessionBinding(), paired = this.options.companionAccountBinding(context.deviceId), oneId = getOneProfile().oneId;
-        const b = params.binding as Record<string, unknown>;
-        const guard = () => {
-          admission.assertCurrent();
-          const current = getAuthenticatedSessionBinding(), bound = this.options.companionAccountBinding!(context.deviceId);
-          if (!session || !paired || !current || !bound || !this.deviceConnectionIds.get(context.deviceId)?.has(context.connectionId) ||
-              current.sessionId !== session.sessionId || current.userId !== session.userId || current.workspaceId !== session.workspaceId ||
-              bound.accountSubject !== paired.accountSubject || bound.workspaceId !== session.workspaceId || bound.ownerUserId !== session.userId ||
-              getOneProfile().oneId !== oneId) throw new Error("account_mismatch");
-        };
-        guard();
-        if (!b || typeof b !== "object" || b.userId !== session!.userId || b.workspaceId !== session!.workspaceId ||
-            b.accountSubject !== paired!.accountSubject || b.deviceId !== context.deviceId || b.hostId !== this.options.hostIdentity.hostId ||
-            b.oneId !== oneId || !Number.isSafeInteger(b.authEpoch) || Number(b.authEpoch) < 0 || typeof params.grant !== "string" || typeof params.payload !== "string")
-          throw new Error("companion_work_input_invalid");
-        const { loadCompanionWorkKey } = await import("../one/companion-work-key");
-        const publicKey = await loadCompanionWorkKey();
-        guard();
-        if (!publicKey) throw new Error("companion_authority_unavailable");
-        const { createCompanionWorkAdmissionVerifier } = await import("../one/companion-work-admission");
-        const identity = { userId: session!.userId, workspaceId: session!.workspaceId, authEpoch: Number(b.authEpoch), accountSubject: paired!.accountSubject,
-          deviceId: context.deviceId, hostId: this.options.hostIdentity.hostId, oneId };
-        const verify = createCompanionWorkAdmissionVerifier({ publicKey, identity: () => { guard(); return identity; }, assertCurrent: guard });
-        const capability = verify({ grant: params.grant, binding: b, payload: params.payload });
-        if (!capability) throw new Error("companion_work_admission_invalid");
-        if (!supervisorRunsInDaemon() && supervisorRuntimeMode() === "daemon") {
-          // Only signed evidence crosses native RPC. The daemon repeats its
-          // own account, device, host and grant checks before it writes.
-          const receipt = await callOneSupervisorRuntime("companion.work.admit", { grant: params.grant, binding: b, payload: params.payload });
-          guard();
-          return supervisorReceiptValue(receipt, request.method);
-        }
-        if (!supervisorRunsInDaemon() && supervisorRuntimeMode() !== "local") throw new Error("companion_authority_unavailable");
-        return supervisorReceiptValue(await oneSupervisor().receiveCompanionWork(capability), request.method);
-      }
-      case "one.companion.work.receipt":
       case "one.companion.work.fullPart": {
         if (process.env.AGENTLAS_COMPANION_WORK_V2 !== "enabled" || !this.options.domainAccountAdmission || !this.options.companionAccountBinding) throw new Error("companion_authority_unavailable");
         assertMobileOneDeviceAuthority(context);
-        const fullPart = request.method === "one.companion.work.fullPart";
-        const params = guardedParams(request, fullPart ? ["commandId", "index", "limit"] : ["commandId"]), commandId = requiredIdentifier(params, "commandId");
-        if (fullPart && (!Number.isSafeInteger(params.index) || Number(params.index) < 0 || Number(params.index) > 1_000_000 ||
+        const params = guardedParams(request, ["commandId", "index", "limit"]), commandId = requiredIdentifier(params, "commandId");
+        if ((!Number.isSafeInteger(params.index) || Number(params.index) < 0 || Number(params.index) > 1_000_000 ||
             (params.limit !== undefined && (!Number.isSafeInteger(params.limit) || Number(params.limit) < 1 || Number(params.limit) > 16)))) throw new Error("companion_work_input_invalid");
         const admission = await this.options.domainAccountAdmission(context.deviceId);
         const { getAuthenticatedSessionBinding } = require("../auth") as typeof import("../auth");
@@ -3788,14 +2877,14 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         };
         guard();
         const db = getDb();
-        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='one_companion_handoffs'").get()) return fullPart ? { page: null } : { receipt: null };
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='one_companion_handoffs'").get()) return { page: null };
         const row = db.prepare("SELECT binding_json FROM one_companion_handoffs WHERE command_id=?").get(commandId) as { binding_json: string } | undefined;
-        if (!row) return fullPart ? { page: null } : { receipt: null };
+        if (!row) return { page: null };
         const b: unknown = JSON.parse(row.binding_json);
         if (!b || typeof b !== "object" || Array.isArray(b)) throw new Error("companion_work_input_invalid");
         const binding = b as Record<string, unknown>;
         if (binding.userId !== session!.userId || binding.workspaceId !== session!.workspaceId || binding.accountSubject !== paired!.accountSubject ||
-            (!fullPart && binding.deviceId !== context.deviceId) || typeof binding.deviceId !== "string" || binding.hostId !== this.options.hostIdentity.hostId || binding.oneId !== oneId ||
+            typeof binding.deviceId !== "string" || binding.hostId !== this.options.hostIdentity.hostId || binding.oneId !== oneId ||
             binding.commandId !== commandId || !Number.isSafeInteger(binding.authEpoch) || Number(binding.authEpoch) < 0) throw new Error("account_mismatch");
         const native = await import("../daemon/native-auth-credentials");
         const credential = await native.loadNativeGuiCredential(native.captureNativeAuthBinding());
@@ -3805,7 +2894,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         const identity = { userId: session!.userId, workspaceId: session!.workspaceId, authEpoch: Number(binding.authEpoch), accountSubject: paired!.accountSubject,
           deviceId: binding.deviceId as string, hostId: this.options.hostIdentity.hostId, oneId };
         const owner = createCompanionWorkReceiptOwner({ db, credential, identity: () => { guard(); return identity; }, tasks: () => snapshot.tasks, assertCurrent: guard });
-        if (fullPart && params.limit !== undefined) {
+        if (params.limit !== undefined) {
           const pages = [];
           for (let index = Number(params.index); index < Number(params.index) + Number(params.limit); index++) {
             const page = owner.readFullPage(commandId, index);
@@ -3816,9 +2905,9 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           guard();
           return asJsonValue({ pages }, request.method);
         }
-        const receipt = fullPart ? owner.readFullPage(commandId, Number(params.index)) : owner.read(commandId);
+        const page = owner.readFullPage(commandId, Number(params.index));
         guard();
-        return asJsonValue(fullPart ? { page: receipt } : receipt ?? { receipt: null }, request.method);
+        return asJsonValue({ page }, request.method);
       }
       case "one.supervisor.receipt": {
         const params = guardedParams(request, ["oneId", "commandId"]);
@@ -3862,11 +2951,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         } catch { phoneOrigin = undefined; }
         return supervisorReceiptValue(await oneSupervisor().send({...params,...(images ? {images} : {})} as unknown as SupervisorSendInput, {surface:"mobile",...(phoneOrigin ? {phoneOrigin} : {})}),request.method);
       }
-      case "one.supervisor.startWork":
-        return supervisorReceiptValue(await oneSupervisor().startWork(guardedParams(request,ONE_SUPERVISOR_PARAM_KEYS["one.supervisor.startWork"]) as unknown as SupervisorWorkInput,{surface:"mobile"}),request.method);
-      case "one.supervisor.startScience":
-        guardedParams(request,ONE_SUPERVISOR_PARAM_KEYS["one.supervisor.startScience"]);
-        throw new Error("science_mobile_disabled");
       case "one.supervisor.control":
         return supervisorReceiptValue(await oneSupervisor().control(guardedParams(request,ONE_SUPERVISOR_PARAM_KEYS["one.supervisor.control"]) as unknown as SupervisorControlInput, {mobile:true}),request.method);
       case "one.supervisor.stopReply":
@@ -3992,14 +3076,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         });
         this.scheduleSnapshotUpdated(memberId);
         return asJsonValue({ memberId, org: state }, request.method);
-      }
-      case "firms.list": {
-        noParams(request);
-        return asJsonValue((await this.projectSnapshot()).firms, request.method);
-      }
-      case "projects.list": {
-        noParams(request);
-        return asJsonValue((await this.projectSnapshot()).projects, request.method);
       }
       case "projects.get": {
         const params = guardedParams(request, ["id"]);
@@ -4151,14 +3227,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
 
       // DESKTOP_MOBILE_BRIDGE: Chat CRUD calls the real store, then the shared
       // projector removes local-only fields before returning the DTO.
-      case "chats.listRecent": {
-        const params = guardedParams(request, ["limit"]);
-        const limit = optionalInteger(params, "limit", 1, 100) ?? 50;
-        return asJsonValue(
-          listRecentChats(limit).map((chat) => mobileChatDto(chat)),
-          request.method,
-        );
-      }
       case "chats.get": {
         const params = guardedParams(request, ["id"]);
         const chat = requireChat(requiredIdentifier(params, "id"));
@@ -4494,18 +3562,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           request.method,
         );
       }
-      case "terminal.read":
-        return this.terminalRead(guardedParams(request, ["terminalId", "sinceSeq", "limit"]), context);
-      case "terminal.preview":
-        return this.terminalPreview(guardedParams(request, ["terminalId", "command"]), context);
-      case "terminal.takeover":
-        return this.terminalTakeover(guardedParams(request, ["terminalId", "expectedOwnerEpoch"]), context, request);
-      case "terminal.release":
-        return this.terminalRelease(guardedParams(request, ["terminalId", "ownerEpoch"]), context, request);
-      case "terminal.dispatch":
-        return this.terminalDispatch(guardedParams(request, ["terminalId", "ownerEpoch", "previewId", "approvalId"]), context, request);
-      case "terminal.cancel":
-        return this.terminalCancel(guardedParams(request, ["terminalId", "ownerEpoch", "requestId"]), context, request);
       case "one.artifact.imagePreview": {
         const params = guardedParams(request, [
           "taskId", "taskVersion", "chatId", "runId", "manifestId", "artifactRef",
@@ -4537,8 +3593,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           ? undefined
           : requiredIdentifier(params, "cursor", MOBILE_ONE_ARTIFACT_CURSOR_RE);
         const page = listRecentOneArtifactsForMobile({ chatId, limit, cursor });
-        const withTime = this.clientHasCapability(context.deviceId, "thread.composition.v1");
-        return asJsonValue({ ...page, items: page.items.map((item) => mobileRecentOneArtifactRow(item, withTime)) }, request.method);
+        return asJsonValue({ ...page, items: page.items.map(mobileRecentOneArtifactRow) }, request.method);
       }
       case "chat.attachments.begin": {
         const params=guardedParams(request,["chatId","files"]);
@@ -4831,53 +3886,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
 
       // DESKTOP_MOBILE_BRIDGE: Invocation requests call only the shared
       // main-process InvocationService. Mobile never starts a parallel runtime.
-      case "invoke.currentTurn":
-      case "invoke.steerCurrentTurn":
-      case "invoke.currentTurnSteerReceipt": {
-        assertMobileOneDeviceAuthority(context);
-        // Recheck an already-open socket against the same paired-account guard
-        // used for owner data. Unknown legacy bindings defer to pairing auth.
-        const guard = this.options.mailAccountGuard;
-        if (guard && !context.devBootstrap) {
-          let verdict: ReturnType<typeof guard>;
-          try { verdict = guard(context.deviceId); } catch { verdict = "mismatch"; }
-          if (verdict === "signed-out" || verdict === "mismatch") {
-            const code = verdict === "signed-out" ? "sign_in_required" : "account_mismatch";
-            throw Object.assign(new Error(code), { code });
-          }
-        }
-        const params = guardedParams(request, MOBILE_CURRENT_TURN_PARAM_KEYS[request.method]);
-        const error = validateMobileCurrentTurnParams(request.method, params);
-        if (error) throw new TypeError(error);
-        const chatId = requiredIdentifier(params, "chatId");
-        if (!getChat(chatId)) throw new Error("Chat not found");
-        // An owner line into a room the personal agent runs is refused (code supervised_room_read_only, owner 2026-10-27).
-        if (request.method === "invoke.steerCurrentTurn") assertOwnerMayWriteRoom(chatId);
-        const control = this.options.currentTurnControl ?? invocationService;
-        if (request.method === "invoke.currentTurn") {
-          const current = await control.currentTurn(chatId);
-          return current ? { runId: current.runId } : null;
-        }
-        const intentId = params.intentId as string;
-        const receipt = request.method === "invoke.steerCurrentTurn"
-          ? await control.steerCurrentTurn({ chatId, intentId,
-              expectedRunId: params.expectedRunId as string, text: params.text as string })
-          : await control.currentTurnSteerReceipt(chatId, intentId);
-        if (!receipt) return null;
-        // Project exact public receipt fields, never native session or grants.
-        const projected: MobileBridgeCurrentTurnSteerReceipt = {
-          chatId: receipt.chatId, intentId: receipt.intentId, runId: receipt.runId,
-          promptHash: receipt.promptHash, messageId: receipt.messageId, status: receipt.status,
-          ...(receipt.code ? { code: receipt.code } : {}),
-        };
-        return asJsonValue(projected, request.method);
-      }
-      case "invoke.history": {
-        const params = guardedParams(request, ["chatId", "limit"]);
-        const chatId = requiredIdentifier(params, "chatId");
-        const limit = optionalInteger(params, "limit", 1, 200) ?? 200;
-        return projectInvocationHistory(invocationService.history(chatId), limit, chatId);
-      }
       case "one.supervisor.historyPage":
       case "invoke.historyPage": {
         const params = guardedParams(request, ["chatId", "limit", "cursor"]);
@@ -4893,12 +3901,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           actor:getAuthenticatedActorIds(), paired:this.options.mailAccountGuard?.(context.deviceId) === 'ok',
         });
         const authority = personalHistory ? captureAuthority() : null;
-        const result = await readMobileBridgeHistoryPage(chatId, limit, cursor, {
-          automationReportNotice: this.clientHasCapability(context.deviceId, "thread.composition.v1"),
-          chatFileLinks: this.clientHasCapability(context.deviceId, "chat.file.v1"),
-          handoffCard: this.clientHasCapability(context.deviceId, "handoff.card.v1"),
-          receiptCard: this.clientHasCapability(context.deviceId, "receipt.card.v1"),
-        });
+        const result = await readMobileBridgeHistoryPage(chatId, limit, cursor);
         if (authority) assertPersonalOneHistoryUnchanged(authority,captureAuthority());
         return asJsonValue(result, request.method);
       }
@@ -5177,7 +4180,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         const taskId = findCanonicalTaskForChat(chatId)?.id ?? null;
         const cwd = resolveChatCwd(chatId);
         const toolBodies = !isPersonalOneConversation(chatId);
-        const planChecklist = this.clientHasCapability(context.deviceId, "plan.checklist.v1");
         // A run may contain thousands of tool events. Bound the aggregate
         // payload below the relay budget; expanded complete bodies use chunks.
         const toolBodyBytes = Math.min(512 * 1024, Math.floor(2 * 1024 * 1024 / Math.max(1, attached.events.length)));
@@ -5185,9 +4187,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         return asJsonValue(
           {
             runId: attached.runId,
-            events: attached.events.filter((event) => event.kind !== "plan" || planChecklist)
-              .filter((event) => !isHostPluginPreflightRow(event))
-              .map((event) => projectMobileBridgeInvocationEvent(event, { taskId, chatId, runId: attached.runId, cwd, toolBodies, toolBodyBytes, planChecklist, oneArtifactOutputs })),
+            events: attached.events.filter((event) => !isHostPluginPreflightRow(event))
+              .map((event) => projectMobileBridgeInvocationEvent(event, { taskId, chatId, runId: attached.runId, cwd, toolBodies, toolBodyBytes, planChecklist: true, oneArtifactOutputs })),
           },
           request.method,
         );
@@ -5295,12 +4296,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         return asJsonValue(invocationService.activeChatIds(), request.method);
       }
 
-      // DESKTOP_MOBILE_BRIDGE: Chat questions are a sanitized derived view.
-      // Their answer returns through invoke.start/steer, never an approval resolver.
-      case "confirm.listPending": {
-        noParams(request);
-        return asJsonValue(projectMobileBridgeConfirmations(), request.method);
-      }
       case "one.decision.retryReview": {
         const params = guardedParams(request, ["chatId", "taskId", "taskVersion", "decisionId"]);
         const chatId = requiredIdentifier(params, "chatId");
@@ -5604,10 +4599,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
 
       // DESKTOP_MOBILE_BRIDGE: Automation reads/writes use the same SQLite store
       // and scheduler as IPC; prompt/graph/trigger secrets stay in the projector.
-      case "automations.list": {
-        noParams(request);
-        return asJsonValue(listAutomations().map(projectMobileBridgeAutomation), request.method);
-      }
       case "automations.get": {
         const params = guardedParams(request, ["id"]);
         const automation = getAutomation(requiredIdentifier(params, "id"));
@@ -5714,19 +4705,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         );
       }
 
-      // DESKTOP_MOBILE_BRIDGE: Usage and runtime values come from their real
-      // Desktop producers, then drop source paths and credential detail.
-      case "usage.snapshot": {
-        const params = guardedParams(request, ["force"]);
-        // This RPC is an explicit user-facing read. Default it to fresh while
-        // retaining force:false for callers that deliberately want the shared
-        // low-cost cache used by background projections.
-        const force = optionalBoolean(params, "force") ?? true;
-        return asJsonValue(
-          projectMobileBridgeUsage(await getUsageSnapshot({ force })),
-          request.method,
-        );
-      }
       case "runtime.detect": {
         noParams(request);
         return asJsonValue(projectMobileBridgeRuntimes(await detectRuntimes()), request.method);
@@ -5878,13 +4856,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         return asJsonValue({ schemaVersion: 1, authoritativeHostRef: this.options.hostIdentity.hostId,
           chatId: chat.id, runId: result.runId, slug, entityKind, release, status: "accepted" }, request.method);
       }
-      case "hub.leasePreview": {
-        const params = guardedParams(request, ["slug"]);
-        return asJsonValue(
-          await this.hubMarket.leasePreview(requiredBoundedString(params, "slug", 160)),
-          request.method,
-        );
-      }
       case "billing.credits": {
         noParams(request);
         return asJsonValue(await getMobileBridgeCredits(), request.method);
@@ -5909,10 +4880,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         } catch {
           return asJsonValue(projectRouteRecommendation(normalizeRecommendation(null, query)), request.method);
         }
-      }
-      case "ontology.projections.list":
-      case "ontology.attach.resolve": {
-        experienceChipsRetired();
       }
       // DESKTOP_MOBILE_BRIDGE: Agent Cloud passthrough. Uploads reuse the exact
       // registered-upload + packageAndReviewCloudAgent internals behind the
@@ -6087,14 +5054,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         };
         return asJsonValue(published, request.method);
       }
-      // Keep the legacy RPC name for older Mobile clients, but never delegate
-      // pricing to an injected action or a remote service. Hub is free.
-      case "cloud.setHubPrices": {
-        return asJsonValue({ refusal: {
-          code: "marketplace_pricing_retired",
-          message: "Hub agent pricing is retired.",
-        } }, request.method);
-      }
       case "agents.cloudDelete": {
         const params = guardedParams(request, ["slug", "idempotencyKey"]);
         const slug = requiredIdentifier(params, "slug", RUN_ID_RE);
@@ -6265,23 +5224,17 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           return asJsonValue({ refusal: this.buildAnswerRefusal("build_answer_stale") }, request.method);
         }
         const answers = params.answers as Array<{ questionId: string; values: string[] }>;
-        const revision2 = params.questionSetRevision === 2;
-        const offeredQuestions = revision2 ? run.questions : run.questions.slice(0, 7);
+        // The phone sees every question of the set (questionSetRevision 2, advertised as remote-build-question-set-v2) and may leave some open.
+        const offeredQuestions = run.questions;
         const questionCount = offeredQuestions.length;
-        const answerError = this.validateBuildAnswers(offeredQuestions, answers, revision2);
+        const answerError = this.validateBuildAnswers(offeredQuestions, answers);
         if (answerError) {
           return asJsonValue({ refusal: this.buildAnswerRefusal("build_answer_invalid", answerError) }, request.method);
         }
-        // A legacy (7-card) client never saw questions 8+ as cards. Their prose still reached it, but its answer must
-        // not drop them silently: when the bank is larger than what was offered, the answer is the same typed owner-answer
-        // data as revision 2, with every unanswered question (unoffered ones included) listed as deferred. A bank of at
-        // most 7 keeps the legacy formatter byte for byte.
-        const answerText = revision2 || run.questions.length > offeredQuestions.length
-          ? purposePrompt([{ id: "mobile.build.interview.owner-answer-data", revision: 1, order: 0, stability: "turn-context", changeTriggers: ["owner-input", "task"], text: JSON.stringify({
-              answers: answers.map((answer) => ({ ...answer, question: offeredQuestions.find((question) => question.questionId === answer.questionId)!.question })),
-              deferredQuestionIds: run.questions.filter((question) => !answers.some((answer) => answer.questionId === question.questionId)).map((question) => question.questionId),
-            }) }])
-          : this.buildAnswerPrompt(offeredQuestions, answers);
+        const answerText = purposePrompt([{ id: "mobile.build.interview.owner-answer-data", revision: 1, order: 0, stability: "turn-context", changeTriggers: ["owner-input", "task"], text: JSON.stringify({
+          answers: answers.map((answer) => ({ ...answer, question: offeredQuestions.find((question) => question.questionId === answer.questionId)!.question })),
+          deferredQuestionIds: run.questions.filter((question) => !answers.some((answer) => answer.questionId === question.questionId)).map((question) => question.questionId),
+        }) }]);
         const answerFiles = this.claimMobileBuildFiles(context.deviceId, media.fileGroupId, runId);
         run.answerInFlight = true;
         run.active = true;
@@ -6343,7 +5296,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           status: run.status,
           summary: run.summary,
           ...(run.questionSetId ? { questionSetId: run.questionSetId } : {}),
-          ...(run.questions.length > 0 ? { questions: params.questionSetRevision === 2 ? run.questions : run.questions.slice(0, 7) } : {}),
+          ...(run.questions.length > 0 ? { questions: run.questions } : {}),
           ...(run.refusal ? { refusal: run.refusal, resumable: false as const } : {}),
           ...(run.status === "awaiting-input" && !run.refusal ? { resumable: true as const } : {}),
         }, request.method);
@@ -6369,17 +5322,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         this.options.revokeDevice(context.deviceId, "device_requested");
         this.phoneTools.revoke((binding) => binding.deviceId === context.deviceId);
         return { revoked: true };
-      }
-      case "device.capabilities": {
-        const params = guardedParams(request, ["capabilities"]);
-        const known = new Set<string>(MOBILE_CLIENT_CAPABILITIES);
-        const reported = Array.isArray(params.capabilities) ? params.capabilities : [];
-        const accepted = [...new Set(reported.filter((item): item is MobileClientCapability =>
-          typeof item === "string" && known.has(item)))];
-        this.clientCapabilities.set(context.deviceId, new Set(accepted));
-        // Its baseline (bridge.ready) was the snapshot every phone decodes; send the fuller Decision list now.
-        if (this.rowSkipDevice(context.deviceId)) this.scheduleSnapshotUpdated();
-        return asJsonValue({ accepted }, request.method);
       }
       case "mail.status": {
         noParams(request);
@@ -6725,8 +5667,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.continuity.close();
-    this.frontTransfer.close();
     this.phoneTools.close();
     this.uninstallPhoneBridge();
     this.uninstallPhoneAuth();
@@ -6742,15 +5682,10 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     this.buildRuns.clear();
     this.detachDesktopSubscriptions();
     this.listeners.clear();
-    this.visualSessions.dispose();
     this.legacyChatVideoTransfers?.dispose();
     this.artifactVideoTransfers?.dispose();
     this.chatVideoTransfers?.dispose();
-    this.scienceChat.disposeVideos();
     this.projectFilePreviews.clear();
-    this.terminalLeases.clear();
-    for (const timer of this.terminalLeaseTimers.values()) clearTimeout(timer);
-    this.terminalLeaseTimers.clear();
     this.deviceConnectionIds.clear();
     cancelDeferredOneDecisionJudgments();
     this.pendingAutomationIds.clear();
@@ -6865,9 +5800,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   private validateBuildAnswers(
     questions: MobileBridgeBuildQuestionDto[],
     answers: Array<{ questionId: string; values: string[] }>,
-    allowPartial = false,
   ): string | null {
-    if (!allowPartial && answers.length !== questions.length) return "Answer every active interview question exactly once.";
     const byId = new Map(questions.map((question) => [question.questionId, question]));
     const seen = new Set<string>();
     for (const answer of answers) {
@@ -6887,20 +5820,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       }
     }
     return null;
-  }
-
-  private buildAnswerPrompt(
-    questions: MobileBridgeBuildQuestionDto[],
-    answers: Array<{ questionId: string; values: string[] }>,
-  ): string {
-    const byId = new Map(answers.map((answer) => [answer.questionId, answer.values]));
-    return questions
-      .map((question, index) => {
-        const label = question.header || `Question ${index + 1}`;
-        const values = byId.get(question.questionId) ?? [];
-        return `${label}: ${values.join(", ")}`;
-      })
-      .join("\n");
   }
 
   private async awaitBuildApproval(input: {
@@ -7144,13 +6063,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   }
 
   private async projectSnapshot(forceUsageRefresh = false): Promise<MobileBridgeSnapshot> {
-    return (await this.projectSnapshotVariants(forceUsageRefresh, false)).snapshot;
-  }
-
-  private async projectSnapshotVariants(
-    forceUsageRefresh: boolean,
-    rowSkipVariant: boolean,
-  ): Promise<{ snapshot: MobileBridgeSnapshot; rowSkip: MobileBridgeSnapshot | null }> {
     const activeChatIds = mobileActiveChatIds();
     const pendingBrowserApprovals = listPendingBrowserApprovals().map((approval) =>
       this.projectBrowserApproval(approval));
@@ -7219,7 +6131,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           expiresAt: new Date(request.expiresAt).toISOString(),
         }];
       });
-    return projectMobileBridgeSnapshotVariants({
+    return projectMobileBridgeSnapshot({
       hostIdentity: this.options.hostIdentity,
       displayName: this.options.displayName,
       appVersion: this.options.appVersion,
@@ -7231,7 +6143,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       expiredToolApprovalIds: listRecentlyExpiredToolApprovalIds(),
       pendingUserInputs,
       forceUsageRefresh,
-      rowSkipVariant,
     });
   }
 
@@ -7249,11 +6160,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       const { cwd, taskId, personalOne } = cachedRunContext(runId, chatId);
       const oneMessage = personalOne ? projectOneMessageForPhone(event, chatId) : null;
       if (event.kind === "plan") {
-        // Only a phone that draws checklists receives it (server fan-out gate); an older app would read the
-        // unknown kind as an empty assistant row.
         this.emit({
           event: "invoke.event",
-          requiresClientCapability: "plan.checklist.v1",
           payload: asJsonValue(
             { runId, chatId, event: projectMobileBridgeInvocationEvent(event, { taskId, chatId, runId, cwd, planChecklist: true }) },
             "invoke.event envelope",
@@ -7427,17 +6335,14 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         this.refreshRequested = false;
         const automationIds = [...this.pendingAutomationIds];
         this.pendingAutomationIds.clear();
-        const { snapshot, rowSkip } = await this.projectSnapshotVariants(false,
-          [...this.clientCapabilities.keys()].some((deviceId) => this.rowSkipDevice(deviceId)));
+        const snapshot = await this.projectSnapshot();
         const previousConfirmations = this.lastConfirmationFingerprint;
-        const nextConfirmations = this.confirmationFingerprint(snapshot)
-          + (rowSkip ? this.confirmationFingerprint(rowSkip) : "");
+        const nextConfirmations = this.confirmationFingerprint(snapshot);
         this.lastConfirmationFingerprint = nextConfirmations;
 
-        // A row-skip phone gets the twin built from the same store read; every other phone gets the snapshot it decodes.
-        this.emitForDecisionRule("snapshot.updated", snapshot, rowSkip);
+        this.emit({ event: "snapshot.updated", payload: asJsonValue(snapshot, "snapshot.updated") });
         if (previousConfirmations !== null && previousConfirmations !== nextConfirmations) {
-          this.emitForDecisionRule("confirm.updated", snapshot.pendingConfirmations, rowSkip?.pendingConfirmations);
+          this.emit({ event: "confirm.updated", payload: asJsonValue(snapshot.pendingConfirmations, "confirm.updated") });
         }
         for (const automationId of automationIds) {
           this.emit({
@@ -7455,20 +6360,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       this.refreshRunning = false;
       if (this.refreshRequested && this.listeners.size > 0) this.scheduleSnapshotUpdated();
     }
-  }
-
-  private emitForDecisionRule(
-    event: "snapshot.updated" | "confirm.updated",
-    payload: unknown,
-    rowSkipPayload: unknown,
-  ): void {
-    const json = asJsonValue(payload, event);
-    if (rowSkipPayload === undefined || rowSkipPayload === null) {
-      this.emit({ event, payload: json });
-      return;
-    }
-    this.emit({ event, payload: json, withheldForClientCapabilities: ROW_SKIP_DECISION_CAPABILITIES });
-    this.emit({ event, payload: asJsonValue(rowSkipPayload, event), requiresClientCapabilities: ROW_SKIP_DECISION_CAPABILITIES });
   }
 
   private confirmationFingerprint(snapshot: MobileBridgeSnapshot): string {

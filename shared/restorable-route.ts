@@ -3,7 +3,7 @@
  *
  * Production 1.3.48/1.3.49: every restart opened Work home (/dashboard), even when the owner was in a One conversation.
  * Only screens that are safe to open again without the action that led there are restored exactly: One's conversation
- * screens, Science, a Work conversation, and Work pages without a query. A route that carries a request (an install
+ * screens, a Work conversation, and Work pages without a query. A route that carries a request (an install
  * link, a prompt, a start hand-off) is never replayed; its product's home opens instead. Anything else returns null
  * (not a product screen: keep what was remembered before).
  */
@@ -25,7 +25,6 @@ export function restorableProductRoute(pathAndQuery: unknown): string | null {
   const query = queryAt < 0 ? "" : pathAndQuery.slice(queryAt);
   const route = `${pathname}${query === "?" ? "" : query}`;
   if (pathname === "/one") return ONE_SCREEN.test(route) ? route : "/one";
-  if (pathname === "/science" || pathname.startsWith("/science/")) return "/science";
   if (pathname === "/" || pathname === "/index") return MAIN_WINDOW_HOME_ROUTE;
   if (WORK_CONVERSATION.test(route)) return route;
   if (WORK_PAGES.has(pathname)) return pathname;

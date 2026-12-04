@@ -13,10 +13,10 @@ import type { RuntimeSelection } from "../../shared/types";
  * Such a turn now runs the chat's own pin, with the same authority and the same visible fallback chain as the owner's
  * turn. A request that already names a runtime keeps it (checkpoint and wait continuations restore the producer's exact
  * binding; effect observations carry the Goal's runtime). Hosts that own an exact runtime contract keep theirs:
- * automations and graph steps (their own pin), Science and Alive (an explicit selection is required), Site Agent Apps.
+ * automations and graph steps (their own pin), Site Agent Apps.
  * Host selection only: nothing here reaches a model.
  */
-const HOST_OWNED_RUNTIME_SOURCES: ReadonlySet<string> = new Set(["automation", "science", "alive", "site-studio"]);
+const HOST_OWNED_RUNTIME_SOURCES: ReadonlySet<string> = new Set(["automation", "site-studio"]);
 
 export interface RoomChipRuntimeInput {
   /** The runtime the request itself names (owner composer, checkpoint/wait continuation, effect observation). */

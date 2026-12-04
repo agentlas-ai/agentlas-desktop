@@ -6,6 +6,7 @@ import { applyHostOwnerCardDecision, hostOwnerCardAnswer, OWNER_CARD_STOP_REASON
 import { applyPendingOwnerGoalAmendments, OWNER_GOAL_AMENDMENT_PENDING_KIND, sweepUnavailableOwnerGoalReviews } from "./goal-owner-amendment";
 import { randomUUID } from "node:crypto";
 import { redactSecrets } from "../../shared/secret-patterns";
+import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 import { getDb } from "../store/db";
 import { adoptExplicitGoalGrant } from "./explicit-goal-authority";
 import { getChat } from "../store/chats";
@@ -39,7 +40,6 @@ import { askOwnerOnce } from "../harness/owner-ask";
 import { AGENT_ASK_OPEN } from "../../shared/agent-control-blocks";
 import { recordNativeHarnessNote } from "../harness/native-harness-note";
 import { browserLadderSignal, browserToolBreakageStops } from "../browser/ladder-signal";
-import { goalLifecyclePortFor } from "./goal-lifecycle-port";
 import { decideGoalState, type GoalStateFacts, type HarnessDecision } from "../harness/cause";
 import { backfillHarnessDue, clearHarnessDue } from "../store/harness-due";
 import { closeGoal } from "../store/goal-close";
@@ -75,18 +75,6 @@ export const BLOCKED_GOAL_RUNNING_GRACE_DETAIL = "running_grace";
  * process settled), periodic (kept for callers and gates written against the old minute sweep; nothing starts it).
  */
 export type BlockedGoalSweepTrigger = "startup" | "periodic" | "due" | "wake" | "signal";
-
-/**
- * Deterministic QA markers only — the fixed prefixes QA sessions put at the very start of the request.
- * No prose is interpreted: a goal that merely mentions QA later in its text is not matched.
- */
-export function staleQaGoalMarker(text: string | null | undefined): string | null {
-  const value = (text ?? "").trimStart();
-  const marker = /^\[QA_MARKER=([A-Za-z0-9._:-]{1,80})\]/.exec(value);
-  if (marker) return `qa_marker:${marker[1]}`;
-  if (/^Local release QA only\./.test(value)) return "qa_prefix:local-release-qa-only";
-  return null;
-}
 
 /**
  * `status` is the durable host-status marker: a resumed goal folds into the resumed run's work line
@@ -140,17 +128,6 @@ function scheduleRetry(run: LongRunRecord, kind: "observe" | "resume", detail: s
       : `No model could pick this goal up right now. The app will try again in ${minutes} min on its own.`);
   }
   return { runId: run.id, fromReason: run.blockedReason, action: "retry_scheduled", detail };
-}
-
-/**
- * No turn is held back by another turn of its Work project any more: a project is shared attribution and only turns that write the
- * same native session queue (runtime/native-writer-admission.ts), so the project-wide admission that refused a Goal's turn with
- * work_project_residency_busy (measured 2026-09-24: the sweep resumed the waiting Goal every 60 s and it failed again) is gone.
- * A Goal still carrying that retired reason resumes like any other blocked Goal. Kept as the named answer `false` for callers and
- * gates written against the old contract.
- */
-export function projectHeldByAnotherTurn(_run: LongRunRecord, _dispatcher: EffectObservationDispatcher): boolean {
-  return false;
 }
 
 /**
@@ -477,8 +454,7 @@ function receiptOnlyRetry(runId: string, retry: BlockedGoalRetry): boolean {
  * No chat holds the Goal any more, so the only honest end is closing it.
  */
 function goalOfDeletedChat(run: LongRunRecord): boolean {
-  // Only a run the common ledger drives can be "a Goal whose chat was deleted"; a domain run (Science) has no root chat by design.
-  if (run.rootChatId || goalLifecyclePortFor(run)?.kind !== "host") return false;
+  if (run.rootChatId) return false;
   const held = getDb().prepare("SELECT 1 FROM chats WHERE goal_id = ? LIMIT 1").get(run.goalId);
   return !held;
 }
@@ -918,7 +894,7 @@ export function lookAtGoalChat(dispatcher: EffectObservationDispatcher, chatId: 
   try {
     const results = sweepBlockedGoalsWithSnapshot(dispatcher, "signal", sweepActiveChats, { onlyChatId: chatId, runningGraceMs: BLOCKED_GOAL_SIGNAL_GRACE_MS });
     // A Goal that says "running" and changed inside the grace is left for the next look: say so, so the caller looks again when the grace is over.
-    const fresh = getDb().prepare("SELECT id FROM long_runs WHERE root_chat_id = ? AND status = 'running' AND surface IN ('one','work') AND updated_at >= ? LIMIT 1")
+    const fresh = getDb().prepare(`SELECT id FROM long_runs WHERE root_chat_id = ? AND status = 'running' AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND updated_at >= ? LIMIT 1`)
       .get(chatId, new Date(Date.now() - BLOCKED_GOAL_SIGNAL_GRACE_MS).toISOString()) as { id: string } | undefined;
     if (fresh) results.push({ runId: fresh.id, fromReason: null, action: "deferred", detail: BLOCKED_GOAL_RUNNING_GRACE_DETAIL });
     return results;
@@ -971,7 +947,7 @@ function sweepBlockedGoalsWithSnapshot(dispatcher: EffectObservationDispatcher, 
   while (true) {
     const rows = getDb().prepare(`SELECT id, updated_at AS updatedAt, status, root_chat_id AS rootChatId FROM long_runs WHERE id > ?
       AND (? IS NULL OR root_chat_id = ?) AND (? = 0 OR root_chat_id IS NULL)
-      AND surface IN ('one','work') AND execution_location = 'desktop-local' AND host_owner_kind = 'desktop'
+      AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND execution_location = 'desktop-local' AND host_owner_kind = 'desktop'
       AND (status IN ('blocked','queued')
         OR (status = 'paused' AND pause_reason IN ('runtime_unavailable','app_closed','crash_recovery'))
         OR (status = 'waiting_tool' AND blocked_reason = ?)
@@ -1024,7 +1000,7 @@ export function resumeGoalsWaitingOnProject(dispatcher: EffectObservationDispatc
   try { assertDesktopLongRunAdmissionOpen(); } catch { return []; }
   const rows = getDb().prepare(`SELECT l.id FROM long_runs AS l JOIN chats AS c ON c.id = l.root_chat_id
     WHERE l.status IN ('blocked','queued') AND l.blocked_reason = ? AND c.project_id = ?
-      AND l.surface IN ('one','work') AND l.execution_location = 'desktop-local' AND l.host_owner_kind = 'desktop'
+      AND l.${KNOWN_LONG_RUN_SURFACE_SQL} AND l.execution_location = 'desktop-local' AND l.host_owner_kind = 'desktop'
     ORDER BY l.updated_at LIMIT 10`).all(WORK_PROJECT_RESIDENCY_BUSY_CODE, projectId) as Array<{ id: string }>;
   const results: BlockedGoalSweepResult[] = [];
   const budget = { dispatches: BLOCKED_GOAL_SWEEP_MAX_DISPATCHES - 1 }; // one successor: the project admits one turn

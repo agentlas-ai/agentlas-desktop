@@ -499,11 +499,6 @@ export function mergeMemoryStoreResult(fromFile: string, toFile: string, options
   }
 }
 
-/** `mergeMemoryStoreResult` 가 `merged` 일 때만 true. */
-export function mergeMemoryStore(fromFile: string, toFile: string): boolean {
-  return mergeMemoryStoreResult(fromFile, toFile).status === "merged";
-}
-
 /** 보존 폴더 이름(`absorbed-<ISO 시각의 : . 를 - 로>`)에서 시각. 이 규칙이 아니면 null(손대지 않는다). */
 function absorbedStamp(name: string): number | null {
   const match = /^absorbed-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(name);
@@ -1233,16 +1228,6 @@ function noteWaiting(report: HomeMoveReport, onlyIds: ReadonlySet<string> | null
   stopListeningForRunEnd ??= onAgentWorkspaceRunLeaseReleased((agentId) => { if (waitingForRunEnd.has(agentId)) repassWaiting([...waitingForRunEnd.keys()]); });
   // 다른 프로세스(데몬)에서 끝난 실행·열린 설치 저널은 이 프로세스가 신호를 못 받는다: 사용자가 창을 다시 보는 순간에 한 번 더 본다.
   stopListeningForWindowFocus ??= listenForWindowFocus();
-}
-
-/** 시험용: 신호 구독을 끊고 대기 목록을 비운다. */
-export function resetHomeMoveWaitersForTests(): void {
-  waitingForRunEnd.clear();
-  stopListeningForRunEnd?.();
-  stopListeningForRunEnd = null;
-  stopListeningForWindowFocus?.();
-  stopListeningForWindowFocus = null;
-  waitingPassRunning = false;
 }
 
 // ───────────────────────────── 한 번의 실행 ─────────────────────────────

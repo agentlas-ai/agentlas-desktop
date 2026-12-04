@@ -2,7 +2,6 @@ import { RUNTIME_OVERLOADED_CODE, RUNTIME_SERVER_ERROR_CODE, serverFailureCodeFo
 import { memoryDeathCause } from "./child-death";
 import { copyGeneratedImageIntoWorkspace } from "../multimodal/workspace-image-copy";
 import { beginAdapterEffectRun } from "../invocation/adapter-effect-context";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 import { AntigravityEffectCoverage } from "./antigravity-effect-coverage";
 import {
   antigravityConversationGone, antigravityConversationHome, antigravityStopReasonCode, antigravityStoreHomes,
@@ -98,7 +97,6 @@ import { observeCliExecutableIdentity } from "./cli-executable-identity";
 import { currentUiLocale } from "../ui-locale";
 import { userDataPath } from "../runtime-paths";
 import { isResidencyExemptAgent, resolveAgentResidencySource } from "./agent-residency";
-import { residencyDisabledFor } from "./claude-session";
 import {
   antigravityPoolKey,
   antigravitySessionPool,
@@ -324,7 +322,6 @@ export function buildAntigravityPrompt(req: RunnerRequest, maxPromptBytes = AGY_
     undefined,
     req.surfaceGate,
     "antigravity",
-    req.sciencePromptProfile,
     req.judgmentOnly === true ? "host-judgment" : undefined,
       undefined,
       req.systemPromptComposition,
@@ -783,7 +780,7 @@ export interface AntigravityDenial {
 }
 
 /**
- * ★거부 한 건의 **종류**를 가른다 — 이 구분이 없어서 Science 연구가 시작조차 못 했다.
+ * ★거부 한 건의 **종류**를 가른다 — 이 구분이 없어서 도구를 쓰는 긴 실행이 시작조차 못 했다.
  *
  * 실측 2026-09-14 (agy 1.2.2, 같은 플래그 `--dangerously-skip-permissions --sandbox`,
  * 두 실행을 나란히 떠서 stream-json 을 그대로 읽었다):
@@ -801,7 +798,7 @@ export interface AntigravityDenial {
  *      result.response = 627자(멀쩡한 답)
  *
  * 두 메시지 모두 "permission … denied" 를 담고 있어서 기존 문구 정규식이 2)를 1)로 읽었다.
- * 그 결과 오너의 Science 실행은 "auto-denied for missing approval: grep_search" 로 죽었고,
+ * 그 결과 오너의 실행은 "auto-denied for missing approval: grep_search" 로 죽었고,
  * 안내는 **거짓 해결책**("권한을 올리세요")을 가리켰다 — 그 경계는 권한으로 안 열린다.
  * agy 의 appDataDir 거부는 정상 동작이다(2026-08-15 로그에서도 같은 거부 뒤 실행이 그대로
  * 이어졌다: ~/.gemini/antigravity-cli/log/cli-20260815_152041.log:153). 막을 일이 아니라
@@ -826,8 +823,8 @@ export function antigravityDenialReason(message: string): AntigravityDenial["rea
  *   코드 없는 `empty` 라 다른 곳에서 같은 요청을 다시 실행하지 않는다. 호출한 쪽이 풀의 다음 런타임으로 이어간다.
  * - 도구를 연 실행에서 승인 거부(approval)로 답이 비었으면 그대로 `refused` — 사람이 권한을 올리면 풀린다.
  * - 보호 경계(boundary)뿐이면 `empty` 로 돌린다. 권한으로 못 여는 경계라 `refused` 는
- *   거짓 안내이고, Science 루프의 REFUSED_CODES 에 걸려 연구가 영구 차단된다
- *   (agentlas-science/src/pass-failure-verdict.ts: refused=block, 그 외=bounded retry).
+ *   거짓 안내이고, refused 를 영구 차단으로 읽는 반복 실행(refused=block, 그 외=bounded retry)이
+ *   영구히 멈춘다.
  *   같은 턴을 다시 태우면 모델이 다른 경로를 고르는 일이 흔하므로 재시도 쪽이 옳다.
  */
 export function antigravityEmptyRunOutcome(input: {
@@ -1125,7 +1122,7 @@ export function reduceAgyLine(
       /*
        * ★여기는 **보조** 판별이다 — 정본은 위 result.denied_actions 다.
        * 같은 정규식이 agy 자신의 보호 경계 오류까지 함께 건져 올렸고(두 메시지 모두
-       * "permission … denied"), 그것이 오너의 Science 실행을 죽였다. 종류를 붙여서
+       * "permission … denied"), 그것이 오너의 실행을 죽였다. 종류를 붙여서
        * 아래 판정이 둘을 다르게 다루게 한다(antigravityDenialReason 주석의 실측).
        */
       const denial: AntigravityDenial = {
@@ -1585,7 +1582,7 @@ export type AgyBrowserEntryDisposition = "ignore" | "quarantine" | "reconcile";
  * agy 는 공용 설정에 적힌 서버를 전부 띄운다. 그래서 브라우저를 **요청하지 않은** 실행도
  * 남아 있는 항목 때문에 다른 실행의 승인 통로를 물려받을 수 있다. 예전에는 그 위험을
  * 실행 거절로 막았는데, 브라우저를 한 번이라도 쓴 기계에서는 그 항목이 계속 남아
- * Science 의 agy 실행이 영영 시작되지 못했다(2026-09-12 실측). 거절이 아니라
+ * 그 뒤의 agy 실행이 영영 시작되지 못했다(2026-09-12 실측). 거절이 아니라
  * **이번 실행 동안만 격리하고 끝나면 되돌리는 것**이 위험도 막고 길도 막지 않는다.
  */
 export function agyBrowserEntryDisposition(input: {
@@ -1601,8 +1598,8 @@ export function agyBrowserEntryDisposition(input: {
  * 이 항목을 Agentlas 가 썼는가.
  *
  * 우리가 쓰는 모양은 한 가지가 아니다 — 브라우저 승인 프록시(proxy-child.cjs)도 우리 것이고,
- * Science·Time 처럼 인라인 스크립트로 띄우는 내장 서버도 우리 것이다. 예전에는 프록시 모양
- * 하나만 우리 것으로 알아봐서, **Science 가 지난 실행에 자기가 남긴 항목을 남의 것으로 오인해
+ * Time 처럼 인라인 스크립트로 띄우는 내장 서버도 우리 것이다. 예전에는 프록시 모양
+ * 하나만 우리 것으로 알아봐서, **내장 서버가 지난 실행에 자기가 남긴 항목을 남의 것으로 오인해
  * "다른 전송 범위" 라며 스스로를 거절했다**(2026-09-12 실측). 표식은 env 에 남는 우리 전용
  * 키다 — 사용자가 직접 등록한 서버에는 없으므로 남의 항목을 뺏을 위험이 없다.
  */
@@ -1864,7 +1861,7 @@ async function reconcileAgyMcpServersAttempt(
       }
       // 설정이 있는데 브라우저만 요청하지 않은 실행은 세우지 않는다. 아래 조정 단계가
       // 그 항목을 이 실행 동안만 격리하고 끝나면 되돌린다. 예전에는 여기서도 거절해서,
-      // 브라우저를 한 번 쓴 기계에서는 Science 의 agy 실행이 영영 시작되지 못했다.
+      // 브라우저를 한 번 쓴 기계에서는 그 뒤의 agy 실행이 영영 시작되지 못했다.
     }
     bound = await reconcileAgyMcpServersUnderLease(mcpConfigPath, onStatus, runtimeEnv, lease.generation, signal, configPath);
     if (bound.failure) { await lease.release(); return bound; }
@@ -2418,11 +2415,10 @@ async function runPreparedAntigravityResumable(
   executableFingerprint: string,
   executableGeneration: string,
   agyAdditionalDirs: string[],
-  legacyExecutableFingerprint: string | undefined,
   dispatch: AntigravityDispatchState,
 ): Promise<AntigravityAttemptResult> {
   const first = await runPreparedAntigravityLostAware(req, events, bin, executableFingerprint, executableGeneration,
-    agyAdditionalDirs, legacyExecutableFingerprint, dispatch);
+    agyAdditionalDirs, dispatch);
   const { [AGY_ANSWER_ONLY_RESUME]: conversationId, ...settled } = first;
   if (!conversationId || req.signal?.aborted) return settled;
   /*
@@ -2434,7 +2430,7 @@ async function runPreparedAntigravityResumable(
   const resumeReq = replaceRunnerUserPrompt({ ...req, turnContext: undefined, turnContextStable: undefined, images: undefined },
     ANTIGRAVITY_ANSWER_ONLY_NOTE);
   const second = await runPreparedAntigravityAttempt(resumeReq, events, bin, executableFingerprint, executableGeneration,
-    agyAdditionalDirs, legacyExecutableFingerprint, dispatch, null, conversationId);
+    agyAdditionalDirs, dispatch, null, conversationId);
   const { [AGY_ANSWER_ONLY_RESUME]: _again, ...final } = second;
   return final;
 }
@@ -2446,11 +2442,10 @@ async function runPreparedAntigravityLostAware(
   executableFingerprint: string,
   executableGeneration: string,
   agyAdditionalDirs: string[],
-  legacyExecutableFingerprint: string | undefined,
   dispatch: AntigravityDispatchState,
 ): Promise<AntigravityAttemptResult> {
   const attempt = (freshReason: "session_not_found" | null) => runPreparedAntigravityAttempt(req, events, bin, executableFingerprint,
-    executableGeneration, agyAdditionalDirs, legacyExecutableFingerprint, dispatch, freshReason);
+    executableGeneration, agyAdditionalDirs, dispatch, freshReason);
   const first = await attempt(null);
   const lost = first[AGY_CONVERSATION_LOST];
   if (!lost) return first;
@@ -2480,7 +2475,6 @@ async function runPreparedAntigravityAttempt(
   executableFingerprint: string,
   executableGeneration: string,
   agyAdditionalDirs: string[],
-  legacyExecutableFingerprint: string | undefined,
   dispatch: AntigravityDispatchState,
   /** The stored conversation is gone: start a fresh one even when the record would resume it. */
   freshReason: "session_not_found" | null,
@@ -2501,11 +2495,8 @@ async function runPreparedAntigravityAttempt(
    * 것은 히스토리를 다시 보내는 비용보다 나쁘다.
    */
   const agyFingerprint = antigravitySessionFingerprint(runReq, executableFingerprint);
-  // A record an older build saved under the device-number fingerprint (no reboot since) resumes once and is saved again
-  // under agyFingerprint when the turn ends.
-  const agyLegacyFingerprint = legacyExecutableFingerprint ? antigravitySessionFingerprint(runReq, legacyExecutableFingerprint) : null;
-  const agySavedMatches = (saved: string) => saved === agyFingerprint || (agyLegacyFingerprint !== null && saved === agyLegacyFingerprint);
-  const agySaved = !assertScienceRecoveryRequest(runReq, "antigravity") && runReq.chatId
+  const agySavedMatches = (saved: string) => saved === agyFingerprint;
+  const agySaved = runReq.chatId
     ? getRuntimeSession(runReq.chatId, ANTIGRAVITY_KIND, runtimeSessionOwnerId, { isolateOwner: isolateRuntimeSessionOwner })
     : null;
   /*
@@ -2837,7 +2828,7 @@ async function runPreparedAntigravityAttempt(
     // conversations of one seat's agent share a journal and so one conversation in agy (session-scope.ts), and two resident
     // processes holding it would each keep a transcript the other's turns never reached. Everything else keys by its conversation.
     const residentSessionKey = commonContext && runReq.agentContext && !runReq.minimalObservation && !runReq.untrustedNoTools
-      && !runReq.scienceRecoveryCapability && !runReq.restrictedReadBoundary && !runReq.judgmentOnly
+      && !runReq.restrictedReadBoundary && !runReq.judgmentOnly
       ? agentContextSessionKey(runReq.agentContext) : undefined;
     const residentBaseOwner: AntigravityResidentOwner = {
       chatId: residentSessionKey ?? runReq.chatId ?? "",
@@ -2860,7 +2851,6 @@ async function runPreparedAntigravityAttempt(
     const residencyEligible = Boolean(
       runReq.chatId
       && agyFingerprint
-      && !residencyDisabledFor(ANTIGRAVITY_KIND, runReq.env ?? process.env)
       && !runReq.untrustedNoTools
       && (!runReq.browserOnly || Boolean(browserResidentScope))
       && (!runReq.isolatedMcpConfig || Boolean(browserResidentScope))
@@ -3349,7 +3339,6 @@ async function runPreparedAntigravityAttempt(
         child.stderr?.removeAllListeners("data");
       } else if (residentSession.active) {
         residentSession.active = null;
-        residentSession.completedTurns += 1;
       }
       cleanupAgyPrompt();
       req.signal?.removeEventListener("abort", onAbort);
@@ -3471,7 +3460,7 @@ async function runPreparedAntigravityAttempt(
           : undefined;
         /*
          * ★막힌 도구가 실행 전체를 죽일지는 **거부의 종류**가 정한다 — 판정은 순수 함수로 꺼냈다.
-         * 오너 신고 2026-09-14: Science + agy 에서 grep_search 한 건이 agy 자신의 보호 경계에
+         * 오너 신고 2026-09-14: agy 에서 grep_search 한 건이 agy 자신의 보호 경계에
          * 막혔을 뿐인데 "auto-denied for missing approval" 로 실행 전체가 refused 로 죽었다.
          * 계약(scripts/test-runtime-failure-contract.cjs)이 이 함수를 직접 부른다.
          */
@@ -3660,7 +3649,6 @@ export const runAntigravity: Runner = async (
 ): Promise<RunnerResult> => withAgyDispatchAncestry(async () => {
   const dispatch: AntigravityDispatchState = { attempted: false };
   try {
-  assertScienceRecoveryRequest(req, "antigravity");
   // Propagate root lifetime through preparation, final pre-spawn checks and
   // the child itself; an inherited detached callback cannot outlive its grant.
   const scheduledSignal = scheduledRootAgySignal(req.signal);
@@ -3719,7 +3707,6 @@ export const runAntigravity: Runner = async (
     executableIdentity.fingerprint,
     executableIdentity.generation,
     stagedImages.directory ? [stagedImages.directory] : [],
-    executableIdentity.legacyFingerprint,
     dispatch,
   );
   } catch (error) {

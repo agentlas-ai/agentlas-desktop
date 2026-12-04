@@ -64,8 +64,6 @@ export interface ClaudeResidentSession {
   dead: boolean;
   /** The `error` event that ended this process (a failed spawn, which has no pid); the turn reads its errno from it. */
   spawnError?: Error;
-  /** 이 세션이 `result` 까지 완주한 턴 수 — 구형 CLI(스폰 즉시 실패) 판별에 쓴다. */
-  completedTurns: number;
   /** 마지막 stderr 꼬리(진단용, 상한 있음). */
   stderrTail: string;
 }
@@ -126,7 +124,6 @@ export function openClaudeResidentSession(opts: {
     poolKey: opts.poolKey ?? null,
     closed: false,
     dead: false,
-    completedTurns: 0,
     stderrTail: "",
   };
   try {
@@ -505,18 +502,7 @@ export function disposeClaudeSessionPool(): void {
   sessionPool = null;
 }
 
-/* ──────────────────────────── 스위치/키 ──────────────────────────── */
-
-/**
- * `AGENTLAS_DISABLE_RESIDENCY=1`(또는 `=claude-code`)로 1회성 경로 복귀.
- * ACP 의 `AGENTLAS_DISABLE_ACP` 관례와 같은 문법이다.
- */
-export function residencyDisabledFor(kind: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (env.AGENTLAS_DISABLE_RESIDENCY ?? "").trim().toLowerCase();
-  if (!raw) return false;
-  if (raw === "1" || raw === "true" || raw === "all") return true;
-  return raw.split(/[,\s]+/).includes(kind);
-}
+/* ──────────────────────────── 키 ──────────────────────────── */
 
 /**
  * 재사용 키. ACP 와 **같은 축**이다: 세션 지문(시스템프롬프트·권한 — 기존 계약

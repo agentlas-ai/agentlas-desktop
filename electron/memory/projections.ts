@@ -15,10 +15,6 @@ const running = new Set<string>();
 /** Audit 62 (memory B3): a store that is over the view budget at some revision. The queued work is closed (nothing is retried for ever) and the same revision is not read again; one entry per store path, replaced on change. */
 export const MEMORY_VIEW_BUDGET_CODE = "memory_view_budget_exceeded" as const;
 const overBudgetAt = new Map<string, string>();
-/** The machine code when the current store's view files are not written because the store is over the view budget (the revision it was seen at); null otherwise. */
-export function memoryViewBudgetCode(): string | null {
-  try { const info = getMemoryStoreInfo(); return overBudgetAt.get(info.path) === `${info.revision}:${info.revocationEpoch}` ? MEMORY_VIEW_BUDGET_CODE : null; } catch { return null; }
-}
 
 interface ViewRow {
   id: string; scope: string; kind: string; content: string; agent_id: string | null; actor_id: string | null;

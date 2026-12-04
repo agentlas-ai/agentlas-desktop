@@ -1,4 +1,4 @@
-/** The Science management handoff reads registrations before any health check. */
+/** The MCP management screen reads registrations before any health check. */
 export async function readMcpManagementInventory<T, S>(ports: {
   listInstalled(): Promise<T[]>;
   status(): Promise<S[]>;

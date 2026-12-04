@@ -43,7 +43,6 @@ export interface NativeInvocationRuntimeOptions {
   service: InvocationService; assertOwner(): void; restartForOwner?(): void; resources: NativeInvocationResources;
   adoptSession(session: HostSessionHandoff | null): boolean;
   clearDetectCache(): void;
-  science?:Pick<import("../science-host/daemon-client").ScienceDaemonClient,"commandObserved">;
 }
 // Main's recoveryValue() accepts exactly {version,method,chatId,runId,transfer}. The owner-text binding
 // also carries inputDigest (a daemon-side auth input); it must never ride on this wire reply.
@@ -70,7 +69,7 @@ function session(value: unknown): HostSessionHandoff | null {
 export async function createNativeInvocationRuntime(options: NativeInvocationRuntimeOptions) {
   assertNativeAuthBinding(options.binding); options.assertOwner();
   let accepting = true;
-  const supervisor=createDaemonOneSupervisorHost({bootId:options.bootId,assertOwner:options.assertOwner,restartForOwner:options.restartForOwner,science:options.science});
+  const supervisor=createDaemonOneSupervisorHost({bootId:options.bootId,assertOwner:options.assertOwner,restartForOwner:options.restartForOwner});
   let host: ReturnType<typeof createDaemonNativeInvocationHost> | undefined;
   type Captured = { peer: ControlSocketPeer; identity: NativeAuthenticatedIdentity; start: NativeStartDescriptor; released: boolean };
   type Attached = { identity: NativeAuthenticatedIdentity; publisher: ReturnType<typeof createNativeInvocationPublicPublisher>;

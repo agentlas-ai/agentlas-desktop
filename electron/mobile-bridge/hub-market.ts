@@ -2,7 +2,6 @@ import { isPublicSourceDescriptor } from "../marketplace/public-install";
 import { assertHubReleasePin, type HubReleasePin } from "../../shared/hub-release-pin";
 import type { MarketplaceListing, MarketplaceSourceStatus } from "../../shared/types";
 import type {
-  MobileBridgeHubLeasePreviewDto,
   MobileBridgeHubMarketDetailDto,
   MobileBridgeHubMarketListingDto,
   MobileBridgeHubMarketSearchDto,
@@ -122,8 +121,6 @@ function projectListing(
     ownerName: safeNullableText(listing.ownerName, 160),
     category: safeNullableText(listing.category, 120),
     callable: listing.callable === true,
-    // Retired Hub prices remain a zero-valued compatibility field.
-    perCallCredits: 0,
     verifiedInvocations: safeFinite(listing.verifiedInvocations, 0, Number.MAX_SAFE_INTEGER),
     rating: safeFinite(listing.rating, 0, 5),
     release: releaseIdentity(listing),
@@ -235,20 +232,6 @@ export class MobileHubMarketService {
     assertHubReleasePin(release, detail.listing.release);
     const status = await this.deps.sourceStatus();
     if (!status.online || status.usingFallback) throw new Error("hub_public_source_unavailable");
-  }
-
-  async leasePreview(_slug: string): Promise<MobileBridgeHubLeasePreviewDto> {
-    // Older Mobile clients may still ask for a lease quote. Do not consult a
-    // provider or expose a paid offer: public Hub use no longer has a lease.
-    return {
-      schemaVersion: 1,
-      status: "unavailable",
-      listing: null,
-      lease: null,
-      checkedAt: this.checkedAt(),
-      explicitConfirmationRequired: true,
-      purchaseAuthorized: false,
-    };
   }
 }
 

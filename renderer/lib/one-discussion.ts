@@ -52,16 +52,6 @@ export function clipText(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, Math.max(1, max - 1)).trimEnd()}…` : flat;
 }
 
-/** What the owner sees of a streaming answer: the control markers the speaker may write are not for reading. */
-export function displaySpeakerText(raw: string): string {
-  return raw
-    .replace(/^\s*\[\[(?:reply|comment):#\d{1,9}\]\]\s*/iu, "")
-    .replace(/\[\[(?:reply|comment):#\d{1,9}\]\]\s*/giu, "")
-    .replace(/^\s*\[\[pass\]\]\s*$/iu, "")
-    .replace(/^\s*\[\[(?:r|re|rep|repl|reply|c|co|com|comm|comme|commen|comment|p|pa|pas|pass)?\]?\]?\s*$/iu, "")
-    .trimStart();
-}
-
 export function speakingNames(speakers: readonly OneDiscussionSpeaker[]): string[] {
   return speakers.filter((speaker) => speaker.status === "running" || speaker.status === "pending").map((speaker) => speaker.name);
 }
@@ -74,11 +64,6 @@ export function activityLabel(state: OneDiscussionState | null, locale: Discussi
   const names = speakingNames(active.speakers);
   if (names.length === 0) return null;
   return locale === "ko" ? `${names.join(", ")} 님이 답을 쓰고 있어요` : `${names.join(", ")} replying`;
-}
-
-/** Members who are working on a reply right now, for the avatar strip. */
-export function activeSpeakers(state: OneDiscussionState | null): OneDiscussionSpeaker[] {
-  return (state?.active?.speakers ?? []).filter((speaker) => speaker.status === "running" || speaker.status === "pending");
 }
 
 export function queuedNotice(state: OneDiscussionState | null, locale: DiscussionLocale): string | null {
@@ -112,32 +97,6 @@ export function stopNotice(state: OneDiscussionState | null, locale: DiscussionL
   return reason ? (locale === "ko" ? ko : en)[reason] ?? null : null;
 }
 
-/** Why one speaker did not speak this round, in plain words. */
-export function speakerRefusalNotice(speaker: OneDiscussionSpeaker, locale: DiscussionLocale): string | null {
-  if (speaker.status !== "refused" && speaker.status !== "failed" && speaker.status !== "cancelled") return null;
-  const code = speaker.reasonCode ?? "";
-  const ko: Record<string, string> = {
-    global_speaker_cap: "동시에 말할 수 있는 수가 가득 차 이번엔 건너뛰었어요",
-    member_speaker_cap: "다른 방에서 이미 말하는 중이라 이번엔 건너뛰었어요",
-    member_busy: "다른 일을 하는 중이라 이번엔 건너뛰었어요",
-    invocation_chat_busy: "다른 일을 하는 중이라 이번엔 건너뛰었어요",
-    turn_timeout: "답이 너무 오래 걸려 멈췄어요",
-    empty_answer: "답을 받지 못했어요",
-  };
-  const en: Record<string, string> = {
-    global_speaker_cap: "skipped: every speaking slot was taken",
-    member_speaker_cap: "skipped: already speaking in another room",
-    member_busy: "skipped: busy with other work",
-    invocation_chat_busy: "skipped: busy with other work",
-    turn_timeout: "stopped: the answer took too long",
-    empty_answer: "no answer received",
-  };
-  const fallback = speaker.status === "cancelled"
-    ? (locale === "ko" ? "멈췄어요" : "stopped")
-    : (locale === "ko" ? "이번엔 말하지 못했어요" : "could not speak this time");
-  return (locale === "ko" ? ko : en)[code] ?? fallback;
-}
-
 /** Accumulates one speaker's streamed answer from run events (the same deltas the single-run screen reads). */
 export interface LiveSpeakerText { text: string; done: boolean }
 
@@ -156,16 +115,6 @@ export function reduceLiveSpeakerText(
   }
   if (event.kind === "final") return { text: typeof event.text === "string" && event.text ? event.text : base.text, done: true };
   return current;
-}
-
-/** An explicit `@One` (or `@<One's name>`) sends the post to One itself, never to a group discussion. */
-export function addressesOneDirectly(text: string, oneName: string): boolean {
-  const names = new Set(["one", oneName.trim().toLowerCase()].filter(Boolean));
-  for (const name of names) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(^|\\s)@${escaped}(?=$|[\\s,.!?:])`, "iu").test(text)) return true;
-  }
-  return false;
 }
 
 type RoomRow = { id: string; durableMessageId?: string; createdAt?: string };

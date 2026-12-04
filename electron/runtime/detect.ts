@@ -15,7 +15,7 @@ import { reportDiscoveryLoudly , storedResolvedAliases } from "./model-discovery
 import { cliConfiguredDefaultModel } from "./cli-default-model";
 import { registerProbeModels } from "./model-catalog";
 import { LOCAL_RUNTIME_UNKNOWN_WINDOW } from "./session-generation";
-import { ACP_AGENTS, acpDisabledFor, forgetSignedOutAcpModelProbes, probeAcpModelsCached } from "./acp";
+import { ACP_AGENTS, forgetSignedOutAcpModelProbes, probeAcpModelsCached } from "./acp";
 import { listAcpKindSpecs, resolveAcpCommand } from "./acp-agents";
 import { withForeignCliContext } from "./foreign-cli-context";
 import { invalidateAntigravityModelDiscovery, probeAntigravity } from "./antigravity";
@@ -678,7 +678,6 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
   // Cursor/Grok keep their cheap CLI probe and fall back to ACP when it fails.
   const acpDiscovery = async (kind: "cursor" | "grok" | "kimi", command: string, current?: DiscoveryOutcome): Promise<DiscoveryOutcome> => {
     if (current && current.status === "ok") return current;
-    if (acpDisabledFor(kind)) return current ?? unsupportedDiscovery("acp-disabled", "acp");
     // The probe opens a real ACP session (session/new). It runs in the product's CLI home like every product run, so the
     // empty probe session never lands in the person's own folder (2026-10-17: the owner's ~/.copilot held 23 of them).
     const viaAcp = await probeAcpModelsCached(ACP_AGENTS[kind], { command, env: withForeignCliContext(kind, process.env, undefined) });
@@ -910,9 +909,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     try {
       const found = await resolveAcpCommand(spec);
       if (!found) return null;
-      const discovery = acpDisabledFor("acp")
-        ? unsupportedDiscovery("acp-disabled", "acp")
-        : await probeAcpModelsCached(spec, { command: found.path, env: withForeignCliContext(spec.id, process.env, undefined) });
+      const discovery = await probeAcpModelsCached(spec, { command: found.path, env: withForeignCliContext(spec.id, process.env, undefined) });
       const acpModels = discovery.models;
       const remembered = active?.kind === "acp" && active.acp_agent_id === spec.id
         ? active.model || undefined

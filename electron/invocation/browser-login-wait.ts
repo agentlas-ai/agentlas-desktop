@@ -12,7 +12,6 @@ export type BrowserLoginWaitHandle = BrowserLoginWait;
  * and exact-run/node capabilities must admit their own next attempt. */
 export function canResumeInvocationBrowserLoginWait(context?: InvocationExecutionContext): boolean {
   return !context || ((context.source === "mobile" || context.source === "telegram")
-    && !context.scienceRecovery && !context.scienceReview && !context.science && !context.aliveScience
     && !context.nodeId && !context.occurrenceId && !context.onWorkforcePrepareReceipt);
 }
 export function sameLoginPrerequisite(a: LoginPrerequisiteRef, b: LoginPrerequisiteRef): boolean {

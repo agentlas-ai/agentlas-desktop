@@ -24,7 +24,6 @@ import {
   autostartLoaded,
   planAutostart,
   reconcileAutostart,
-  suspendAutostart,
   type AutostartCommand,
   type AutostartRuntime,
   type AutostartReconciliation,
@@ -85,7 +84,7 @@ export interface EnsureDaemonOptions extends DaemonServiceOptions {
 /**
  * The one starter that hands a new daemon this Desktop's protected native enrollment (main.ts ensureDesktopDaemon).
  * The daemon reads its native credential once, when it boots. On a first launch (no registry yet) a daemon that another
- * caller started first booted with native_auth_not_provisioned. Those callers are Science, local models, and their
+ * caller started first booted with native_auth_not_provisioned. Those callers are local models and their
  * self-heal after a daemon exit. Every GUI attach then failed with native_auth_channel_lost until the app restarted
  * (A/B4 dev 2026-10-17 09:03Z; the acceptance kit's warm-up launch existed only to step around it). While a starter is
  * registered, other callers never stop, spawn or replace a daemon. They attach to the running one; when none answers
@@ -481,7 +480,7 @@ function ensureAuthorityKey(opts: EnsureDaemonOptions & DaemonServiceIdentity, s
 }
 
 /**
- * Main hears of every service this process attached to or started (Science, local models and the protected launch all come through
+ * Main hears of every service this process attached to or started (local models and the protected launch all come through
  * ensureDaemonRunning): the external-change watcher (store/external-writer-gate.ts) runs only while another process may write the store.
  */
 let daemonPresenceListener: (() => void) | null = null;
@@ -695,7 +694,7 @@ export type DaemonGuiQuitOutcome = "stopped" | "detached" | "absent" | "left-for
 
 /**
  * GUI quit. Login continuity OFF (the default) stops the service through its
- * single performShutdown path (Science, local model, run children, pool) and
+ * single performShutdown path (local model, run children, pool) and
  * waits for the process to exit; continuity ON only detaches. A service that
  * another live Desktop is attached to, or that belongs to another store, is
  * only detached — never stopped from under its owner. If the stop cannot be
@@ -721,9 +720,9 @@ export async function releaseDaemonForGuiQuit(options: DaemonServiceOptions & {
   }
 }
 
-/** Service-owned work (Science turn, graph run, CLI child, local model op) a stop would cut. [] only when there is no service
+/** Service-owned work (graph run, CLI child, local model op) a stop would cut. [] only when there is no service
  * (nothing listens on the control socket) or it reported none; null when a service is there but the ping failed or timed out
- * (a busy event loop), which is NOT an empty census: quitting on it cut a Science turn that was still running. */
+ * (a busy event loop), which is NOT an empty census: quitting on it cut a turn that was still running. */
 export async function readDaemonActiveWork(userDataDir: string, timeoutMs = 1_500): Promise<string[] | null> {
   if (process.env.AGENTLAS_DISABLE_DAEMON === "1") return [];
   const socketPath = daemonControlSocketPath(userDataDir);
@@ -752,49 +751,6 @@ export async function readDaemonActiveWorkForUpdate(
     throw new Error("automatic_update_service_state_unknown");
   }
   return [...ping.activeWork];
-}
-
-/**
- * Explicitly release idle residency during service maintenance. GUI quit must
- * only detach, since daemon-owned autonomous work may still be running.
- */
-export async function releaseDaemonAgentResidency(
-  userDataDir: string,
-  timeoutMs = 3_000,
-): Promise<{ released: number } | null> {
-  if (process.env.AGENTLAS_DISABLE_DAEMON === "1") return null;
-  try {
-    const result = (await callControlSocket(
-      daemonControlSocketPath(userDataDir),
-      "agents.releaseResidency",
-      undefined,
-      timeoutMs,
-    )) as { released?: number } | null;
-    return { released: Number(result?.released ?? 0) };
-  } catch {
-    return null;
-  }
-}
-
-/** Legacy explicit stop entrypoint, retained for callers bound to a GUI PID. */
-export async function shutdownDaemon(
-  userDataDir: string,
-  expectedParentPid: number,
-  timeoutMs = 10_000,
-): Promise<{ stopped: boolean; pid: number | null }> {
-  if (process.env.AGENTLAS_DISABLE_DAEMON === "1") return { stopped: true, pid: null };
-  const socketPath = daemonControlSocketPath(userDataDir);
-  const diagnostics = diagnosticLog(userDataDir);
-  const ping = await pingDaemon(socketPath, Math.min(timeoutMs, 2_000));
-  if (!ping?.ok) return { stopped: await controlSocketIsAbsent(socketPath), pid: null };
-  if (ping.parentPid !== expectedParentPid) {
-    throw new Error(`daemon_owner_mismatch:${ping.parentPid ?? "none"}`);
-  }
-  const pid = Number.isSafeInteger(ping.pid) && Number(ping.pid) > 1 ? Number(ping.pid) : null;
-  recordDiagnostic(diagnostics, "shutdown_requested", { pid, parentPid: expectedParentPid });
-  const stopped = await stopObservedDaemon(socketPath, ping, timeoutMs);
-  if (!stopped) recordDiagnostic(diagnostics, "shutdown_timeout", { pid, reason: "timeout" });
-  return { stopped, pid };
 }
 
 /** This process was started by electron-builder's Windows Portable launcher. */
@@ -880,28 +836,6 @@ export function buildDaemonAutostartCommand(options: EnsureDaemonOptions & {
 export function inspectDaemonAutostart(command: AutostartCommand, runtime?: AutostartRuntime): Omit<AutostartReconciliation, "changed"> {
   const plan = planAutostart(command, runtime?.platform, runtime?.home);
   return { installed: isAutostartInstalled(plan, runtime ?? {}), loaded: autostartLoaded(plan, runtime), filePath: plan.filePath, label: plan.label };
-}
-
-/** Update must suspend the supervisor BEFORE daemon drain/store backup. If the
- * update fails while GUI stays alive, reconcile the same enabled definition.
- * On success, the new GUI re-publishes only after migrations/seeding finish. */
-export function suspendDaemonAutostart(command: AutostartCommand, runtime?: AutostartRuntime): { suspended: true; wasInstalled: boolean; wasLoaded: boolean } {
-  const plan = planAutostart(command, runtime?.platform, runtime?.home);
-  const wasInstalled = isAutostartInstalled(plan, runtime ?? {});
-  const wasLoaded = autostartLoaded(plan, runtime);
-  if (wasInstalled || wasLoaded) {
-    try { suspendAutostart(plan, runtime); }
-    catch (error) {
-      // disable may have succeeded before bootout failed. Restore the exact
-      // existing definition here because the caller has no suspension receipt.
-      if (wasInstalled) {
-        try { reconcileAutostart(true, command, runtime); }
-        catch (restoreError) { throw new AggregateError([error, restoreError], "daemon_autostart_suspend_restore_failed"); }
-      }
-      throw error;
-    }
-  }
-  return { suspended: true, wasInstalled, wasLoaded };
 }
 
 /** Discovery has zero admission authority. Caller must authenticate this exact

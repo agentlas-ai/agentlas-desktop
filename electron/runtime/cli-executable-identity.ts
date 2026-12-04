@@ -8,9 +8,6 @@ export type CliExecutableIdentity = {
   realPath: string;
   /** Persisted inside runtime-session fingerprints, so it must survive a reboot: no device number (see below). */
   fingerprint: string;
-  /** The pre-2026-10-16 formula, which also hashed st_dev. Read-only compatibility: a session saved by an older build
-   * with no reboot since still resumes once and is then re-saved under `fingerprint`. Never written. */
-  legacyFingerprint: string;
   generation: string;
 };
 
@@ -79,13 +76,10 @@ export function observeCliExecutableIdentity(input: {
     const fingerprint = crypto.createHash("sha256").update(JSON.stringify([
       executable, realPath, ...[stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String),
     ])).digest("hex");
-    const legacyFingerprint = crypto.createHash("sha256").update(JSON.stringify([
-      executable, realPath, ...[stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String),
-    ])).digest("hex");
     const previous = generations.get(resource);
     const generation = previous?.fingerprint === fingerprint ? previous.generation : crypto.randomUUID();
     saveGeneration(resource, fingerprint, generation);
-    return { executable, realPath, fingerprint, legacyFingerprint, generation };
+    return { executable, realPath, fingerprint, generation };
   } catch {
     // A transient unreadable state cannot regain an old resident generation.
     if (resource) saveGeneration(resource, null, crypto.randomUUID());

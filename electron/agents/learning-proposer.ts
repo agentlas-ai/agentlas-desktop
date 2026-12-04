@@ -159,7 +159,3 @@ export function startLearningProposer(): void {
   });
   job.start(TICK_MS);
 }
-export function stopLearningProposer(): void {
-  job?.stop();
-  job = null;
-}

@@ -541,4 +541,3 @@ export function installPersonalToolchainNativeOwner(host: PersonalToolchainOwner
   configureNativeAssetRepairEvidencePorts(repair);
   installedHost = host;
 }
-export function personalToolchainNativeOwnerInstalled(): PersonalToolchainOwnerHost["host"] | null { return installedHost?.host ?? null; }

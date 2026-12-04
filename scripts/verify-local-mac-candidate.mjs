@@ -86,7 +86,7 @@ if (
 }
 const packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 if (
-  packageJson.agentlasBundledRuntimeSource?.ref !== `v${packageJson.agentlasUpdateCompatibility?.bundledRuntimeVersion}` ||
+  packageJson.agentlasBundledRuntimeSource?.ref !== `os-v${packageJson.agentlasUpdateCompatibility?.bundledRuntimeVersion}` ||
   !/^[a-f0-9]{40}$/.test(packageJson.agentlasBundledRuntimeSource?.commit || "")
 ) {
   throw new Error("Local candidate verification refuses a version/Core regression");

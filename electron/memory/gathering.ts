@@ -20,13 +20,12 @@ import { getMemoryDb, getMemoryStoreInfo, memoryRoot } from "./database";
 import { storeSkips } from "./stores";
 import { getMeta, setMeta } from "../store/meta";
 import { memoryActorKind } from "../../shared/memory-ownership";
-import { looksSecret } from "../../shared/secret-patterns";
 import { loadCuratorRuleset } from "./curator-rules";
 import { receiveTickets, ticketToolText, type TicketHostFacts } from "./ticket-receiver";
 import type { ShownLine } from "./ticket-call";
 import type { CurationContext } from "./curator";
 import { appendMemoryOrigins, listMemoryForContext, supersedeMemoryEntries, type MemoryEntry } from "./store";
-import { autoLocalEmbedding, rankHybridLocal } from "./local-embedding";
+import { rankHybridLocal } from "./local-embedding";
 import { composeDeclaredPrompt } from "../runtime/prompt-order";
 
 // The write half (ticket-call.ts: the owner mutations, the harness caller, the curator) is loaded when a pass first needs it, not when the idle job module is: a pass is rare, and importing it eagerly would put
@@ -749,6 +748,3 @@ export function applyConsolidationRules(input: { agentId: string; entries: reado
   return result;
 }
 const machineCodeOf = (error: unknown): string | null => { const code = (error as { code?: unknown } | null)?.code; return typeof code === "string" ? code : error instanceof Error ? error.message : null; };
-
-/** Tests only. */
-export const __gatheringForTests = { buildPacket, nextBatch, readPending, PENDING_WHERE, looksSecret, autoLocalEmbedding };

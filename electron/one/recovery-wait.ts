@@ -21,7 +21,6 @@ const WAIT_CAP = 64;
 interface Waiting { runId: string; floor: number; armedAt: number }
 const waits = new Map<string, Waiting>();
 let handle: IdleRetryHandle | null = null;
-let unsubscribe: (() => void) | null = null;
 
 /** The wait for this chat is released once a signal newer than its stop has come and the spacing has passed. Pure. */
 export function recoveryWaitReleasable(wait: { floor: number; armedAt: number }, signalFloor: number, now: number): boolean {
@@ -53,7 +52,7 @@ function ensureWatching(): void {
   if (handle) return;
   handle = registerIdleRetry({ name: "one-recovery-wait", pendingChats: () => [...waits.keys()], retry: release,
     fallbackMs: RECOVERY_WAIT_SIGNAL_SPACING_MS });
-  unsubscribe = onRuntimeSignal(() => handle?.wakeAll());
+  onRuntimeSignal(() => handle?.wakeAll());
 }
 
 /** A stop that waits for the situation to change. Idempotent for the same run; a newer run of the chat replaces the older wait. */
@@ -82,14 +81,4 @@ export function armOneRecoveryWait(input: { chatId: string; runId: string; now?:
 export function clearOneRecoveryWait(chatId: string): void {
   waits.delete(chatId);
   handle?.arm();
-}
-
-/** Diagnostics and gates. */
-export function oneRecoveryWaitingChats(): string[] { return [...waits.keys()]; }
-
-/** Test only. */
-export function resetOneRecoveryWaitsForTest(): void {
-  waits.clear();
-  handle?.dispose(); handle = null;
-  unsubscribe?.(); unsubscribe = null;
 }

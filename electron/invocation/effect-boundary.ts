@@ -1,14 +1,10 @@
-import { verifyScienceSchemaRejection, type ScienceSchemaRejectionSettlement } from "./science-schema-rejection";
 import { isHostPreflightTool, isHostSupervisorNotice } from "../../shared/tool-activity";
 import type { McpInvocationEvent } from "../../shared/types";
 import { getDb } from "../store/db";
 import { recordRunEvent } from "../store/run-events";
 import type { AdapterEffectAdmission, AdapterEffectReport } from "./adapter-effect-context";
 import { boundEffectBoundary, MAIN_TOOL_PREDISPATCH_PROTOCOL, isMainToolPreDispatchRejectionReport, mainHostControlForEvent, isMainLinkedAdapterScope, hasClosedScopedEffects, type MainHostControlObservation } from "./effect-metadata";
-import { verifyScienceFailureSettlement, type ScienceToolCorrelation } from "./science-failure-settlement";
-import { createHash } from "node:crypto";
-import { parseScienceNativeFailureObservation, type ScienceNativeFailureObservation } from "./science-native-failure";
-import { ACP_PREFERRED_KINDS } from "../runtime/acp-kinds";
+import { adapterEffectScopeKind } from "../runtime/acp-kinds";
 
 // These adapters forward a provider tool-result block or a completed Main tool
 // dispatch with an explicit isError boolean. ACP/Antigravity and unknown
@@ -23,10 +19,9 @@ export function hasCallbackResultCoverage(kind: string): boolean { return RESULT
 /**
  * The adapter-effect scope kind that attests a stored runtime kind. cursor/grok/kimi turns run through the ACP runner, whose effect scope
  * is "acp" (runtime/acp.ts), so no scope was ever named after the runtime kind and `dynamicCovered` could never find one: every completed
- * turn of the three ended coverage unknown, effects "uncertain", and held the owner's follow-up. Their ACP-disabled hand drivers open no
- * scope (cursor's reports no tool rows at all), so they stay unknown on purpose.
+ * turn of the three ended coverage unknown, effects "uncertain", and held the owner's follow-up.
  */
-export function receiptScopeKind(kind: string): string { return ACP_PREFERRED_KINDS.has(kind) ? "acp" : kind; }
+export const receiptScopeKind = adapterEffectScopeKind;
 /** Host capability/Goal notices lack provider operation identity, arguments and
  * typed outcome. A real provider operation sharing the display name still counts. */
 export function isEffectStatusOnlyTool(tool: {name:string;id?:unknown;args?:unknown;isError?:unknown}): boolean {
@@ -53,7 +48,6 @@ export interface RuntimeEffectBoundaryReceipt {
   effects: "settled" | "uncertain"; ledgerComplete: boolean; observedToolEventCount: number;
   operations: Operation[]; pendingEffectRefs: string[];
   adapterScopes?: Array<AdapterEffectAdmission & { report: AdapterEffectReport | null }>;
-  scienceSchemaRejections?: ScienceSchemaRejectionSettlement[];
   hostControls?: MainHostControlObservation[];
   runtimeQuiesced?: boolean;
 }
@@ -69,44 +63,9 @@ export class InvocationEffectBoundaryTracker {
   private observedTools = 0;
   private durableTools = 0;
   private readonly adapterScopes = new Map<string, AdapterEffectAdmission & { report: AdapterEffectReport | null }>();
-  private readonly scienceCorrelations = new Map<string, ScienceToolCorrelation>();
-  private readonly scienceFailureObservations = new Map<string, Set<string>>();
-  private readonly scienceFailureValues = new Map<string, ScienceNativeFailureObservation>();
   private readonly hostControls = new Map<string, MainHostControlObservation>();
   private readonly durableControls = new Set<string>();
   constructor(private readonly runId: string, private readonly chatId: string) {}
-  nativeScienceTool(binding: ScienceToolCorrelation): void {
-    if (binding.invocationRunId !== this.runId || binding.chatId !== this.chatId) { this.uncertainties.add("science-native-binding-mismatch"); return; }
-    const previous = this.scienceCorrelations.get(binding.providerToolId);
-    if (previous) {
-      if (JSON.stringify(previous) !== JSON.stringify(binding)) this.uncertainties.add("science-native-binding-conflict");
-      return;
-    }
-    this.scienceCorrelations.set(binding.providerToolId, binding);
-    try { recordRunEvent({ runId: this.runId, chatId: this.chatId, kind: "runtime_science_tool_correlation",
-      sourceEventId: `science-native:${this.runId}:${binding.providerToolId}`, payload: { ...binding } }); }
-    catch { this.recordingFailed(); }
-  }
-  nativeScienceFailure(value: ScienceNativeFailureObservation): void {
-    try {
-      const observation = parseScienceNativeFailureObservation(value);
-      const binding = observation.binding;
-      const correlation = this.scienceCorrelations.get(binding.providerToolId);
-      if (binding.invocationRunId !== this.runId || binding.chatId !== this.chatId || !correlation
-        || Object.keys(correlation).some(key => correlation[key as keyof ScienceToolCorrelation] !== binding[key as keyof ScienceToolCorrelation])) return;
-      const digest = createHash("sha256").update(JSON.stringify(observation)).digest("hex");
-      const seen = this.scienceFailureObservations.get(binding.providerToolId) ?? new Set<string>();
-      if (seen.has(digest)) return;
-      // Preserve conflicting observations as separate immutable rows. These
-      // observations alone never settle effects; only independent host proof can.
-      recordRunEvent({ runId: this.runId, chatId: this.chatId, kind: "runtime_science_native_failure_observed",
-        sourceEventId: `science-native-failure:${binding.providerToolId}:${digest}`, evidencePhase: "observed",
-        payload: { observation, conflictingObservation: seen.size > 0 } });
-      seen.add(digest);
-      this.scienceFailureObservations.set(binding.providerToolId, seen);
-      this.scienceFailureValues.set(binding.providerToolId, observation);
-    } catch { this.recordingFailed(); }
-  }
   adapterStarted(admission: AdapterEffectAdmission): void {
     if (this.adapterScopes.has(admission.scopeId)) { this.uncertainties.add("adapter-scope-duplicate"); return; }
     if (admission.parentScopeId && admission.parentScopeId !== `${this.runId}:root`
@@ -185,26 +144,6 @@ export class InvocationEffectBoundaryTracker {
       const pending=new Set(this.uncertainties);
       const settledFailures = new Set([...this.adapterScopes.values()].filter(scope => scope.rootBound && scope.chatId === this.chatId && scope.report?.complete)
         .flatMap(scope => scope.report?.settledFailureIds ?? []));
-      const scienceSchemaRejections: ScienceSchemaRejectionSettlement[] = [];
-      const candidates = [...this.scienceFailureValues].flatMap(([toolId, observation]) => {
-        const operation = this.operations.get(`root:root:${toolId}`);
-        if (this.scienceFailureObservations.get(toolId)?.size !== 1 || operation?.outcome !== "failed"
-          || !operation.startObserved || !operation.resultObserved) return [];
-        const proof = verifyScienceSchemaRejection(observation);
-        return proof ? [proof] : [];
-      });
-      for (const proof of candidates) {
-        // A server attempt cannot settle two distinct native provider calls.
-        if (candidates.filter(candidate => candidate.attemptId === proof.attemptId).length !== 1) {
-          pending.add("science-schema-rejection-attempt-reused"); continue;
-        }
-        try {
-          recordRunEvent({ runId: this.runId, chatId: this.chatId, kind: "runtime_science_schema_rejection_verified",
-            sourceEventId: `science-schema-rejection:${proof.attemptId}:${proof.binding.providerToolId}`, evidencePhase: "observed", payload: { ...proof } });
-          scienceSchemaRejections.push(proof);
-          settledFailures.add(proof.binding.providerToolId);
-        } catch { this.recordingFailed(); pending.add("science-schema-rejection-recording-failed"); }
-      }
       const dynamicCovered = (kind: string): boolean => {
         const scopes = [...this.adapterScopes.values()].filter(scope => scope.adapterKind === kind || scope.adapterKind === receiptScopeKind(kind));
         return scopes.some(scope => scope.rootBound && scope.chatId === this.chatId && scope.report?.complete === true
@@ -250,20 +189,11 @@ export class InvocationEffectBoundaryTracker {
       if (terminal.kind !== "invoke_completed" && !waitingQuiesced && !scopedQuiesced) pending.add(`terminal:${terminal.id}:not-successful`);
       const ledgerComplete=this.ledgerComplete && this.observedTools===this.durableTools && this.hostControls.size===this.durableControls.size;
       if (!ledgerComplete) pending.add("runtime-effect-ledger-incomplete");
-      for (const operation of this.operations.values()) {
-        const correlation = operation.toolId && this.scienceCorrelations.get(operation.toolId);
-        if (operation.outcome !== "failed" || !correlation) continue;
-        if (scienceSchemaRejections.some(proof => proof.binding.providerToolId === operation.toolId)) continue;
-        // All other failures still lack independently verified settlement.
-        const decision = verifyScienceFailureSettlement(correlation);
-        if (!decision.settled) pending.add(`operation:${operation.key}:${decision.code}`);
-      }
       for(const operation of this.operations.values()) if(operation.outcome !== (operation.toolId && settledFailures.has(operation.toolId) ? "failed" : "succeeded")) pending.add(`operation:${operation.key}:${operation.outcome}`);
       const receipt=boundEffectBoundary({schemaVersion:"agentlas.runtime-effect-boundary.v1",terminalEventId:terminal.id,terminalSeq:terminal.seq,
         adapterKinds:[...this.adapters].sort(),coverage,effects:pending.size?"uncertain":"settled",ledgerComplete,observedToolEventCount:this.observedTools,
         operations:[...this.operations.values()].sort((a,b)=>a.key.localeCompare(b.key)),pendingEffectRefs:[...pending].sort(),adapterScopes:[...this.adapterScopes.values()],
-        hostControls: [...this.hostControls.values()], runtimeQuiesced: scopedQuiesced,
-        ...(scienceSchemaRejections.length ? { scienceSchemaRejections } : {})},this.runId);
+        hostControls: [...this.hostControls.values()], runtimeQuiesced: scopedQuiesced},this.runId);
       recordRunEvent({runId:this.runId,chatId:this.chatId,kind:"runtime_effect_boundary",sourceEventId:`runtime-effect-boundary:${this.runId}:${terminal.id}`,
         evidencePhase:receipt.effects==="settled"?"executed":"uncertain",payload:{...receipt}});
       return receipt;

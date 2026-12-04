@@ -131,7 +131,6 @@ export function PersonalAgentHome() {
       {rows.filter((r) => r.state === "new" && !(r.kid && gotIt.has(r.kid))).map((r) => (
         <DeviceItem key={r.key} row={r} lang={lang} busy={Boolean(actions.busy)} nowMs={nowMs}
           onRevoke={(kid) => press("requestRevokeKey", () => api.requestRevokeKey({ kid }))}
-          onTrust={(deviceId) => press("requestTrustPhone", () => api.requestTrustPhone({ deviceId }))}
           onGotIt={(kid) => setGotIt((prev) => new Set(prev).add(kid))} />
       ))}
       {(["desktop", "server"] as const).map((g) => {
@@ -145,7 +144,6 @@ export function PersonalAgentHome() {
               {list.map((r) => (
                 <DeviceItem key={r.key} row={r} lang={lang} busy={Boolean(actions.busy)} nowMs={nowMs} sameDay={sharesDay(rows, r, lang, nowMs)}
                   onRevoke={(kid) => press("requestRevokeKey", () => api.requestRevokeKey({ kid }))}
-                  onTrust={(deviceId) => press("requestTrustPhone", () => api.requestTrustPhone({ deviceId }))}
                   onGotIt={(kid) => setGotIt((prev) => new Set(prev).add(kid))} />
               ))}
             </div>
@@ -168,7 +166,7 @@ function sharesDay(rows: DeviceRow[], row: DeviceRow, lang: Lang, nowMs: number)
   return rows.some((r) => r !== row && r.kind !== "this" && r.name === row.name && !!r.dateMs && dayLabel(r.dateMs, lang, nowMs) === mine);
 }
 
-function DeviceItem({ row, lang, busy, nowMs, sameDay, onRevoke, onTrust, onGotIt }: { row: DeviceRow; lang: Lang; busy: boolean; nowMs: number; sameDay?: boolean; onRevoke: (kid: string) => void; onTrust: (deviceId: string) => void; onGotIt: (kid: string) => void }) {
+function DeviceItem({ row, lang, busy, nowMs, sameDay, onRevoke, onGotIt }: { row: DeviceRow; lang: Lang; busy: boolean; nowMs: number; sameDay?: boolean; onRevoke: (kid: string) => void; onGotIt: (kid: string) => void }) {
   const ko = lang === "ko";
   const icon = row.kind === "this" || row.kind === "desktop" ? <IconMonitor size={18} /> : <IconSmartphone size={18} />;
   if (row.kind === "this") {
@@ -210,8 +208,8 @@ function DeviceItem({ row, lang, busy, nowMs, sameDay, onRevoke, onTrust, onGotI
   // Two devices with the same name drawn for the same day (pairing records of one phone model all carry the same name): the time of day tells them apart, from the date this row already has.
   const when = withTime(dayLabel(row.dateMs ?? null, lang, nowMs), row.dateMs ?? null, lang, sameDay === true);
   const how = row.how === "qr" ? (ko ? "QR 연결" : "Paired by QR") : row.how === "confirmed" ? (ko ? "이 데스크탑에서 확인" : "Confirmed on this desktop") : row.how === "direct" ? (ko ? "직접 등록" : "Self-registered") : null;
-  // A device that cannot get a number (it has to pair by QR again) says how it becomes able to do desktop work, and has no button.
-  const needsQr = row.state === "register_first" || row.state === "pair_again";
+  // A device that has to pair by QR again says how it becomes able to do desktop work.
+  const needsQr = row.state === "pair_again";
   const keyless = row.how === "direct" && !row.kid;   // no registered security key: nothing was "registered directly"
   // Another desktop's key line: its kind and the day it was registered ("Desktop · registered 10/28").
   const other = row.kind === "desktop" ? [ko ? "데스크탑" : "Desktop", when ? (ko ? `${when} 등록` : `registered ${when}`) : null] : null;
@@ -221,7 +219,6 @@ function DeviceItem({ row, lang, busy, nowMs, sameDay, onRevoke, onTrust, onGotI
       <span className={s.rowIcon}>{icon}</span>
       <div><p className={s.rowTitle}>{label}</p><p className={s.rowSub}>{sub}</p></div>
       <div className={s.actions}>
-        {row.state === "press" && row.deviceId && <Btn disabled={busy} onClick={() => onTrust(row.deviceId as string)}>{ko ? "데스크탑 작업 허용" : "Allow desktop work"}</Btn>}
         {row.kid && <Btn disabled={busy} onClick={() => onRevoke(row.kid as string)}>{ko ? "연결 해제" : "Disconnect"}</Btn>}
       </div>
     </div>

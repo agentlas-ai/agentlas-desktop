@@ -49,8 +49,8 @@ import {
  * full up to a page size, but the answer still crosses the encrypted bridge only for a phone paired to this Desktop's signed-in account
  * (authority.ts checks that before any operation here runs).
  *
- * Expected refusals are answers `{ ok: false, code }` (machine codes, MobileWorkspaceV2Refusal), never prose, so a phone without the
- * `refusal.specific.v1` capability reads them too. A malformed request is refused by the wire parser before it gets here.
+ * Expected refusals are answers `{ ok: false, code }` (machine codes, MobileWorkspaceV2Refusal), never prose. A malformed request is
+ * refused by the wire parser before it gets here.
  * No Electron import: the daemon hosts the phone bridge too.
  */
 
@@ -196,7 +196,7 @@ async function readSearch(deps: WorkspaceV2Deps, args: Json): Promise<Json> {
 
 type Installed = ReturnType<typeof listInstalledAgentsReadOnly>[number];
 
-/** The agents the owner sees in Manage agents: not hidden (Finance, Science, private), not archived, not the personal agent. */
+/** The agents the owner sees in Manage agents: not hidden (Finance, legacy built-ins, private), not archived, not the personal agent. */
 function visibleAgents(): Installed[] {
   return withoutArchivedAgents(listInstalledAgentsReadOnly()).filter((agent) => agent.id !== BUILTIN_ONE_AGENT_ID && agent.slug !== "agentlas-one" && isUserFacingProjectAgent(agent));
 }

@@ -47,10 +47,3 @@ export function parseWorkProgram(text: string): WorkProgram {
   let raw:unknown;try{raw=JSON.parse(text.slice(PREFIX.length,-SUFFIX.length))}catch{return workFail('semantics_unsupported')}
   const p=validateWorkProgram(raw);if(renderWorkProgram(p)!==text)workFail('declaration_not_canonical');return p;
 }
-export function produceWorkSemantics(beforeText:string,afterText:string,pins:{proposalId:string;proposalDigest:string;requestDigest:string;bindingDigest:string}){
-  const before=parseWorkProgram(beforeText),after=parseWorkProgram(afterText);
-  const result={schema:'agentlas.business.work-semantics.v1' as const,...workSnapshot(pins),beforeDigest:workDigest(before),afterDigest:workDigest(after),
-    before,after,capabilityChanges:workDigest(before.capabilities)===workDigest(after.capabilities)?[]:['capabilities'],
-    changedSections:(['inputs','outputs','nodes','capabilities'] as const).filter(k=>workDigest(before[k])!==workDigest(after[k]))};
-  return Object.freeze({...result,semanticDigest:workDigest(result)});
-}

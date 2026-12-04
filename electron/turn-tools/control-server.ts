@@ -107,8 +107,6 @@ const defaultGoalResolver: TurnGoalResolver = async (chatId, nowMs) => {
   return { goalId, timer: authority.ok ? { ok: true } : { ok: false, reason: authority.reason } };
 };
 let goalResolver: TurnGoalResolver = defaultGoalResolver;
-/** Test seam: the gate injects a Goal without a database. */
-export function setTurnGoalResolver(resolver: TurnGoalResolver | null): void { goalResolver = resolver ?? defaultGoalResolver; }
 
 /** The kinds harness_search takes (the tool schema's enum; capability-ports HarnessItemKind). */
 const HARNESS_ITEM_KINDS = ["plugin", "skill", "connector", "tool", "operation", "feature"] as const;

@@ -300,61 +300,6 @@ export function setRoute(route: AgentRoute): void {
 }
 
 /**
- * Reconcile exact local AgentDefinition fingerprints for legacy routes.
- * Only the value-free hash is persisted; paths stay in the existing private
- * route record and no package, Memory or Experience content is copied.
- */
-export function reconcileLocalRouteDefinitionHashes(): {
-  scanned: number;
-  updated: number;
-  failed: number;
-  missing: number;
-} {
-  const map = readAll();
-  // Computed from this snapshot, merged into the freshly read file only where a route is still unchanged
-  // (a hash walk can take long; a route saved meanwhile by another process must not be overwritten by it).
-  const patches = new Map<string, { before: AgentRoute; after: AgentRoute }>();
-  let scanned = 0;
-  let updated = 0;
-  let failed = 0;
-  let missing = 0;
-  const now = new Date().toISOString();
-  for (const [agentId, route] of Object.entries(map)) {
-    if (route.source === "agent-cloud" || route.source === "hub") continue;
-    scanned += 1;
-    try {
-      const definitionHash = computeLocalAgentDefinitionHash(route.path);
-      // The folder read, so any earlier missing mark is stale — a moved or
-      // temporarily unmounted folder must recover silently.
-      if (
-        route.definitionHash !== definitionHash ||
-        route.source !== "local-import" ||
-        route.missingSince
-      ) {
-        const next = { ...route, source: "local-import" as const, definitionHash };
-        delete next.missingSince;
-        patches.set(agentId, { before: route, after: next });
-        updated += 1;
-      }
-    } catch {
-      failed += 1;
-      // Record WHEN the folder went missing instead of only counting the
-      // failure. Without this the agent stays in the roster forever with no
-      // explanation and no repair path. Never delete here: absence can be
-      // temporary (external disk, cloud sync, rename) and deleting a user's
-      // agent and chats over it is unrecoverable.
-      if (!route.missingSince) {
-        patches.set(agentId, { before: route, after: { ...route, missingSince: now } });
-        updated += 1;
-      }
-      missing += 1;
-    }
-  }
-  applyRoutePatches(patches);
-  return { scanned, updated, failed, missing };
-}
-
-/**
  * Startup-only migration for routes created before definitionHash existed.
  *
  * A full reconciliation recursively fingerprints as many as 2,000 definition

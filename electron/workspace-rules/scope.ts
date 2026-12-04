@@ -160,7 +160,7 @@ export function rootConversationId(db: Database.Database, chatId: string | null 
 }
 
 /**
- * The kind of the Workspace list row this conversation is, or null when it is not one (archived, the personal agent's own conversation, a Science conversation, a Work session
+ * The kind of the Workspace list row this conversation is, or null when it is not one (archived, the personal agent's own conversation, a screen pack's conversation, a Work session
  * without a live task, an empty room, a dissolved seat ...: exactly the Home tree's own conditions). A child conversation is judged by its root.
  */
 export function workspaceConversationKind(db: Database.Database, chatId: string | null | undefined, now = Date.now()): WorkspaceConversationKind | null {
@@ -213,23 +213,21 @@ export interface WorkspaceTurnFacts {
   checkIn?: boolean;
   /** An effect-observation run. */
   effectObservation?: boolean;
-  /** `executionContext.source` (only "science" matters; "automation" and "mobile" are not looked at). */
-  executionSource?: string | null;
-  /** The chat's own `surfacePack` (a Science conversation has one). */
+  /** The chat's own `surfacePack` (set on chats a screen pack owns; only legacy rows carry one). */
   surfacePack?: string | null;
   /** `projectDomainBinding?.domain` ("finance" is left out). */
   projectDomain?: string | null;
 }
 
 /**
- * Whether this turn is shown "my rules": the switch is on AND the conversation (its root) is a row of the Workspace list AND the turn is none of an agent App,
- * the companion's front turn, a check-in, an effect observation, a Science turn or conversation, a Finance project binding, or the personal agent's own conversation.
+ * Whether this turn is shown "my rules" (design P 5.0): the switch is on AND the conversation (its root) is a row of the Workspace list AND the turn is none of an agent App,
+ * the companion's front turn, a check-in, an effect observation, a conversation a screen pack owns, a Finance project binding, or the personal agent's own conversation.
  * `rulesOn` is `workspaceRulesOn()`. Switch off = false: nothing is loaded and the turn is what it was before.
  */
 export function loadsWorkspaceRules(db: Database.Database, turn: WorkspaceTurnFacts, rulesOn: boolean): boolean {
   if (rulesOn !== true) return false;
   if (turn.agentAppMode || turn.companionFrontTurn || turn.checkIn || turn.effectObservation) return false;
-  if (turn.executionSource === "science" || turn.surfacePack || turn.projectDomain === "finance") return false;
+  if (turn.surfacePack || turn.projectDomain === "finance") return false;
   const root = rootConversationId(db, turn.chatId);
   if (!root || isPersonalAgentConversation(db, root)) return false;
   return workspaceConversationKind(db, root) !== null;

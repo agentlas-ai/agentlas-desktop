@@ -7,8 +7,22 @@ import fs from "node:fs";
  * Desktop to run a chat, but it can never supply or alter the local path that
  * Desktop has already bound to that chat.
  */
-/** Science binds its own selected directory without becoming a remote surface. */
-export type InvocationWorkspaceBindingSource = "mobile" | "mobile-one" | "telegram-one" | "science" | "automation" | "company-work";
+export const INVOCATION_WORKSPACE_BINDING_SOURCES = ["mobile", "mobile-one", "telegram-one", "automation", "company-work"] as const;
+export type InvocationWorkspaceBindingSource = (typeof INVOCATION_WORKSPACE_BINDING_SOURCES)[number];
+
+/**
+ * The run journal's `invocationSource` (an `invoke_started` row's binding source). A row naming a source this app does not
+ * write (an earlier build's or another product's) is skipped by every reader: not continued, not answered into, not rewritten.
+ * An absent source is an ordinary turn. SQL readers use KNOWN_INVOCATION_SOURCE_SQL.
+ */
+export function isKnownInvocationSource(value: unknown): boolean {
+  return value === undefined || value === null
+    || (typeof value === "string" && (INVOCATION_WORKSPACE_BINDING_SOURCES as readonly string[]).includes(value));
+}
+/** isKnownInvocationSource for SQL over a JSON source expression. */
+export function knownInvocationSourceSql(expression: string): string {
+  return `(${expression} IS NULL OR ${expression} IN (${INVOCATION_WORKSPACE_BINDING_SOURCES.map((source) => `'${source}'`).join(",")}))`;
+}
 
 const REMOTE_BINDING_SOURCES: readonly InvocationWorkspaceBindingSource[] = [
   "mobile",
@@ -21,7 +35,7 @@ export function isRemoteInvocationWorkspaceBindingSource(value: string): boolean
 }
 
 function isWorkspaceBindingSource(value: string): value is InvocationWorkspaceBindingSource {
-  return value === "science" || value === "automation" || value === "company-work" || isRemoteInvocationWorkspaceBindingSource(value);
+  return value === "automation" || value === "company-work" || isRemoteInvocationWorkspaceBindingSource(value);
 }
 
 export interface InvocationWorkspaceBinding {
@@ -50,16 +64,13 @@ function sameWorkspaceDirectory(
   return typeof left.inode === "string" && left.inode !== "" && left.inode === right.inode;
 }
 
-/** Legacy unbound Science runs remain valid; a bound run must match its host surface. */
+/** A bound run must match its host surface. */
 export function assertInvocationWorkspaceSourceContext(
   binding: InvocationWorkspaceBinding | undefined,
   executionSource: string | undefined,
 ): void {
   if (binding && (binding.source === "company-work") !== (executionSource === "company-work")) {
     throw new Error("company-workspace-context-mismatch");
-  }
-  if (binding && (binding.source === "science") !== (executionSource === "science")) {
-    throw new Error("science-workspace-context-mismatch");
   }
   if (binding && (binding.source === "automation") !== (executionSource === "automation")) {
     throw new Error("automation-workspace-context-mismatch");
@@ -191,24 +202,6 @@ export function captureRoomOwnFolderBinding(folder: string): InvocationWorkspace
   return Object.freeze({ source: "mobile-one", canonicalPath: directory.canonicalPath, directoryIdentity: directory.directoryIdentity });
 }
 
-/** Main-only company workspace, captured from the original installed clone custody. */
-export function captureCompanyInvocationBinding(canonicalPath: string): InvocationWorkspaceBinding {
-  const directory = canonicalDirectory(canonicalPath);
-  if (directory.canonicalPath !== canonicalPath) throw replacedWorkspaceError();
-  return Object.freeze({ source: "company-work", canonicalPath: directory.canonicalPath, directoryIdentity: directory.directoryIdentity });
-}
-
-/** Capture only the canonical directory already selected and validated by Science Main. */
-export function captureScienceInvocationBinding(canonicalPath: string): InvocationWorkspaceBinding & { readonly source: "science" } {
-  const directory = canonicalDirectory(canonicalPath);
-  if (directory.canonicalPath !== canonicalPath) throw replacedWorkspaceError();
-  return Object.freeze({
-    source: "science",
-    canonicalPath: directory.canonicalPath,
-    directoryIdentity: directory.directoryIdentity,
-  });
-}
-
 /** Main resolves the automation's owner contract; neither a prompt nor a wire DTO supplies this path. */
 export function captureAutomationInvocationBinding(workingFolder: string | null): InvocationWorkspaceBinding {
   const directory = workingFolder === null ? null : canonicalDirectory(workingFolder);
@@ -275,7 +268,7 @@ export function revalidateInvocationWorkspaceBinding(
     throw unavailableWorkspaceError();
   }
   if (binding.canonicalPath === null) {
-    if (binding.source === "science" || binding.source === "company-work") throw unavailableWorkspaceError();
+    if (binding.source === "company-work") throw unavailableWorkspaceError();
     if (binding.directoryIdentity !== null) throw unavailableWorkspaceError();
     return null;
   }
@@ -297,7 +290,6 @@ export function invocationWorkspaceBindingsEqual(
   if (!isWorkspaceBindingSource(left.source) || !isWorkspaceBindingSource(right.source)) return false;
   if (left.canonicalPath !== right.canonicalPath) return false;
   if (left.canonicalPath === null) {
-    if (left.source === "science") return false;
     return left.directoryIdentity === null && right.directoryIdentity === null;
   }
   if (!left.directoryIdentity || !right.directoryIdentity) return false;

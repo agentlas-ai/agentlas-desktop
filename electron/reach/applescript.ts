@@ -5,11 +5,6 @@ import type { Capability, CapabilityParameter, ExecFn } from "./types";
 // string can only ever become a quoted AppleScript string, a class or keyword must be one the app's own dictionary lists, and anything
 // that does not fit is refused before osascript is started. osascript itself is started with an argument vector (no shell).
 
-export type SpecifierSegment =
-  | { class: string; index: number }
-  | { class: string; name: string }
-  | { class: string; id: string | number };
-
 export interface AppleScriptRequest {
   bundleId: string;
   capability: Capability;

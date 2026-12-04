@@ -6,27 +6,10 @@
 // 많다. 따라서 비용은 토큰 등 "실측 가능한 값"만 표시하고, 추측한 ₩ 금액을 지어내지 않는다.
 // 변하지 않는 사실은 단 하나: Agentlas 마진은 항상 ₩0 이다.
 
-/** Agentlas 가 중계로 가져가는 마진. 구조적으로 항상 0 (모델 호출을 중계하지 않음). */
-export const AGENTLAS_MARGIN_KRW = 0;
-
-export const MARGIN_LINE_KO = "Agentlas 마진: ₩0";
-export const MARGIN_LINE_EN = "Agentlas margin: $0";
-
-export function marginLine(locale: "ko" | "en" = "en"): string {
-  return locale === "ko" ? MARGIN_LINE_KO : MARGIN_LINE_EN;
-}
-
 /** 토큰 수를 사람이 읽는 짧은 형태로. 실측값만 — 모르면 빈 문자열. */
 export function formatTokens(tokens?: number, locale: "ko" | "en" = "en"): string {
   if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return "";
   const suffix = locale === "ko" ? "토큰" : "tokens";
   if (tokens >= 1000) return `${(tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1)}k ${suffix}`;
   return `${tokens} ${suffix}`;
-}
-
-/** 비용 출처 한 줄 — "당신의 {provider} 구독에서 차감 · Agentlas 마진 ₩0". */
-export function costSourceLine(provider?: string, locale: "ko" | "en" = "en"): string {
-  const who = provider && provider.trim() ? provider.trim() : locale === "ko" ? "당신의 구독" : "your subscription";
-  if (locale === "ko") return `${who} 에서 차감 · ${MARGIN_LINE_KO}`;
-  return `billed to ${who} · ${MARGIN_LINE_EN}`;
 }

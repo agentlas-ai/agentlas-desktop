@@ -10,8 +10,7 @@ import { parseAskFenceBody, type AgentlasAskQuestion } from "../../shared/ask-fe
 import { registerNativeApprovalChildSignal } from "./native-approval-provenance";
 import { claimAttemptChild, releaseAttemptChild } from "./attempt-children";
 import { beginAdapterEffectRun, type AdapterEffectReport } from "../invocation/adapter-effect-context";
-import { assertScienceRecoveryAcpRequest } from "../science-host/recovery-authority";
-import { ACP_PREFERRED_KINDS, acpDisabledFor } from "./acp-kinds";
+import { ACP_PREFERRED_KINDS } from "./acp-kinds";
 // Generic ACP runner — one client for every runtime that speaks the Agent Client
 // Protocol (PRD 2026-08-15 D-5). Replaces the weak hand-coded drivers of the
 // "B" grade runtimes (cursor: no tool display; grok: tool kind guessed from
@@ -131,8 +130,8 @@ export const ACP_AGENTS: Record<string, AcpAgentSpec> = {
   // 버튼이 화면에 새로 생긴다.
 };
 
-// ACP_PREFERRED_KINDS and acpDisabledFor live in ./acp-kinds (import-free, so the effect-boundary code reads the same list).
-export { ACP_PREFERRED_KINDS, acpDisabledFor };
+// ACP_PREFERRED_KINDS lives in ./acp-kinds (import-free, so the effect-boundary code reads the same list).
+export { ACP_PREFERRED_KINDS };
 
 /** ACP tool-call kinds → label. Fixed by the protocol; identical across agents. */
 const TOOL_KIND_LABEL: Record<string, string> = {
@@ -579,8 +578,7 @@ async function openAcp(
      * ★실측 2026-08-19(grok 1.0.5): 이 플래그는 `grok agent` 하위 명령에만 있고
      * ("Highest-priority plugin scope; always trusted — hooks and MCP servers
      * activate without a prompt"), 최상위 `grok` 에 붙이면 실행이 아예 안 뜬다.
-     * 그리고 grok 은 ACP_PREFERRED_KINDS 라 실제 실행이 바로 이 `agent stdio`
-     * 경로다 — 레거시 헤드리스 러너가 아니라 여기가 관문을 걸 자리다.
+     * grok 의 유일한 실행 경로가 이 `agent stdio` 이므로 관문은 여기에 건다.
      */
     toolBrokerPluginDir?: string;
   },
@@ -1011,12 +1009,7 @@ export function chooseAcpModeId(
   return undefined;
 }
 
-/**
- * Runtime-session key. ACP session ids are NOT interchangeable with the legacy
- * driver's ids (`grok --resume <id>` cannot load an ACP session), so the two
- * paths must never read each other's row — `AGENTLAS_DISABLE_ACP` flips the
- * runner mid-conversation and would otherwise resume the wrong kind of id.
- */
+/** Runtime-session key of an ACP agent's sessions (stored rows carry this exact kind). */
 export function acpSessionKind(specId: string): string {
   return `acp:${specId}`;
 }
@@ -1239,11 +1232,10 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
     const cwd = req.cwd ?? agentRunCwd();
     const configuredCommand = req.runtimeSource ?? spec.command;
     // Everything before the pool or a process is touched is a refusal before dispatch (RuntimeTurnDelivery
-    // "not-dispatched", runner.ts preDispatchRefusal keeps the innermost machine code): a science-recovery transport
-    // refusal, a task browser scope without its MCP binding, an executable that cannot be observed.
+    // "not-dispatched", runner.ts preDispatchRefusal keeps the innermost machine code): a task browser scope without its
+    // MCP binding, an executable that cannot be observed.
     const prepared = (() => {
       try {
-        const recovery = assertScienceRecoveryAcpRequest(req, spec.id);
         const nativeMcp = prepareNativeAcpMcpBinding(req);
         events.onStatus(tStatus(locale, "callingBackend", { backend: req.backendLabel || spec.label }));
         // Other tools' personal context (Claude/Cursor folders) stays out unless One chose it (foreign-cli-context.ts).
@@ -1252,13 +1244,13 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
         const agentEnv = acpSpawnEnvWithoutMcpSecrets(runEnv);
         const executableIdentity = observeCliExecutableIdentity({ bin: configuredCommand, cwd, env: agentEnv });
         if (!executableIdentity) throw Object.assign(new Error(`ACP executable unavailable: ${configuredCommand}`), { code: "acp_executable_unavailable" });
-        return { recovery, nativeMcp, runEnv, agentEnv, executableIdentity };
+        return { nativeMcp, runEnv, agentEnv, executableIdentity };
       } catch (error) {
         if (req.signal?.aborted || runnerRefusedBeforeDispatch(error)) throw error;
         throw preDispatchRefusal(error, "acp-prepare", "acp_pre_dispatch_refused");
       }
     })();
-    const { recovery, nativeMcp, runEnv, agentEnv, executableIdentity } = prepared;
+    const { nativeMcp, runEnv, agentEnv, executableIdentity } = prepared;
     /*
      * The turn's lifetime for pending permission cards: Stop or turn settle
      * withdraws the card (Paseo rejectAllPendingPermissions on interrupt/close,
@@ -1304,7 +1296,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
     const sessionKind = acpSessionKind(spec.id);
     // Only the host's active delivery keys retained resources. Observable chat,
     // approval and effect ownership continue to use the actual task chat.
-    const canonicalContextKey = req.agentContext && !recovery && !req.minimalObservation
+    const canonicalContextKey = req.agentContext && !req.minimalObservation
       && !req.untrustedNoTools && !req.restrictedReadBoundary && !req.judgmentOnly
       && agentContextDeliveryForRequest(req) ? agentContextSessionKey(req.agentContext) : undefined;
     const contextChatId = canonicalContextKey ?? req.chatId;
@@ -1322,7 +1314,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
     // The conversation (which ACP session id this chat resumes) does not depend on the permission: a permission change opens a
     // new process/session (the mode is chosen when a session is created or loaded) that loads the same conversation back
     // (owner 2026-10-12: permission is the one exception, a new session that resumes), never a cold start.
-    const identityHash = (mode: boolean, executableFingerprint = executableIdentity.fingerprint) => createHash("sha256")
+    const identityHash = (mode: boolean) => createHash("sha256")
       .update(mode ? "acp-session-v3\0" : "acp-conversation-v4\0")
       .update(spec.id)
       .update("\0")
@@ -1337,18 +1329,15 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
       // one conversation across its stages, each with its own lease: the table stays in the process identity (mode), not in the conversation.
       .update(nativeMcp && !(!mode && req.sessionFingerprintSeed?.startsWith("borrowed-worker.v1:")) ? `\0native-mcp\0${nativeMcp.fingerprint}` : "")
       .update("\0executable\0")
-      .update(executableFingerprint)
+      .update(executableIdentity.fingerprint)
       .digest("hex");
     const fingerprint = req.chatId ? identityHash(true) : null;
     const conversationFingerprint = req.chatId ? identityHash(false) : null;
-    // Read-only: a session an older build saved under the device-number fingerprint (no reboot since) resumes once and is
-    // saved again under conversationFingerprint below (cli-executable-identity.ts).
-    const legacyConversationFingerprint = req.chatId ? identityHash(false, executableIdentity.legacyFingerprint) : null;
-    const savedSession = !recovery && req.chatId
+    const savedSession = req.chatId
       ? getRuntimeSession(req.chatId, sessionKind, runtimeSessionOwnerId, { isolateOwner: isolateRuntimeSessionOwner })
       : null;
     const storedSessionId = savedSession && conversationFingerprint
-      && (savedSession.fingerprint === conversationFingerprint || savedSession.fingerprint === legacyConversationFingerprint) ? savedSession.sessionId : null;
+      && savedSession.fingerprint === conversationFingerprint ? savedSession.sessionId : null;
     // After a session/load that timed out the turn restarts without the stored session (AcpResumeTimedOutError).
     const resumeSessionId = skipStoredSession ? null : req.runtimeSessionId ?? storedSessionId;
 
@@ -1399,10 +1388,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
         silence?.touch();
         agentRequestObserved = true;
         ensureEffectRun();
-        if (method === "session/request_permission") {
-          assertScienceRecoveryAcpRequest(req, spec.id);
-          return client.answerPermission(params);
-        }
+        if (method === "session/request_permission") return client.answerPermission(params);
         // Cursor's blocking vendor requests (cursor.com/docs/cli/acp). Answered with their own typed outcomes instead of
         // -32601; the reason is a machine code. The question or plan reaches an attended owner through the reply.
         if (method === "cursor/ask_question") {
@@ -1420,7 +1406,6 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
       onStatus: (s) => events.onStatus(s),
     };
     const openSession = () => {
-      assertScienceRecoveryAcpRequest(req, spec.id);
       return openAcp(spec, {
         command: executableIdentity.executable,
         cwd,
@@ -1669,7 +1654,6 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
       }
       if (!sessionId) {
         nativeMcp?.assertCurrent();
-        assertScienceRecoveryAcpRequest(req, spec.id);
         created = await session.conn.request("session/new", { cwd, mcpServers: mcp.servers }, { timeoutMs: 60_000, signal: req.signal });
         sessionId = String(created?.sessionId ?? "");
         if (!sessionId) throw new Error("ACP session/new returned no sessionId");
@@ -1804,7 +1788,6 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
             req.untrustedAllowedMcpTools, req.workforceRuntimeToolGrant,
             undefined, req.surfaceGate,
             spec.id,
-            req.sciencePromptProfile,
             req.judgmentOnly === true ? "host-judgment" : undefined,
             undefined,
       req.systemPromptComposition,
@@ -1817,7 +1800,6 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
           schemaFallback,
         ].filter(Boolean).join("\n\n");
       nativeMcp?.assertCurrent();
-      assertScienceRecoveryAcpRequest(req, spec.id);
       if (lease && !lease.fresh && !acpSessionAlive(session)) {
         throw new StaleAcpSessionError(new Error("acp_session_closed_before_prompt"));
       }
@@ -1828,7 +1810,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
       // Kimi answers every turn end_turn, failed or not; its own session journal tells them apart (kimi-journal.ts).
       // The cursor marks where this turn's records start.
       const kimiTurn: KimiJournalCursor | null = spec.id === "kimi" || spec.registryId === "kimi"
-        ? kimiJournalCursor(realCliHome("kimi", runEnv), sessionId) : null;
+        ? kimiJournalCursor(kimiSessionHome(runEnv), sessionId) : null;
       // Mark before calling transport: an exception cannot prove nothing was sent.
       client.workObserved = false;
       promptDispatchAttempted = true;
@@ -1868,8 +1850,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
         stableContextAcknowledged = acknowledgeStableTurnContext(stableContextDelivery,
           { sessionId, acknowledgementId: promptAcknowledgementId });
       }
-      // Ordinary turns retain the session; fresh recovery must never seed a later resume.
-      if (!recovery && req.chatId && fingerprint && !saveRuntimeSession(req.chatId, sessionKind, sessionId, conversationFingerprint ?? fingerprint, { agentId: runtimeSessionOwnerId, isolateOwner: isolateRuntimeSessionOwner })) {
+      if (req.chatId && fingerprint && !saveRuntimeSession(req.chatId, sessionKind, sessionId, conversationFingerprint ?? fingerprint, { agentId: runtimeSessionOwnerId, isolateOwner: isolateRuntimeSessionOwner })) {
         events.onStatus(`[runtime-session] store_failed kind=${sessionKind}`);
       }
       if (req.signal?.aborted) throw abortReasonError(req);
@@ -2056,10 +2037,6 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
 }
 
 /**
- * Prefer the ACP runner for a kind; fall back to the legacy driver when ACP is
- * disabled by env. The decision is per call so a setting change needs no restart.
- */
-/**
  * A session/load refusal that proves the session no longer exists, from a typed marker or a host check, never from message
  * text:
  *  - ACP's own resource_not_found, -32002 (the official SDK's RequestError.resourceNotFound). GitHub Copilot CLI 1.0.95
@@ -2080,27 +2057,26 @@ export function acpLoadedSessionGone(specId: string, error: unknown, env: NodeJS
     const data = error instanceof AcpRpcError && error.code === -32602 ? error.data : null;
     if (data && typeof data === "object" && !Array.isArray(data) && Object.keys(data).length === 1
       && (data as { sessionId?: unknown }).sessionId === sessionId) return true;
-    return kimiSessionGone(realCliHome("kimi", env), sessionId);
+    return kimiSessionGone(kimiSessionHome(env), sessionId);
   }
   if (specId === "github-copilot-cli") return copilotSessionGone(env.COPILOT_HOME, sessionId);
   return false;
 }
 
-export function acpOrLegacyRunner(kind: string, legacy: Runner): Runner {
+/**
+ * The folder Kimi keeps this run's sessions in: the KIMI_CODE_HOME it was started with (its product mirror, where `sessions/`
+ * is the mirror's own), else the person's own folder. realCliHome alone named the person's folder while Kimi wrote the mirror.
+ */
+function kimiSessionHome(env: NodeJS.ProcessEnv): string {
+  return env.KIMI_CODE_HOME?.trim() || realCliHome("kimi", env);
+}
+
+/** The runner of a built-in ACP kind (cursor, grok, kimi): ACP is their only transport. */
+export function acpBuiltinRunner(kind: "cursor" | "grok" | "kimi"): Runner {
   return (req, events) => {
     // Selection creates these adapters while cold ACP imports are still
     // initializing. Resolve the declared inventory at dispatch, not in that
-    // module cycle; the same per-call transport/recovery gates still apply.
-    const spec = ACP_AGENTS[kind];
-    if (!spec) return legacy(req, events);
-    const acp = createAcpRunner(spec);
-    const recovery = assertScienceRecoveryAcpRequest(req, spec.id);
-    if (acpDisabledFor(kind)) {
-      // Respect the host transport setting; never downgrade a fresh recovery
-      // into a legacy driver with different history/browser boundaries.
-      if (recovery) throw new Error("science_recovery_acp_transport_disabled");
-      return legacy(req, events);
-    }
-    return acp(req, events);
+    // module cycle.
+    return createAcpRunner(ACP_AGENTS[kind]!)(req, events);
   };
 }

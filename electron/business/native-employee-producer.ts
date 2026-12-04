@@ -1,6 +1,6 @@
 import type {BusinessEmployeeAgentApprovedNativeOriginal} from './employee-agent-report-producer';
 import type {BusinessEmployeeAgentReport,BusinessEmployeeAgentReportRequest} from '../../shared/business/employee-agent-report';
-import type {BusinessNativeAssociation,BusinessNativeCustodyReceipt} from '../../shared/business/native-sharing-wire';
+import type { BusinessNativeCustodyReceipt } from '../../shared/business/native-sharing-wire';
 import {businessEmployeeAgentNativeDigest as digest} from './employee-agent-report-adapter';
 export const BUSINESS_NATIVE_CUSTODY_PACKET='agentlas.business.native-custody.v2' as const;
 export interface NativeEmployeeCustodyPacket {
@@ -67,4 +67,3 @@ export function createNativeEmployeeCustodyProducer(owners:NativeEmployeeCustody
    return true}catch{unknown=true;return false}},close,
   cleanlyClosed:()=>closed&&!unknown&&release===null});
 }
-export function sameNativeEmployeeAssociation(a:BusinessNativeAssociation,packet:NativeEmployeeCustodyPacket){return a.associationId===packet.associationId&&a.associationRevision===packet.associationRevision&&a.sourceRevision===packet.sourceRevision&&a.consentRevision===packet.consentRevision&&a.state==='active';}

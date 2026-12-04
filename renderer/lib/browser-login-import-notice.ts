@@ -1,13 +1,5 @@
 import type { NativeBrowserCookieImportResult } from "@shared/types";
 
-/** Safe, value-free machine evidence for a failed Connect → Browser transfer. For a `data-` attribute or a log line only: it is never drawn as text on a screen (no code on a screen). */
-export function browserLoginImportDiagnostic(result: NativeBrowserCookieImportResult | undefined, _ko?: boolean): string | null {
-  if (!result || result.code === "imported" || result.code === "already-migrated") return null;
-  const host = result.hostFailure ? ` · ${result.hostFailure.stage}/${result.hostFailure.code}` : "";
-  const skipped = result.skipped;
-  return `${result.code}${host} · observed ${result.observed} · imported ${result.imported} · preserved ${result.preserved ?? 0} · skipped expired ${skipped.expired}, partitioned ${skipped.partitioned}, invalid ${skipped.invalid}, write-failed ${skipped.writeFailed}`;
-}
-
 /** A copied session is not proof that the website accepted its login. */
 export function browserLoginImportNotice(result: NativeBrowserCookieImportResult | undefined, ko: boolean): string | null {
   if (!result || (result.ok && (result.code === "imported" || result.code === "already-migrated"))) return null;

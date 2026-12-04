@@ -130,8 +130,8 @@ def studio_already_serving(port: int) -> str | None:
 
     try:
         # Probe OUR bridge endpoint, not just any React page. The old `id="root"`
-        # check matched ANY Vite/React app on the port (e.g. an unrelated "Oberon"
-        # dev server) and reused it — opening the wrong app. /__studio/manifest with
+        # check matched ANY Vite/React app on the port (e.g. an unrelated dev
+        # server) and reused it — opening the wrong app. /__studio/manifest with
         # a "data" field uniquely identifies a Startup Studio bridge.
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/__studio/manifest", timeout=0.6) as resp:
             if resp.status != 200:

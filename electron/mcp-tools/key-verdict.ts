@@ -64,5 +64,3 @@ export function isKeyProven(serverId: string, digest: string): boolean {
   const entry = proofs.get(serverId);
   return !!entry && (entry.digest === digest || (entry.revision !== null && entry.revision === getEnvConfigurationRevision()));
 }
-export function forgetKeyProof(serverId: string): void { proofs.delete(serverId); }
-export function _resetKeyProofsForTests(): void { proofs.clear(); }

@@ -21,8 +21,6 @@ export const GOAL_LIFECYCLE_JUDGED_KIND = "run.goal_lifecycle_judged";
 
 type IntakeJudge = typeof import("./judged-auto-goal-intent").resolveAutomaticGoalIntent;
 let judgeOverride: IntakeJudge | null = null;
-/** Test seam: a gate supplies the intake verdict without a model. */
-export function setExplicitGoalLifecycleJudge(judge: IntakeJudge | null): void { judgeOverride = judge; }
 
 export async function settleExplicitGoalLifecycle(goalId: string, options: { signal?: AbortSignal } = {}): Promise<GoalLifecycle | null> {
   const revision = getChatGoalRevision(goalId);

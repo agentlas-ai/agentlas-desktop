@@ -131,8 +131,8 @@ export function compactionTokenLimit(kind: string, model: string | null | undefi
 }
 
 /**
- * The native compaction limit handed to the runtime: 80% of the model's window for every caller, the Science controller
- * included (native-harness notyet NH14). The runtime's reported window wins over the table. With the window unknown (never
+ * The native compaction limit handed to the runtime: 80% of the model's window for every caller
+ * (native-harness notyet NH14). The runtime's reported window wins over the table. With the window unknown (never
  * reported by the runtime and not in the table) nothing is handed over and the runtime's own compaction, which knows its
  * model, stays in charge; a fixed number would be wrong for any model whose real window is smaller. The first `thread/tokenUsage/updated` that reports the window records it
  * (recordObservedContextWindow), and the next spawn derives 80% from that observed number.

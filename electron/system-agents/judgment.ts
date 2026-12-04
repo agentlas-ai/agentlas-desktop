@@ -224,12 +224,6 @@ export function measuredJudgmentP50(selection: JudgmentSelectionIdentity): numbe
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-/** Test seam only: seed or clear measured latencies. */
-export function __setJudgmentLatenciesForTest(entries: Array<{ selection: JudgmentSelectionIdentity; samples: number[] }> | null): void {
-  judgmentLatencies.clear();
-  for (const entry of entries ?? []) judgmentLatencies.set(judgmentSelectionIdentity(entry.selection), [...entry.samples]);
-}
-
 /**
  * Who may judge a no-tools selection when the invocation's own pin cannot.
  * Returns the pool member (in the owner's pool order) that is no-tools verified

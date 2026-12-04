@@ -699,14 +699,3 @@ export function syncConnectBrowserSession(input?: { domains: readonly string[]; 
   void tracedFlight.finally(() => { if (connectSessionFlight === tracedFlight) connectSessionFlight = null; }).catch(() => undefined);
   return tracedFlight;
 }
-
-/** Synchronize every consented site, retaining independent receipts for native tabs. */
-export async function syncConnectBrowserSessionsByDomain(): Promise<Map<string, NativeBrowserCookieImportResult>> {
-  const scope = await connectSessionScope();
-  const receipts = new Map<string, NativeBrowserCookieImportResult>();
-  if (!scope) return receipts;
-  for (const domain of scope.domains) {
-    receipts.set(domain, await syncConnectBrowserSession({ domains: [domain] }));
-  }
-  return receipts;
-}

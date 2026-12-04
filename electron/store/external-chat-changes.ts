@@ -80,12 +80,6 @@ export function createExternalChatWatch(currentDb: () => Database.Database, opti
   };
 }
 
-export function watchExternalChatChanges(currentDb: () => Database.Database, options: { intervalMs?: number } = {}): () => void {
-  const watch = createExternalChatWatch(currentDb, options);
-  watch.start();
-  return () => watch.stop();
-}
-
 function createWatcher(db: Database.Database): { db: Database.Database; tick(): boolean } {
   const dataVersion = db.prepare("PRAGMA data_version").pluck();
   const maxMessageRowid = db.prepare("SELECT COALESCE(MAX(rowid), 0) FROM chat_messages").pluck();

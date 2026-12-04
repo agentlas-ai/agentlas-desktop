@@ -1,6 +1,4 @@
-import { stableScienceRuntimeChatId } from "../runtime/science-transport-identity";
 import { answerTailHash, locateAnswerStart } from "../runtime/final-answer-turns";
-import { SCIENCE_SURFACE_PACK, tagSurfacePackChatsInDb } from "./surface-conversation-schema";
 // Chat CRUD + chat_messages.
 // 사이드바 "최근 채팅" 섹션은 listRecent로 채운다.
 // 프로젝트 페이지는 listByProject로, 회사 페이지는 listByFirm으로 채운다.
@@ -25,7 +23,7 @@ import { evictRuntimeSessionsForChat, recordRuntimeSessionsCleared } from "./run
 import { removeRoomMemberCwd } from "../runtime/room-member-cwd";
 import { removeSessionCwd } from "../runtime/session-cwd";
 import { purgeOrphanRoomRows, purgeRoomRows, roomMemberSessionIds } from "./room-purge";
-import { inheritWorkingSessionScope, bindManagedWorkingSessionScope, bindWorkingSessionScope, workingSessionScope, isolatedChildKey, purgeOrphanChatMarks, type WorkingSessionScope } from "../runtime/session-scope";
+import { inheritWorkingSessionScope, bindManagedWorkingSessionScope, isolatedChildKey, purgeOrphanChatMarks } from "../runtime/session-scope";
 import { getProject, touchProject } from "./projects";
 import {
   listChatMessageImageUrls,
@@ -421,11 +419,6 @@ export function repairRootChatSurfaceController(chat: Chat): Chat {
   return getChat(chat.id) ?? chat;
 }
 
-/** @deprecated Use the two-way surface repair; kept for packaged callers/tests. */
-export function repairWorkProjectChatController(chat: Chat): Chat {
-  return repairRootChatSurfaceController(chat);
-}
-
 export function repairAllRootChatSurfaceControllers(): number {
   const rows = getDb()
     .prepare(`SELECT * FROM chats
@@ -597,56 +590,6 @@ export function createProjectWorkChat(input: { projectId: string; title?: string
 /** Persistent dispatch identity remains local to its actual registered parent. */
 function inheritWorkingDispatchScope(chat: Chat, parent: Chat | null): Chat {
   if(parent)inheritWorkingSessionScope(getDb(),chat.id,parent.id);
-  return chat;
-}
-
-
-
-/**
- * Main-only deterministic hidden chat for one Science conversation.
- *
- * The derived UUID closes the cross-database crash window: if Desktop creates
- * the chat and exits before Science records its binding, the next attempt finds
- * the exact same row rather than creating an orphaned second runtime session.
- */
-export function ensureScienceRuntimeChat(input: {
-  conversationId: string;
-  title: string;
-  workingScope?: WorkingSessionScope;
-}): Chat {
-  const chatId = stableScienceRuntimeChatId(input.conversationId);
-  const marker = `⟦science⟧${input.conversationId}`;
-  const existing = getChat(chatId);
-  if (existing) {
-    if (existing.kind !== "division" || existing.originSurface !== "work" || existing.title !== marker
-      || (existing.surfacePack !== undefined && existing.surfacePack !== SCIENCE_SURFACE_PACK)) {
-      throw new Error("Science runtime chat binding conflict");
-    }
-    // PLAN S6: the chat is the conversation's common record; its pack names the screen that shows it (Work lists only `user` chats).
-    if (existing.surfacePack === undefined) tagSurfacePackChatsInDb(getDb());
-    if (input.workingScope) {
-      bindManagedWorkingSessionScope(getDb(), existing.id, input.workingScope, {kind:"external-logical",logicalId:input.conversationId});
-      ensureCanonicalTaskForChat(existing.id);
-    }
-    return existing;
-  }
-  const chat = createChat({
-    internalId: chatId,
-    projectId: null,
-    firmId: null,
-    title: marker,
-    kind: "division",
-    taskMode: "conversation",
-    originSurface: "work",
-  });
-  if (chat.id !== chatId || chat.kind !== "division" || chat.title !== marker) {
-    throw new Error("Science runtime chat create receipt mismatch");
-  }
-  tagSurfacePackChatsInDb(getDb());
-  if (input.workingScope) {
-    bindManagedWorkingSessionScope(getDb(), chat.id, input.workingScope, {kind:"external-logical",logicalId:input.conversationId});
-    ensureCanonicalTaskForChat(chat.id);
-  }
   return chat;
 }
 
@@ -888,18 +831,6 @@ export function getOrCreateSiteSession(projectId: string): Chat {
   return createChat({ title: marker, kind: "division" });
 }
 
-/** T-rex/Oberon 스튜디오 전용 숨김 division 세션 — 붙은 Hub 에이전트(슬라이드/영상 스튜디오)를
- *  활성 런타임으로 borrow 실행할 때 쓴다. studioKey별로 히스토리·메모리가 유지된다(예: "trex", "oberon"). */
-export function getOrCreateStudioSession(studioKey: string): Chat {
-  const marker = `⟦studio⟧${studioKey}`;
-  const db = getDb();
-  const existing = db
-    .prepare("SELECT * FROM chats WHERE kind = 'division' AND title = ? LIMIT 1")
-    .get(marker) as ChatRow | undefined;
-  if (existing) return toChat(existing);
-  return createChat({ title: marker, kind: "division" });
-}
-
 export { groupRoomTitleOf };
 
 /** The taskforce id when this chat is a group room whose stored names were changed to follow `title`; null otherwise (not a room, or already the same name). */
@@ -1007,7 +938,7 @@ function removeChatTree(id: string): boolean {
   const result = db.transaction(() => {
     // Agentlas 2.0 N4: the conversation's Goals and their records go with it, in this transaction (store/goal-close.ts): each Goal it owns
     // is closed through closeGoal and then its run (events, tasks, workers, attempts, receipts), plan tree, KPIs, episode captures,
-    // queued steers and journal heads are deleted. A Goal another conversation holds, a Science run and the seat journals other
+    // queued steers and journal heads are deleted. A Goal another conversation holds, a run of a surface this app does not know and the seat journals other
     // conversations share are left alone.
     if (db.prepare("SELECT 1 FROM chats WHERE id = ?").get(id)) {
       const chain = require("./goal-close") as typeof import("./goal-close"); // eslint-disable-line @typescript-eslint/no-require-imports
@@ -1123,7 +1054,7 @@ export function setChatSwarmMode(chatId: string, enabled: boolean): void {
  * claude-code sonnet low between 00:25Z and 01:05Z, and nothing recorded who did it (the release peer read every log).
  */
 export type ChatRuntimeSelectionActor =
-  | "desktop-ui" | "mobile" | "work-start" | "external-cli-import" | "science" | "runtime-handoff" | "host";
+  | "desktop-ui" | "mobile" | "work-start" | "external-cli-import" | "runtime-handoff" | "host";
 
 /** Exact chat-scoped orchestrator pin. It never mutates the role defaults. */
 export function setChatRuntimeSelection(
@@ -1389,8 +1320,8 @@ type ChatMessageAppendOptions = {
   legacyFileCopyIds?: readonly string[];
   images?: readonly ImageAttachment[];
   /**
-   * A screen pack's composed prompt (PLAN Science S6): what the runtime took, not what the pack's screen shows; the pack's own
-   * 'view' row carries the owner's words (store/surface-conversation.ts). Ignored for an assistant row.
+   * A screen pack's composed prompt: what the runtime took, not what the pack's screen shows; the pack's own
+   * 'view' row carries the owner's words. Ignored for an assistant row.
    */
   rowScope?: "runtime-input";
   hostNotice?: ChatHostNotice;
@@ -1819,8 +1750,8 @@ function legacyGoalResults(chatId: string, messageIds: string[]): Map<string, Go
 
 /**
  * The chat as its runtime sees it: the run's history, its prior-context test, every Work/One reader of a chat. A screen pack's
- * 'view' rows (PLAN Science S6, store/surface-conversation.ts) are the pack's own record of what its screen shows; the runtime
- * never took them as input, so they are not here (the pack reads them through readSurfaceConversation). A Work/One chat has none.
+ * 'view' rows (legacy) are the pack's own record of what its screen shows; the runtime never took them as input, so they are
+ * not here. A Work/One chat has none.
  */
 export function listChatMessages(chatId: string, limit = 200): ChatHistoryEntry[] {
   const rows = getDb()
@@ -1916,48 +1847,6 @@ function readChatMessageKeyset(
   return {
     messages: projectChatMessageRows(chatId, rows.slice(0, limit).reverse()),
     hasOlder: rows.length > limit,
-  };
-}
-
-/**
- * One continuous read of a seat's direct (1:1) talk across every chat it was ever split into (owner 2026-10-13: the seat shows
- * one conversation, the many chats stay as they are in storage). Newest-first paging with the same cursor shape as
- * listChatMessagesPage, so older pages load only when asked. Group rooms are never read here: a room is its own visibility
- * domain and its text must not appear in a seat's direct thread.
- */
-export function listSeatMessagesPage(
-  seatId: string,
-  limit: number,
-  before?: { id: string; createdAt: string },
-): { messages: ChatHistoryEntry[]; hasOlder: boolean; chatIds: string[] } {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new TypeError("Invalid history page limit");
-  if (typeof seatId !== "string" || !seatId) throw new TypeError("Seat id is required");
-  const db = getDb();
-  const direct = `m.chat_id IN (SELECT id FROM chats WHERE seat_id = ? AND seat_kind = 'solo' AND archived_at IS NULL)`;
-  if (before && !db.prepare(
-    `SELECT 1 FROM chat_messages m WHERE ${direct} AND m.id = ? AND m.created_at = ?`,
-  ).get(seatId, before.id, before.createdAt)) {
-    throw new TypeError("History cursor no longer matches this seat; reload the newest page");
-  }
-  const rows = db.prepare(
-    `SELECT m.id, m.chat_id, m.role, m.text, m.created_at, m.host_notice_json, m.speaker_agent_id, m.client_intent_id
-       FROM chat_messages m
-      WHERE ${direct} AND NOT (m.role = 'user' AND instr(m.text, ?) > 0)
-        ${before ? "AND (m.created_at < ? OR (m.created_at = ? AND m.rowid < (SELECT rowid FROM chat_messages WHERE id = ?)))" : ""}
-      ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`,
-  ).all(seatId, LEGACY_FIRM_SYNTHESIS_MARKER,
-    ...(before ? [before.createdAt, before.createdAt, before.id] : []), limit + 1) as Array<MessageRow & { chat_id: string }>;
-  const page = rows.slice(0, limit).reverse();
-  const byChat = new Map<string, MessageRow[]>();
-  for (const row of page) byChat.set(row.chat_id, [...(byChat.get(row.chat_id) ?? []), row]);
-  const projected = new Map<string, ChatHistoryEntry>();
-  for (const [chatId, chatRows] of byChat) {
-    for (const entry of projectChatMessageRows(chatId, chatRows)) projected.set(entry.id, entry);
-  }
-  return {
-    messages: page.map((row) => projected.get(row.id)).filter((entry): entry is ChatHistoryEntry => Boolean(entry)),
-    hasOlder: rows.length > limit,
-    chatIds: [...byChat.keys()],
   };
 }
 
@@ -2072,21 +1961,6 @@ function projectChatMessageRows(chatId: string, rows: MessageRow[]): StoredChatE
       ...(imageUrls.has(r.id) ? { imageDataUrls: imageUrls.get(r.id) } : {}),
     };
   });
-}
-
-/** recap용 — 마지막으로 본 시각(last_viewed_at) 이후 도착한 에이전트(assistant) 메시지들.
- *  last_viewed_at이 NULL(이 채팅을 아직 recap 대상으로 표시한 적 없음)이면 recap 생략 → 빈 배열. */
-export function getRecapSince(chatId: string): { lastViewedAt: string | null; messages: ChatHistoryEntry[] } {
-  const db = getDb();
-  const row = db.prepare("SELECT last_viewed_at AS lv FROM chats WHERE id = ?").get(chatId) as { lv: string | null } | undefined;
-  const lastViewedAt = row?.lv ?? null;
-  if (!lastViewedAt) return { lastViewedAt: null, messages: [] };
-  const rows = db
-    .prepare(
-      "SELECT id, role, text, created_at FROM chat_messages WHERE chat_id = ? AND role = 'assistant' AND created_at > ? ORDER BY created_at ASC, rowid ASC LIMIT 40",
-    )
-    .all(chatId, lastViewedAt) as MessageRow[];
-  return { lastViewedAt, messages: rows.map((r) => ({ id: r.id, role: r.role, text: r.text, createdAt: r.created_at })) };
 }
 
 /** recap용 — 이 채팅을 방금 봤다고 기록(last_viewed_at = now). 사이드바 정렬이 흔들리지

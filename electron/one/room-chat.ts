@@ -18,7 +18,6 @@
 import { createRoomDiscussionStore, type RoomDb } from "./room-discussion-store";
 import { deliverGraphTeamStepEvent } from "./graph-team-step";
 
-export const ROOM_SAY_TOOL = "room_say";
 export const MAX_ROOM_SAY_CHARS = 4_000;
 const DUPLICATE_WINDOW_MS = 60_000;
 

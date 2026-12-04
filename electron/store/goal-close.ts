@@ -16,8 +16,8 @@
  * The close is idempotent and safe when two processes (Main and the background service) close the same Goal: the second one finds the run
  * already ended and only repeats the unconditional clean-up statements.
  *
- * Not closed here: a Science Goal. Its run is a projection of Science's own state (store/long-runs.ts science authority); only what the
- * old call sites always did for it (the contract and the conversation link) is done, and its run, tasks and lines are left as they are.
+ * Not closed here: the run of a surface this app does not know (shared/long-run.ts isKnownLongRunSurface); only the contract and the
+ * conversation link are done, and its run, tasks and lines are left as they are.
  *
  * Retention (resource-minimum rule): this file adds no table, no column, no timer. What it deletes with a conversation
  * (removeGoalRecordsOfChat) is read only while the conversation exists; what it leaves for later (closed Goals' event lines, decision
@@ -26,7 +26,7 @@
 import { getDb } from "./db";
 import { emitDesktopStoreChange } from "./change-bus";
 import { clearHarnessDueInDb } from "./harness-due";
-import { LONG_RUN_OPEN_TASK_STATES, LONG_RUN_TERMINAL_STATUSES, type LongRunStatus } from "../../shared/long-run";
+import { KNOWN_LONG_RUN_SURFACE_SQL, LONG_RUN_OPEN_TASK_STATES, LONG_RUN_TERMINAL_STATUSES, isKnownLongRunSurface, type LongRunStatus } from "../../shared/long-run";
 
 export type GoalCloseOutcome = "completed" | "cancelled" | "failed";
 
@@ -73,7 +73,7 @@ export interface GoalCloseResult {
   outcome: GoalCloseOutcome;
   by: GoalCloseBy;
   runId: string | null;
-  /** This call moved the run to its end state (false: it was already ended, absent or a Science run). */
+  /** This call moved the run to its end state (false: it was already ended, absent or of a surface this app does not know). */
   runEnded: boolean;
   /** This call moved the contract to its end state. */
   contractEnded: boolean;
@@ -88,18 +88,18 @@ const nowIso = (): string => new Date().toISOString();
 
 type RunRow = { id: string; status: LongRunStatus; surface: string; root_chat_id: string | null; version: number };
 
-function readResidue(goalId: string, runId: string | null, chatIds: readonly string[], ownerClose: boolean, science: boolean): GoalCloseResidue {
+function readResidue(goalId: string, runId: string | null, chatIds: readonly string[], ownerClose: boolean, foreignRun: boolean): GoalCloseResidue {
   const db = getDb();
   const ids = JSON.stringify(chatIds);
   const count = (sql: string, ...params: unknown[]): number => Number((db.prepare(sql).get(...params) as { n: number } | undefined)?.n ?? 0);
   const states = [...LONG_RUN_OPEN_TASK_STATES];
   return {
     boundChats: count("SELECT COUNT(*) AS n FROM chats WHERE goal_id = ?", goalId),
-    dueLines: science ? 0 : count(`SELECT COUNT(*) AS n FROM harness_due WHERE chat_id IN (SELECT value FROM json_each(?))
+    dueLines: foreignRun ? 0 : count(`SELECT COUNT(*) AS n FROM harness_due WHERE chat_id IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM long_runs r WHERE r.root_chat_id = harness_due.chat_id AND r.goal_id <> ? AND r.status NOT IN ('completed','failed','cancelled'))`, ids, goalId),
-    openTasks: !runId || science ? 0
+    openTasks: !runId || foreignRun ? 0
       : count(`SELECT COUNT(*) AS n FROM long_run_tasks WHERE run_id = ? AND state IN (${states.map(() => "?").join(",")})`, runId, ...states),
-    queuedSteers: !ownerClose || science ? 0 : count("SELECT COUNT(*) AS n FROM invocation_steers WHERE status = 'queued' AND chat_id IN (SELECT value FROM json_each(?))", ids),
+    queuedSteers: !ownerClose || foreignRun ? 0 : count("SELECT COUNT(*) AS n FROM invocation_steers WHERE status = 'queued' AND chat_id IN (SELECT value FROM json_each(?))", ids),
     contractOpen: count("SELECT COUNT(*) AS n FROM chat_goal_contracts WHERE goal_id = ? AND status IN ('active','blocked')", goalId),
   };
 }
@@ -125,7 +125,7 @@ export function closeGoal(goalId: string, outcome: GoalCloseOutcome, by: GoalClo
   const reason = (options.reason ?? by).slice(0, 200);
   const longRuns = require("./long-runs") as typeof import("./long-runs"); // eslint-disable-line @typescript-eslint/no-require-imports
   let runId: string | null = null;
-  let science = false;
+  let foreignRun = false;
   let runEnded = false;
   let contractEnded = false;
   let tasksEnded = 0;
@@ -136,8 +136,8 @@ export function closeGoal(goalId: string, outcome: GoalCloseOutcome, by: GoalClo
     const run = db.prepare("SELECT id, status, surface, root_chat_id, version FROM long_runs WHERE goal_id = ? LIMIT 1").get(id) as RunRow | undefined;
     const contract = db.prepare("SELECT chat_id, status FROM chat_goal_contracts WHERE goal_id = ?").get(id) as { chat_id: string; status: string } | undefined;
     runId = run?.id ?? null;
-    science = run?.surface === "science";
-    if (outcome === "completed" && !science && run?.status !== "completed") {
+    foreignRun = run !== undefined && !isKnownLongRunSurface(run.surface);
+    if (outcome === "completed" && !foreignRun && run?.status !== "completed") {
       const { getChatGoalRevision } = require("./chat-goals") as typeof import("./chat-goals"); // eslint-disable-line @typescript-eslint/no-require-imports
       if (getChatGoalRevision(id)?.lifecycle === "ongoing") throw new Error("goal_ongoing_cannot_complete");
       if (!(require("../long-run/goal-obligation-context") as typeof import("../long-run/goal-obligation-context")).currentGoalObligationsSatisfied(id)) { // eslint-disable-line @typescript-eslint/no-require-imports
@@ -147,12 +147,12 @@ export function closeGoal(goalId: string, outcome: GoalCloseOutcome, by: GoalClo
     const stamp = nowIso();
     const bound = (db.prepare("SELECT id FROM chats WHERE goal_id = ?").all(id) as Array<{ id: string }>).map((row) => row.id);
     chatIds = [...new Set([...bound, ...(run?.root_chat_id ? [run.root_chat_id] : []), ...(contract?.chat_id ? [contract.chat_id] : [])])];
-    // 1. the run, whatever its state (a Science run is a projection: never moved here)
-    if (run && !science && !LONG_RUN_TERMINAL_STATUSES.has(run.status)) {
+    // 1. the run, whatever its state (a run of a surface this app does not know: never moved here)
+    if (run && !foreignRun && !LONG_RUN_TERMINAL_STATUSES.has(run.status)) {
       runEnded = runEnded || longRuns.endLongRunInTransaction({ runId: run.id, from: run.status, to: outcome, by, reason, actorKind: options.actorKind ?? (ownerClose ? "user" : "host"), at: stamp });
     }
     // 2. its open tasks (a completed run with leftovers too: "no open work" is part of closed)
-    if (run && !science) tasksEnded += longRuns.endOpenTasksOfRun(run.id, stamp);
+    if (run && !foreignRun) tasksEnded += longRuns.endOpenTasksOfRun(run.id, stamp);
     // 3. the contract: active -> outcome; a blocked contract may only be cancelled (the rule the contract-only close had)
     if (contract) {
       const to = outcome === "completed" ? "completed" : "cancelled";
@@ -162,17 +162,17 @@ export function closeGoal(goalId: string, outcome: GoalCloseOutcome, by: GoalClo
       ).run(to, stamp, stamp, id, to).changes > 0;
     }
     // 4. every conversation that names the Goal stops naming it, and its continuous mode goes off (the Goal chip is honest)
-    if (!science && bound.length) {
+    if (!foreignRun && bound.length) {
       db.prepare("UPDATE chats SET goal_id = NULL, continuous_mode = 0, updated_at = ? WHERE goal_id = ?").run(stamp, id);
       unbound = [...new Set([...unbound, ...bound])];
-    } else if (science && bound.length) {
+    } else if (foreignRun && bound.length) {
       db.prepare("UPDATE chats SET goal_id = NULL, updated_at = ? WHERE goal_id = ?").run(stamp, id);
       unbound = [...new Set([...unbound, ...bound])];
     }
     // 5. no next look for the conversations of this Goal (the line is the conversation's: another live Goal run of the same conversation keeps it)
-    if (!science) for (const chat of chatIds) clearHarnessDueUnlessOtherGoalLive(db, chat, id);
+    if (!foreignRun) for (const chat of chatIds) clearHarnessDueUnlessOtherGoalLive(db, chat, id);
     // 6. the owner's stop: nothing queued behind the conversation's turn may start the stopped work again
-    if (by === "owner-stop" && !science) {
+    if (by === "owner-stop" && !foreignRun) {
       const { cancelQueuedSteersForChat } = require("./invocation-steers") as typeof import("./invocation-steers"); // eslint-disable-line @typescript-eslint/no-require-imports
       for (const chat of chatIds) cancelQueuedSteersForChat(chat, false, "goal-stopped");
     }
@@ -180,10 +180,10 @@ export function closeGoal(goalId: string, outcome: GoalCloseOutcome, by: GoalClo
   db.transaction(apply).immediate();
 
   // Read the state back. One repair pass (the unconditional statements again), one more read.
-  let residue = readResidue(id, runId, chatIds, by === "owner-stop", science);
+  let residue = readResidue(id, runId, chatIds, by === "owner-stop", foreignRun);
   if (!residueClean(residue)) {
     db.transaction(apply).immediate();
-    residue = readResidue(id, runId, chatIds, by === "owner-stop", science);
+    residue = readResidue(id, runId, chatIds, by === "owner-stop", foreignRun);
   }
   if (runEnded && runId) emitDesktopStoreChange({ entity: "long-run", id: runId });
   for (const chat of new Set([...unbound, ...chatIds])) emitDesktopStoreChange({ entity: "chat", id: chat });
@@ -198,21 +198,21 @@ const hasTable = (db: Db, name: string): boolean => Boolean(db.prepare("SELECT 1
 
 /**
  * The Goals that belong to this conversation alone: named by its link, by its contracts or by its run, and not named by another
- * conversation, not owned by another conversation's run, not a Science run. A Goal another conversation still holds is only detached
+ * conversation, not owned by another conversation's run, not a run of a surface this app does not know. A Goal another conversation still holds is only detached
  * from this one (its records stay with the other conversation).
  */
 export function goalsOwnedByChat(db: Db, chatId: string): string[] {
   const candidates = new Set<string>();
   for (const row of db.prepare("SELECT goal_id AS id FROM chats WHERE id = ? AND goal_id IS NOT NULL").all(chatId) as Array<{ id: string }>) candidates.add(row.id);
   for (const row of db.prepare("SELECT goal_id AS id FROM chat_goal_contracts WHERE chat_id = ?").all(chatId) as Array<{ id: string }>) candidates.add(row.id);
-  for (const row of db.prepare("SELECT goal_id AS id FROM long_runs WHERE root_chat_id = ? AND surface <> 'science'").all(chatId) as Array<{ id: string }>) candidates.add(row.id);
+  for (const row of db.prepare(`SELECT goal_id AS id FROM long_runs WHERE root_chat_id = ? AND ${KNOWN_LONG_RUN_SURFACE_SQL}`).all(chatId) as Array<{ id: string }>) candidates.add(row.id);
   const owned: string[] = [];
   for (const goal of candidates) {
     const otherChat = db.prepare("SELECT 1 FROM chats WHERE goal_id = ? AND id <> ? LIMIT 1").get(goal, chatId);
     const otherContract = db.prepare("SELECT 1 FROM chat_goal_contracts WHERE goal_id = ? AND chat_id <> ? LIMIT 1").get(goal, chatId);
     const run = db.prepare("SELECT root_chat_id, surface FROM long_runs WHERE goal_id = ? LIMIT 1").get(goal) as { root_chat_id: string | null; surface: string } | undefined;
     if (otherChat || otherContract) continue;
-    if (run && (run.surface === "science" || (run.root_chat_id !== null && run.root_chat_id !== chatId))) continue;
+    if (run && (!isKnownLongRunSurface(run.surface) || (run.root_chat_id !== null && run.root_chat_id !== chatId))) continue;
     owned.push(goal);
   }
   return owned;
@@ -223,13 +223,13 @@ export interface GoalRecordPurge { goals: number; runs: number; planRows: number
 /**
  * Deletes the records of these Goals (closed by the caller first): the run and, by cascade, its events, tasks, workers, attempts,
  * messages, receipts and domain bindings; the plan tree, its decisions and mutation counters; the KPIs, samples and states; the
- * episode captures. Runs inside the caller's transaction. A table an older store lacks is skipped. Never touches a Science run.
+ * episode captures. Runs inside the caller's transaction. A table an older store lacks is skipped. Never touches a run of a surface this app does not know.
  */
 export function purgeGoalRecords(db: Db, goalIds: readonly string[], options: { detachHeavy?: boolean } = {}): GoalRecordPurge & { detached?: number } {
   const out: GoalRecordPurge & { detached?: number } = { goals: 0, runs: 0, planRows: 0, kpiRows: 0, episodeRows: 0, automationsOff: 0 };
   for (const goal of goalIds) {
     const run = db.prepare("SELECT id, surface FROM long_runs WHERE goal_id = ? LIMIT 1").get(goal) as { id: string; surface: string } | undefined;
-    if (run?.surface === "science") continue;
+    if (run && !isKnownLongRunSurface(run.surface)) continue;
     out.goals += 1;
     // a continuation automation of a Goal that no longer exists must not fire: it is switched off (the owner's own list keeps it)
     if (hasTable(db, "automations")) {
@@ -258,10 +258,10 @@ export function purgeGoalRecords(db: Db, goalIds: readonly string[], options: { 
       const ledgers = require("../storage/deleted-chat-ledgers") as typeof import("../storage/deleted-chat-ledgers"); // eslint-disable-line @typescript-eslint/no-require-imports
       const closed = db.prepare("SELECT 1 FROM long_runs WHERE id = ? AND status IN ('completed','failed','cancelled')").get(run.id);
       if (options.detachHeavy && closed && ledgers.runLedgerIsHeavy(db, run.id)) {
-        out.runs += db.prepare("UPDATE long_runs SET goal_id = ? WHERE id = ? AND surface <> 'science'").run(ledgers.deletedGoalId(run.id), run.id).changes;
+        out.runs += db.prepare(`UPDATE long_runs SET goal_id = ? WHERE id = ? AND ${KNOWN_LONG_RUN_SURFACE_SQL}`).run(ledgers.deletedGoalId(run.id), run.id).changes;
         out.detached = (out.detached ?? 0) + 1;
         ledgers.noteLedgerDetached();
-      } else out.runs += db.prepare("DELETE FROM long_runs WHERE id = ? AND surface <> 'science'").run(run.id).changes; // cascade: events, tasks, workers, ...
+      } else out.runs += db.prepare(`DELETE FROM long_runs WHERE id = ? AND ${KNOWN_LONG_RUN_SURFACE_SQL}`).run(run.id).changes; // cascade: events, tasks, workers, ...
     }
     db.prepare("DELETE FROM chat_goal_contracts WHERE goal_id = ?").run(goal); // cascade: revisions
   }

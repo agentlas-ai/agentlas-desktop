@@ -17,7 +17,6 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { SESSION_CHECKPOINTS_KEPT, SESSION_FILE_ROW_DAYS } from "../storage/db-retention-policy";
 
-export const SESSION_FILE = "session.sqlite";
 export const SESSION_SCHEMA_VERSION = "1";
 /** 쓰기 잠금을 기다리는 시간. 길게 기다리지 않는다 — 못 쓰면 save 는 뿌리에 저장한다(옛 길). */
 export const SESSION_LOCK_WAIT_MS = 100;

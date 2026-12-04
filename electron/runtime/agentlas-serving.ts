@@ -52,7 +52,6 @@ import { schemaFallbackPromptPart, observationSystemWithSchema } from "../../sha
 import { cumulativeSurfaceGateText, httpRetryAfterHint, markRefusedBeforeDispatch, wrapSystemPrompt } from "./runner";
 import { tStatus } from "./status-i18n";
 import { createToolLoopProgress, createToolLoopUsage, prepareMainToolLoop, runMainToolDispatch, runOffersWebTools } from "./local-tool-loop";
-import { assertScienceRecoveryRequest } from "../science-host/recovery-authority";
 import { fetchWithReconnect } from "./reconnecting-fetch";
 import { apiSilenceError } from "./api-silence-fetch";
 import { serverFailure, serverFailureCodeForStatus, serverFailureResendDelayMs, serverResendHintNote, SERVER_FAILURE_CONSECUTIVE_RESENDS, waitForServerResend } from "./provider-overload";
@@ -123,7 +122,6 @@ function turnsFor(req: RunnerRequest, events: RunnerEvents, outputReserve: numbe
       undefined,
       req.surfaceGate,
       undefined,
-      req.sciencePromptProfile,
       req.judgmentOnly === true ? "host-judgment" : undefined,
       req.outputSchema ? [schemaFallbackPromptPart(req.outputSchema.schema)] : undefined,
       req.systemPromptComposition,
@@ -493,7 +491,7 @@ async function runAgentlasServingWithTools(
   const effectDeliveries: Array<{result: object; projection: {id: string; text: string; isError: boolean}; wireEntry: object}> = [];
   if (tools.length < 1) {
     // A granted MCP config that yields nothing is a broken grant, not a chat turn.
-    if (req.mcpConfigPath) throw markRefusedBeforeDispatch(new Error("science_tool_inventory_unavailable"));
+    if (req.mcpConfigPath) throw markRefusedBeforeDispatch(new Error("granted_tool_inventory_unavailable"));
     return null;
   }
   const originalByAlias = new Map<string, string>();
@@ -716,9 +714,6 @@ async function runAgentlasServingWithTools(
 }
 
 export const runAgentlasServing: Runner = async (req, events): Promise<RunnerResult> => {
-  // A recovery grant must still match the exact fresh request at the provider
-  // boundary, before authentication, prompt construction or a charged call.
-  assertScienceRecoveryRequest(req, "agentlas");
   const cookie = getSessionCookieHeader() ?? managedOneAuthenticationEpoch("serving");
   if (!cookie) return assertCurrentHistoryRunnerResult({ text: "", ownerControlTerminal: "uncertain", turnDelivery: "not-dispatched", failure: { kind: "auth", runtime: "agentlas", source: "marker",
     providerCode: "sign_in_required", message: signInRequired(req.locale).message } });

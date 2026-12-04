@@ -6,7 +6,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { app } from "electron";
 import { userDataPath } from "../runtime-paths";
 import { detachedSpawnOpts, killCliTree, spawnCli, trackRunChild, withCliPath } from "../runtime/exec";
 import { nativeCliCandidates } from "../runtime/native-cli";
@@ -229,24 +228,6 @@ async function runCodexImage(prompt: string, target: string, inputImage?: string
   });
 }
 
-async function runGeminiImage(prompt: string, target: string, apiKey: string): Promise<boolean> {
-  try {
-    const { GoogleGenAI } = await import("@google/genai");
-    const ai = new GoogleGenAI({ apiKey });
-    const r = await ai.models.generateImages({
-      model: "imagen-4.0-generate-001",
-      prompt,
-      config: { numberOfImages: 1, aspectRatio: "16:9", imageSize: "1K" },
-    });
-    const bytes = r.generatedImages?.[0]?.image?.imageBytes;
-    if (!bytes) return false;
-    fs.writeFileSync(target, Buffer.from(bytes, "base64"));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Antigravity CLI(agy) 나노바나나(Nano Banana / Gemini image) — 키리스(Google OAuth).
  * 앱에 Antigravity를 연결한 사용자면 누구나 키 없이 이미지 생성. 이 시도의 전용 폴더를 --add-dir 작업 공간으로 주고,
@@ -438,29 +419,6 @@ export async function editImage(model: Exclude<ImageModel, "grok">, imagePath: s
     return { ok: false, reason: allEnginesUnavailableReason(tried) };
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message.slice(0, 200) : String(e) };
-  }
-}
-
-/**
- * Remove one generated source after its bytes have been copied into the
- * durable chat attachment store. The path is accepted only inside the
- * app-owned multimodal root and only when it is a private regular file.
- */
-export function removeGeneratedImageArtifact(filePath: string): boolean {
-  try {
-    const root = fs.realpathSync.native(path.resolve(userDataPath("multimodal-images")));
-    const candidate = path.resolve(filePath);
-    const relative = path.relative(root, candidate);
-    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
-    const stat = fs.lstatSync(candidate, { bigint: true });
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1n) return false;
-    fs.unlinkSync(candidate);
-    // Its attempt folder (job-*) goes too once nothing else is left in it.
-    const parent = path.dirname(candidate);
-    if (parent !== root && path.dirname(parent) === root && path.basename(parent).startsWith("job-")) dropEmptyAttemptDir(parent);
-    return true;
-  } catch {
-    return false;
   }
 }
 

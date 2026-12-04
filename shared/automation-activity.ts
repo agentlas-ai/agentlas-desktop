@@ -151,7 +151,7 @@ export function automationToolFamily(toolName: string): AutomationToolFamily {
   if (/get_current_time|current[_-]?time|\btime\b/.test(leaf) || /agentlas-time/.test(name)) return "time";
   if (isCommandTool(leaf) || /^(bash|shell|exec_command|terminal)$/.test(leaf)) return "shell";
   if (/web[_-]?search|websearch|webfetch|web[_-]?fetch|^fetch$|^search/.test(leaf)) return "web";
-  if (/workforce|hephaestus|hub_invoke|agentlas_call|delegate/.test(name)) return "agent";
+  if (/workforce|hephaestus|delegate/.test(name)) return "agent";
   const action = classifyTool(leaf);
   if (action === "file" || action === "read") return "file";
   return "other";
@@ -458,10 +458,6 @@ export function automationOutwardSummary(outward: AutomationRunDigest["outward"]
   const parts = OUTWARD_ORDER.filter((kind) => (outward[kind] ?? 0) > 0)
     .map((kind) => locale === "ko" ? `${OUTWARD_WORDS[kind].ko} ${outward[kind]}회` : `${outward[kind]} ${OUTWARD_WORDS[kind].en}`);
   return parts.join(", ");
-}
-
-export function automationOutwardWord(kind: AutomationOutwardKind, locale: "ko" | "en"): string {
-  return locale === "ko" ? OUTWARD_WORDS[kind].ko : OUTWARD_WORDS[kind].en;
 }
 
 /** One line per action row — the work block's verbs ("페이지 읽음", "실행함", "웹 검색함"). */

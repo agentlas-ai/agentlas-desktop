@@ -31,7 +31,7 @@ export function prepareCheckpointContinuation(checkpoint: LongRunTaskCheckpoint,
   const recoveryDiagnostics: string[] = [];
   const run = getLongRunByGoalId(checkpoint.goalId);
   const revision = getChatGoalRevision(checkpoint.goalId);
-  if (!run || run.surface === "science" || !run.rootChatId || !revision
+  if (!run || !run.rootChatId || !revision
     || checkpoint.schemaVersion !== "agentlas.task-checkpoint.v2" || checkpoint.capsule.runId !== run.id
     || checkpoint.goalRevision !== revision.revision || checkpoint.goalRevision !== getLongRunGoalRevisionBinding(run.id)?.revision
     || revision.chatId !== run.rootChatId) throw new Error("checkpoint_goal_revision_changed");

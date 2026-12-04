@@ -48,17 +48,6 @@ function standardRouterPath(slug: string): string {
   return path.join(pluginsRoot(), slug, "skills", "index", "SKILL.md");
 }
 
-/** First sentence of a router description, capped, so a long routing essay is not repeated on every request. */
-export function shortPluginSummary(description: string, maxChars = 120): string {
-  const flat = description.replace(/\s+/g, " ").trim();
-  if (!flat) return "";
-  const sentence = /^.*?[.!?。](?=\s|$)/.exec(flat)?.[0] ?? flat;
-  if (sentence.length <= maxChars) return sentence;
-  const cut = sentence.slice(0, maxChars);
-  const at = cut.lastIndexOf(" ");
-  return `${(at > maxChars * 0.6 ? cut.slice(0, at) : cut).replace(/[,;:\s]+$/, "")}…`;
-}
-
 function readPlugin(dir: string): InstalledPlugin | null {
   try {
     const manifestRaw = fs.readFileSync(path.join(dir, "plugin.json"), "utf8").replace(/^﻿/, "");

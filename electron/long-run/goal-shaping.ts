@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { fixedPurposePrompt, purposePrompt } from "../runtime/purpose-prompts";
 /**
- * 골 구조 판단 → 계획 → 실행 연결(One·Work 공통, ownsHostGoalLoop).
+ * 골 구조 판단 → 계획 → 실행 연결(One·Work 공통).
  * docs/2026-09-24-PLAN-persistent-autonomy-foundation.md "골 구조 판단" S-4.
  *
  * 1) 목표가 만들어지거나 목적이 개정되면(= 그 개정에 모양 판단이 없으면) **그 턴을 시작하기 전에** 가장 강한 계획 모델이
@@ -67,7 +67,6 @@ import {
 } from "../store/goal-plans";
 import { getChatGoalRevision } from "../store/chat-goals";
 import { getLongRunByGoalId, longRunOwnerHold } from "../store/long-runs";
-import { ownsHostGoalLoop } from "./host-goal-surface";
 import { currentUiLocale } from "../ui-locale";
 import { AGENTLAS_TURN_TOOLS } from "../turn-tools/mcp-server";
 import { UNCERTAIN_EFFECT_POLICY } from "../../shared/uncertain-effect-policy";
@@ -223,7 +222,7 @@ function tacticFacts(plan: LiveGoalPlan): Record<string, unknown> {
 }
 
 /**
- * 이 턴을 시작하기 전에 모양을 보장한다. One·Work 목표만(Science 는 자기 소유자가 있다).
+ * 이 턴을 시작하기 전에 모양을 보장한다. One·Work 목표만.
  * 반환: 지금 쓸 계획(판단 실패면 폴백 계획), 또는 대상이 아니면 null.
  */
 export async function ensureGoalShapeBeforeTurn(input: {
@@ -244,7 +243,7 @@ export async function ensureGoalShapeBeforeTurn(input: {
   locale?: "ko" | "en";
 }): Promise<LiveGoalPlan | null> {
   const run = getLongRunByGoalId(input.goalId);
-  if (!run || !ownsHostGoalLoop(run.surface)) return null;
+  if (!run) return null;
   // One planner call per goal at a time. A turn start, the panel's "나누기" and the panel's own re-division after a goal
   // revision can all ask at once; a second caller waits and then reads what the first saved instead of judging again
   // (a second plan_seq would also leave the first caller's turn holding a plan that no longer exists).

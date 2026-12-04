@@ -1,7 +1,6 @@
 import { fixedPurposePrompt, purposePrompt } from "../runtime/purpose-prompts";
 import { durableEvidenceUnavailableSentence } from "./verification-wording";
 import { composeDeclaredPrompt, type DeclaredPromptPart } from "../runtime/prompt-order";
-import { ownsHostGoalLoop } from "./host-goal-surface";
 import { currentBrowserDownloadProofs } from "./download-proof";
 import { currentBuiltinFileProofs } from "./file-proof";
 import { collectCurrentExecutionProofs } from "./execution-proof";
@@ -92,7 +91,7 @@ export function finishVerifiedOngoingOneCycle(input: {
     const run = getLongRunByGoalId(input.goalId);
     const revision = getChatGoalRevision(input.goalId);
     const checkpoint = latestTaskCheckpoint(input.goalId);
-    if (!run || !ownsHostGoalLoop(run.surface) || run.status !== "running"
+    if (!run || run.status !== "running"
       || !revision || revision.lifecycle !== "ongoing"
       || getLongRunGoalRevisionBinding(run.id)?.revision !== revision.revision
       || checkpoint?.checkpointId !== input.checkpoint.checkpointId
@@ -1704,19 +1703,13 @@ export async function verifyGoalCompletionClaim(input: {
     let cycleCheckpointId: string | null = null;
     if (disposition === "cycle_completed" && !input.background) {
       if (!input.invocationRunId) throw new Error("goal_wait_attempt_missing");
-      if (ownsHostGoalLoop(run.surface)) {
-        if (!checkpoint) throw new Error("one_goal_episode_checkpoint_changed");
-        const cycle = finishVerifiedOngoingOneCycle({ goalId: input.goalId,
-          invocationRunId: input.invocationRunId, checkpoint,
-          hasTransientAttachments: input.hasTransientAttachments, now: nextCycleNow });
-        if (cycle.blocked) return { runId: run.id, verifierWorkerId: workerId, verdicts: checkpointVerdicts,
-          completed: false, disposition: "blocked" as const, checkpointId: cycle.checkpointId };
-        cycleCheckpointId = cycle.checkpointId;
-      } else {
-        const wait = registerOngoingGoalCycle({ goalId: input.goalId, invocationRunId: input.invocationRunId,
-          hasTransientAttachments: input.hasTransientAttachments, now: nextCycleNow });
-        cycleCheckpointId = wait.checkpointId;
-      }
+      if (!checkpoint) throw new Error("one_goal_episode_checkpoint_changed");
+      const cycle = finishVerifiedOngoingOneCycle({ goalId: input.goalId,
+        invocationRunId: input.invocationRunId, checkpoint,
+        hasTransientAttachments: input.hasTransientAttachments, now: nextCycleNow });
+      if (cycle.blocked) return { runId: run.id, verifierWorkerId: workerId, verdicts: checkpointVerdicts,
+        completed: false, disposition: "blocked" as const, checkpointId: cycle.checkpointId };
+      cycleCheckpointId = cycle.checkpointId;
     }
     return { runId: run.id, verifierWorkerId: workerId, verdicts: checkpointVerdicts, completed, disposition,
       checkpointId: cycleCheckpointId ?? checkpoint?.checkpointId ?? null };

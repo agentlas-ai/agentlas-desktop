@@ -5,9 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { tFor, useT } from "@/lib/i18n";
 import { useDismissibleLayer } from "@/lib/use-dismissible-layer";
 import { OneBrandMark } from "./OneBrand";
-import { IconApps, IconBrain, IconChevronDown, IconDownload, IconPower } from "@/components/Icon";
-import { requestScienceInstall, SCIENCE_INSTALL_DISCOVERY_ENABLED } from "@/lib/science-install-entry";
-import { scienceCoreInstalled, scienceCoreReady, useScienceSuiteStatus } from "@/lib/use-science-suite-status";
+import { IconApps, IconChevronDown } from "@/components/Icon";
 import { AttentionDot } from "@/components/AttentionDot";
 import { attentionLabel, openAttentionEntry, useAttention, type AttentionChatEntry } from "@/lib/attention";
 import styles from "./ProductModeMenu.module.css";
@@ -21,19 +19,11 @@ export function ProductModeMenu({
   compact = false,
   darkText = false,
   locale: localeOverride,
-  onMenuExtentChange,
-  closeOnWindowBlur = false,
 }: {
-  current: "one" | "work" | "science";
+  current: "one" | "work";
   compact?: boolean;
   darkText?: boolean;
   locale?: "ko" | "en";
-  /** Bottom edge of the open list in viewport pixels (0 when closed). A host that has a native view below the header
-   *  uses it to make room: native views paint above every renderer overlay, so a dropdown that reaches into the view's
-   *  area is invisible (Science, 2026-10-11). */
-  onMenuExtentChange?: (bottom: number) => void;
-  /** Close when the window loses focus, because clicks inside a native view never reach the renderer's outside-click handler. */
-  closeOnWindowBlur?: boolean;
 }) {
   const { locale } = useT();
   const router = useRouter();
@@ -58,9 +48,6 @@ export function ProductModeMenu({
         : (activeLocale === "ko" ? "제목 없는 대화" : "Untitled conversation"));
   const [open, setOpen] = useState(false);
   const oneHref = PERSONAL_ONE_ROUTE;
-  const scienceSuite = useScienceSuiteStatus();
-  const scienceAvailable = current === "science" || scienceCoreReady(scienceSuite);
-  const scienceInstalled = current === "science" || scienceCoreInstalled(scienceSuite);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const keyboardOpenRef = useRef(false);
@@ -72,22 +59,6 @@ export function ProductModeMenu({
     dismissOnFocusLeave: true,
   });
   useEffect(() => {
-    if (!onMenuExtentChange) return;
-    const menu = menuRef.current;
-    if (!open || !menu) { onMenuExtentChange(0); return; }
-    const report = () => onMenuExtentChange(Math.ceil(menu.getBoundingClientRect().bottom));
-    report();
-    const observer = new ResizeObserver(report);
-    observer.observe(menu);
-    return () => { observer.disconnect(); onMenuExtentChange(0); };
-  }, [open, onMenuExtentChange]);
-  useEffect(() => {
-    if (!open || !closeOnWindowBlur) return;
-    const close = () => setOpen(false);
-    window.addEventListener("blur", close);
-    return () => window.removeEventListener("blur", close);
-  }, [open, closeOnWindowBlur]);
-  useEffect(() => {
     if (!open || !keyboardOpenRef.current) return;
     keyboardOpenRef.current = false;
     requestAnimationFrame(() => {
@@ -96,7 +67,7 @@ export function ProductModeMenu({
       (activeItem ?? items?.[0])?.focus();
     });
   }, [open]);
-  const productName = current === "one" ? "Agentlas One" : current === "science" ? "Agentlas Science" : "Agentlas Work";
+  const productName = current === "one" ? "Agentlas One" : "Agentlas Work";
 
   const navigate = (href: string) => {
     setOpen(false);
@@ -127,15 +98,6 @@ export function ProductModeMenu({
     setOpen(nextOpen);
   };
 
-  const openScience = () => {
-    setOpen(false);
-    if (scienceAvailable) {
-      router.push("/science");
-      return;
-    }
-    requestScienceInstall();
-  };
-
   return (
     <div className={`${styles.root} ${compact ? styles.compact : ""} ${darkText ? styles.dark : ""}`} data-product-mode-menu={current}>
       <button
@@ -161,7 +123,7 @@ export function ProductModeMenu({
         // never shows it while aria-expanded is true. The open trigger also asks for no title. aria-label keeps the name.
         title={open ? undefined : tFor(activeLocale, "one.mode.switch_title")}
       >
-        {compact && (current === "one" ? <OneBrandMark size="small" /> : current === "science" ? <span className={styles.mark} aria-hidden="true"><IconBrain size={16} /></span> : <span className={styles.mark} aria-hidden="true"><IconApps size={15} /></span>)}
+        {compact && (current === "one" ? <OneBrandMark size="small" /> : <span className={styles.mark} aria-hidden="true"><IconApps size={15} /></span>)}
         <span className={styles.copy}>
           <strong>{productName}</strong>
         </span>
@@ -208,45 +170,12 @@ export function ProductModeMenu({
             <span className={styles.optionCopy}><strong>Work</strong><AttentionDot counts={attention.bySurface.work} locale={activeLocale} className={styles.optionDot} testId="product-mode-attention-work" /><small id="agentlas-product-mode-work-help">{tFor(activeLocale, "one.mode.work_sub")}</small></span>
             {current === "work" && <span className={styles.check} aria-hidden="true">✓</span>}
           </button>
-          {(scienceAvailable || SCIENCE_INSTALL_DISCOVERY_ENABLED) && (
-            <button
-              id="agentlas-product-mode-science"
-              className={styles.option}
-              type="button"
-              role="menuitem"
-              aria-label={surfaceLabel("Science", attention.bySurface.science)}
-              aria-describedby="agentlas-product-mode-science-help"
-              aria-current={current === "science" ? "page" : undefined}
-              onClick={openScience}
-              onKeyDown={(event) => handleOptionKeyDown(event, openScience)}
-            >
-              <span className={styles.optionIcon} aria-hidden="true"><IconBrain size={18} /></span>
-              <span className={styles.optionCopy}>
-                <strong>Science</strong>
-                <AttentionDot counts={attention.bySurface.science} locale={activeLocale} className={styles.optionDot} testId="product-mode-attention-science" />
-                <small id="agentlas-product-mode-science-help">
-                  {scienceAvailable
-                    ? tFor(activeLocale, "one.mode.science_sub")
-                    : scienceInstalled
-                      ? (activeLocale === "ko" ? "켜기 필요" : "Enable required")
-                      : (activeLocale === "ko" ? "다운로드 필요" : "Download required")}
-                </small>
-              </span>
-              {current === "science"
-                ? <span className={styles.check} aria-hidden="true">✓</span>
-                : !scienceAvailable && (
-                  <span className={styles.statusIcon} aria-hidden="true">
-                    {scienceInstalled ? <IconPower size={14} /> : <IconDownload size={14} />}
-                  </span>
-                )}
-            </button>
-          )}
           {attention.entries.length > 0 && (
             <>
               <div className={styles.attentionHead} role="presentation">{activeLocale === "ko" ? "확인이 필요한 곳" : "Needs you"}</div>
               {attention.entries.slice(0, 6).map((entry) => {
                 const title = entryTitle(entry);
-                const where = entry.surface === "one" ? "One" : entry.surface === "science" ? "Science" : entry.surface === "work" ? "Work" : "";
+                const where = entry.surface === "one" ? "One" : entry.surface === "work" ? "Work" : "";
                 return (
                   <button
                     key={`${entry.chatId ?? entry.href ?? "orphan"}:${title}`}

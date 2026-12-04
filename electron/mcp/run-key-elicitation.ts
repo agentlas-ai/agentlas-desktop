@@ -338,11 +338,6 @@ async function resolveHostedRunKeyWithStoredName(runId: string, toolId: string, 
   return { ok: true, resolved: await deliverHosted(runId, hosted, "provided") };
 }
 
-/** Test/diagnostic surface: is a key window pending for this run? */
-export function hasPendingRunKeyElicitation(runId: string): boolean {
-  return pendingByRunId.has(runId);
-}
-
 /** Honest fallback block for tools that stay locked. English on purpose — it
  *  joins the English auto-selection system prompt. */
 export function buildDeclinedKeyFallbackPrompt(

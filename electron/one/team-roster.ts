@@ -15,7 +15,7 @@ const PERSONAL_SLUGS: ReadonlySet<string> = new Set(["agentlas-one", "agentlas-o
  * still an agent the owner can ask for. Whether an agent may be used is not decided here: that is `agentUsability` (agents/usability.ts), the one question every
  * place asks; this file only reads who exists and joins the seat (when there is one) for the work status.
  *
- * Not on the roster: the personal agent itself (the assistant, never a room member), the built-in agents (Finance, Science, the curator... have no character and
+ * Not on the roster: the personal agent itself (O5: the assistant, never a room member), the built-in agents (Finance, the curator ... have no character and
  * no place in a chat of the owner's), a hidden or background row, a team's internal member (it is run through its team), a team package.
  * The list is a read: it writes nothing and calls no model.
  */

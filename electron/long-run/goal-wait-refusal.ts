@@ -117,20 +117,3 @@ export function finiteGoalTimerRefusalMessage(locale: "ko" | "en", intent: GoalW
     ? `이 목표는 마감 없이 한 번 끝내는 목표라 ${date ? `${date} ` : ""}재확인 예약${next ? `(“${next}”)` : ""}은 걸지 않았어요. 목표를 닫는 건 아니에요: 이번 턴은 지금까지의 결과로 검증하고, 아직 끝나지 않았으면 목표의 다음 회차에 이어갑니다.`
     : `This goal is a one-time goal without a deadline, so the ${date ? `${date} ` : ""}follow-up${next ? ` ("${next}")` : ""} was not scheduled. The goal is not closed: this turn is verified against the results so far, and if the goal is not done it continues at its next cycle.`;
 }
-
-/**
- * The automatic-goal retry cap's owner notice, named after what actually stopped the Goal. The old single
- * sentence ("I checked twice and could not confirm the result") was shown on 2026-09-27 for a Goal whose
- * only problem was a refused follow-up timer — nothing had been left unconfirmed.
- */
-export function cappedGoalOwnerReviewMessage(blockedReason: string | null | undefined, locale: "ko" | "en"): string {
-  const ko = locale === "ko";
-  if (blockedReason === "goal_wait_ongoing_authority_required") {
-    return ko
-      ? "이 목표는 한 번에 끝내는 작업이라 에이전트가 요청한 나중 재확인(시간 예약)을 걸 수 없어 여기서 멈췄어요. 결과물은 위에 있어요. 목표를 완료로 닫은 뒤, 계속 추적하길 원하시면 \"멈추라고 할 때까지 매주 확인하고 이어가줘\"처럼 보내 주세요. 멈출 때까지 도는 목표로 새로 잡습니다."
-      : "This goal is a one-time task, so the later follow-up check the agent asked for could not be scheduled, and it stopped here. The results are above. Close the goal as complete; then, to keep tracking, send something like \"Check every week and keep going until I say stop\" — that starts a goal that runs until you stop it.";
-  }
-  return ko
-    ? "자동 재시도 한도에 도달했고 아직 검증을 통과한 결과가 없어 여기서 멈췄어요. 부족한 점이나 방향을 답장으로 알려 주거나 재개를 누르면 이어서 할게요."
-    : "The automatic retry limit was reached and no result has passed verification yet, so I stopped here. Reply with what is missing or which way to go, or press Resume, and I will continue.";
-}

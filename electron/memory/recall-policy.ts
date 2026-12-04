@@ -88,7 +88,5 @@ export function allowsOrdinaryMemoryRecall(row:MemoryRecallPolicyRow,scope:Memor
   const target=a.receiver;
   if(exact(target,["kind","appId","projectId","actorId"])&&target.kind==="agent-app")return target.projectId===scope.projectId
     &&target.actorId===scope.agentId&&scope.visibilityDomain===`agent-app:${target.appId}`;
-  if(exact(target,["kind","lifeId","organism","actorId"])&&target.kind==="alive-controller")return target.actorId===scope.agentId
-    &&scope.visibilityDomain===`alive-decision:${target.organism}:${target.lifeId}`;
   return false;
 }

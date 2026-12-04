@@ -1,7 +1,6 @@
 import { getDb } from "../store/db";
 import { getChatGoalRevision } from "../store/chat-goals";
 import { appendLongRunEvent, getLongRunByGoalId, getLongRunGoalRevisionBinding, longRunOwnerHold, recordLongRunCycle, transitionLongRun } from "../store/long-runs";
-import { ownsHostGoalLoop } from "./host-goal-surface";
 import { latestTaskCheckpoint } from "./checkpoint";
 import { observeOngoingOneGoalProgress } from "./goal-progress";
 import { latestGoalWaitSubscription, registerOngoingGoalCycle } from "./wait-subscriptions";
@@ -26,7 +25,7 @@ function messageCursor(chatId: string): number {
 
 export function captureNativeGoalEpisode(goalId: string, chatId: string, invocationRunId: string): NativeGoalEpisodeBinding | null {
   const run = getLongRunByGoalId(goalId), revision = getChatGoalRevision(goalId);
-  if (!run || !ownsHostGoalLoop(run.surface) || run.status !== "running" || run.rootChatId !== chatId
+  if (!run || run.status !== "running" || run.rootChatId !== chatId
     || !revision || revision.lifecycle !== "ongoing" || chatBinding(chatId)?.goal_id !== goalId
     || getLongRunGoalRevisionBinding(run.id)?.revision !== revision.revision || longRunOwnerHold(run.id)) return null;
   return { schemaVersion: "agentlas.native-goal-episode.v1", reason: "terminal_receipt_required",
@@ -46,7 +45,7 @@ export function settleNativeGoalEpisode(binding: NativeGoalEpisodeBinding, input
       JOIN long_run_workers w ON w.id=a.worker_id AND w.run_id=a.run_id
       WHERE a.run_id=? AND w.role='controller' ORDER BY a.rowid DESC LIMIT 1`)
       .get(binding.runId) as { invocation_run_id: string | null } | undefined;
-    if (!run || run.id !== binding.runId || !ownsHostGoalLoop(run.surface) || run.status !== "running"
+    if (!run || run.id !== binding.runId || run.status !== "running"
       || run.rootChatId !== binding.chatId || !revision || revision.lifecycle !== "ongoing"
       || revision.revision !== binding.goalRevision || getLongRunGoalRevisionBinding(run.id)?.revision !== binding.goalRevision
       || chatBinding(binding.chatId)?.goal_id !== binding.goalId || longRunOwnerHold(run.id)

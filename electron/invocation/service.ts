@@ -51,7 +51,6 @@ import { runtimeFailureBlocksNextAutomaticTurn } from "../../shared/runtime-turn
 import { captureGoalEpisode, applyGoalEpisodeRest, drainGoalEpisodeNotices,
   captureGoalProducerAdmission, admitGoalProducer, assertGoalProducerDispatch, latestGoalEpisodeProducer, type GoalProducerAdmission } from "../long-run/episode-disposition";
 import { latestGoalWaitSubscription, goalWaitContinuationPermission, registerGoalWaitSubscription, registerOngoingGoalCycle, restoreGoalWaitAfterUndispatchedStart, supersedeGoalWaitForInvocation, type GoalWaitDispatch } from "../long-run/wait-subscriptions";
-import { recordGoalWaitProposal } from "../long-run/goal-wait-proposal";
 import { automaticGoalClosesOnFirstQuestion, automaticGoalClosesWhenIdle } from "../long-run/auto-goal-quiescence";
 import { boundedWaitRefusalCause } from "../long-run/wait-refusal-cause";
 import type { ParsedGoalWait } from "../long-run/wait-emitter";
@@ -179,16 +178,13 @@ import { validatedRunnerNativeControlState, markRefusedBeforeDispatch, outwardFa
 import { innermostTypedCode, STORE_BUSY_CODE } from "../../shared/turn-settlement";
 import { canonicalFinalBody, confirmDurableAssistantResult } from "./durable-result";
 import { runWithStoreBusyRetry } from "../store/store-busy-retry";
-import { scienceTurnPayload } from "../store/science-turn-ledger";
 import {
   getInvocationRunReceipt,
   getLatestInvocationRunReceipt,
   hasInvocationRunReceipt,
   recordMcpInvocationEvent,
   recordRunEvent,
-  recordScienceRuntimeOutboxEvent,
   runFailedByHostInternalException,
-  type ScienceRuntimeOutboxEvent,
   USER_STEERING_EVENT_KIND,
   tryRecordFailureEvent,
   tryRecordRunEvent,
@@ -370,8 +366,6 @@ export interface InvocationEventEnvelope {
   runId: string;
   chatId: string;
   event: McpInvocationEvent;
-  /** Present only for Main-owned Science runs after the Desktop outbox commit. */
-  scienceDelivery?: ScienceRuntimeOutboxEvent;
 }
 
 export interface InvocationAttachResult {
@@ -3598,11 +3592,6 @@ export class InvocationService {
     );
     // The runner boundary binds a provider call to the chat's Goal by chat alone; the Goal the owner just left on pause is not this turn's.
     if (ownerCardHeldGoal) markOrdinaryGoalTurn(runId);
-    // This is a host decision, never a request field. Old runs without proof stay unknown.
-    const {recordScienceHostRun, scienceWorkRunBlocked, scienceWorkRunHasDesktopProof} = require("../one/science-reply-origin") as typeof import("../one/science-reply-origin");
-    const scienceSurface = executionContext?.source === "mobile" || scienceWorkRunBlocked(getDb(), req.chatId, runId)
-      ? "mobile" : executionContext?.source === "science" || scienceWorkRunHasDesktopProof(getDb(),req.chatId,runId) || (!executionContext?.source && req.promptOrigin !== "system") ? "desktop" : "unknown";
-    recordScienceHostRun(getDb(), req.chatId, runId, scienceSurface);
     // 효과 관찰 실행(Main 발행 표)은 정확히 그 번호·그 대화·읽기 전용으로만 돈다 — 요청 본문이
     // 아니라 Main 이 들고 있는 표로 판정하고, 조금이라도 어긋나면 디스패치 전에 거절한다.
     const effectObservation = effectObservationTicket(req.runId);
@@ -3614,8 +3603,7 @@ export class InvocationService {
     const runWorkspaceBinding = workspaceBinding
       ? immutableWorkspaceBinding(workspaceBinding)
       : undefined;
-    // A workspace capability is not necessarily a Mobile surface. Science
-    // keeps its local persistence/projection while sharing directory identity checks.
+    // A workspace capability is not necessarily a Mobile surface.
     const remoteWorkspaceBinding = Boolean(runWorkspaceBinding
       && isRemoteInvocationWorkspaceBindingSource(runWorkspaceBinding.source));
     const controller = nativeController ?? new AbortController();
@@ -3855,7 +3843,7 @@ export class InvocationService {
       chat.originSurface === "work"
       && !workspaceBinding
       && req.agentAppMode !== true
-      && !["science", "alive", "site-studio", "trex"].includes(executionContext?.source ?? "")
+      && !["site-studio", "trex"].includes(executionContext?.source ?? "")
     ) {
       // 첫 실행 07(성격·말투)과 승인된 원칙은 One 대화에만 붙고 Work 실행에는
       // 한 글자도 가지 않았다. Work 는 One 의 정체성·기억을 빌리지 않고, 사람이
@@ -3898,9 +3886,8 @@ export class InvocationService {
         : invocationRequest.permissions,
       invocationRequest.planMode,
     );
-    const suppressProjectBinding = executionContext?.source === "site-studio" || executionContext?.source === "alive";
-    const suppressMutableProjectContext = executionContext?.source === "science" || executionContext?.source === "alive"
-      || (executionContext?.source === "automation" && invocationPermission === "read");
+    const suppressProjectBinding = executionContext?.source === "site-studio";
+    const suppressMutableProjectContext = executionContext?.source === "automation" && invocationPermission === "read";
     const storedWorkingFolder = runWorkspaceBinding || suppressProjectBinding
       ? null
       : getChatWorkingFolder(req.chatId);
@@ -3916,7 +3903,7 @@ export class InvocationService {
       && !storedWorkingFolder
       && !projectFolder
       && (invocationPermission === "write" || invocationPermission === "full")
-      && !["automation", "site-studio", "trex", "alive"].includes(executionContext?.source ?? "")
+      && !["automation", "site-studio", "trex"].includes(executionContext?.source ?? "")
       ? inferWorkingFolderFromPrompt(invocationRequest.userPrompt, { authored: "human" })
       : null;
     // Freeze the same Main-owned cwd that runMcpInvocation will hand to every
@@ -4031,16 +4018,16 @@ export class InvocationService {
       || boundGoal.status === "queued") && (localUserTurn || phoneOwnerAnswer) && (reopen.reopens || queuedGoalTakeover) && hostRecoveryOf(req) === null) {
       // A new task message must not silently reactivate a claimed wait whose
       // successor may already have reached an external runtime before crash.
-      if (boundGoal.surface === "science" || boundGoal.rootChatId !== chat.id) {
-        // This room is not where the Goal lives (Science owns it, or another room is its root), so this message may
+      if (boundGoal.rootChatId !== chat.id) {
+        // This room is not where the Goal lives (another room is its root), so this message may
         // not reactivate it from here. It was refused for that (goal_control_scope_mismatch, shown as "the goal state
         // changed"), although the owner only wrote to the room. It runs as an ordinary turn and the Goal keeps its state;
-        // Science and the Goal's own room stay the places that resume it.
+        // the Goal's own room stays the place that resumes it.
         // The runner boundary must see the same decision, or it refuses this turn for the Goal's state (goal-ordinary-turns.ts).
         markOrdinaryGoalTurn(runId);
         tryRecordRunEvent({ runId, chatId: chat.id, kind: "goal_dispatch_ordinary_turn", payload: {
           goalId: boundGoal.goalId, goalStatus: boundGoal.status,
-          cause: boundGoal.surface === "science" ? "goal_owned_by_science" : "goal_rooted_in_another_room" } });
+          cause: "goal_rooted_in_another_room" } });
       } else {
         // Admission is read-only. The durable-message hook records the user's
         // resume authority atomically with the state transition, not before it.
@@ -4157,7 +4144,7 @@ export class InvocationService {
           hostStopCause: invocationHostStopCause(abortReason) ?? null, ownerStopped: stopped,
           ownerWait: record.pendingQuestion || Boolean(record.browserLoginWait) },
         ownerTurn: isOwnerTurnRequest(runReq, { background: record.background, executionSource: record.executionSource,
-          scienceTurn: Boolean(record.executionContext?.science || record.executionContext?.graphWorkerAttempt || record.executionContext?.scienceRecovery) }),
+          hostOwnedTurn: Boolean(record.executionContext?.graphWorkerAttempt) }),
         hostRecovery: hostRecoveryOf(runReq) !== null, recoveryOfRunId: hostRecoveryOf(runReq)?.ofRunId ?? null,
         nothingActed, replayable: requestIsReplayable(req), userMessageId: boundPromptMessageId, startedAtIso: startedAt,
         goalCarries, queueResends, queueOwnsRetry,
@@ -4405,10 +4392,7 @@ export class InvocationService {
             // makes conversation -> Task promotion auditable without trying to
             // reconstruct it later from human-readable Activity text.
             taskIntent: runReq.taskIntent,
-            invocationSource: executionContext?.source === "science" ? "science" : runWorkspaceBinding?.source,
-            // PLAN S9 B1a: the Science turn this run executes. The SDK's turn ledger is the only other place that knows it;
-            // readers pair a turn with its run here (store/science-turn-ledger.ts). Absent on runs from before these fields.
-            ...scienceTurnPayload(executionContext, runId),
+            invocationSource: runWorkspaceBinding?.source,
             synchronousAskSurface: executionContext?.source === "mobile"
               ? "durable-decision"
               : undefined,
@@ -4802,7 +4786,7 @@ export class InvocationService {
     const serviceTurnBesideWait = record.ownerLease?.ownerKind === "daemon" && goalLongRun?.status === "waiting_tool"
       && latestGoalWaitSubscription(goalLongRun.goalId)?.state === "pending";
     if (!localUserTurn && !record.background && !executionContext && !runReq.agentAppMode && !effectObservation && !serviceTurnBesideWait
-      && goalLongRun?.rootChatId === chat.id && goalLongRun.surface !== "science"
+      && goalLongRun?.rootChatId === chat.id
       && ["waiting_tool", "blocked", "waiting_user"].includes(goalLongRun.status)) {
       /*
        * The refusal stands, but a relay is a teammate's work handed back or a room follow-up for One: dropping it lost
@@ -4852,7 +4836,7 @@ export class InvocationService {
       if (goalInvocationProjection) record.longRunProjection = goalInvocationProjection;
     };
     refreshGoalProjection();
-    if (goalLongRun && getChatGoalRevision(goalLongRun.goalId) && !executionContext && !runWorkspaceBinding && goalLongRun.surface !== "science") {
+    if (goalLongRun && getChatGoalRevision(goalLongRun.goalId) && !executionContext && !runWorkspaceBinding) {
       record.automaticGoalId = goalLongRun.goalId;
       // A Goal whose canonical rows disagree (a closed contract on a live ledger row, a revision bound elsewhere) cannot
       // own this turn's Stop custody. That used to throw here, after the durable receipt, and refuse every owner message
@@ -4923,7 +4907,7 @@ export class InvocationService {
      * own first turn is exempt from that (W7 2026-10-17, YouTube room, on 1.3.63 and 1.3.64 alike).
      */
     const adoptRecordedExplicitGrant = (): void => {
-      if (!goalLongRun || (executionContext && !(ownerRemoteTurn && record.ownerLease?.ownerKind !== "daemon")) || goalLongRun.surface === "science" || getChatGoalRevision(goalLongRun.goalId)) return;
+      if (!goalLongRun || (executionContext && !(ownerRemoteTurn && record.ownerLease?.ownerKind !== "daemon")) || getChatGoalRevision(goalLongRun.goalId)) return;
       try {
         // No goal-mode turn of this Goal is recorded (a Goal defined through chats:defineGoal): the owner's own message
         // turn running now is the instruction the "send one more message" notice asks for (explicit-goal-authority.ts).
@@ -5062,7 +5046,7 @@ export class InvocationService {
       && !runReq.agentAppMode
       // A Desktop turn and the owner's own remote surfaces (Mobile One/Work, Telegram One: interactive provenance, the
       // rule a verified sign-in follows) earn the chip; their continuation keeps that surface (offerPermissionEscalation).
-      // A sealed workspace contract (company work, Science, an automation) never escalates outside itself.
+      // A sealed workspace contract (company work, an automation) never escalates outside itself.
       && (!runWorkspaceBinding || (remoteWorkspaceBinding && canResumeInvocationBrowserLoginWait(executionContext)))
       && Boolean(runReq.chatId)
       && (runReq.permissions ?? "read") !== "full";
@@ -5093,12 +5077,11 @@ export class InvocationService {
     // Defer dispatch inside the captured lifetime/ALS so a synchronous throw
     // reaches the same terminal and registry cleanup as a rejected runner.
     record.completion = lifetime.run(() => withBrowserDownloadProofContext({ runId, chatId: chat.id, agentId: chat.agentId ?? null, signal: controller.signal,
-      readOwner: () => goalLongRun && goalLongRun.surface !== "science" ? {goalId:goalLongRun.goalId,attemptId:goalControllerAttemptId} : null }, () => withBuiltinFileProofContext({ runId, chatId: chat.id, agentId: chat.agentId ?? null, signal: controller.signal,
-      readOwner: () => goalLongRun && goalLongRun.surface !== "science" ? { goalId: goalLongRun.goalId, attemptId: goalControllerAttemptId } : null }, () => withInvocationAccounting({ runId, chatId: chat.id, readOwner: () =>
-      goalLongRun && goalLongRun.surface !== "science"
+      readOwner: () => goalLongRun ? {goalId:goalLongRun.goalId,attemptId:goalControllerAttemptId} : null }, () => withBuiltinFileProofContext({ runId, chatId: chat.id, agentId: chat.agentId ?? null, signal: controller.signal,
+      readOwner: () => goalLongRun ? { goalId: goalLongRun.goalId, attemptId: goalControllerAttemptId } : null }, () => withInvocationAccounting({ runId, chatId: chat.id, readOwner: () =>
+      goalLongRun
         ? { goalId: goalLongRun.goalId, attemptId: goalControllerAttemptId } : null }, () => withAdapterEffectContext({ runId, chatId: chat.id, rootAgentId: chat.agentId ?? null,
-        source: executionContext?.source, nativeScienceTool: binding => effectBoundary.nativeScienceTool(binding),
-        nativeScienceFailure: observation => effectBoundary.nativeScienceFailure(observation),
+        source: executionContext?.source,
         nativeRuntimeDiagnostic: diagnostic => tryRecordRunEvent({ runId, chatId: chat.id, agentId: chat.agentId ?? null,
           kind: "runtime_native_diagnostic", sourceEventId: `native-runtime-diagnostic:${diagnostic.diagnosticAttemptId}:${diagnostic.phase}:${diagnostic.sequence}`,
           evidencePhase: "observed", payload: { ...diagnostic } }),
@@ -6121,7 +6104,7 @@ export class InvocationService {
           if (lastControllerSelection) bindGoalControllerAttempt(lastControllerSelection);
         }
         // Only ordinary local, user-authored root-chat work enters automatic
-        // Goal. Science and remote/automation authority keep their own adapters.
+        // Goal. Remote/automation authority keeps its own adapters.
         if (projectionGoalId || ownerCardStoppedGoalId || runReq.agentAppMode || runWorkspaceBinding || executionContext ||
             // The host's own recovery turn answers a message whose intake the failed attempt already ran: no second Goal judgment or admission.
             runReq.promptOrigin === "system" || runReq.planMode || chat.kind === "division" || controller.signal.aborted || hostRecoveryOf(runReq) !== null) return;
@@ -6505,13 +6488,6 @@ export class InvocationService {
         }
         // An effect observation owns no Goal semantics (see projectionGoalId).
         if (effectObservation) return;
-        if (executionContext?.source === "science" && result.goalWaitRequest
-          && !controller.signal.aborted && !record.steeringInterruptRequested) {
-          // Journal before terminal publication. This is a recoverable model proposal,
-          // never a projected Work Goal mutation or a generic this.start continuation.
-          record.goalWaitRequest = recordGoalWaitProposal({ sourceInvocationId: runId,
-            chatId: chat.id, proposal: result.goalWaitRequest });
-        }
         /*
          * A failed goal pass stopped the loop with the goal still open (quota, auth, refusal, exhausted
          * transient). Its stop reason and reset time go into the long-run ledger with a scheduled retry;
@@ -6686,7 +6662,7 @@ export class InvocationService {
         if (!completionClaim?.claimed && turnEndGoalId && !controller.signal.aborted && !executionContext) {
           const turnGoalId = turnEndGoalId;
           const current = getLongRunByGoalId(turnGoalId);
-          if (current && current.surface !== "science" && current.status === "running" && !longRunOwnerHold(current.id)) {
+          if (current && current.status === "running" && !longRunOwnerHold(current.id)) {
             let quietFirstQuestionClose = false;
             if (record.pendingQuestion && record.automaticGoalId === turnGoalId) {
               // the Goal the host opened by itself ended its first turn on a question with nothing done: no Goal for it (see auto-goal-quiescence.ts).
@@ -6947,8 +6923,7 @@ export class InvocationService {
         const diagnostic = invocationErrorDiagnostic(error, {
           agentAppMode: runReq.agentAppMode,
           context: { phase: "completion-chain-catch", executionSource: record.executionSource,
-            runtimeKind: runReq.runtimeSelection?.kind, scienceProjectId: record.executionContext?.science?.projectId,
-            scienceTurnId: record.executionContext?.science?.turnId },
+            runtimeKind: runReq.runtimeSelection?.kind },
           redactText: value => redactWorkAttachmentText(runReq, redactOneAttachmentText(runReq, value)),
         });
         // A working folder the owner moved or deleted is not the app's own fault: it is told as that, and the run is not marked as the app's
@@ -7228,7 +7203,7 @@ export class InvocationService {
    * A failure after the durable start receipt that the runner's own terminal settlement will never see: a synchronous
    * throw before the completion chain was assigned (the caller gets the error), or a lifetime wrapper rejecting before
    * the inner chain was attached (start() already returned, so `settledRecord` is published). Live 2026-10-04 (TPA
-   * study, update-like restart): one "database is locked" here left the Science chat refusing every retry with
+   * study, update-like restart): one "database is locked" here left the chat refusing every retry with
    * chat_invocation_active until the app was reopened. Undo what the start acquired, record the terminal fact once,
    * and release the slot.
    */
@@ -7242,9 +7217,7 @@ export class InvocationService {
       const diagnostic = invocationErrorDiagnostic(error, {
         agentAppMode: diagnosticRequest.agentAppMode,
         context: { phase: "undispatched-start", executionSource: diagnosticRecord.executionSource,
-          runtimeKind: diagnosticRequest.runtimeSelection?.kind,
-          scienceProjectId: diagnosticRecord.executionContext?.science?.projectId,
-          scienceTurnId: diagnosticRecord.executionContext?.science?.turnId },
+          runtimeKind: diagnosticRequest.runtimeSelection?.kind },
         redactText: value => redactWorkAttachmentText(diagnosticRequest, redactOneAttachmentText(diagnosticRequest, value)),
       });
       if (diagnostic) tryRecordRunEvent({ runId, chatId, agentId: diagnosticRecord.actualAgentId,
@@ -7484,7 +7457,7 @@ export class InvocationService {
       || runtimeFailureBlocksNextAutomaticTurn({ providerCode: reason })) return;
     try {
       const run = getLongRunByGoalId(goalId);
-      if (!run || run.surface === "science" || LONG_RUN_TERMINAL_STATUSES.has(run.status)
+      if (!run || LONG_RUN_TERMINAL_STATUSES.has(run.status)
         || longRunOwnerHold(run.id) || getChat(record.chatId)?.goalId !== goalId) return;
       // A Goal held for the owner's answer is woken by nobody; the turn-end calls that follow the question must not undo that.
       if (goalOwnerAnswerHold(run.id)) return;
@@ -7693,7 +7666,7 @@ export class InvocationService {
       throw error;
     }
     if (!expectedGoalId || chat?.goalId !== expectedGoalId) throw new Error("goal_control_binding_changed");
-    if (run && (run.rootChatId !== chatId || run.surface === "science")) {
+    if (run && run.rootChatId !== chatId) {
       if (action !== "delete") throw new Error("goal_control_scope_mismatch");
       stopWorkSessionChatIfLoaded(chatId);
       // Old shared bindings are removable from this room without cancelling another room's Goal or its contract.
@@ -8178,7 +8151,7 @@ export class InvocationService {
       ...(record.ownerLease ? { ownerId: record.ownerLease.ownerId, leaseId: record.ownerLease.leaseId } : {}),
       agentId: record.actualAgentId, workspaceBinding: record.workspaceBinding,
       permission: record.request.permissions, runtime: record.request.runtimeSelection });
-    // The owner added a message to this running turn (every caller of this method is an owner's own channel: the composer, the phone, a Science direction, the
+    // The owner added a message to this running turn (every caller of this method is an owner's own channel: the composer, the phone, the
     // native owner-text channel): from here on the turn is one the owner spoke into (invocation/owner-spoke.ts).
     noteOwnerSteer(input.expectedRunId);
     this.reviewCurrentTurnDirection(input.chatId, input.expectedRunId, intake.messageId, record);
@@ -9057,12 +9030,9 @@ export class InvocationService {
         record.currentRuntimeSelection = { ...observed.runtimeSelection };
       }
     }
-    const scienceDelivery = !record.background && record.executionSource === "science"
-      ? recordScienceRuntimeOutboxEvent({ runId: envelope.runId, chatId: envelope.chatId, event: envelope.event })
-      : undefined;
     const event = this.deliveryJournal.publish(envelope.runId, envelope.chatId, envelope.event, ++record.deliveryOrdinal);
     if (record.background) return;
-    this.publishEvent(scienceDelivery ? { ...envelope, event, scienceDelivery } : { ...envelope, event });
+    this.publishEvent({ ...envelope, event });
   }
 
   private publishActiveChats(): void {

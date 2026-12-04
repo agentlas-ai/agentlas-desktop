@@ -566,8 +566,8 @@ export function codexProductRunHome(home: string): string {
 }
 
 /**
- * The environment a product Codex run starts with. A home Main already chose for the run (a Science
- * grant, an observation look) is kept; only the user's own home is swapped for its mirror.
+ * The environment a product Codex run starts with. A home Main already chose for the run (an
+ * observation look) is kept; only the user's own home is swapped for its mirror.
  */
 export function withCodexProductHome(env: NodeJS.ProcessEnv = process.env, options: CodexProductHomeOptions = {}): NodeJS.ProcessEnv {
   const realHome = realCodexHome(process.env);

@@ -69,8 +69,8 @@ export type CanonicalArea = (typeof CANONICAL_AREAS)[number];
 
 interface AreaMeta { replaces: string[]; consent: CanonicalConsent; virtualization: string; }
 const AREA_META: Record<CanonicalArea, AreaMeta> = {
-  tool: { replaces: ["agentlas_tools_*", "agentlas_tool_search", "find_science_tools"], consent: "grant_check", virtualization: "metadata first, schema fetched on demand" },
-  result: { replaces: ["read_tool_result", "read_science_tool_result", "check.prev.tool.result"], consent: "grant_check", virtualization: "original page / hash / handle" },
+  tool: { replaces: ["agentlas_tools_*", "agentlas_tool_search"], consent: "grant_check", virtualization: "metadata first, schema fetched on demand" },
+  result: { replaces: ["read_tool_result", "check.prev.tool.result"], consent: "grant_check", virtualization: "original page / hash / handle" },
   exec: { replaces: ["bash", "native exec"], consent: "operation_policy", virtualization: "stdout/stderr original plus exit code" },
   fs: { replaces: ["builtin file tools", "filesystem MCP", "native edit"], consent: "grant_check", virtualization: "large reads and diffs by handle" },
   browser: { replaces: ["CDP + Playwright + approval"], consent: "owner_turn_required", virtualization: "observation plus one image in total" },

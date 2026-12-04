@@ -112,8 +112,3 @@ export function listOwnerInputs(db: OwnerInputDb, chatId: string, options: { inc
   }
   return items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.key.localeCompare(b.key));
 }
-
-/** Items that draw a bubble the store does not have yet: the sheet's count. */
-export function bubbleOwnerInputs(items: readonly OwnerInputItem[]): OwnerInputItem[] {
-  return items.filter((item) => item.state === "accepted" || item.state === "waiting" || item.state === "starting" || item.state === "held" || item.state === "uncertain");
-}

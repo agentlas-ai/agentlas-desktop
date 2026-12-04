@@ -20,7 +20,6 @@ const ALLOWED_NAMES: ReadonlySet<string> = new Set<string>([...BUNDLE_FILES, "ma
 const LF = "\n";
 const PKCS8_X25519 = Buffer.from("302e020100300506032b656e04220420", "hex");
 const SPKI_X25519 = Buffer.from("302a300506032b656e032100", "hex");
-const PKCS8_ED25519 = Buffer.from("302e020100300506032b657004220420", "hex");
 
 export interface BoxKeyPair { boxPub: string; secret: Buffer }
 export interface SealContext { moveId: string; toPub: string; boxPub: string; senderPub: string }
@@ -43,9 +42,6 @@ const boxSigText = (userId: string, hostId: string, boxPub: string): string => `
 /** `boxSig` = Ed25519(to key, text) in base64url (86 chars). `edPrivatePkcs8` is the device key as the key store holds it (PKCS8 DER, base64url). */
 export function signBoxPub(edPrivatePkcs8: string, userId: string, hostId: string, boxPub: string): string {
   return crypto.sign(null, Buffer.from(boxSigText(userId, hostId, boxPub), "utf8"), crypto.createPrivateKey({ key: Buffer.from(edPrivatePkcs8, "base64url"), format: "der", type: "pkcs8" })).toString("base64url");
-}
-export function signBoxPubWithSeed(seed: Buffer, userId: string, hostId: string, boxPub: string): string {
-  return crypto.sign(null, Buffer.from(boxSigText(userId, hostId, boxPub), "utf8"), crypto.createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, seed]), format: "der", type: "pkcs8" })).toString("base64url");
 }
 export function verifyBoxSig(toPub: string, userId: string, hostId: string, boxPub: string, boxSig: string): boolean {
   try {
@@ -200,9 +196,6 @@ const leftoverBoxSigText = (userId: string, hostId: string, epoch: number, boxPu
 /** `boxSig` of the home's leftover box key: Ed25519(home key, text) in base64url (86 chars). */
 export function signLeftoverBox(edPrivatePkcs8: string, userId: string, hostId: string, epoch: number, boxPub: string): string {
   return crypto.sign(null, Buffer.from(leftoverBoxSigText(userId, hostId, epoch, boxPub), "utf8"), crypto.createPrivateKey({ key: Buffer.from(edPrivatePkcs8, "base64url"), format: "der", type: "pkcs8" })).toString("base64url");
-}
-export function signLeftoverBoxWithSeed(seed: Buffer, userId: string, hostId: string, epoch: number, boxPub: string): string {
-  return crypto.sign(null, Buffer.from(leftoverBoxSigText(userId, hostId, epoch, boxPub), "utf8"), crypto.createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, seed]), format: "der", type: "pkcs8" })).toString("base64url");
 }
 export function verifyLeftoverBoxSig(homePub: string, userId: string, hostId: string, epoch: number, boxPub: string, boxSig: string): boolean {
   try {

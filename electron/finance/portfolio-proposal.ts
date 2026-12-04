@@ -24,7 +24,6 @@ export const FinancePortfolioProposalInputSchema = z.object({
   rows: z.array(z.unknown()).min(1).max(100),
   warnings: z.array(z.string().max(500)).max(20).optional(),
 }).strict();
-export type FinancePortfolioProposalInput = z.infer<typeof FinancePortfolioProposalInputSchema>;
 
 export interface FinancePortfolioProposalIssue { path: string; code: string }
 /** Field paths and issue codes only: no value from a photo or text is repeated in an error. */

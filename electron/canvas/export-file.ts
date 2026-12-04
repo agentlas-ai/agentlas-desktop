@@ -5,8 +5,8 @@ import { userDataPath } from '../runtime-paths';
 
 /**
  * Where an exported card (a picture) is written: under the app's generated-assets root, which the conversation's outputs panel and the
- * phone already read (fs/access.ts GENERATED_ROOT_NAMES), at `canvas-exports/<chat>/<digest>/<name>`. Content-addressed like the Science output
- * files (science-host/shared-output-file.ts): exporting the same bytes again lands on the same file and writes nothing. No database row, no copy of the
+ * phone already read (fs/access.ts GENERATED_ROOT_NAMES), at `canvas-exports/<chat>/<digest>/<name>`. Content-addressed:
+ * exporting the same bytes again lands on the same file and writes nothing. No database row, no copy of the
  * card: the file is the only trace. A write is atomic (a temporary name in the same folder, then a rename), so a crash or a full disk leaves no half file.
  * No electron import (the daemon loads the harness).
  */

@@ -156,7 +156,7 @@ function assertCanonicalGoal(input: { goalId: string; rootChatId: string; longRu
   const run = getLongRunByGoalId(input.goalId), revision = getChatGoalRevision(input.goalId);
   const chat = getDb().prepare("SELECT goal_id, origin_surface, archived_at FROM chats WHERE id = ?")
     .get(input.rootChatId) as { goal_id: string | null; origin_surface: string; archived_at: string | null } | undefined;
-  if (!run || (input.longRunId && run.id !== input.longRunId) || run.rootChatId !== input.rootChatId || run.surface === "science"
+  if (!run || (input.longRunId && run.id !== input.longRunId) || run.rootChatId !== input.rootChatId
     || !["active", "blocked"].includes(getChatGoalContract(input.goalId)?.status ?? "")
     || !revision || revision.revision !== input.revision || revision.chatId !== input.rootChatId
     || getLongRunGoalRevisionBinding(run.id)?.revision !== input.revision
@@ -286,20 +286,6 @@ export function currentAutomationGoalExecutionOwnerMatches(automationId: string,
   if (!identity || identity.goalId !== goalId || identity.rootChatId !== rootChatId || identity.longRunId !== longRunId) return false;
   assertCanonicalGoal(identity);
   return true;
-}
-
-/** A verified lifecycle hold may park its own row, including ongoing rows
- * whose legacy goalId column is null. Invalid ownership never grants mutation. */
-export function automationGoalExecutionHeld(automationId: string): boolean {
-  const identity = readOwner(automationId);
-  if (!identity) return false;
-  assertCanonicalGoal(identity);
-  try { assertGoalDispatch(identity); return false; }
-  catch (error) {
-    if (error && typeof error === "object" && "code" in error
-      && error.code === "automation_goal_execution_owner_changed") return true;
-    throw error;
-  }
 }
 
 function currentDefinitionSnapshot(automationId: string): string | undefined {

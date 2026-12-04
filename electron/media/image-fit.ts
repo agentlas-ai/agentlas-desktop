@@ -2,7 +2,7 @@
  * Picture resizing for what leaves the original untouched: a model's input copy (runtime/model-image-budget.ts), a phone
  * preview and a transcript thumbnail (media/attachment-preview.ts). The original bytes are never rewritten.
  *
- * sharp (libvips) is already shipped for Science (build-resources/science-runtime-package.cjs checks its native files for every
+ * sharp (libvips) is shipped with the app (build-resources/sharp-native.cjs checks its native files for every
  * platform) and is an N-API module, so it loads in Electron Main and in the agentlasd daemon alike. No electron import here.
  * When it cannot load or cannot decode a picture (HEIC without an HEVC decoder, a damaged file), the answer is null and the
  * caller decides what to show; nothing here throws for a picture it cannot read.
@@ -12,10 +12,6 @@ import type { Sharp, SharpOptions } from "sharp";
 type SharpFactory = (input?: Buffer | SharpOptions, options?: SharpOptions) => Sharp;
 
 let loading: Promise<SharpFactory | null> | null = null;
-/** Test seam: replace the loader (null = sharp unavailable). */
-export function setImageFitLoaderForTest(loader: (() => Promise<SharpFactory | null>) | null): void {
-  loading = loader ? loader() : null;
-}
 
 export function loadSharp(): Promise<SharpFactory | null> {
   loading ??= (async () => {
@@ -29,8 +25,6 @@ export function loadSharp(): Promise<SharpFactory | null> {
   })();
   return loading;
 }
-
-export const PROVIDER_IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 export interface FittedImage {
   bytes: Buffer;

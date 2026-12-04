@@ -100,10 +100,6 @@ export interface BusinessAuthority {
   currentDecision(query: BusinessQuery, trustedSession: BusinessSession): Promise<BusinessDecision>;
   stillCurrent(epoch: BusinessEpoch): Promise<boolean>;
 }
-export interface DesktopBusinessAuthority {
-  currentDecision(query: BusinessQuery): Promise<BusinessDecision>;
-  stillCurrent(epoch: BusinessEpoch): Promise<boolean>;
-}
 export interface BusinessTaskAnchor {
   taskId: string; runId: string; controlVersion: number; commandId: string; occurrenceId: string;
 }
@@ -188,12 +184,4 @@ export function sameBusinessResource(a: BusinessResourceRef, b: BusinessResource
 export function sameBusinessSession(a: BusinessSession, b: BusinessSession): boolean {
   return a.principalId === b.principalId && a.sessionId === b.sessionId && a.sessionRevision === b.sessionRevision && a.authEpoch === b.authEpoch
     && a.deploymentId === b.deploymentId && a.organizationId === b.organizationId && a.identityAuthorityId === b.identityAuthorityId && a.hostId === b.hostId && a.expiresAt === b.expiresAt;
-}
-/** Desktop cache isolation additionally binds principal and exact host, unlike a server namespace. */
-export function businessNamespace(session: BusinessSession, scope: BusinessScope): string {
-  if (!isBusinessSession(session) || !isBusinessScope(scope)) throw new Error('invalid_request');
-  if ((scope.kind === 'organization' && scope.organizationId !== session.organizationId)
-    || (scope.kind === 'personal' && scope.principalId !== session.principalId)) throw new Error('organization_mismatch');
-  return ['business', session.deploymentId, session.identityAuthorityId, scope.kind, scope.kind === 'organization' ? scope.organizationId : scope.principalId,
-    'desktop', session.principalId, session.hostId].map(encodeURIComponent).join('/');
 }

@@ -350,7 +350,7 @@ export function automaticGoalResumeRequest(chatId: string, expectedVersion: numb
   const revision = getChatGoalRevision(chat.goal_id);
   if (!revision) return null;
   const run = getLongRunByGoalId(chat.goal_id);
-  if (!run || run.surface === "science" || run.rootChatId !== chatId || revision.chatId !== chatId) throw new Error("auto_goal_resume_surface_mismatch");
+  if (!run || run.rootChatId !== chatId || revision.chatId !== chatId) throw new Error("auto_goal_resume_surface_mismatch");
   if (run.version !== expectedVersion) throw new Error("long_run_resume_version_conflict");
   if (!["paused", "blocked", "queued", "running", "waiting_tool", "waiting_user", "verifying"].includes(run.status)) throw new Error("auto_goal_resume_not_stopped");
   if (liveLongRunAttemptCount(run.id)) throw new Error("auto_goal_resume_attempt_live");

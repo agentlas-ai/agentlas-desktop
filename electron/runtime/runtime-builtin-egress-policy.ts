@@ -5,9 +5,9 @@
  *
  * Rule (owner, 2026-10-28): publishing or sending outside the machine passes the common arbiter
  * (host-tool-permission-policy.ts); a vendor tool whose call never reaches it is switched off by launch argument or
- * config, never by prompt words. Incident: an isolated-app Science run on claude-code (Haiku) called Claude Code's
+ * config, never by prompt words. Incident: an isolated-app run on claude-code (Haiku) called Claude Code's
  * built-in `Artifact` tool and published an HTML page to claude.ai. That tool family asks nobody in a headless run (no
- * permission prompt, no Agentlas hook), so every claude-code run — Work, One, Finance, Science, judgments — could do it.
+ * permission prompt, no Agentlas hook), so every claude-code run — Work, One, Finance, judgments — could do it.
  *
  * Inventory source: the installed CLI itself. claude 2.1.312: `system/init` `tools` of `claude -p` in an isolated
  * CLAUDE_CONFIG_DIR, plus the binary's tool registry (`name` + `searchHint` pairs). codex-cli 0.165.0:

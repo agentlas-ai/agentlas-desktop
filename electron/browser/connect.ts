@@ -28,8 +28,6 @@ import {
 import { onHostShutdown } from "../host-lifecycle";
 import {
   listBrowserSites,
-  purgeLegacyBrowserPasswords,
-  scrubLegacyBrowserCredentialRows,
   upsertBrowserSite,
   deleteBrowserSite,
   setBrowserSession,
@@ -83,33 +81,6 @@ export function getBrowserStatus(): BrowserStatus {
 
 // ── 볼트 CRUD ──────────────────────────────────────────────────
 export async function browserListSites(): Promise<BrowserSiteRow[]> {
-  try {
-    const scrubbed = await scrubLegacyBrowserCredentialRows();
-    const scrubbedRows = scrubbed.siteRowsRemoved
-      + scrubbed.sessionRowsRemoved
-      + scrubbed.permissionRowsRemoved
-      + scrubbed.auditRowsScrubbed;
-    if (scrubbedRows > 0 || scrubbed.keychainCleanupFailures > 0) {
-      logBrowserAction({
-        action: "vault.legacy_credential_rows_scrubbed",
-        result: scrubbed.keychainCleanupFailures > 0 ? "partial" : "ok",
-        meta: {
-          rows: scrubbedRows,
-          keychainCleanupFailures: scrubbed.keychainCleanupFailures,
-        },
-      });
-    }
-    const purged = await purgeLegacyBrowserPasswords();
-    if (purged > 0) {
-      logBrowserAction({ action: "vault.legacy_passwords_purged", result: `ok:${purged}` });
-    }
-  } catch {
-    logBrowserAction({
-      action: "vault.legacy_passwords_purge_failed",
-      result: "cleanup-failed",
-      meta: { reasonCode: "legacy-browser-cleanup-failed" },
-    });
-  }
   return listBrowserSites();
 }
 

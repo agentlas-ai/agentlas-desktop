@@ -143,7 +143,7 @@ export function resolveBrowserApprovalAuthority(token: unknown): Authority | nul
   if (!row) return null;
   let owner: Authority["owner"];
   try { owner = JSON.parse(row.owner_json) as Authority["owner"]; } catch { return null; }
-  if (!owner || typeof owner !== "object" || !["one", "work", "science"].includes(owner.surface)
+  if (!owner || typeof owner !== "object" || !["one", "work"].includes(owner.surface)
     || typeof owner.sessionKey !== "string" || !owner.sessionKey
     || (owner.chatId !== null && typeof owner.chatId !== "string")) return null;
   if (row.permission !== "read" && row.permission !== "write" && row.permission !== "full") return null;

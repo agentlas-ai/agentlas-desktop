@@ -81,11 +81,6 @@ function temporaryUserDataHome(): string | null {
   return value;
 }
 
-/** 시험용: 임시 홈 규칙의 기억을 비운다(입력이 같아도 파일 시스템을 다시 풀게 한다). */
-export function resetTemporaryHomeMemoForTests(): void {
-  temporaryHomeMemo = null;
-}
-
 /** 아직 없는 폴더도 가장 가까운 기존 상위를 풀어 비교한다(`/var` → `/private/var` 같은 별칭 때문에). */
 function realOrAncestor(value: string): string {
   const missing: string[] = [];

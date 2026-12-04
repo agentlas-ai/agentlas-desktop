@@ -4,7 +4,7 @@
 // Owner decision 2026-10-11 (all users):
 //   - A product run never carries the person's own memories, skills, plugins, hooks or MCP servers by default.
 //   - Only One (the top orchestrator) may use them, and only the items the person switched on. Every other
-//     agent (rooms, workers, borrowed agents, Science) never gets any of them.
+//     agent (rooms, workers, borrowed agents) never gets any of them.
 //   - Personal items (codex / claude / cursor) are OFF until switched on; Agentlas's own are ON.
 //   - Owner 2026-10-12: Agentlas's built-in capabilities are always on and never listed. Built-in is an explicit
 //     definition, not a name: a plugin package the app bundle ships (dist/plugins/<slug>/plugin.json) or a plugin
@@ -85,7 +85,6 @@ export interface CapabilityRoots {
   bundledPluginsDir?: string;
 }
 
-export const PERSONAL_SOURCES: readonly CapabilitySource[] = ["codex", "claude", "cursor", "grok", "gemini", "copilot"];
 export const DETAIL_MAX_BYTES = 64 * 1024;
 const MAX_SKILL_DEPTH = 5;
 const MAX_ITEMS_PER_KIND = 1500;
@@ -630,8 +629,7 @@ const publicItem = ({ builtin: _builtin, ...item }: InventoryEntry): CapabilityI
  * Agentlas built-ins are not part of it by default (always on, owner), so counts, search and the lookups
  * that read it never see them. The Capabilities screen asks for `bundledPlugins` (screenshot the
  * Plugins list held one stray plugin and the owner concluded that nothing worked): the plugin packages the app ships
- * are then listed as read-only rows that are on, because they are what Hope's runs actually mount. A plugin a product
- * domain owns (Science's) stays out: Hope's ordinary conversation does not offer it either (domain-tool-menu.ts).
+ * are then listed as read-only rows that are on, because they are what Hope's runs actually mount.
  */
 export function listCapabilities(roots: CapabilityRoots = defaultCapabilityRoots(), options: { fresh?: boolean; bundledPlugins?: boolean } = {}): CapabilityItem[] {
   // Personal runtime items are never used by a product run (capabilityEnabled), so they are not listed or counted
@@ -873,7 +871,7 @@ export interface CapabilitySelection {
 
 /**
  * The selection a product run assembles from. Only One may have personal items on, and only the ones the
- * person switched on; every other agent (rooms, workers, borrowed agents, Science) gets none of them.
+ * person switched on; every other agent (rooms, workers, borrowed agents) gets none of them.
  */
 export function selectionFor(agentId: string | undefined, roots: CapabilityRoots = defaultCapabilityRoots(), chatId?: string): CapabilitySelection {
   const isOne = agentId === BUILTIN_ONE_AGENT_ID;

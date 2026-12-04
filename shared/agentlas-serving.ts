@@ -81,10 +81,3 @@ export function isAgentlasServingModel(id: unknown): id is string {
 export function agentlasServingModel(id: string | null | undefined): AgentlasServingModel | undefined {
   return id ? BY_ID.get(id.trim()) : undefined;
 }
-
-/** 화면 라벨 — "Agentlas Normal" 처럼 세기 이름만 보인다. */
-export function agentlasServingLabel(id: string | null | undefined, locale: "ko" | "en" = "ko"): string {
-  const model = agentlasServingModel(id);
-  if (!model) return locale === "ko" ? "Agentlas 모델" : "Agentlas model";
-  return model.label;
-}

@@ -9,12 +9,9 @@
 //  - invoke.start / invoke.steer (an ordinary owner message): the owner intake derives its durable row id from the
 //    idempotency key (authority.ts mobileOwnerIntakeId; InvocationService.intakeOwnerMessage), so a second run of the
 //    same key finds the row and returns it instead of starting or queueing the message again.
-//  - science.chat.send: the bridge requires idempotencyKey === requestId (science-chat.ts) and the Science service
-//    replays a request id it already accepted (`replayed: true`) instead of starting a second turn.
 //
 // Not here, on purpose: a Decision answer (it claims a pending confirmation, so a second run is not a no-op),
-// one.invoke.start (it creates a conversation per run), science.chat.cancel (a Stop on a finished turn still leaves the
-// conversation stopped, so a late repeat could stop newer work), and every method without a keyed downstream.
+// one.invoke.start (it creates a conversation per run), and every method without a keyed downstream.
 
 const DECISION_PRECONDITION_KEYS: readonly string[] = [
   "expectedQuestionMessageId",
@@ -39,11 +36,9 @@ export function mobileBridgeIsOwnerMessage(request: { method: string; params: Re
 /**
  * Audit 62 (bridge B3, B4): an answer that only says "not now" - the state of this computer or of the server, nothing was changed - is not the command's final word for 24 hours. The ledger entry is released and nothing is stored; the same key
  * runs again when the phone sends it again. Only methods whose refusals change nothing are listed (a refusal that ran part of the command would not belong here).
- *  - one.home.deviceKey: `server_unreachable` / `one_home_unavailable` (the server did not answer; nothing was vouched).
  *  - workspace2.command: `workspace_busy`, `sign_in_required`, `account_mismatch`, `folder_unavailable`, `recovery_required`, `unavailable` (a state of the folder or the account; the command did not run).
  */
 const TRANSIENT_ANSWER_CODES: Readonly<Record<string, ReadonlySet<string>>> = {
-  "one.home.deviceKey": new Set(["server_unreachable", "one_home_unavailable"]),
   "workspace2.command": new Set(["workspace_busy", "sign_in_required", "account_mismatch", "folder_unavailable", "recovery_required", "unavailable"]),
 };
 export function mobileBridgeTransientReplayMayRerun(method: string, code: string): boolean {
@@ -55,7 +50,6 @@ export function mobileBridgeOrphanMayRerun(request: {
   params: Record<string, unknown>;
   idempotencyKey?: string;
 }): boolean {
-  if (request.method === "science.chat.send") return typeof request.idempotencyKey === "string" && request.idempotencyKey.length > 0;
   // Audit 62 (bridge B1): a word to the personal agent is keyed downstream by its command id: the supervisor store takes the message and its receipt in ONE transaction under that id and answers a repeat with the first receipt
   // (supervisor-store.ts receive / supervisor-service.ts send), so the same key run again after a restart either finds the row (no second line) or runs once. Only when the command id IS the bridge key.
   if (request.method === "one.supervisor.send") return typeof request.idempotencyKey === "string" && request.idempotencyKey.length > 0 && request.params.commandId === request.idempotencyKey;

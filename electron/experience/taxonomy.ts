@@ -160,18 +160,6 @@ export async function resolveCanonicalTaskIds(
   };
 }
 
-/** Warm the task-class judgment the synchronous classifier peeks. Best-effort. */
-export async function prejudgeCanonicalTaskIds(
-  text: string,
-  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
-): Promise<void> {
-  try {
-    await resolveCanonicalTaskIds([text], opts);
-  } catch {
-    // Sync sites stay UNKNOWN.
-  }
-}
-
 function canonicalOs(value: string): string {
   const normalized = value.normalize("NFKC").trim().toLowerCase();
   if (["darwin", "mac", "macos", "osx"].includes(normalized)) return "macos";
@@ -239,15 +227,4 @@ export function parseCanonicalEnvironmentProfile(value: unknown): CanonicalExper
     runtime: data.runtime,
     constraints: [data.os, data.arch, data.runtime],
   };
-}
-
-/**
- * Portable metadata may retain an explicit `unknown` dimension, but unknown
- * host facts are never sufficient authority to select or learn runtime
- * Experience. Keep this activation predicate separate from portable parsing so
- * storage/export compatibility cannot accidentally become an execution grant.
- */
-export function isRuntimeEligibleExperienceEnvironmentProfile(value: unknown): boolean {
-  const profile = parseCanonicalEnvironmentProfile(value);
-  return Boolean(profile && !profile.constraints.some((constraint) => constraint.endsWith("/unknown")));
 }

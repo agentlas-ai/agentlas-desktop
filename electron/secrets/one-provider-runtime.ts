@@ -116,6 +116,3 @@ export class OneProviderRuntime {
  }
  executeMainOperation(operationId:string):Promise<OneProviderReceipt>{if(!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(operationId))return Promise.reject(new OneProviderError('authority_denied'));return this.broker.execute(operationId);}
 }
-let runtime:OneProviderRuntime|null=null;
-export function configureOneProviderRuntimePorts(ports:OneProviderRuntimePorts):OneProviderRuntime {if(runtime)throw new OneProviderError('authority_denied');runtime=new OneProviderRuntime(ports);return runtime;}
-export function currentOneProviderRuntime():OneProviderRuntime|null{return runtime;}

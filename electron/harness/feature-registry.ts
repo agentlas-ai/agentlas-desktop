@@ -39,16 +39,6 @@ export interface FeatureConnection {
  * moves; scripts/test-feature-modules-domain.cjs checks every name against the source (the start function is called by
  * the declared host and by no other, each operation id, table and event kind exists, each acceptance gate exists).
  */
-/** A consumer of the shared canonical wait partition, not another owner of the legacy Goal clocks. */
-export interface FeatureCanonicalOwnerConsumer {
-  host: "daemon";
-  start: "pollGoalWaitSubscriptions";
-  partition: "canonical-owner-waits";
-  ownerBinding: "explicit-kind-epoch";
-  currentness: "execution-owner-lease";
-  clock: { source: "serviceHeartbeat"; intervalMs: 500; minPollIntervalMs: 60000 };
-}
-
 export interface FeatureDomain {
   version: string;
   dependencies: readonly string[];
@@ -61,8 +51,6 @@ export interface FeatureDomain {
      * named owner row (one owner at a time, never a second clock for a life). `companionClocks` run there regardless,
      * because they belong to a domain that host owns.
      */
-    /** Only this partition may be consumed by the other host, under its current explicit owner. */
-    canonicalOwnerConsumers?: readonly FeatureCanonicalOwnerConsumer[];
     standby?: { host: "main" | "daemon"; start: readonly string[]; stop?: readonly string[]; leaseTable: string; companionClocks: readonly string[] };
   };
   operations: {
@@ -134,10 +122,7 @@ export const FEATURE_MODULES: readonly FeatureModule[] = [
       version: "1", dependencies: ["store", "invocation"],
       // The wait poll rides the automation scheduler's 60 s tick; the blocked-goal sweep has its own 60 s interval.
       lifecycle: { host: "main", start: ["startAutomationScheduler", "sweepBlockedGoals", "pollGoalWaitSubscriptions"], stop: ["closeAutomationDispatchForShutdown"],
-        clocks: ["automation-scheduler 60s tick (goal waits)", "blocked-goal sweep 60s"],
-        canonicalOwnerConsumers: [{ host: "daemon", start: "pollGoalWaitSubscriptions", partition: "canonical-owner-waits",
-          ownerBinding: "explicit-kind-epoch", currentness: "execution-owner-lease",
-          clock: { source: "serviceHeartbeat", intervalMs: 500, minPollIntervalMs: 60000 } }] },
+        clocks: ["automation-scheduler 60s tick (goal waits)", "blocked-goal sweep 60s"] },
       operations: {
         ipc: ["goalPanel:view", "goalPanel:edit", "goalPanel:shape"],
         appControl: ["goalPanel.view", "goalPanel.edit", "goalPanel.shape"],
@@ -231,7 +216,6 @@ export const FEATURE_MODULES: readonly FeatureModule[] = [
     },
   },
   {
-    // Mirrors shared/runtime-capabilities.ts RUNTIME_SCHEMA_OUTPUT (scripts/test-feature-registry-doc10.cjs locks the two together).
     featureId: "structured-output", semanticsVersion: 1, executorOwner: "executor", contextOwner: "per-executor",
     requiredHostPorts: [], surfaces: ["RunnerRequest.outputSchema"],
     connections: {

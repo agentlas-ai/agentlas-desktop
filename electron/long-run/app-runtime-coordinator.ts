@@ -261,12 +261,3 @@ export function shutdownAppRuntimeCoordinator(timeoutMs = 15_000): Promise<AppRu
   });
   return shutdownPromise;
 }
-
-export function __resetAppRuntimeCoordinatorForTests(): void {
-  removeHostShutdownHook?.();
-  removeHostShutdownHook = null;
-  participants.clear();
-  initialized = false;
-  admissionOpen = false;
-  shutdownPromise = null;
-}

@@ -70,8 +70,6 @@ const finished = new Map<string, { outcome: Outcome; at: number; keep: boolean }
 const FINISHED_KEEP_MS = 6 * 60 * 60_000;
 const UNCLAIMED_KEEP_MS = 5 * 60_000;
 let answerWindowMs = ANSWER_WINDOW_MS;
-/** Contract gates only: a short answer window. */
-export function setKeyedAnswerWindowForTests(ms: number): void { answerWindowMs = Math.max(10, ms); }
 
 async function answerWithin(key: string, start: () => Promise<Outcome>, running: () => Outcome, windowMs = answerWindowMs, remember = true): Promise<Outcome> {
   const now = Date.now();
@@ -325,12 +323,6 @@ export async function transcribeFile(routeId: string, audioFile: string, ctx: Ke
   await observe(routeId, "ok", "speech.transcribe");
   await receipt({ operationId: "speech.transcribe", routeId, modelId, audioSha256: sha(bytes), words: words.length, requestId, chatId: ctx.chatId, runId: ctx.runId });
   return { ok: true, transcript: { routeId, modelId, text, words, language, requestId } };
-}
-
-/** The first transcribe route whose key is saved (ElevenLabs first: the YouTube team's voice account), or null. */
-export async function firstTranscribeRoute(): Promise<string | null> {
-  const found = await transcribeRouteOrCause();
-  return "routeId" in found ? found.routeId : null;
 }
 
 /**

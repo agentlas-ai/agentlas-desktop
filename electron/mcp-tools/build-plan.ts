@@ -190,9 +190,6 @@ const DEFAULT_DEPS: McpBuildPlanDependencies = {
   resolveRecommendations: resolveMcpBuildRecommendations,
 };
 
-/** Exposed so tests can spread the real defaults and replace only the judge. */
-export const defaultMcpBuildPlanDeps: McpBuildPlanDependencies = DEFAULT_DEPS;
-
 interface StoredBuildPlan {
   publicPlan: McpBuildPlan;
   requestHash: string;
@@ -781,10 +778,4 @@ function persistAttachmentBestEffort(
     attachment.receipt.hostReceiptStored = false;
     attachment.receipt.hostReceiptWarning = "receipt_storage_failed";
   }
-}
-
-/** Test-only isolation. Production callers never enumerate or mutate plan internals. */
-export function clearMcpBuildPlansForTest(): void {
-  for (const plan of plans.values()) cleanupPlanApplication(plan);
-  plans.clear();
 }

@@ -9,7 +9,7 @@ import path from "node:path";
  * The seven built-ins (one-team, agent-mail, workspace-preview, agentlas-turn, agentlas-ui, agentlas-time, cua-driver)
  * used to ship their whole audited source as compressed base64 in argv: `<execPath> -e BOOTSTRAP PAYLOAD`. argv is a
  * shared channel with an OS cap. Codex receives every server of a run as `-c mcp_servers.<key>.args=[...]` on ONE
- * command line (exec, the turn-scoped app-server of browser and Science/Alive grants, Workforce observation, any
+ * command line (exec, the turn-scoped app-server of browser grants, Workforce observation, any
  * executable without thread rebind), and Grok's legacy driver runs `grok mcp add -- <command> <args>`. Windows caps a
  * whole command line at 32,767 UTF-16 units (CreateProcess) and at 8,191 when the CLI is an npm `.cmd` shim run by
  * cmd.exe (codex.cmd, grok.cmd).

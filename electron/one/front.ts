@@ -91,10 +91,6 @@ export function getOneFrontView(): OneFrontView {
   return { ...state, effective: oneFrontEffective(state), ownLaneAvailable: ownLaneAvailable() };
 }
 
-export function getOneFrontState(): OneFrontState {
-  return read().state;
-}
-
 /**
  * The owner chose the front in Settings. Turning it on does not send anything yet: the one-time notice still has to be
  * confirmed (unseen). After the notice has been answered once, a later switch is informed by the Settings row's own text,

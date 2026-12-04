@@ -38,7 +38,6 @@ export interface AntigravityResidentSession {
   active: AntigravityTurnSink | null;
   closed: boolean;
   dead: boolean;
-  completedTurns: number;
   stderrTail: string;
   /** Main-owned resident MCP scopes to revoke when this CLI is retired. */
   persistentMcpScopes: Map<string, string>;
@@ -83,7 +82,6 @@ export function openAntigravityResidentSession(opts: {
     active: null,
     closed: false,
     dead: false,
-    completedTurns: 0,
     stderrTail: "",
     persistentMcpScopes: new Map(),
     onPersistentMcpScopeClose: opts.onPersistentMcpScopeClose,

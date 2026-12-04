@@ -197,20 +197,13 @@
   transform: translateY(2px);
 }
 
-.optionIcon,
-.statusIcon {
+.optionIcon {
   color: color-mix(in srgb, var(--ink) 58%, transparent);
 }
 
 .option[aria-current="page"] .optionIcon,
 .option[aria-current="page"] .check {
   color: var(--accent);
-}
-
-.statusIcon {
-  grid-column: 3;
-  display: grid;
-  place-items: center;
 }
 
 .check {

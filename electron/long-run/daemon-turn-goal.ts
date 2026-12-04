@@ -44,7 +44,7 @@ import { currentGoalExecutionObligations, currentGoalObligationsSatisfied } from
  *
  * No electron import: the background service loads this without Electron (test-daemon-loads-without-electron). */
 import { goalHeldForOwnerAnswer } from "../../shared/goal-display-state";
-import { LONG_RUN_TERMINAL_STATUSES, isLongRunStatus } from "../../shared/long-run";
+import { KNOWN_LONG_RUN_SURFACE_SQL, LONG_RUN_TERMINAL_STATUSES, isKnownLongRunSurface, isLongRunStatus } from "../../shared/long-run";
 import { getChatGoalRevision } from "../store/chat-goals";
 import { closeGoal } from "../store/goal-close";
 import { desktopAppInstanceId } from "./app-runtime-coordinator";
@@ -230,7 +230,7 @@ type FollowerRunState=Pick<LongRunRecord,"id"|"goalId"|"status"|"surface"|"hostO
 function followerEligibility(goalId:string,run:FollowerRunState|null): { chatId:string;source:{runId:string;ended:boolean;ownerId:string} } | DaemonTurnGoalResult {
   if (!goalId.startsWith(AUTO_GOAL_PREFIX)) return result(goalId, "skipped", "not_automatic_goal");
   if (!run || LONG_RUN_TERMINAL_STATUSES.has(run.status)) return result(goalId, "skipped", "goal_terminal_or_missing");
-  if (run.surface === "science" || run.hostOwnerKind !== "desktop" || !run.rootChatId) return result(goalId, "skipped", "not_desktop_room_goal");
+  if (run.hostOwnerKind !== "desktop" || !run.rootChatId) return result(goalId, "skipped", "not_desktop_room_goal");
   // A Goal the host parked because Desktop quit or restarted (an older release paused it on every startup, the quit path still does)
   // is followed too: its service turn went on without Desktop, and left parked the Goal became a resume candidate that redid the
   // finished work. A pause the owner or a blocker wrote is theirs and stays.
@@ -284,7 +284,7 @@ export function followDaemonTurnGoal(goalId: string): DaemonTurnGoalResult {
   const preview=getDb().prepare(`SELECT id,goal_id AS goalId,status,surface,host_owner_kind AS hostOwnerKind,
     root_chat_id AS rootChatId,pause_reason AS pauseReason,cycle_count AS cycleCount FROM long_runs WHERE goal_id=? LIMIT 1`)
     .get(goalId.trim()) as FollowerRunState|undefined;
-  const initial=followerEligibility(goalId,preview && isLongRunStatus(preview.status) ? preview : null);
+  const initial=followerEligibility(goalId,preview && isLongRunStatus(preview.status) && isKnownLongRunSurface(preview.surface) ? preview : null);
   if("action" in initial)return initial;
   if(!initial.source.ended && preview!.status!=="queued")return result(goalId,"unchanged","turn_live");
   if(initial.source.ended) {
@@ -496,7 +496,7 @@ export function settleDaemonTurnGoals(limit = 50): DaemonTurnGoalResult[] {
           AND EXISTS (SELECT 1 FROM run_events m JOIN invocation_run_owners o ON o.run_id = m.run_id AND o.owner_kind = 'daemon'
             WHERE m.kind = 'automatic_goal_intake_completed' AND m.chat_id = long_runs.root_chat_id
               AND json_extract(m.payload_json, '$.goalId') = long_runs.goal_id AND json_extract(m.payload_json, '$.outcome') = 'admitted')))
-      AND surface IN ('one','work') AND host_owner_kind = 'desktop' AND cycle_count = 0
+      AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND host_owner_kind = 'desktop' AND cycle_count = 0
       AND NOT EXISTS (SELECT 1 FROM long_run_events s WHERE s.run_id=long_runs.id AND s.kind='run.daemon_turn_settled' AND json_valid(s.payload_json)
         AND json_extract(s.payload_json,'$.invocationRunId')=(SELECT m.run_id FROM run_events m
           WHERE m.kind='automatic_goal_intake_completed' AND m.chat_id=long_runs.root_chat_id

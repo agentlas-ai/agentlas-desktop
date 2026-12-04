@@ -26,7 +26,6 @@ import { claimAttemptChild, releaseAttemptChild } from "./attempt-children";
 //     이름만 ACP 를 달고 있을 뿐 스펙 고유 로직은 이 클래스에 없다.
 //   · 풀: acp-session-pool.ts 의 AcpSessionPool<S>(배타적 체크아웃·LRU·12h sweep·죽은
 //     세션 폐기). claude-session.ts 에 이어 세 번째 사용자다.
-//   · 스위치: claude-session.ts 의 residencyDisabledFor(`AGENTLAS_DISABLE_RESIDENCY`).
 //   · 승인: tool-approval.ts 의 중재자 등록소(ACP answerPermission 과 같은 계약).
 import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
@@ -155,8 +154,6 @@ export interface CodexResidentSession {
    * start/resume/fork that carried it was acknowledged; null for a process whose MCP servers are spawn arguments.
    */
   mcpConfigDigest: string | null;
-  /** `turn/completed` 까지 완주한 턴 수 — 구형 CLI(즉시 실패) 판별에 쓴다. */
-  completedTurns: number;
   stopHeartbeat: () => void;
 }
 
@@ -197,7 +194,6 @@ export async function openCodexResidentSession(opts: {
     threadId: null,
     modelAcknowledgement: null,
     mcpConfigDigest: null,
-    completedTurns: 0,
     stopHeartbeat: () => {},
   };
   try {
@@ -251,11 +247,7 @@ export async function openCodexResidentSession(opts: {
       // session sent it too; a server that waits for it must not see this session skip it.
       session.conn.notify(CODEX_CLIENT_NOTIFICATIONS[0], {});
     } catch (err) {
-      /*
-       * ★사유를 들고 나간다. 구형 CLI 는 `app-server` 하위 명령 자체를 모르고, 그 사실은
-       * stderr 에만 있다("error: unrecognized subcommand 'app-server'"). 여기서 붙이지
-       * 않으면 호출자는 "연결이 닫혔다"만 보고 영구 강등을 판정할 근거를 잃는다.
-       */
+      // The cause often lives only in stderr: it rides on the thrown error, so the caller sees more than "connection closed".
       const evidence=initializationEvidence(err,session.conn);
       const stderr = (session.conn?.lastStderr ?? "").trim();
       await closeCodexResidentSession(session);
@@ -432,10 +424,10 @@ export async function acknowledgeCodexThreadModel(input: {
 /* ────────────────────────────── 풀 ────────────────────────────── */
 
 let sessionPool: AcpSessionPool<CodexResidentSession> | null = null;
-// A missing app-server is learned per executable generation (cli-executable-identity.ts), so one old CLI does not retry it on
+// A refused thread rebind is learned per executable generation (cli-executable-identity.ts), so one CLI does not retry it on
 // every turn and a CLI replaced by any means (npm, brew, the app's own update) is judged again as a new executable. The pool
 // disposal also forgets all of it.
-interface CodexExecutableLearning { appServerMissing?: boolean; threadRebindMissing?: boolean }
+interface CodexExecutableLearning { threadRebindMissing?: boolean }
 const executableLearning = new Map<string, CodexExecutableLearning>();
 const MAX_LEARNED_EXECUTABLES = 128;
 /** An executable whose identity cannot be observed is keyed by its path alone (the learning is then per path, as before per process). */
@@ -844,37 +836,6 @@ async function claimCodexThreadWriter(
     release();
     throw error;
   }
-}
-
-/* ──────────────────────────── 강등(구형 CLI) ──────────────────────────── */
-
-/*
- * 이 CLI 에는 `app-server` 가 없다(구버전) — 프로세스 수명 동안 1회 학습해 영구히
- * 기존 `codex exec` 1회성 경로로 강등한다. claude 상주의 `--input-format` 학습과 같은 모양.
- */
-export function codexAppServerSupported(key = ""): boolean {
-  return !learningFor(key, false)?.appServerMissing;
-}
-
-export function markCodexAppServerUnsupported(why: string, key = ""): void {
-  const learned = learningFor(key, true)!;
-  if (learned.appServerMissing) return;
-  learned.appServerMissing = true;
-  console.warn(`[residency] codex degraded to one-shot exec: ${why.trim().slice(0, 200)}`);
-}
-
-/** 테스트 전용 — 같은 프로세스에서 여러 시나리오를 재려면 학습을 되돌려야 한다. */
-export function __resetCodexAppServerSupportForTests(): void {
-  executableLearning.clear();
-}
-
-/**
- * 스폰/`initialize` 실패가 "이 CLI 에 app-server 가 없다"인가.
- * 구형 CLI 는 하위 명령 자체를 모르므로 clap 이 그 문장을 낸다(exit 2).
- */
-export function looksLikeMissingAppServer(stderr: string, err?: unknown): boolean {
-  const text = `${stderr ?? ""}\n${err instanceof Error ? err.message : String(err ?? "")}`;
-  return /unrecognized subcommand|unknown subcommand|invalid subcommand|no such subcommand|error: unexpected argument 'app-server'/i.test(text);
 }
 
 /* ──────────────────────────── 재사용 키 ──────────────────────────── */

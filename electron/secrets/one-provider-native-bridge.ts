@@ -47,6 +47,3 @@ export class OneProviderNativeBridge {
   return this.factory(ports).executeMainOperation(operationId);
  }
 }
-let bridge:OneProviderNativeBridge|null=null;
-export function configureOneProviderNativeBridge(vault:OneVaultRuntime,registry:OneProviderNativeRegistry):OneProviderNativeBridge{if(bridge)throw new OneProviderError('authority_unavailable');bridge=new OneProviderNativeBridge(vault,registry);return bridge;}
-export function currentOneProviderNativeBridge():OneProviderNativeBridge|null{return bridge;}

@@ -287,7 +287,7 @@ export function productionPorts(): PageReleasePorts {
         ? "사람 확인을 풀어 주셨지만 같은 확인이 다시 나와서 자동으로 이어가기를 여기서 멈췄어요. 이어서 하려면 이 방에 \"이어서 해 주세요\"라고 보내 주세요."
         : "You passed the page check, but the same check came back, so automatic continuing stopped here. Send \"continue\" in this room to go on.";
       chats.appendChatMessage(chatId, "assistant", line, { hostNotice: { purpose: "host-status", runId, status: "needs-owner" } });
-      try { (require("../store/changes") as { emitDesktopStoreChange?: (e: { entity: string; id: string }) => void }).emitDesktopStoreChange?.({ entity: "chat", id: chatId }); } catch { /* the line is stored */ }
+      try { (require("../store/change-bus") as typeof import("../store/change-bus")).emitDesktopStoreChange({ entity: "chat", id: chatId }); } catch { /* the line is stored */ }
     },
     recheck: async (wait) => (await import("./fallback-ladder-runtime")).recheckHumanCheckWait({ site: wait.site, surface: wait.surface }),
     onSettled: (listener) => loadService().onSettled((envelope) => listener(envelope)),

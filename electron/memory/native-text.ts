@@ -134,11 +134,6 @@ export function ensureNativeTextTables(db: Db = getDb()): void {
   ensuredFor = db;
 }
 
-/** Test seam: a fresh store handle must re-run the idempotent DDL. */
-export function resetNativeTextTablesForTests(): void {
-  ensuredFor = null;
-}
-
 // ── reads ────────────────────────────────────────────────────────────────────
 /** Original wording by id. Missing table/rows → empty map (English-only store). */
 export function nativeTextsFor(kind: TranslationTargetKind, ids: readonly string[]): Map<string, string> {
@@ -208,9 +203,6 @@ export function rememberSubStoreNatives(ids: readonly string[], stores: readonly
     for (const id of [...subStoreNatives.keys()].slice(0, subStoreNatives.size - SUB_STORE_NATIVE_MAX)) subStoreNatives.delete(id);
   }
 }
-/** Test seam. */
-export function resetSubStoreNativesForTests(): void { subStoreNatives.clear(); }
-export function subStoreNativeCountForTests(): number { return subStoreNatives.size; }
 
 export function serializeNativeEmbedding(embedding: LocalMemoryEmbedding): string {
   return JSON.stringify({

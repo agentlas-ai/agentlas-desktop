@@ -115,6 +115,3 @@ export interface AgentLocationResult {
   foreignState: boolean;
 }
 export type AgentLocationOutcome = AgentLocationResult | { ok: false; code: AgentLocationRefusal; detail?: string };
-
-export type AgentAvatarRefusal = "agent_not_found" | "image_invalid" | "agent_not_visible" | "write_failed";
-export type AgentAvatarOutcome = { ok: true; agentId: string; icon: string } | { ok: false; code: AgentAvatarRefusal; detail?: string };

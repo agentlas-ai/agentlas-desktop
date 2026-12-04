@@ -1,19 +1,3 @@
-/**
- * Optional request keys of the media-carousel work. Each belongs to a host capability a phone reads before it
- * sends the key; an older Desktop refuses the key through its exact-key checks, so a phone never sends one blind.
- *
- *   chat-attachments-v2          chat.attachments.begin  scope: "chat" | "build"
- *                                chat.attachment.imagePreview  maxEdge: 64..2048
- *   remote-build-attachments-v1  build.start / build.answer  fileGroupId: uuid (a finished `build` upload of the same phone)
- *   remote-build-options-v1      build.start  mode: "single" | "team" | "package"
- *   science-video-large-v1       science.video.has / list  maxBytes: 1..192 MiB (default 64 MiB when absent)
- *
- * The keys are validated here and taken off the request, so every existing exact-key validator and handler keeps reading
- * the request it always read. No electron import: the bridge server, the authority and the gates load this.
- */
-export const MOBILE_CHAT_ATTACHMENTS_V2_CAPABILITY = "chat-attachments-v2";
-export const MOBILE_REMOTE_BUILD_ATTACHMENTS_CAPABILITY = "remote-build-attachments-v1";
-export const MOBILE_REMOTE_BUILD_OPTIONS_CAPABILITY = "remote-build-options-v1";
 export const MOBILE_BUILD_MODES = ["single", "team", "package"] as const;
 export type MobileBuildMode = (typeof MOBILE_BUILD_MODES)[number];
 export const MOBILE_IMAGE_PREVIEW_EDGE = Object.freeze({ min: 64, max: 2048 });

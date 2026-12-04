@@ -1,5 +1,4 @@
-import path from "node:path";
-import { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS, defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
 import { purposePrompt } from "../runtime/purpose-prompts";
 
 /*
@@ -105,10 +104,3 @@ process.stdin.on("end", () => process.exit(0));
 const LAUNCH = defineBuiltinMcpLaunch("agentlas-server-apps", SOURCE);
 
 export function serverAppsMcpLaunchArgs(): string[] { return LAUNCH.launchArgs(); }
-export function serverAppsMcpLaunchWithinBudget(): boolean { return JSON.stringify(serverAppsMcpLaunchArgs()).length <= BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS; }
-export function serverAppsMcpSourceDigest(): string { return LAUNCH.sourceSha256; }
-export function serverAppsMcpSourceForGate(): string { return SOURCE; }
-export function isAuthenticServerAppsMcpLaunch(command: string | null, args: readonly string[]): boolean {
-  if (!command || path.resolve(command) !== path.resolve(process.execPath)) return false;
-  return LAUNCH.isAuthenticArgs(args);
-}
