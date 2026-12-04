@@ -1,9 +1,8 @@
 // Per-Toolchain ledger — one small JSON document per Toolchain in `meta` (key `toolchain.v1:asset:<id>`):
 // caller reports, repairs and search exposure.
 //
-// Why not new tables: a ladder step would also require regenerating the Terminal's bootstrap schema, which
-// would make every Terminal user on an older Desktop refuse to open the shared store until a Desktop release
-// ships (scripts/verify-desktop-release-order.cjs in agentlas_terminal). The documents are tiny, so `meta` —
+// Why not new tables: a ladder step would force every process that opens the shared store (Desktop, the background service) to
+// move to the new schema version together. The documents are tiny, so `meta` —
 // "small singletons that don't deserve their own table" — is the honest home until a release can carry tables.
 //
 // Every write is compare-and-set on `revision` inside one IMMEDIATE transaction: reports and repairs can race.

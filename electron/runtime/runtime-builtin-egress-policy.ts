@@ -1,7 +1,6 @@
 /**
  * CLI-native built-in tools that send work outside the Agentlas approval boundary — one declaration for every runtime
- * and every host (Desktop Main, daemon, standalone Terminal; Terminal gets a generated copy, see
- * scripts/sync-runtime-builtin-egress-policy.cjs).
+ * and every host (Desktop Main, daemon).
  *
  * Rule (owner, 2026-10-28): publishing or sending outside the machine passes the common arbiter
  * (host-tool-permission-policy.ts); a vendor tool whose call never reaches it is switched off by launch argument or

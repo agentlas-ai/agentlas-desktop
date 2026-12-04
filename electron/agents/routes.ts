@@ -118,11 +118,11 @@ export function getRoutesRevision(): number {
 /*
  * Read-modify-write for agent-routes.json. readAll() above is for readers: it folds every read failure into {}.
  * A writer that starts from that {} and saves one route wipes every other route (and a writer that read earlier
- * loses whatever another process — the Terminal engine shares this file — saved in between). So a writer:
+ * loses whatever another process saved in between). So a writer:
  *   ① treats only a missing/empty file as empty, ② retries transient errors (EPERM/EBUSY while another process
  *   renames the file) and half-written content briefly, ③ preserves a file that stays unparseable as
  *   `<file>.corrupt-<ts>` and continues from the routes it can still read, ④ commits only if the file is unchanged
- *   since it was read, otherwise re-reads and re-applies its change. Mirror of agentlas_terminal/engine/json-state-file.cjs.
+ *   since it was read, otherwise re-reads and re-applies its change.
  */
 const TRANSIENT_FS_CODES = new Set(["EPERM", "EACCES", "EBUSY", "EAGAIN", "EMFILE", "ENFILE"]);
 const ROUTES_READ_ATTEMPTS = 6;

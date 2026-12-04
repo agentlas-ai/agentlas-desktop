@@ -7,8 +7,8 @@
  * kept retrying on a check that cannot change), and the same check's newer reason was shown as its old one.
  *
  * Rule: one entry per check, the newest stop of that check wins; the run's diagnostic is the most recently noted stop
- * whose check is what failed now (`isStoppingFailure`). The functions are pure so Desktop Main, the daemon and the
- * terminal engine (all run `runGraph`) read the same answer.
+ * whose check is what failed now (`isStoppingFailure`). The functions are pure so Desktop Main and the
+ * daemon (both run `runGraph`) read the same answer.
  */
 export interface GraphRetryStop<Reason extends string = string> {
   nodeId: string;

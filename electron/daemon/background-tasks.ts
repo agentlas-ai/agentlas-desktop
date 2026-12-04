@@ -1,13 +1,13 @@
 // agentlasd background tasks — a long command started once, addressed by a short id afterwards.
 //
-// One (or the Terminal) hands the service a command it does not want to hold a model turn for: a render, a
+// One (or Desktop) hands the service a command it does not want to hold a model turn for: a render, a
 // download, "wait until the release workflow finishes". The service runs it, writes its output to a file as it
 // goes, and answers by id: status, the output's tail, stop. A client may subscribe and is told when a task ends.
 // Owner request 2026-10-05, after a Claude Code session resumed its own background tasks by id
 // ("bmva82uyu, b6khqix67") across a restart.
 //
 // Durable state is a directory per task under the service's user data (task.json + output.log), not a store
-// table: a table is a schema ladder step the Terminal would also have to learn before it could open the store.
+// table: a table is a schema ladder step every client would also have to learn before it could open the store.
 // Output goes straight to the file descriptor, so it survives the service. A task this service instance did not
 // start (the service restarted while it ran) cannot report its exit any more; it is marked "lost" with the time
 // the service noticed — never "completed" — and its output so far stays readable.
@@ -28,7 +28,7 @@ import { survivingHiddenSpawn } from "../runtime/windows-hidden-detach";
 export type BackgroundTaskStatus = "running" | "completed" | "failed" | "stopped" | "lost";
 
 export interface BackgroundTaskOwner {
-  kind: "one" | "terminal" | "desktop";
+  kind: "one" | "desktop";
   chatId: string | null;
   agentId: string | null;
 }
@@ -265,7 +265,7 @@ export class BackgroundTaskRegistry {
       schemaVersion: "agentlas.background-task.v1", id,
       description: (input.description ?? "").trim().slice(0, MAX_DESCRIPTION) || command.slice(0, 80),
       command, cwd,
-      owner: { kind: input.owner?.kind ?? "terminal", chatId: input.owner?.chatId ?? null, agentId: input.owner?.agentId ?? null },
+      owner: { kind: input.owner?.kind ?? "desktop", chatId: input.owner?.chatId ?? null, agentId: input.owner?.agentId ?? null },
       status: "running", pid: child.pid ?? null, exitCode: null, signal: null,
       startedAt: this.now(), endedAt: null, serviceInstance: this.opts.serviceInstance, outputPath,
     };

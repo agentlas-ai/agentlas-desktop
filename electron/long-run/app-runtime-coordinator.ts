@@ -3,8 +3,6 @@ import { onHostShutdown } from "../host-lifecycle";
 import { reconcileHostPausedLongRuns } from "./startup-reconciler";
 import { invocationProcessOwner, invocationRunOwners } from "../store/invocation-run-owners";
 import { blockAbandonedBrowserLoginWaits } from "../invocation/browser-login-wait";
-import { releaseGoneTerminalOwners } from "../store/terminal-owner-liveness";
-import { userDataDir } from "../runtime-paths";
 import {
   pauseActiveDesktopLongRunsForAppShutdown,
   recoverInterruptedDesktopLongRunsAtStartup,
@@ -84,17 +82,6 @@ export function initializeAppRuntimeCoordinator(
     } catch (error) {
       console.error("[invocation] abandoned sign-in wait sweep failed", error);
     }
-  }
-  // A terminal that died without releasing (kill -9, a crash, a reboot) left its lease active, which refuses every later turn of
-  // its chat on every surface. Unlike Desktop's, a terminal's lease is proven abandoned per owner process, not by a lock.
-  try {
-    const swept = releaseGoneTerminalOwners(invocationRunOwners, userDataDir());
-    if (swept.released.length > 0) {
-      console.warn(`[invocation] released ${swept.released.length} run lease(s) a terminal that is gone left unsettled: ${swept.released.map((owner) => owner.runId).join(", ")}`);
-    }
-    for (const kept of swept.kept) console.info("[invocation] terminal lease kept", { code: kept.code, ownerId: kept.ownerId, runIds: kept.runIds, pid: kept.pid });
-  } catch (error) {
-    console.error("[invocation] terminal lease sweep failed", error);
   }
   if (exclusive) recoveredRunIds = recoverInterruptedDesktopLongRunsAtStartup(appInstanceId, assertExclusive, { liveDaemonBootId: options.liveDaemonBootId ?? null });
   initialized = true;

@@ -59,7 +59,7 @@ export function createCompanionFrontReceiptOwner(options:{db:Database.Database;p
           result=exact.text;
         }
         const owner=db.prepare("SELECT owner_kind FROM invocation_run_owners WHERE run_id=? AND chat_id=?").get(row.run_id,row.chat_id) as {owner_kind?:unknown}|undefined;
-        const executionHost=owner && (owner.owner_kind==="desktop" || owner.owner_kind==="daemon" || owner.owner_kind==="terminal") ? owner.owner_kind : null;
+        const executionHost=owner && (owner.owner_kind==="desktop" || owner.owner_kind==="daemon") ? owner.owner_kind : null;
         const executionModel=typeof native.model==="string" && native.model.trim() && native.model.length<=160 && !/[\p{Cs}\u0000-\u001f\u007f]/u.test(native.model) ? native.model : null;
         let receipt:Record<string,unknown>={binding,runId:row.run_id,state:native.status,result,resultDigest:createHash("sha256").update(result,"utf8").digest("hex"),executionModel,executionHost};
         if(native.status==="completed" && (Array.from(result).length>4_000 || result.length>8_000 || Buffer.byteLength(JSON.stringify({receipt,signature:"x".repeat(86)}),"utf8")>16*1024)) {

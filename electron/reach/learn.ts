@@ -15,7 +15,7 @@ import type { Capability, CapabilityParameter, Postcondition } from "./types";
 //
 // What is kept is the shape of the work (roles, captions, neighbours, which text slots), never what was typed or read. Text the agent typed becomes a
 // parameter. A trace that touches a password field, a card number, a sensitive app, or does not end in a success the caller vouched for, is refused.
-// No Electron import: the daemon and the terminal engine load this.
+// No Electron import: the daemon loads this.
 
 export const LEARNED_TRAIT = "learned";
 export const RISKY_STEP_TRAIT = "risky-step";

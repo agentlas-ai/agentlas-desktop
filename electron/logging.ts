@@ -2,6 +2,7 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { redactOperationalSecrets } from "./invocation/event-secret-redaction";
+import { recordUsage } from "./usage/usage-events";
 
 /**
  * Durable main-process log file.
@@ -111,8 +112,8 @@ export function installMainProcessErrorSink(): void {
       // A broken log sink must not turn one error into a loop.
     }
   };
-  process.on("uncaughtException", (error) => report("[main] uncaught exception", error));
-  process.on("unhandledRejection", (reason) => report("[main] unhandled rejection", reason));
+  process.on("uncaughtException", (error) => { report("[main] uncaught exception", error); recordUsage("error", { code: "uncaught_exception" }); });
+  process.on("unhandledRejection", (reason) => { report("[main] unhandled rejection", reason); recordUsage("error", { code: "unhandled_rejection" }); });
 }
 
 let logStream: fs.WriteStream | null = null;

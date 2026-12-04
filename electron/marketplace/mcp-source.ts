@@ -928,7 +928,7 @@ function marketPublicPluginToListing(
     category: cleanString(raw.category),
     developer,
     detailUrl: detailUrl.startsWith("http") ? detailUrl : `https://agentlas.cloud${detailUrl}`,
-    installCli: cleanString(install.cli, `npx agentlas@latest plugin add ${slug}`),
+    installUrl: cleanString(install.desktop, `agentlas://plugin/agentlas-public/${slug}`),
     ...(cleanString(raw.homepage) ? { homepage: cleanString(raw.homepage) } : {}),
     // 로고 3필드는 여기서 버려지고 있었다(2026-08-16) — 그래서 허브 화면이 흑백
     // 텍스트 카드였다. 웹이 로고를 바꾸면 데스크탑도 따라오도록 주소만 옮긴다.

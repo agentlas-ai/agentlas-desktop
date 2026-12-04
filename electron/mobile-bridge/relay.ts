@@ -454,7 +454,7 @@ function stateChangingMethods(): ReadonlySet<string> | null {
   return writeMethods;
 }
 let trackedHost: boolean | undefined;
-/** Only a Cloud computer reports phone activity. Desktop Main and the terminal engine never read it, so they skip the work. */
+/** Only a Cloud computer reports phone activity. Desktop Main never reads it, so it skips the work. */
 function reportsPhoneActivity(): boolean {
   if (trackedHost !== undefined) return trackedHost;
   try { trackedHost = (require("../managed-one/auth") as typeof import("../managed-one/auth")).wasManagedOneConfigured(); }

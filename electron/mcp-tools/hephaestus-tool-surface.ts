@@ -8,7 +8,7 @@
  * with its own knob (Codex `enabled_tools`, Claude Code `--disallowedTools`, the proxied runtimes a Main proxy allow list,
  * the in-process tool loop its inventory filter).
  *
- * No Electron import: the daemon and the terminal engine load this too.
+ * No Electron import: the daemon loads this too.
  */
 
 /** `full` is every tool the engine lists (isolated builders, Workforce grants, an explicit owner/graph requirement). */

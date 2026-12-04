@@ -855,6 +855,8 @@ export default function SettingsPage() {
           </>
         )}
 
+        <UsageStatsToggle locale={locale} />
+
         {/* 백그라운드 데몬 — 앱을 닫아도 자동화·에이전트가 계속 돌게 한다(기본 off) */}
         <h2 style={{ fontFamily: "var(--font-head)", fontSize: 15, margin: "24px 0 12px" }}>
           {locale === "ko" ? "백그라운드 데몬" : "Background daemon"}
@@ -3371,6 +3373,48 @@ function TerminalProfilesPanel() {
         </button>
       )}
     </>
+  );
+}
+
+function UsageStatsToggle({ locale }: { locale: string }) {
+  const [enabled, setEnabled] = useState(true);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void ipc()?.usageStats?.get?.().then((value) => setEnabled(value !== false)).catch(() => {});
+  }, []);
+  return (
+    <div
+      style={{
+        padding: 14,
+        margin: "24px 0 12px",
+        border: "1px solid var(--paper-edge)",
+        borderRadius: "var(--radius-md)",
+        background: "var(--paper)",
+      }}
+    >
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={busy}
+          onChange={(event) => {
+            const next = event.target.checked;
+            setBusy(true);
+            setEnabled(next);
+            void ipc()?.usageStats?.set?.(next)
+              .then((saved) => setEnabled(saved !== false))
+              .catch(() => setEnabled(!next))
+              .finally(() => setBusy(false));
+          }}
+        />
+        {locale === "ko" ? "사용 통계 보내기" : "Send usage statistics"}
+      </label>
+      <p style={{ fontSize: 12, color: "var(--muted-deep)", margin: "8px 0 0" }}>
+        {locale === "ko"
+          ? "어떤 메뉴를 열고 실행이 성공했는지만 익명으로 보냅니다. 대화·파일·경로·이메일은 보내지 않습니다."
+          : "Sends only which menus you open and whether runs succeed, anonymously. Conversations, files, paths and emails are never sent."}
+      </p>
+    </div>
   );
 }
 

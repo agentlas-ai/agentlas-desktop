@@ -57,7 +57,7 @@ export function installedPluginsRoot(): string {
 /**
  * The one rule for an installed plugin this app does not know: a copy an app bundle materialized (the `.install.json` receipt below)
  * whose slug this app's own bundle does not ship, i.e. an earlier build's plugin or another product's. The menus, the plugin router
- * and the judge skip it (mcp-tools/domain-tool-menu.ts); nothing deletes it (the terminal engine reads the same root). Hub, local-build
+ * and the judge skip it (mcp-tools/domain-tool-menu.ts); nothing deletes it. Hub, local-build
  * and hand-installed plugins carry no bundle receipt and are always known. A host that cannot read its own bundle skips nothing.
  */
 export function isKnownInstalledPlugin(slug: string): boolean {

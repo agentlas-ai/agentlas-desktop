@@ -92,7 +92,7 @@ function settleFailure(key: string, row: JobRow, failure: unknown, deadlineHit: 
     return;
   }
   if (kind === "ended") { row.state = "retry"; row.until = now + ENDED_WAIT_MS; return; }
-  // A call that failed is the job's only when the model answered another job in the last 24 h (as the terminal engine's ledger does); otherwise it is the model's and counts nothing against the job.
+  // A call that failed is the job's only when the model answered another job in the last 24 h; otherwise it is the model's and counts nothing against the job.
   if (kind === "job" || kind === "model" && now - lastAnswerAt < ROW_LIFE_MS && lastAnswerAt > 0) {
     row.n++;
     if (row.n >= JOB_FAULT_CAP) { row.state = "ended"; return; }

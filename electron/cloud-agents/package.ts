@@ -2337,8 +2337,7 @@ function routingCardProblem(card: Record<string, unknown>): string | null {
   const workforce = card.workforce;
   // `skills` has a floor of 0, not 1. Skills are modules and live outside the
   // core, so a fully modular agent legitimately declares none. Requiring one
-  // here would block publishing every modular package. Kept identical in
-  // agentlas_terminal/engine/cloud-assets/package.cjs — the two must not drift.
+  // here would block publishing every modular package.
   const semanticLists: Array<[string, RegExp, number, number]> = [
     ["communities", /^community:[a-z0-9][a-z0-9-]*$/, 1, 5],
     ["roles", /^role:[a-z0-9][a-z0-9-]*$/, 0, 4],

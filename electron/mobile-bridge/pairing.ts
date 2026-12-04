@@ -15,6 +15,7 @@ import {
   type MobileBridgeConsumedPairingAssertion,
   type MobileBridgeDesktopAccountProof,
 } from "./account-pairing";
+import { recordUsage } from "../usage/usage-events";
 import { screenCaptureSince, screenControlActive } from "../one/screen-control";
 
 const BRIDGE_DIR = "mobile-bridge";
@@ -879,6 +880,7 @@ export class MobileBridgePairingManager {
       throw error;
     }
     this.emitChanged("device-paired");
+    recordUsage("mobile_paired");
     return { deviceId: record.deviceId, token, issuedAt };
   }
 

@@ -1,7 +1,7 @@
 // Agentlas Reach, the owner's switch (owner 2026-10-23): background exploration of the installed desktop apps. OFF until the owner
 // turns it on in Settings. The value lives in the meta table so no schema migration is needed.
 //
-// No Electron import on purpose: the background daemon and the terminal engine read this switch too (macOS permissions, which need
+// No Electron import on purpose: the background daemon reads this switch too (macOS permissions, which need
 // Electron, are read in the Main-only IPC module instead). The Reach service writes `reach.status.v1` (one JSON value); this file
 // only reads it, and what it cannot read it reports as zero or absent, never as an error.
 import { getMeta, setMeta } from "./meta";

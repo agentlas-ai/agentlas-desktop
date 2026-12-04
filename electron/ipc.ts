@@ -3369,6 +3369,8 @@ export function registerIpcHandlers(): void {
    * 실행 완료 알람(오너 2026-09-07). 값은 main 이 소유하고 렌더러는 패치만 보낸다 —
    * 저장된 값이 곧 알림 판단의 입력이라, 렌더러가 임의 모양을 쓰게 두면 안 된다.
    */
+  registerAppControlDomainIpc(ipcMain, "usageStats:get", async () => (await import("./usage/usage-events")).usageStatsEnabled());
+  registerAppControlDomainIpc(ipcMain, "usageStats:set", async (enabled: unknown) => (await import("./usage/usage-events")).setUsageStatsEnabled(enabled === true));
   registerAppControlDomainIpc(ipcMain, "runAlerts:get", () => getRunAlerts());
   registerAppControlDomainIpc(ipcMain, "runAlerts:set", (patch: unknown) => setRunAlerts(patch));
   ipcMain.handle("runAlerts:preview", () => {

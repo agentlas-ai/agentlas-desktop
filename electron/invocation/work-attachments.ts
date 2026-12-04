@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { McpInvocationRequest, McpInvocationEvent } from "../../shared/types";
 import { workChatFileInputs, readWorkChatFileEntry, chatFileGroupCreatedAt, type WorkChatFileInput } from "../store/chat-message-attachments";
-import { ownProcessStartToken, processState } from "../store/terminal-owner-liveness";
+import { ownProcessStartToken, processState } from "../store/process-identity";
 import { sameFileIdentity } from "../../shared/file-identity";
 
 interface WorkInputRun {

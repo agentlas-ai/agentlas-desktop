@@ -198,7 +198,7 @@ const EXPLICIT_WRITE_PATHS: ReadonlySet<string> = new Set([
   "tasks.openInWork", "team.importLocalFolder", "team.resolveSubAgents", "team.setLocalDisplayName", "telegram.autoConnect", "telegram.clone",
   "telegram.configureBotSettings", "telegram.connectOne", "telegram.importTerminal", "telegram.openBot", "telegram.start", "toolFactory.restore",
   "toolFactory.runSmoke", "toolFactory.scaffold", "updater.deferInstall", "updater.openManualDownload", "updater.openReleaseNotes",
-  "updater.revealRecoveryBackup", "usage.retry", "usage.setSubscriptionCreditUse", "workspace.defaultRunFolder", "workspace.selectFolder",
+  "updater.revealRecoveryBackup", "usage.retry", "usage.setSubscriptionCreditUse", "usageStats.set", "workspace.defaultRunFolder", "workspace.selectFolder",
   "workspace.set", "workspace.setFromProject",
   // local-model-hub-ipc.ts
   "localModelHub.addModel", "localModelHub.downloadEngine", "localModelHub.downloadModel", "localModelHub.importModel", "localModelHub.loadModel",

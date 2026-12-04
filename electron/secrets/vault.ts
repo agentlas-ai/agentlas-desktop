@@ -63,7 +63,7 @@ export function headlessCredentialCacheTtlMs(): number {
 }
 /**
  * How long a headless host trusts an observation while the write generation has not moved. Bounded because a process
- * outside this app (the terminal engine, the OS keychain editor) can change a credential without moving it.
+ * outside this app (the OS keychain editor) can change a credential without moving it.
  */
 export function headlessCredentialGenerationTtlMs(): number {
   return process.env.AGENTLAS_HEADLESS_CREDENTIAL_CACHE_MS === undefined ? 30_000 : headlessCredentialCacheTtlMs();

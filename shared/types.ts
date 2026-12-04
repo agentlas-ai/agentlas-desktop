@@ -1302,7 +1302,8 @@ export interface MarketplaceListing {
   category?: string;
   developer?: string;
   detailUrl?: string;
-  installCli?: string;
+  /** The desktop deep link that opens this plugin's install preview (agentlas://plugin/<family>/<slug>). */
+  installUrl?: string;
   /** Plugin provider's real-world site (not the Hub's own detail page). */
   homepage?: string;
   /** Exact immutable Hub identity. Both values must be present to enable Ontology projection. */
@@ -7672,6 +7673,11 @@ export interface AgentlasIpc {
    * 실행 완료 알람 — 소리·앱 흔들기(맥 Dock 바운스 / 윈도우·리눅스 작업표시줄 깜빡임).
    * 값은 main 이 소유한다. 렌더러는 부분 패치만 보내고 정규화된 전체 값을 돌려받는다.
    */
+  /** Anonymous usage counters (which menus open, whether runs succeed; never content). On unless the person turns it off. */
+  usageStats: {
+    get: () => Promise<boolean>;
+    set: (enabled: boolean) => Promise<boolean>;
+  };
   runAlerts: {
     get: () => Promise<RunAlertSettings>;
     set: (patch: Partial<RunAlertSettings>) => Promise<RunAlertSettings>;

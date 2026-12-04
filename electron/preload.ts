@@ -574,6 +574,10 @@ const api: AgentlasIpc = {
     list: () => ipcRenderer.invoke("credentialRecovery:list"),
     retry: (retryToken: string) => ipcRenderer.invoke("credentialRecovery:retry", retryToken),
   },
+  usageStats: {
+    get: () => ipcRenderer.invoke("usageStats:get"),
+    set: (enabled: boolean) => ipcRenderer.invoke("usageStats:set", enabled),
+  },
   runAlerts: {
     get: () => ipcRenderer.invoke("runAlerts:get"),
     set: (patch: unknown) => ipcRenderer.invoke("runAlerts:set", patch),

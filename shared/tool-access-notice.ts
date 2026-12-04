@@ -15,7 +15,6 @@
 //   ② 없다고 단정하기 전에 Hub까지 확인하라고 말한다(찾는 방법을 이름으로 준다).
 //   ③ 설치는 사람이 한다 — 에이전트는 slug와 무엇을 하게 되는지까지만 말하고 멈춘다.
 //
-// 터미널 미러: agentlas_terminal/engine/tools/access-notice.cjs
 // 두 벌이 같은 문장을 내는지 test-tool-access-notice-parity가 검사한다.
 
 export type ToolAccessNoticeInput = {

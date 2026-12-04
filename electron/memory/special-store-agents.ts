@@ -3,7 +3,7 @@
 // 두 id 는 `shared/memory-special-agents.ts` 의 상수다(electron/ 밖이라 Finance 이름 줄 수 래칫 test-finance-harness-unified F6 의 대상이 아니다). 각 모듈은 같은 철자를 다시 등록해도 된다.
 // 읽는 곳은 `stores.ts storeAgentId` 와 `store-write.ts ownerScopeOf`. 폴더가 아직 없으면(전) 뿌리를 읽고 쓴다. 가져오는 것은 순수 상수 파일 하나뿐이다.
 import { CONTRACT_SPECIAL_STORE_AGENT_IDS } from "../../shared/memory-special-agents";
-// ★답이 프로세스 상태에 따라 달라지면 안 된다(감사 40 #9): 모듈이 불렸는지(Main 은 불렀고 데몬·터미널 엔진 쪽 프로세스는 안 불렀을 수 있다)에 따라 같은 Finance 줄이 에이전트 저장소로도, 뿌리로도 갔다.
+// ★답이 프로세스 상태에 따라 달라지면 안 된다(감사 40 #9): 모듈이 불렸는지(Main 은 불렀고 데몬 쪽 프로세스는 안 불렀을 수 있다)에 따라 같은 Finance 줄이 에이전트 저장소로도, 뿌리로도 갔다.
 // 그래서 계약(`memory-scopes.json specialAgentIds`)의 두 id 는 처음부터 들어 있고, 각 모듈의 등록 호출은 같은 철자를 다시 넣을 뿐이다(멱등).
 const byFolded = new Map<string, string>(CONTRACT_SPECIAL_STORE_AGENT_IDS.map(id => [id.toLowerCase(), id]));
 

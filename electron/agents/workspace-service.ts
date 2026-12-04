@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { getMemoryDb as getDb } from "../memory/database";
 import { userDataPath } from "../runtime-paths";
 import { hostRunChildrenEnded, spawnRegistryDirectory } from "../runtime/spawn-registry";
-import { ownProcessStartToken, processState, proveTerminalOwnerGone } from "../store/terminal-owner-liveness";
+import { ownProcessStartToken, processState } from "../store/process-identity";
 import { getRoute } from "./routes";
 import { AGENT_SKILL_ROOTS, materializeAgentFiles, resolveAgentPackageDir, skippedSkillsFor } from "./files";
 import { skillsLeftOut } from "./skill-candidates";
@@ -818,8 +818,8 @@ export function initializeDedicatedHistoryWorkWorkspace(agentId:string,expectedT
  });
 }
 /** Why a run lease file stays or goes: the holder process and what protects its agent processes, as machine codes (no prose). */
-type RunLeaseProof = { gone: true; via: "terminal_record" | "custody_released" | "spawn_ledger" | "released_in_process" | "host_rebooted" } | { gone: false; code: string; pid?: number };
-interface RunLeaseRecord { agentId?: unknown; runId?: unknown; pid?: unknown; host?: unknown; startToken?: unknown; ownerId?: unknown; spawnLedger?: unknown; createdAt?: unknown }
+type RunLeaseProof = { gone: true; via: "custody_released" | "spawn_ledger" | "released_in_process" | "host_rebooted" } | { gone: false; code: string; pid?: number };
+interface RunLeaseRecord { agentId?: unknown; runId?: unknown; pid?: unknown; host?: unknown; startToken?: unknown; spawnLedger?: unknown; createdAt?: unknown }
 /** The leases THIS process took and has not released. A lease file naming this very pid that is not in here was left by a release
  * that threw (changed root, Windows EPERM): nothing in the process holds it any more, and no restart should be needed to see so. */
 const heldRunLeases = new Set<string>();
@@ -838,9 +838,8 @@ function runCustody(runId: string): { ownerKind: string; ownerId: string; state:
 /**
  * Has the run that took this lease provably ended? The lease protects the pinned files from a CLI that reads them lazily, so the
  * holder process being gone is not enough (a detached agent process can outlive it): its agent processes must be accounted for too.
- *  - a terminal lease names its owner id: the terminal's liveness record lists its agent processes (store/terminal-owner-liveness.ts);
- *  - otherwise the run's custody row (invocation_run_owners) decides: released = the owner finished or was proven gone; a terminal
- *    owner still marked active is proven the same way.
+ *  - the run's custody row (invocation_run_owners) decides: released = the owner finished or was proven gone; otherwise every CLI the
+ *    dead holder started must be accounted for in the spawn ledger.
  * Never a timer: a lease nothing can account for stays, with the reason.
  */
 function proveRunLeaseGone(lease: RunLeaseRecord): RunLeaseProof {
@@ -858,11 +857,6 @@ function proveRunLeaseGone(lease: RunLeaseRecord): RunLeaseProof {
     if (typeof lease.startToken !== "string" && Number.isFinite(takenAt) && takenAt < Date.now() - os.uptime() * 1000 - 60_000) return { gone: true, via: "host_rebooted" };
     return { gone: false, code: "run_lease_owner_unverifiable", pid };
   }
-  const fromTerminal = (ownerId: string): RunLeaseProof => {
-    const proof = proveTerminalOwnerGone(userDataPath(), ownerId);
-    return proof.gone ? { gone: true, via: "terminal_record" } : { gone: false, code: proof.code, ...(proof.pid !== undefined ? { pid: proof.pid } : {}) };
-  };
-  if (typeof lease.ownerId === "string" && lease.ownerId) return fromTerminal(lease.ownerId);
   // Every CLI the dead holder started is in the spawn ledger of the userData it ran under (runtime/spawn-registry.ts): none alive
   // means nothing of this run can still be reading the pinned files, whatever the custody row says or lacks.
   const fromSpawnLedger = (code: string): RunLeaseProof =>
@@ -871,7 +865,6 @@ function proveRunLeaseGone(lease: RunLeaseRecord): RunLeaseProof {
   const custody = runCustody(runId);
   if (!custody) return fromSpawnLedger("run_lease_descendants_unproven");
   if (custody.state === "released") return { gone: true, via: "custody_released" };
-  if (custody.ownerKind === "terminal") return fromTerminal(custody.ownerId);
   return fromSpawnLedger("run_lease_custody_active");
 }
 const reportedRunLeases = new Map<string, string>();
@@ -880,7 +873,7 @@ const reportedRunLeases = new Map<string, string>();
 const RUN_LEASE_ALIVE_RECHECK_MS = 5_000;
 const runLeaseAliveAt = new Map<string, number>();
 /**
- * A terminal or app that died mid-run (quit, closed window, crash, power loss) left its lease file behind, and nothing released it:
+ * An app that died mid-run (quit, closed window, crash, power loss) left its lease file behind, and nothing released it:
  * the agent answered run_active to every file change and recovery check for good, with no way for the owner to clear it. Remove
  * the leases whose run is provably over; keep the rest and name why (once per change). Never throws: a lease that cannot be read
  * or proven stays, which is the safe answer.
@@ -991,11 +984,11 @@ function noteUnverifiedEntries(agentId: string, unverified: readonly WorkspaceUn
     first: unverified.slice(0, 5).map(entry => ({ path: entry.path, kind: entry.kind })) });
 }
 /**
- * `holder.ownerId` is a terminal's process owner id (the same id as its run-owner lease and its liveness record). The lease
- * records who took it — host, pid and process start time, and that owner id — so a later process can prove the run over
+* The lease
+ * records who took it — host, pid and process start time — so a later process can prove the run over
  * (proveRunLeaseGone) instead of reading `run_active` forever when the holder died.
  */
-export function acquireAgentWorkspaceRunLease(agentId: string, runId: string, holder: { ownerId?: string } = {}): { revisionId: string; treeDigest: string } {
+export function acquireAgentWorkspaceRunLease(agentId: string, runId: string): { revisionId: string; treeDigest: string } {
   // Every host's run start passes here, so a journal left by an interrupted apply is settled before the guard reads it. It runs
   // outside withLock (recovery takes the same lock). A journal it cannot settle (bytes that are neither side) stays, and the guard
   // below reports that state; a race with another host that already settled it is a missing file, which the guard then passes.
@@ -1018,7 +1011,6 @@ export function acquireAgentWorkspaceRunLease(agentId: string, runId: string, ho
     try { spawnLedger = spawnRegistryDirectory(); } catch { /* no userData injected (a bare unit run): the default ledger is read instead */ }
     atomicJson(path.join(leaseDir(agentId, root, true), workspaceHash(runId) + ".json"), { schemaVersion: "agentlas.revision-run-lease.v1", agentId, runId,
       pid: process.pid, host: os.hostname(), ...(startToken ? { startToken } : {}),
-      ...(typeof holder?.ownerId === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(holder.ownerId) ? { ownerId: holder.ownerId } : {}),
       ...(typeof spawnLedger === "string" ? { spawnLedger } : {}),
       // What the hashed tree does not cover, by identity only (no bytes): an audit trail, not part of any digest or pin.
       ...(unverified.length ? { unverifiedCount: unverified.length, unverified: unverified.slice(0, MAX_RECORDED_UNVERIFIED) } : {}),

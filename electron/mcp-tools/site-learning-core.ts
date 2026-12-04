@@ -10,7 +10,7 @@
  *     judged from note text. What a note SAYS is for the owner to read on the approval card, never for the host to
  *     parse.
  *   - pure and dependency-free: no require/import, no Electron, no fs, no crypto (the SHA-256 is injected), so the
- *     same text loads in the daemon, the terminal engine and a plugin launcher.
+ *     same text loads in the daemon and a plugin launcher.
  *   - no backtick and no dollar-brace sequence (this text lives inside String.raw templates).
  *
  * Prompt modules (docs/PROMPT-COMPOSITION-POLICY.md): the four modules below are declared here, once. The order the

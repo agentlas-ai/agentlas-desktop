@@ -62,10 +62,10 @@ jobs:
     env:
       # Public verification keys only; absence blocks packaging before release.
       AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON: ${{ vars.AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON }}
-      HEPHAESTUS_REF: os-v1.2.101
-      HEPHAESTUS_COMMIT: 96cbfdf8bdd52df57192a012500abba834769e1e
-      HEPHAESTUS_ASSET_NAME: agentlas-os-runtime-v1.2.101.tar.gz
-      HEPHAESTUS_ASSET_SHA256: 4715ed3a1aab1ddc237b0f737c54edaace577ede93200cd1f73473ce214acbfe
+      HEPHAESTUS_REF: os-v1.2.102
+      HEPHAESTUS_COMMIT: 8384888ee2b5927e54171bdacae787f2c123f74d
+      HEPHAESTUS_ASSET_NAME: agentlas-os-runtime-v1.2.102.tar.gz
+      HEPHAESTUS_ASSET_SHA256: 39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

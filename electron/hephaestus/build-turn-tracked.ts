@@ -7,6 +7,7 @@
 // No Electron import and no module state of ipc.ts: what the app owns arrives through `TrackedBuildDeps`, so a gate can run the function with a fake runner and a temp
 // database. The window is only an object with `isDestroyed()` and `webContents.send`.
 import { randomUUID } from "node:crypto";
+import { recordUsage } from "../usage/usage-events";
 import type Database from "better-sqlite3";
 import type { HephaestusBuildEvent, HephaestusBuildRequest } from "../../shared/types";
 import { isCompletedBuildTurn } from "../../shared/build-turn";
@@ -316,6 +317,7 @@ export async function runTrackedBuildTurn(deps: TrackedBuildDeps, req: Hephaestu
       ? "대화 복원 기록을 저장하지 못했습니다. 앱을 다시 시작하기 전에 현재 결과를 확인해 주세요."
       : "The conversation recovery record could not be saved. Review this result before restarting the app." });
     publish(terminal);
+    recordUsage("build_done", { ok: !controller.signal.aborted && terminal.kind === "done" });
     // If buildReady already fired, its callback removed the signal. Otherwise
     // retain the buffered terminal event long enough for invoke() to resolve,
     // the renderer to subscribe, and buildReady() to flush it.

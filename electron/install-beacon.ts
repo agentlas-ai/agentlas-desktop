@@ -5,14 +5,14 @@
 // "agentlas-desktop/1.0" 고정) 사람·기기·버전을 어디에서도 셀 수 없었다.
 //
 // 계약:
-//   · 기기마다 한 번 만든 installId(meta 표)로 식별한다. 계정이 있으면 서버가 쿠키로 붙인다.
+//   · 기기마다 한 번 만든 installId(meta 표)로만 식별한다. 계정 쿠키·이메일은 보내지 않는다.
 //   · 창이 뜬 뒤 한 번, 그 다음은 6시간마다. 실패는 조용히 넘긴다(제품 기능이 아니다).
 //   · 보내는 것은 버전·OS·아키텍처·채널뿐. 파일 경로·메모리·대화는 절대 싣지 않는다.
 //   · 깨진 설치는 여기까지 못 온다. 그래서 "마지막으로 본 버전이 N 인데 그 뒤 침묵"이 곧 신호다.
 import { app } from "electron";
 import { randomUUID } from "node:crypto";
 import { getMeta, setMeta } from "./store/meta";
-import { getSessionCookieHeader, webBaseUrl } from "./auth";
+import { webBaseUrl } from "./auth";
 
 export const INSTALL_ID_META_KEY = "install.id";
 export const INSTALL_BEACON_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -61,8 +61,6 @@ export async function sendInstallBeacon(channel: string, fetchImpl: typeof fetch
         "content-type": "application/json",
         "user-agent": installBeaconUserAgent(payload.version),
       };
-      const cookie = getSessionCookieHeader();
-      if (cookie) headers.cookie = cookie;
       const res = await fetchImpl(`${webBaseUrl()}/api/desktop/beacon`, {
         method: "POST",
         headers,

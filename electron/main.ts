@@ -14,7 +14,8 @@ import { getOneProfile } from "./store/one-profile";
 // - nodeIntegration: false
 // - sandbox: true (renderer는 sandboxed)
 // - 모든 Node API는 preload → ipc 경로로만 노출
-import { startInstallBeacon } from "./install-beacon";
+import { installId, startInstallBeacon } from "./install-beacon";
+import { flushUsageEvents, osOfPlatform, recordFeatureOpenFromUrl, recordUsage, startUsageEvents } from "./usage/usage-events";
 import { PAGE_FRAME_PROBE_SOURCE } from "./browser/page-frame-probe";
 import {
   app,
@@ -1444,11 +1445,13 @@ async function createWindow(options: { startupPlaceholder?: boolean; initialRout
   };
   const developmentStartUrl = isDev ? process.env.ELECTRON_START_URL ?? null : null;
   mainWindow.webContents.on("did-navigate", (_event, url) => {
+    recordFeatureOpenFromUrl(url);
     applyRouteMinimumSize(url);
     if (mainWindow === startupWindow) rememberMainWindowUrl(url, developmentStartUrl);
   });
   mainWindow.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
     if (!isMainFrame) return;
+    recordFeatureOpenFromUrl(url);
     applyRouteMinimumSize(url);
     if (mainWindow === startupWindow) rememberMainWindowUrl(url, developmentStartUrl);
   });
@@ -2247,6 +2250,7 @@ async function resolveOrdinaryQuit(): Promise<void> {
 app.on("before-quit", (event) => {
   // A startup recovery judgment still running must not hold the quit (trial D10: the quit waited 30 s and more for a model).
   cancelStartupRecovery();
+  void flushUsageEvents();
   // Quit policy first (quit-policy.ts): decide once what this quit does to the
   // service and to running work. Update installs own their own lifetime.
   if (!quitPlanCommitted && automaticQuitInstaller.quitDisposition() === "ordinary") {
@@ -3138,6 +3142,11 @@ app.whenReady().then(async () => {
   if (!quitServicesStopPromise && !quitCleanupPromise) startMemoryRevocationCleanup();
   // 누가 어떤 버전을 쓰는지 서버가 알게 한다(1.0.31·32 크래시 때 영향 범위를 셀 수 없었다).
   startInstallBeacon(installIdentity.channel);
+  // Usage counters: only an official install reports (QA, dev and local candidates stay out of the numbers).
+  if (installIdentity.channel === "official") {
+    startUsageEvents({ appVersion: app.getVersion(), installId, os: osOfPlatform(process.platform) });
+    recordUsage("app_open");
+  }
   // 창이 뜨고 초기 렌더러 IPC가 가라앉은 뒤에 레거시 정합을 돌린다.
   legacyLearningController = new AbortController();
   legacyLearningTimer = setTimeout(() => {

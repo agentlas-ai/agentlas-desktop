@@ -12,9 +12,6 @@
  *  - 앵커된 고지 문구만 — 낱말 하나로 판정하지 않는다.
  *  - 판별 결과는 항상 source:"heuristic"으로 표기 — 화면은 단정 대신 완곡하게,
  *    원문은 저널에 보존.
- *
- * 쌍둥이: agentlas_terminal/engine/runtime-refusal.cjs (수동 동기 — 런타임 계층은
- * 미러 코드가 아니라 패리티 게이트가 없다. 규칙을 바꾸면 양쪽을 같이 바꿀 것.)
  */
 import type { RunnerFailureKind } from "./runner";
 

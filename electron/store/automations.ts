@@ -15,7 +15,6 @@ import { RUNTIME_BACKENDS as SHARED_RUNTIME_BACKENDS } from "../../shared/runtim
 import { normalizeRuntimeSelectionInput, RUNTIME_SELECTION_KEYS as SHARED_RUNTIME_SELECTION_KEYS, RuntimeSelectionContractError } from "../../shared/runtime-selection";
 import { createHash, randomUUID } from "node:crypto";
 import type { GraphJournalKindGenerated } from "../../shared/graph-vocabulary.generated";
-import { hostname } from "node:os";
 import { emitDesktopStoreChange, desktopStoreTransaction } from "./change-bus";
 import { restoreAgentForUse } from "../archive/auto-archive";
 import { AUTOMATION_RUN_STALE_AFTER_MS, getDb } from "./db";
@@ -26,6 +25,7 @@ import { MAX_AUTOMATION_ACTIVE_TOOL_STALL_MS } from "../automation-watchdog";
 import { evaluateCondition } from "../triggers/condition";
 import { currentUiLocale } from "../ui-locale";
 import { plainRunReason } from "../../shared/owner-visible-activity-text";
+import { recordUsage } from "../usage/usage-events";
 import { GOAL_CONTINUATION_RETIRED_CODE, goalContinuationRowSql, isGoalContinuationAutomation } from "./goal-continuation-rows";
 
 const L = (ko: string, en: string): string => (currentUiLocale() === "ko" ? ko : en);
@@ -1469,6 +1469,7 @@ export function finishGraphRun(runId: string, status: "ok" | "error" | "needs_in
     ).run(status, nodeStatesJson, new Date().toISOString(), runId);
   });
   finish.immediate();
+  if (finishedAutomationId && status !== "needs_input") recordUsage("automation_run", { ok: status === "ok" });
   // The conversation's live automation row and sidebar comet end on this broadcast (owner 2026-09-28).
   if (finishedAutomationId) emitDesktopStoreChange({ entity: "automation", id: finishedAutomationId });
 }
@@ -2299,20 +2300,7 @@ export const AUTOMATION_LEASE_TTL_MS = 15 * 60 * 1000;
 // hard ceiling prevents PID reuse from creating a permanent lock.
 export const AUTOMATION_LIVE_OWNER_GUARD_MS = MAX_AUTOMATION_ACTIVE_TOOL_STALL_MS + 2 * 60 * 1000;
 
-/**
- * The pid inside a lease owner string, when this machine can vouch for it.
- *
- * The desktop writes `<pid>:gui|headless`; the terminal CLI, which shares this
- * SQLite file, writes `cli:<hostname>:<pid>` (agentlas_terminal
- * engine/automation/store.cjs). Only the desktop form was recognised, so a live
- * CLI owner always fell through to "no trusted owner" and its automation was
- * reclaimed the moment the 15-minute TTL passed — routine for an agent session,
- * and the CLI run keeps going while a second executor starts on top of it.
- *
- * A pid is only meaningful on the machine that minted it, so the CLI form is
- * trusted only when the recorded hostname is this host. Both products write
- * their owner string here; keep the two formats in step.
- */
+/** The pid inside a lease owner string (`<pid>:gui|headless`, written by the desktop), when this machine can vouch for it. */
 function trustedAutomationLeasePid(owner: string | null): number | null {
   const asPid = (value: string): number | null => {
     const pid = Number(value);
@@ -2320,8 +2308,6 @@ function trustedAutomationLeasePid(owner: string | null): number | null {
   };
   const desktop = owner?.match(/^([1-9][0-9]*):(gui|headless)$/);
   if (desktop) return asPid(desktop[1]);
-  const cli = owner?.match(/^cli:(.+):([1-9][0-9]*)$/);
-  if (cli && cli[1] === hostname()) return asPid(cli[2]);
   return null;
 }
 

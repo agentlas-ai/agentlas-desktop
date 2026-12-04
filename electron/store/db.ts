@@ -40,13 +40,13 @@ let _db: Database.Database | null = null;
 let _postContinuityRepairsDeferred = false;
 let _openedStoreMigrationRole: StoreMigrationRole | null = null;
 
-const SCHEMA_VERSION = 142;
+const SCHEMA_VERSION = 143;
 
 /**
  * The schema version this binary's migration ladder produces.
  *
  * Exported because `agentlas.sqlite` is a shared, lock-free multi-writer file and
- * the terminal product must be able to *check* the version without being allowed
+ * a follower process must be able to *check* the version without being allowed
  * to *raise* it. See `STORE_MIGRATION_AUTHORITY` below.
  */
 export const STORE_SCHEMA_VERSION = SCHEMA_VERSION;
@@ -184,10 +184,9 @@ export function storeSchemaRefusalMessage(found: number, dbPath: string): string
 /**
  * Shared lock wait for `agentlas.sqlite`, in milliseconds.
  *
- * ★Must stay identical to `agentlas_terminal/engine/agentlas-sqlite-policy.cjs`
- * (`SQLITE_BUSY_TIMEOUT_MS`). They were 5000 here vs 15000 there, so under contention
- * the *Desktop* was always the first to give up with SQLITE_BUSY even when the
- * terminal was the slow writer — an asymmetry that made the same contention look
+ * Every process that opens the store (Desktop, the background service) uses this one value.
+ * Mismatched waits made the *Desktop* the first to give up with SQLITE_BUSY even when
+ * another process was the slow writer — an asymmetry that made the same contention look
  * like a Desktop-only bug. Aligned upward to 15s because no long-running work holds
  * a transaction on this file (the longest writer is the migration ladder itself), so
  * 15s is a ceiling that is essentially never reached rather than added latency.
@@ -1639,6 +1638,19 @@ export function initStore(options: StoreInitOptions = {}): void {
       const renamed = alignGroupRoomNamesWithChats(_db!);
       const adopted = adoptOrgMemberNamesAsAliases(_db!);
       if (renamed || adopted) console.info(`[store] v142 names aligned: group rooms=${renamed} agent names adopted=${adopted}`);
+    })();
+  }
+
+  // v143 (the standalone terminal product was discontinued): a terminal owner can no longer prove itself gone, so a lease it left
+  // active or settling would refuse its chat for good (invocation_chat_owned_by_other_run). Released here once. The CHECK constraint
+  // and the 'terminal' value stay (the v127 floor and old rows still carry them); no new row is ever written with that kind.
+  if (userVersion < 143) {
+    _db.transaction(() => {
+      if (tableExists(_db!, "invocation_run_owners")) {
+        const released = _db!.prepare("UPDATE invocation_run_owners SET state = 'released', updated_at = ? WHERE owner_kind = 'terminal' AND state IN ('active','settling')")
+          .run(new Date().toISOString()).changes;
+        if (released) console.info(`[store] v143 released ${released} run lease(s) of the discontinued terminal`);
+      }
     })();
   }
 

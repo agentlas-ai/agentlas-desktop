@@ -88,7 +88,6 @@ export function looksSecret(content: string): boolean {
  *     sentence after a truncated key stays readable.
  *   - Accepted by that decision: a truncated key may expose a short trailing fragment (an unpadded last line under 16
  *     characters, or one with no digit, "+" or "/").
- * Terminal keeps its own copy (agentlas_terminal engine/agentlas-secret-patterns.cjs); the owner is retiring it.
  */
 const PRIVATE_KEY_HEADER = "-----BEGIN [A-Z ]*PRIVATE KEY-----";
 const PRIVATE_KEY_COMPLETE_RE = new RegExp(`${PRIVATE_KEY_HEADER}(?:(?!-----BEGIN )[\\s\\S])*?-----END [A-Z ]*PRIVATE KEY-----`, "gi");

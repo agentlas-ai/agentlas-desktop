@@ -5,7 +5,7 @@ import { agentWorkspaceStorePath } from "./workspace-guard";
 
 /**
  * The owner's per-agent auto-evolution switch and the log of what it applied. Plain files in the agent's workspace store, so
- * every host that reads the store (Main, Terminal engine) sees the same state. Only the trusted owner IPC writes the switch
+ * every host that reads the store (Main, the daemon) sees the same state. Only the trusted owner IPC writes the switch
  * (workspace-ipc.ts "agentWorkspace:setAutoEvolution"); the log is written by auto-evolution.ts.
  */
 const SETTING_SCHEMA = "agentlas.auto-evolution.v1";

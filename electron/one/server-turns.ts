@@ -13,7 +13,7 @@
  *
  * The words of a forgotten turn leave `chat_messages` with the page bytes zeroed (`secure_delete`, set for the delete only). The rewrite of the file that takes the old bytes out of the main database file (a TRUNCATE checkpoint) is a DEBT, the way
  * memory/stores.ts keeps `forget_residue_pending` (K7''): the delete's own transaction writes the debt (`meta` key `one_server_words_residue`), `settleServerWordsResidue` pays it ONCE per take page, WITHOUT waiting (that call only has `busy_timeout`
- * 0: another connection of the daemon or the terminal engine that holds a read snapshot cannot stop Main for the 15 seconds of db.ts, audit D1), and a busy answer leaves the debt for the next mirror signal or the next start of the app.
+ * 0: another connection of the daemon that holds a read snapshot cannot stop Main for the 15 seconds of db.ts, audit D1), and a busy answer leaves the debt for the next mirror signal or the next start of the app.
  * Who reads the debt: `settleServerWordsResidue` (an in-memory flag after the first read: a signal with no debt reads nothing). Who deletes it: that function, after a clean TRUNCATE. Size: one row, ever.
  * Text from the server never reaches a log line, a prompt module or a tool result from this file (it handles ids only).
  */

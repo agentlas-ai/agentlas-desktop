@@ -33,8 +33,7 @@ import path from "node:path";
  * exactly the source, rewritten from the signed bundle when it is missing or altered.
  *
  * The directory is `~/.agentlas/mcp-builtins` (os.homedir(), the same rule as the materialized browser launcher): Desktop
- * Main and the daemon derive the same path, so a row one wrote is authentic for the other (the Terminal engine reads the
- * same rows), and no Electron import is needed (the daemon loads these modules). Files are content-addressed and read-only; a file no
+ * Main and the daemon derive the same path, so a row one wrote is authentic for the other, and no Electron import is needed (the daemon loads these modules). Files are content-addressed and read-only; a file no
  * build has used for 30 days is pruned.
  */
 

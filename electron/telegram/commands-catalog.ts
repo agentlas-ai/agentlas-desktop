@@ -4,8 +4,8 @@ import type { TelegramConnectTargetKind } from "../../shared/types";
  * 텔레그램 명령의 단일 진실.
  *
  * 이 한 파일이 세 소비자를 동시에 먹인다: setMyCommands 등록 목록, 디스패치 스위치,
- * /help 출력. 터미널 쪽이 손으로 관리하던 목록 4개가 서로 표류했던 사고를 되풀이하지
- * 않으려고 처음부터 한 곳으로 모았다(engine/ui/commands-catalog.cjs 머리말 참고).
+ * /help 출력. 손으로 관리하던 목록들이 서로 표류하는 사고를 되풀이하지
+ * 않으려고 처음부터 한 곳으로 모았다.
  *
  * 불변식(게이트 test:telegram-command-surface 가 잠근다):
  *  - name 은 텔레그램 BotCommand 규칙 `[a-z0-9_]{1,32}` — **하이픈 불가**.

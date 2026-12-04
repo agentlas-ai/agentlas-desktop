@@ -17,7 +17,7 @@
  */
 import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
 
-/** The only host that runs the retention job. The daemon and the terminal engine are followers of this store. */
+/** The only host that runs the retention job. The daemon is a follower of this store. */
 export const DB_RETENTION_HOST = "desktop-main" as const;
 
 export type DbRetentionAction =
@@ -72,7 +72,7 @@ const DAY = 1;
 
 /** Checkpoints kept per namespace: the head and the one it replaced. Shared by the writer and the job. */
 export const SESSION_CHECKPOINTS_KEPT = 2;
-/** Rows of the session store (`session.sqlite`, desktop checkpoints) older than this go (memory/session-store.ts pruneSessionFile). The terminal engine applies the same 90 days to its root rows. */
+/** Rows of the session store (`session.sqlite`, desktop checkpoints) older than this go (memory/session-store.ts pruneSessionFile). */
 export const SESSION_FILE_ROW_DAYS = 90;
 
 export const DB_RETENTION_POLICY: readonly DbRetentionRule[] = [
@@ -224,11 +224,11 @@ export const DB_RETENTION_POLICY: readonly DbRetentionRule[] = [
     kinds: [],
     observedMb: 2148,
     action: { type: "keep-newest-per-key", keepRows: SESSION_CHECKPOINTS_KEPT },
-    writer: "memory/session-checkpoints.ts save (desktop) and agentlas_cloud/memory_runtime.py (terminal engine): an INSERT of a full snapshot on every save, never a replace",
+    writer: "memory/session-checkpoints.ts save (desktop) and agentlas_cloud/memory_runtime.py: an INSERT of a full snapshot on every save, never a replace",
     readers: "memory/session-checkpoints.ts read(): checkpoint_heads JOIN checkpoints, the HEAD row only; restore() and save() use that; "
       + "memory_runtime.py reads the head the same way. parentId is written and never followed.",
     evidence: "17,184 rows of 163 namespaces, 122 KB each, 2,148 of the 2,550 MB memory.sqlite. Only 163 are heads. Rule: the head and the newest two "
-      + "rows per namespace stay; the writer now prunes inside its own transaction, the job removes the backlog and the terminal engine's rows.",
+      + "rows per namespace stay; the writer now prunes inside its own transaction, the job removes the backlog.",
   },
   {
     id: "memory_source_versions",

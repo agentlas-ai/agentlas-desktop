@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.18 — 2026-12-04
+
+- Usage statistics: the app sends anonymous counts of which menus are opened and whether chat turns, agent runs, automations and builds succeed, with a short runtime-family code such as `claude-code` or `byok`. It never sends conversations, files, paths, emails or keys. Settings has "Send usage statistics" to turn it off; it is on by default.
+- Agentlas Terminal is discontinued: the app no longer mirrors, grants or proves anything for it. A conversation locked by a closed Terminal is usable again after the update (store schema 143). The Hub's install copy for a plugin is now an Agentlas Desktop link instead of a terminal command.
+- The install beacon no longer carries the account cookie.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.17 — 2026-12-04
 
 - Phone notices: a finished answer's notice shows the conversation's name and the first two lines of the answer; a question shows the question and an approval shows what it approves. A run rings once, at its end.

@@ -21,7 +21,7 @@ interface BundledPlugin {
   mcp?: unknown[];
   connectSetup?: unknown;
   manifestHref: string;
-  install: { cli: string };
+  install: { desktop?: string };
   manifest: Record<string, unknown>;
 }
 
@@ -58,7 +58,7 @@ export function listBundledHubPlugins(): BundledHubListing[] {
     category: plugin.category,
     developer: plugin.developer,
     detailUrl: `https://agentlas.cloud/plugins/${plugin.slug}`,
-    installCli: plugin.install.cli,
+    installUrl: plugin.install.desktop || `agentlas://plugin/agentlas-public/${plugin.slug}`,
     homepage: plugin.homepage,
     iconUrl: absoluteAsset(plugin.icon),
     brandGlyphUrl: absoluteAsset(plugin.brandGlyph),

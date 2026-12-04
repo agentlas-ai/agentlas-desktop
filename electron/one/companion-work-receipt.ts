@@ -123,7 +123,7 @@ export function createCompanionWorkReceiptOwner(options: {
           return { receipt, signature: saved.signature, truncated: !!full };
         }
         const storedReceipt = JSON.parse(row.receipt_json) as { acknowledgement?: string };
-        let state: string, result = "", resultVerified = false, executionModel: string | null = null, executionHost: "desktop" | "daemon" | "terminal" | null = null;
+        let state: string, result = "", resultVerified = false, executionModel: string | null = null, executionHost: "desktop" | "daemon" | null = null;
         if (row.state === "accepted" && storedReceipt.acknowledgement === "delivered") state = "accepted";
         else {
           if (!["completed", "failed", "cancelled"].includes(row.state) || storedReceipt.acknowledgement !== "settled") return null;
@@ -143,7 +143,7 @@ export function createCompanionWorkReceiptOwner(options: {
                 ["completed", "failed", "cancelled", "interrupted"].includes(String(evidence.status))) {
               if (typeof evidence.model === "string" && evidence.model.trim().length > 0 && evidence.model.length <= 160 && !/[\p{Cs}\u0000-\u001f\u007f]/u.test(evidence.model)) executionModel = evidence.model;
               const runOwner = db.prepare("SELECT owner_kind FROM invocation_run_owners WHERE run_id=? AND chat_id=?").get(carrier,workerChatId) as {owner_kind?:unknown} | undefined;
-              if (runOwner && (runOwner.owner_kind === "desktop" || runOwner.owner_kind === "daemon" || runOwner.owner_kind === "terminal")) executionHost = runOwner.owner_kind;
+              if (runOwner && (runOwner.owner_kind === "desktop" || runOwner.owner_kind === "daemon")) executionHost = runOwner.owner_kind;
             }
           }
           const task = options.tasks().find((candidate) => candidate.taskId === row.task_id && candidate.runId === notice.run_id);

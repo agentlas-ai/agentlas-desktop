@@ -101,7 +101,7 @@ export function managedOneConfigured(): boolean { return !!current; }
 export function wasManagedOneConfigured(): boolean { return managedHostProcess; }
 /** Team execution is off on a Cloud host unless the `team` feature is switched on (bootstrap `features` or
  * AGENTLAS_MANAGED_ONE_FEATURES). This is a host identity, not a credential check: expiration or clearing
- * cannot grant it. Desktop and the terminal engine are not managed host processes, so it is always true there. */
+ * cannot grant it. Desktop is not a managed host process, so it is always true there. */
 export function managedOneTeamAvailable(): boolean { return !managedHostProcess || managedFeatures.team; }
 /** The switches this host process runs with (defaults until a managed bootstrap is configured). */
 export function managedOneFeatures(): ManagedOneFeatures { return managedFeatures; }

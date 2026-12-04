@@ -51,11 +51,9 @@ import { installDaemonProcessDiagnostics } from "./process-diagnostics";
 import { installNodeHostSystemNetwork } from "../net/system-network-core";
 import { captureDaemonSocketFence, canonicalDaemonPath, resolveDaemonServiceIdentity } from "./service-identity";
 import { createInvocationOwnerBroker } from "./invocation-owner-broker";
-import { createTerminalBrowserGrants } from "./terminal-browser-grants";
 import { workSessionHostState, currentWorkSessionHost, rememberWorkSessionHost, reconcileDeadWorkSessionHost, type WorkSessionHostClaim } from "../work/session-host";
 import { validateMobileCurrentTurnParams, type MobileBridgeCurrentTurnMethod } from "../../shared/mobile-bridge";
 import type { InvocationRunOwner } from "../store/invocation-owner-core";
-import { releaseGoneTerminalOwners } from "../store/terminal-owner-liveness";
 import type { NativeInvocationRuntimeOptions } from "./native-invocation-runtime";
 
 /**
@@ -130,28 +128,6 @@ let backgroundTasks: BackgroundTaskRegistry | null = null;
 const backgroundTaskSubscribers = new Set<ControlSocketPeer>();
 let invocationOwners: typeof import("../store/invocation-run-owners")["invocationRunOwners"] | null = null;
 let invocationBroker: ReturnType<typeof createInvocationOwnerBroker> | null = null;
-const terminalBrowserGrants = createTerminalBrowserGrants({
-  current(peer, expected) {
-    if (!invocationBroker?.isRegisteredPeerOwner(peer, expected.ownerId, "terminal")) return false;
-    const owner = invocationOwners?.getRunOwner(expected.chatId, expected.runId);
-    return !!owner && owner.ownerKind === "terminal" && owner.state === "active"
-      && owner.ownerId === expected.ownerId && owner.leaseId === expected.leaseId;
-  },
-  async authorize(peer, expected, approvalDigest) {
-    const owner = invocationOwners?.getRunOwner(expected.chatId, expected.runId);
-    if (!owner || owner.ownerKind !== "terminal" || owner.state !== "active"
-      || owner.ownerId !== expected.ownerId || owner.leaseId !== expected.leaseId
-      || !invocationBroker?.isRegisteredPeerOwner(peer, expected.ownerId, "terminal")) return false;
-    const answer = await invocationBroker.dispatch(owner, "invoke.currentTurn", {
-      chatId: expected.chatId, expectedRunId: expected.runId, nativeBrowserAuthorityProbe: true, approvalDigest,
-    });
-    if (!answer || typeof answer !== "object") return false;
-    const observed = answer as Record<string, unknown>;
-    return observed.runId === expected.runId && observed.leaseId === expected.leaseId
-      && observed.permission === "full" && observed.approvalCurrent === true;
-  },
-  async create(input) { return (await import("../browser/main-browser-channel")).createCanonicalNativeBrowserGrant(input); },
-});
 let daemonInvocationService: typeof import("../invocation/service")["invocationService"] | null = null;
 let daemonNativeInvocation: Awaited<ReturnType<typeof import("./native-invocation-runtime")["createNativeInvocationRuntime"]>> | null = null;
 let nativeInvocationUnavailableCode: string | null = "native_invocation_not_configured";
@@ -459,25 +435,6 @@ async function handleControlMethod(method: string, params: unknown, peer: Contro
       },
     };
   }
-  if (method === "browser.terminalGrant" || method === "browser.terminalRelease") {
-    assertServiceControl(params);
-    const input = params as Record<string, unknown>;
-    if (method === "browser.terminalRelease") {
-      if (Object.keys(input).some(key => !["serviceIdentity", "bootId", "grantId"].includes(key))
-        || typeof input.grantId !== "string" || !/^[0-9a-f-]{36}$/i.test(input.grantId)) throw new Error("native-browser-task-unbound");
-      return { released: await terminalBrowserGrants.release(peer, input.grantId) };
-    }
-    if (Object.keys(input).some(key => !["serviceIdentity", "bootId", "owner", "grantId", "approvalDigest"].includes(key))
-      || typeof input.grantId !== "string" || !/^[0-9a-f-]{36}$/i.test(input.grantId)
-      || typeof input.approvalDigest !== "string" || !/^[a-f0-9]{64}$/.test(input.approvalDigest)
-      || !input.owner || typeof input.owner !== "object" || Array.isArray(input.owner)) throw new Error("native-browser-task-unbound");
-    const owner = input.owner as Record<string, unknown>;
-    if (Object.keys(owner).length !== 4 || Object.keys(owner).some(key => !["chatId", "runId", "ownerId", "leaseId"].includes(key))
-      || ["chatId", "runId", "ownerId", "leaseId"].some(key => typeof owner[key] !== "string" || !(owner[key] as string).trim())) {
-      throw new Error("native-browser-task-unbound");
-    }
-    return terminalBrowserGrants.acquire(peer, owner as { chatId: string; runId: string; ownerId: string; leaseId: string }, input.grantId, input.approvalDigest);
-  }
   if (method === "invoke.ownerRegister" || method === "invoke.ownerComplete"
     || ["invoke.currentTurn", "invoke.steerCurrentTurn", "invoke.currentTurnSteerReceipt", "invoke.cancel", "invoke.ownerSteer"].includes(method)) {
     assertServiceControl(params);
@@ -485,7 +442,7 @@ async function handleControlMethod(method: string, params: unknown, peer: Contro
     const input = params as Record<string, unknown>;
     if (method === "invoke.ownerRegister") {
       if (Object.keys(input).some(key => !["serviceIdentity", "bootId", "ownerId", "ownerKind", "ownerPid"].includes(key))) throw new Error("invocation_owner_control_invalid");
-      return invocationBroker.register(peer, input as unknown as { ownerId: string; ownerKind: "desktop" | "terminal"; ownerPid?: number });
+      return invocationBroker.register(peer, input as unknown as { ownerId: string; ownerKind: "desktop"; ownerPid?: number });
     }
     if (method === "invoke.ownerComplete") {
       if (Object.keys(input).some(key => !["serviceIdentity", "bootId", "completion"].includes(key))) throw new Error("invocation_owner_control_invalid");
@@ -863,7 +820,6 @@ function performShutdown(reason: string): Promise<void> {
       // bounds this unknown lifetime without releasing its durable run lease.
       return new Promise<boolean>(() => {});
     });
-    terminalBrowserGrants.close();
     invocationBroker?.close();
     // The shared local engine stops last. An unsettled deadline is reported, never a drain proof.
     // Only explicit service shutdown reaches this path; GUI detach never does.
@@ -1135,18 +1091,6 @@ export async function startDaemon(options: DaemonStartupOptions = {}): Promise<v
       if (blocked.length > 0) console.warn(`[agentlasd] ended ${blocked.length} sign-in wait(s) a previous service left: ${blocked.join(", ")}`);
     } catch (error) {
       console.error("[agentlasd] abandoned sign-in wait sweep failed:", error);
-    }
-    // A terminal that died without releasing (kill -9, a crash, a reboot) holds its chat's lease for good; only a per-owner proof
-    // that its process and agent children are gone may release it (never "every other terminal").
-    try {
-      if (invocationOwners) {
-        const swept = releaseGoneTerminalOwners(invocationOwners, userDataDir());
-        if (swept.released.length > 0) {
-          console.warn(`[agentlasd] released ${swept.released.length} run lease(s) a terminal that is gone left unsettled: ${swept.released.map((owner) => owner.runId).join(", ")}`);
-        }
-      }
-    } catch (error) {
-      console.error("[agentlasd] terminal lease sweep failed:", error);
     }
     recordServicePhase("control_socket_ready");
     console.log(`[agentlasd] control socket: ${socket.address}`);

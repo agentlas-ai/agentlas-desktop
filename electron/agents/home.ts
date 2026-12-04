@@ -65,7 +65,7 @@ export function agentlasHomeEnvForChildren(): Record<string, string> {
 let temporaryHomeMemo: { key: string; value: string | null } | null = null;
 
 function temporaryUserDataHome(): string | null {
-  // 터미널 엔진과 같은 userData 덮어쓰기 변수(`AGENTLAS_USER_DATA_DIR`)도 본다 — 이 변수만 주는 시험은 Electron 의 기본 userData 를 그대로 둔다.
+  // userData 덮어쓰기 변수(`AGENTLAS_USER_DATA_DIR`)도 본다 — 이 변수만 주는 시험은 Electron 의 기본 userData 를 그대로 둔다.
   const candidates: string[] = [];
   const override = absoluteEnv("AGENTLAS_USER_DATA_DIR");
   if (override) candidates.push(override);

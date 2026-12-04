@@ -1,6 +1,6 @@
 {
   "name": "agentlas-desktop",
-  "version": "2.0.17",
+  "version": "2.0.18",
   "description": "Agentlas Desktop — local Apps OS for AI-native tools and agent teams. BYOC: 사용자 Claude/ChatGPT/Antigravity 구독 그대로.",
   "private": true,
   "license": "Apache-2.0",
@@ -15,15 +15,15 @@
     "minimumSourceAppVersion": "0.7.0",
     "minimumRuntimeVersion": "1.0.4",
     "minimumSchemaVersion": 35,
-    "targetSchemaVersion": 142,
-    "bundledRuntimeVersion": "1.2.101"
+    "targetSchemaVersion": 143,
+    "bundledRuntimeVersion": "1.2.102"
   },
   "agentlasBundledRuntimeSource": {
     "repository": "https://github.com/agentlas-ai/Agentlas-OS.git",
-    "ref": "os-v1.2.101",
-    "commit": "96cbfdf8bdd52df57192a012500abba834769e1e",
-    "assetName": "agentlas-os-runtime-v1.2.101.tar.gz",
-    "assetSha256": "4715ed3a1aab1ddc237b0f737c54edaace577ede93200cd1f73473ce214acbfe"
+    "ref": "os-v1.2.102",
+    "commit": "8384888ee2b5927e54171bdacae787f2c123f74d",
+    "assetName": "agentlas-os-runtime-v1.2.102.tar.gz",
+    "assetSha256": "39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99"
   },
   "scripts": {
     "dev": "concurrently -k --success first -n NEXT,ELECTRON -c blue,magenta \"npm:dev:renderer\" \"npm:dev:electron\"",

@@ -8,8 +8,6 @@ import { appendChatMessage, autoTitleFromFirstMessage } from "../store/chats";
 import { emitDesktopStoreChange } from "../store/change-bus";
 import { getInvocationAdmission, getPendingInvocationAdmissionForChat } from "../store/invocation-admissions";
 import { invocationRunOwners, invocationProcessOwner } from "../store/invocation-run-owners";
-import { releaseGoneTerminalOwners } from "../store/terminal-owner-liveness";
-import { userDataDir } from "../runtime-paths";
 import { hostRecoveryRequested, ownerSpokeAfter } from "./host-recovery";
 import { withPreparedUserRow } from "../store/prepared-user-rows";
 import { pickLocale } from "../runtime/status-i18n";
@@ -70,35 +68,10 @@ function chatIsFree(chatId: string): boolean {
   if (invocationService.hasQueuedOwnerRequest(chatId)) return false;
   try { if (getPendingInvocationAdmissionForChat(chatId)) return false; } catch { /* unreadable is not proof of busy */ }
   try {
-    let holder = invocationRunOwners.getActiveOwner(chatId);
-    // A terminal that died without releasing (kill -9, a crash, power loss) holds its chat for good unless its owner is PROVEN gone.
-    if (holder && holder.ownerKind === "terminal" && holder.ownerId !== invocationProcessOwner().ownerId) {
-      try { sweepGoneTerminalOwners(chatId); } catch { /* a failed proof keeps the lease: the chat stays busy */ }
-      holder = invocationRunOwners.getActiveOwner(chatId);
-    }
+    const holder = invocationRunOwners.getActiveOwner(chatId);
     if (holder) return false;
   } catch { /* same */ }
   return true;
-}
-
-// The proof can run `ps` (or PowerShell) for a live terminal, and the queue asks every few seconds: look again at most this often.
-const TERMINAL_SWEEP_EVERY_MS = 10_000;
-const terminalSweepAt = new Map<string, number>();
-const terminalSweepKept = new Map<string, { code: string; pid?: number; ownerId: string }>();
-
-/** Release the chat's terminal lease if (and only if) its owner process and agent children are provably gone. */
-export function sweepGoneTerminalOwners(chatId: string, now: number = Date.now()): number {
-  const last = terminalSweepAt.get(chatId) ?? 0;
-  if (now - last < TERMINAL_SWEEP_EVERY_MS) return 0;
-  terminalSweepAt.set(chatId, now);
-  const swept = releaseGoneTerminalOwners(invocationRunOwners, userDataDir(), { chatId });
-  if (swept.released.length > 0) {
-    terminalSweepKept.delete(chatId);
-    console.warn("[send-queue] released a lease of a terminal that is gone", { chatId, released: swept.released.length, runIds: swept.released.map((owner) => owner.runId) });
-  } else if (swept.kept[0]) {
-    terminalSweepKept.set(chatId, { code: swept.kept[0].code, ownerId: swept.kept[0].ownerId, ...(swept.kept[0].pid !== undefined ? { pid: swept.kept[0].pid } : {}) });
-  }
-  return swept.released.length;
 }
 
 /** How long a queued message may wait on a busy chat before we look into why, and how often we repeat the line. */
@@ -135,8 +108,6 @@ export function diagnoseBusyChat(chatId: string, waitedMs: number, now: number =
   console.warn("[send-queue] message still waiting for a busy chat", {
     chatId, waitedSeconds: Math.round(waitedMs / 1000), activeRunInThisProcess: activeRun, pendingAdmission: admission,
     lease: owner ? { state: owner.state, ownerKind: owner.ownerKind, ownedByThisProcess: owner.ownerId === me.ownerId, runId: owner.runId } : null,
-    // Why a terminal-held chat could not be released: the machine code of the proof (terminal_owner_alive, _child_alive, ...).
-    ...(owner?.ownerKind === "terminal" && terminalSweepKept.get(chatId) ? { terminalProof: terminalSweepKept.get(chatId) } : {}),
     // A lease this process owns while no run of this process is active is a leak (the run ended without releasing it).
     suspectedLeak: Boolean(owner && owner.ownerId === me.ownerId && !activeRun && !admission),
   });

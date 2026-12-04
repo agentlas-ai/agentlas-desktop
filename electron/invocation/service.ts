@@ -309,6 +309,7 @@ import {
   type OneParticipantVersionBinding,
 } from "../one/task-kind";
 import { listInstalledAgentsReadOnly } from "../mcp/registry";
+import { recordUsage } from "../usage/usage-events";
 import { bindOneSurfaceArtifacts, removeUnboundOneSurfaceArtifacts } from "../one/artifact-preview";
 import {
   tryProjectOneWorkspace,
@@ -9138,6 +9139,22 @@ export class InvocationService {
     }
   }
 
+  /** Usage counters: one chat_turn per settled run, plus agent_run when an installed agent ran it. Closed enums only; see usage/usage-events.ts. */
+  private countSettledRun(record: RunRecord, receipt: InvocationRunReceipt): void {
+    try {
+      if (record.pendingQuestion) return;
+      const ok = receipt.status === "completed";
+      const selection = record.currentRuntimeSelection ?? record.request.runtimeSelection;
+      recordUsage("chat_turn", { runtime_family: selection?.kind ?? "other", ok });
+      if (record.actualAgentId) {
+        const agent = listInstalledAgentsReadOnly().find((entry) => entry.id === record.actualAgentId);
+        const source = agent?.assetSource === "hub" ? "hub" : agent?.assetSource === "agent-cloud" ? "cloud" : "local";
+        recordUsage("agent_run", { source, ok });
+      }
+      if (!ok && receipt.errorCode) recordUsage("error", { code: receipt.errorCode.toLowerCase() });
+    } catch { /* counters never affect settlement */ }
+  }
+
   private publishSettled(runId: string, record: RunRecord): void {
     if (record.settlementPublished) return;
     const receipt = getInvocationRunReceipt(runId);
@@ -9188,6 +9205,7 @@ export class InvocationService {
         lastActivityAt: receipt.finishedAt || receipt.updatedAt,
       });
     }
+    this.countSettledRun(record, receipt);
     for (const listener of this.settledListeners) {
       try {
         void Promise.resolve(listener(envelope)).catch(() => undefined);

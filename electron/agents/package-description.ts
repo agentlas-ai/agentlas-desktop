@@ -10,7 +10,7 @@ import {
 /**
  * What an agent package says it does, read from the package itself (the files an author writes for exactly this), and the
  * one place that decides which line of an installed agent is shown as its description (docs: shared/agent-description.ts).
- * No Electron import: the background service and the terminal engine load this too.
+ * No Electron import: the background service loads this too.
  *
  * Sources, best first (read from real packages under ~/.agentlas/agentlas-agent: every one has the cards, none has a
  * description in agentlas.json):

@@ -22,8 +22,8 @@ import {
  * DB_RETENTION_LIMITS.passMs, and the next 30-minute pass continues because every sweep is self-draining (rows that are
  * gone are not found again) or keeps a cursor in `meta`.
  *
- * One host runs it: the Desktop Main process, from storage-maintenance.ts, as the store's migration owner. The daemon and
- * the terminal engine follow the store and never call it. Two Mains of different user-data folders on one store file (an
+ * One host runs it: the Desktop Main process, from storage-maintenance.ts, as the store's migration owner. The daemon
+ * follows the store and never calls it. Two Mains of different user-data folders on one store file (an
  * explicit AGENTLAS_STORE_PATH) are kept apart by a lease row in `meta`, in addition to the pid lock file.
  */
 

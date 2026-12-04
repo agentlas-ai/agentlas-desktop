@@ -1764,8 +1764,7 @@ function taskForceOrchestratorBoundary(
  * them from writing (owner rule 2026-10-23). Only genuinely no-tools turns
  * (Agent Apps, inherited untrustedNoTools) still receive no cwd.
  *
- * The Terminal engine routes all six through one `runModel`, which is why the
- * same repair there was a single line. Keep new stages going through this
+ * Keep new stages going through this
  * function rather than adding a seventh hand-rolled boundary.
  */
 export type TaskForceStage =

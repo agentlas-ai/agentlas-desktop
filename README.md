@@ -27,7 +27,7 @@
   </a>
 </p>
 <p align="center">
-  <sub>Free · open source (Apache-2.0) · Agentlas sign-in connects the app, Cloud, and Hub · your LLM subscription and API credentials stay local · prefer a standalone terminal? <a href="https://github.com/agentlas-ai/agentlas-terminal">Agentlas Terminal ↗</a></sub>
+  <sub>Free · open source (Apache-2.0) · Agentlas sign-in connects the app, Cloud, and Hub · your LLM subscription and API credentials stay local</sub>
 </p>
 
 <p align="center">
@@ -131,6 +131,8 @@ reconciliation; ending new sales does not erase those records.
 Canonical release history lives in [CHANGELOG](CHANGELOG.md) and the
 [Releases page](https://github.com/agentlas-ai/agentlas-desktop-releases/releases/latest) (the public download/auto-update channel).
 
+- **2026-12-04 · v2.0.18 — 사용 통계 보내기 설정, Agentlas Terminal 단종 정리, 엔진 Agentlas OS 1.2.102** — 어떤 메뉴를 여는지와 실행이 성공했는지만 세는 익명 사용 통계를 보내요(대화·파일·경로·이메일·키는 보내지 않아요). 설정의 "사용 통계 보내기"로 끌 수 있고 기본은 켜짐이에요. 단종된 Agentlas Terminal 과 이어 둔 부분을 정리했고, 닫힌 Terminal 에 잠겨 있던 대화는 업데이트 뒤 다시 쓸 수 있어요. This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 - **2026-12-04 · v2.0.17 — 폰 알림에 답의 첫 두 줄, 새 엔진 Agentlas OS 1.2.101** — 폰 알림이 대화 이름과 답의 첫 두 줄(질문이면 질문, 승인이면 무엇을 승인하는지)을 보여 주고 끝날 때 한 번만 울려요. 번들 엔진이 Agentlas OS 1.2.101(명령 세 개: agentlas-build·agentlas-cloud·agentlas-network)로 바뀌었어요. Science와 Oberon 영상 스튜디오는 따로 나올 때까지 데스크탑에서 빠졌고, 지원이 끝난 옛 CLI 버전용 길과 옛 폰 앱용 연결은 정리했어요(폰 앱은 최신판으로 업데이트해 주세요). 아주 오래된(2026-10 이전) 저장소는 지우지 않고 옆으로 옮겨 두고 새로 시작해요. This release binds Agentlas OS v1.2.101 at 96cbfdf8bdd52df57192a012500abba834769e1e; public runtime asset `agentlas-os-runtime-v1.2.101.tar.gz` is pinned at SHA-256 `4715ed3a1aab1ddc237b0f737c54edaace577ede93200cd1f73473ce214acbfe`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
 
 ### What you get
@@ -159,9 +161,6 @@ machine, never on someone else's agent platform.
   Ollama, or supported BYOK API keys directly. Agentlas never proxies the model call.
 - **Install Apps over MCP.** Drop in an App, an agent, or a whole team — for example
   a package you built on [agentlas.cloud](https://agentlas.cloud) — and run it.
-- **Prepare Cloud-ready agents locally.** `agentlas cloud wizard` creates or
-  repairs `agentlas.json`; `agentlas cloud runtime bundle` builds the MCP call
-  context from manifest allowlists instead of sending a whole ZIP.
 - **Apps are first-class.** An App opens inside Agentlas Desktop like a small
   macOS/Windows/Linux window: it can have its own UI, UX, backend adapters,
   generated assets, credential requirements, MCP tools, and sub-engines. Assets,
@@ -222,11 +221,6 @@ A complete tour of what ships today.
   sources, and the SQLite knowledge store inside that project. It runs as
   background infrastructure for agents rather than a standalone project panel,
   and does not scan your home folder or sibling projects.
-- **Independent Terminal loadout receipt** projects only the fresh, currently
-  approved exact agent/chip release IDs into a private `terminal-bridge` file.
-  Agentlas Terminal must opt in for each run and re-check the local immutable
-  Hub binding; recommendations, pending/next-session changes, paths, prompts,
-  memory, credentials, and MCP process data never enter this receipt.
 - **Chats** support rename, archive/unarchive, switching the bound agent, and full
   message history — all in **local SQLite**, nothing on a server.
 - **Image attachments** are sent as multimodal input on BYOK backends.
@@ -359,8 +353,7 @@ process — never a plaintext file, never readable by the renderer/UI.
   explicitly saves or publishes a privacy-filtered asset. Hub/Cloud status and
   receipts are separate from local execution state.
 - Ontology sources are project-local by default: add files to the project's
-  `.agentlas/ontology-inbox/` or register an explicit source with
-  `/ontology company ./docs` inside the Agentlas terminal.
+  `.agentlas/ontology-inbox/` or register an explicit source.
 
 ### Cross-platform, self-updating, bilingual
 
@@ -484,37 +477,6 @@ $r = Invoke-RestMethod https://api.github.com/repos/agentlas-ai/agentlas-desktop
 $u = ($r.assets | Where-Object { $_.name -like '*Windows-x64-Setup.exe' }).browser_download_url
 Invoke-WebRequest $u -OutFile "$env:TEMP\AgentlasSetup.exe"; Start-Process "$env:TEMP\AgentlasSetup.exe"
 ```
-
-### Turn on project ontology from the terminal
-
-Open a project folder and type `agentlas`. Inside the Agentlas terminal:
-
-```text
-/ontology
-/ontology list
-/ontology company ./company-docs
-/ontology personal ~/notes
-```
-
-### Prepare an agent for Agentlas Cloud calls
-
-Run these from the Agentlas terminal CLI before private Cloud sync or public Hub
-publish:
-
-```bash
-agentlas cloud wizard ./some-agent --name instagram-operator
-agentlas cloud security scan ./some-agent --strict
-agentlas cloud runtime bundle ./some-agent
-agentlas cloud runtime read-agent-file ./some-agent AGENTS.md
-agentlas cloud field-test
-```
-
-The wizard writes `agentlas.json`, the scan writes
-`.agentlas/security-scan.json`, and lazy reads obey the package allow/deny
-rules so secret-like files stay blocked.
-
-Those commands create/use only this project's `.agentlas/` folder. They do not
-scan your home folder or other projects.
 
 ### Updates — do I need to reinstall?
 

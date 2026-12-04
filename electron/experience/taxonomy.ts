@@ -45,7 +45,7 @@ export function isCanonicalTaskId(value: unknown): value is string {
   return TASK_SLUG_SET.has(value.slice(EXPERIENCE_TASK_PREFIX.length));
 }
 
-/** Judgment-cache kind (mirrors the terminal engine's experience-task-class contract). */
+/** Judgment-cache kind. */
 export const EXPERIENCE_TASK_JUDGMENT_KIND = "experience-task-class";
 
 /** The exact judgment input the resolver warms and the synchronous classifier peeks. */

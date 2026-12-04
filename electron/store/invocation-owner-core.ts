@@ -5,7 +5,7 @@ export interface InvocationRunOwner {
   chatId: string;
   runId: string;
   ownerId: string;
-  ownerKind: "desktop" | "daemon" | "terminal";
+  ownerKind: "desktop" | "daemon";
   leaseId: string;
   state: "active" | "settling" | "released";
   createdAt: string;
@@ -37,7 +37,7 @@ function validId(value: unknown): value is string {
 
 function validate(input: Pick<InvocationRunOwner, "chatId" | "runId" | "ownerId" | "ownerKind">): void {
   if (!input || !validId(input.chatId) || !validId(input.runId) || !validId(input.ownerId)
-    || !["desktop", "daemon", "terminal"].includes(input.ownerKind)) {
+    || !["desktop", "daemon"].includes(input.ownerKind)) {
     throw new Error("invocation_owner_identity_invalid");
   }
 }
@@ -126,7 +126,7 @@ export function createInvocationRunOwnerStore(ports: InvocationRunOwnerStorePort
    * after a forced reboot two rooms stayed refused with invocation_cleanup_pending on every resume, because nothing
    * ever released the dead Desktop's rows and the chat's active-owner index stayed taken. */
   function releaseAbandoned(ownerKind: InvocationRunOwner["ownerKind"], liveOwnerId: string): InvocationRunOwner[] {
-    if (!validId(liveOwnerId) || !["desktop", "daemon", "terminal"].includes(ownerKind)) {
+    if (!validId(liveOwnerId) || !["desktop", "daemon"].includes(ownerKind)) {
       throw new Error("invocation_owner_identity_invalid");
     }
     return ports.getDb().transaction(() => {
@@ -140,32 +140,7 @@ export function createInvocationRunOwnerStore(ports: InvocationRunOwnerStorePort
     }).immediate();
   }
 
-  /** The leases of specific owner processes that the caller has PROVEN gone. Unlike releaseAbandoned this is not "every other
-   * process of the kind": a terminal has no single-instance lock, so one terminal's death proves nothing about another that is
-   * still running its own turn. Only rows of the named owner ids and kind, still active or settling, in one transaction. */
-  function releaseAbandonedOwners(ownerKind: InvocationRunOwner["ownerKind"], deadOwnerIds: readonly string[]): InvocationRunOwner[] {
-    if (!["desktop", "daemon", "terminal"].includes(ownerKind) || !Array.isArray(deadOwnerIds) || !deadOwnerIds.every(validId)) {
-      throw new Error("invocation_owner_identity_invalid");
-    }
-    const ids = [...new Set(deadOwnerIds)];
-    if (ids.length === 0) return [];
-    return ports.getDb().transaction(() => {
-      const select = ports.getDb().prepare(`SELECT * FROM invocation_run_owners
-        WHERE owner_kind = ? AND owner_id = ? AND state IN ('active','settling')`);
-      const release = ports.getDb().prepare(`UPDATE invocation_run_owners SET state = 'released', updated_at = ?
-        WHERE run_id = ? AND lease_id = ? AND state IN ('active','settling')`);
-      const released: InvocationRunOwner[] = [];
-      for (const id of ids) {
-        for (const row of select.all(ownerKind, id) as OwnerRow[]) {
-          const lease = owner(row)!;
-          if (release.run(now(), lease.runId, lease.leaseId).changes === 1) released.push(lease);
-        }
-      }
-      return released;
-    }).immediate();
-  }
-
-  return { claim, getActiveOwner, getRunOwner, getOwnerByRunId, getPreviousOwner, listActiveOwners, releaseAbandoned, releaseAbandonedOwners,
+  return { claim, getActiveOwner, getRunOwner, getOwnerByRunId, getPreviousOwner, listActiveOwners, releaseAbandoned,
     markSettling: (expected: InvocationRunOwner) => transition(expected, "settling"),
     release: (expected: InvocationRunOwner) => transition(expected, "released") };
 }

@@ -10,8 +10,8 @@ export interface InvocationOwnerBrokerPorts {
   now?(): number;
   timeoutMs?: number;
   maxPending?: number;
-  onOwnerRegistered?(owner: { ownerId: string; ownerKind: "desktop" | "terminal"; pid?: number }): void;
-  onOwnerDisconnected?(owner: { ownerId: string; ownerKind: "desktop" | "terminal"; pid?: number }): void;
+  onOwnerRegistered?(owner: { ownerId: string; ownerKind: "desktop"; pid?: number }): void;
+  onOwnerDisconnected?(owner: { ownerId: string; ownerKind: "desktop"; pid?: number }): void;
 }
 
 export interface InvocationOwnerCompletion {
@@ -25,7 +25,7 @@ export interface InvocationOwnerCompletion {
 type Registration = {
   peer: ControlSocketPeer;
   ownerId: string;
-  ownerKind: "desktop" | "terminal";
+  ownerKind: "desktop";
   pid?: number;
   removeCloseListener: () => void;
 };
@@ -97,16 +97,9 @@ export function createInvocationOwnerBroker(ports: InvocationOwnerBrokerPorts) {
     isRegisteredOwner(ownerId: string): boolean {
       return !closed && registrations.has(ownerId);
     },
-    /** Authority belongs to this live connection, not an owner id supplied by another peer. */
-    isRegisteredPeerOwner(peer: ControlSocketPeer, ownerId: string, ownerKind: "desktop" | "terminal"): boolean {
-      const registration = peers.get(peer);
-      return !closed && !!registration && registration.ownerId === ownerId && registration.ownerKind === ownerKind
-        && registrations.get(ownerId) === registration;
-    },
-
-    register(peer: ControlSocketPeer, input: { ownerId: string; ownerKind: "desktop" | "terminal"; ownerPid?: number }) {
+    register(peer: ControlSocketPeer, input: { ownerId: string; ownerKind: "desktop"; ownerPid?: number }) {
       if (closed || !input || !validId(input.ownerId)
-        || (input.ownerKind !== "desktop" && input.ownerKind !== "terminal")
+        || input.ownerKind !== "desktop"
         || (input.ownerPid !== undefined && (!Number.isSafeInteger(input.ownerPid) || input.ownerPid <= 0))) throw unavailable();
       const prior = registrations.get(input.ownerId);
       const peerPrior = peers.get(peer);

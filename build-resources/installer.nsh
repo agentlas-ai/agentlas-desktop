@@ -18,7 +18,7 @@
 ;     Left behind, Windows showed "cannot find ...\Agentlas.exe" at every sign-in (Windows audit fs.md #9);
 ;   - only when the person ticks it on the uninstaller's components page (both unticked by default):
 ;     Desktop data (%APPDATA%\Agentlas) and the whole shared ~\.agentlas folder. ~\.agentlas also
-;     holds what Agentlas Terminal and the plugins use (projects, agents, memory, the engine runtime
+;     holds what the plugins and other Agentlas tools use (projects, agents, memory, the engine runtime
 ;     in runtime\current), so it is never removed without that choice.
 ;
 ; Contract gate: scripts/test-windows-uninstall-cleanup.cjs (source assertions; makensis runs in the
@@ -58,7 +58,7 @@
 
 ; Short labels: the uninstaller's component list cuts anything past ~50 characters (seen on Windows 11, 2026-10-24).
 !insertmacro agentlasUninstallString agentlasRemoveDesktopData "Delete my app data (chats, settings, logs)" "내 앱 데이터 삭제 (대화·설정·로그)"
-!insertmacro agentlasUninstallString agentlasRemoveSharedFolder "Delete shared .agentlas folder (Terminal too)" "공유 .agentlas 폴더 삭제 (Terminal 공용)"
+!insertmacro agentlasUninstallString agentlasRemoveSharedFolder "Delete shared .agentlas folder" "공유 .agentlas 폴더 삭제"
 
 !macro customUnInstall
   ${ifNot} ${isUpdated}

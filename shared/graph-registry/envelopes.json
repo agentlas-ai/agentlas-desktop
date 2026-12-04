@@ -1081,7 +1081,7 @@
       "id": "graph/1/vocabulary.degrade",
       "boundary": "판이 다른 표면 사이",
       "status": "implemented",
-      "implementedAs": "shared/graph-vocabulary.generated.ts + agentlas_terminal/engine/graph/vocabulary.generated.cjs (한 레지스트리에서 생성)",
+      "implementedAs": "shared/graph-vocabulary.generated.ts (한 레지스트리에서 생성)",
       "payload": [
         {
           "field": "known",

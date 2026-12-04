@@ -88,7 +88,7 @@ export interface HubPluginCandidate {
   slug: string;
   name: string;
   reason: string;
-  installCli?: string;
+  installUrl?: string;
   manifestUrl?: string;
   category?: string;
   score: number;
@@ -1625,7 +1625,7 @@ export async function autoSelectMcpTools(input: {
       slug: listing.slug,
       name: listing.nameEn || listing.name || listing.slug,
       reason: `resident judgment: ${needs.reason || "the task needs this plugin"}`,
-      installCli: listing.installCli,
+      installUrl: listing.installUrl,
       manifestUrl: listing.manifestUrl || listing.detailUrl,
       category: listing.category,
       score: 100,
@@ -1768,7 +1768,7 @@ export function buildMcpAutoSelectionPrompt(
   // 후보 플러그인, 꺼진 것(승인 대기)·자격증명 대기·불능 상태, 도구가 0개라는 사실.
   const hubCandidates =
     selected.hubPlugins.length > 0
-      ? `hub candidates: ${JSON.stringify(selected.hubPlugins.map(plugin => ({ slug: plugin.slug, name: plugin.name, reason: plugin.reason, ...(plugin.installCli ? { installCli: plugin.installCli } : {}) })))}`
+      ? `hub candidates: ${JSON.stringify(selected.hubPlugins.map(plugin => ({ slug: plugin.slug, name: plugin.name, reason: plugin.reason, ...(plugin.installUrl ? { installUrl: plugin.installUrl } : {}) })))}`
       : selected.hubPluginError
         ? `hub catalog unreachable (${selected.hubPluginError}) → say so; never "no such tool"`
         : "";

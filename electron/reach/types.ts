@@ -1,5 +1,4 @@
-// Agentlas Reach: the shapes shared by every platform. No Electron import anywhere in electron/reach/ (the daemon and the
-// terminal engine load this too).
+// Agentlas Reach: the shapes shared by every platform. No Electron import anywhere in electron/reach/ (the daemon loads this too).
 
 export const REACH_MAP_SCHEMA = "agentlas.reach.map/v1" as const;
 

@@ -4,7 +4,7 @@ import { setExternalWritersPossible } from "./external-writer-presence";
 /**
  * The external-change watcher (store/external-chat-changes.ts) is a 400 ms poll, and it has one job: to tell this process that ANOTHER process committed
  * chat rows. The only such process is the background service (Agentlas 2.0 P5-2: store/db.ts is opened by Main and by daemon/main.ts alone; the
- * update continuity worker runs while Main prepares to quit, engine hooks write the memory store, not this one, and the terminal product is closed,).
+ * update continuity worker runs while Main prepares to quit, engine hooks write the memory store, not this one).
  * With no service there is nobody to hear, so the poll is not armed: a resting app with no service fires nothing.
  *
  * "On" is the default and the answer to every doubt. The poll stops only when the service is PROVEN gone (nothing listens on its control socket),

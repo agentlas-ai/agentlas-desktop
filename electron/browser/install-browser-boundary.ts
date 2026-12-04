@@ -162,7 +162,7 @@ export function installBrowserBoundary(): InstallBrowserBoundary | null {
   const identity = configuredIdentity();
   if (!identity) {
     if (process.type === "browser") throw new Error("browser-install-boundary-unconfigured");
-    return null; // Standalone Terminal keeps its historical shared defaults.
+    return null; // Not a Desktop-managed process: keeps the historical shared defaults.
   }
   if (identity.channel === "official") return null;
   if (!boundary) {
