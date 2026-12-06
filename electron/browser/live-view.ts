@@ -142,6 +142,8 @@ function displayUrl(raw: string): string | null {
   }
 }
 
+export const __displayUrl = displayUrl;
+
 function actionUrl(raw: string | undefined): string | null {
   if (!raw) return null;
   try {
@@ -804,7 +806,10 @@ class CdpLiveStream {
   }
 }
 
-function captureTarget(socketUrl: string, viewportMode: BrowserLiveViewport): Promise<{ data: string; width: number; height: number }> {
+/** A small capture (the phone's live card): the page is captured at `width` css px across (scaled down by CDP itself, no re-encode) and JPEG `quality`. */
+export interface BrowserThumbnailOptions { width: number; quality: number }
+
+function captureTarget(socketUrl: string, viewportMode: BrowserLiveViewport, thumbnail?: BrowserThumbnailOptions): Promise<{ data: string; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(socketUrl);
     let sequence = 0;
@@ -869,11 +874,14 @@ function captureTarget(socketUrl: string, viewportMode: BrowserLiveViewport): Pr
             await call("Page.getLayoutMetrics").catch(() => undefined);
           }
           metrics = await call("Page.getLayoutMetrics") as typeof metrics;
+          const view = metrics.cssVisualViewport ?? metrics.cssLayoutViewport;
+          const cssWidth = Math.max(1, Math.round(Number(view?.clientWidth) || 1)), cssHeight = Math.max(1, Math.round(Number(view?.clientHeight) || 1));
           screenshot = await call("Page.captureScreenshot", {
             format: "jpeg",
-            quality: 72,
+            quality: thumbnail ? Math.max(10, Math.min(90, Math.round(thumbnail.quality))) : 72,
             fromSurface: true,
             captureBeyondViewport: false,
+            ...(thumbnail ? { clip: { x: 0, y: 0, width: cssWidth, height: cssHeight, scale: Math.min(1, Math.max(0.05, thumbnail.width / cssWidth)) } } : {}),
           }) as typeof screenshot;
         } finally {
           if (phone) {
@@ -939,6 +947,7 @@ function activateBrowserApplication(): Promise<void> {
 export async function captureBrowserLiveFrame(
   preferredUrl?: string,
   viewportMode: BrowserLiveViewport = "desktop",
+  thumbnail?: BrowserThumbnailOptions,
 ): Promise<BrowserLiveFrame> {
   const preferred = matchUrl(preferredUrl);
   // Capture is always scoped by the calling Taskforce/thread. An unscoped
@@ -955,7 +964,7 @@ export async function captureBrowserLiveFrame(
     // A task-scoped request must fail empty instead of silently showing an
     // unrelated tab left over from another task.
     if (!target) return unavailable("no-page", viewportMode);
-    const screenshot = await captureTarget(target.socketUrl, viewportMode);
+    const screenshot = await captureTarget(target.socketUrl, viewportMode, thumbnail);
     return {
       available: true,
       dataUrl: `data:image/jpeg;base64,${screenshot.data}`,

@@ -1,4 +1,8 @@
 import { nameEnField, projectAgentNamePairs } from "./agent-faces";
+import { browserActionTitle, createLiveCard, normalizeBrowserCall } from "../browser/live-card";
+import { currentUiLocale } from "../ui-locale";
+import { captureTaskBrowserFrame } from "../browser/task-frame";
+import { browserHumanCheckActive, browserLadderSignal } from "../browser/ladder-signal";
 import { agentUsability, usabilityEnforced } from "../agents/usability";
 import { LongOpJoiner, MobileBridgeOutcomeUnknown, longOpJoinTarget } from "./long-ops";
 import { createPersonalOnePhoneTools, hasPhoneConnection, installPersonalOnePhoneBridge, type PhoneToolBinding } from "./personal-one-phone-tools";
@@ -6164,10 +6168,46 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     });
   }
 
+  private liveCardInstance: ReturnType<typeof createLiveCard> | null = null;
+  private liveCard(): ReturnType<typeof createLiveCard> {
+    return this.liveCardInstance ??= createLiveCard({
+      capture: async (chatId, picture) => { const f = await captureTaskBrowserFrame(chatId, picture); return { available: f.available, dataUrl: f.dataUrl, title: f.title, url: f.url }; },
+      emit: (frame, chatId) => this.emit({ event: "invoke.event", payload: asJsonValue({ runId: frame.runId, chatId, event: { kind: "browser.frame", browserFrame: frame } }, "invoke.event envelope") }),
+      // a phone that is connected can show it; none connected = nothing is captured
+      locale: () => currentUiLocale(),
+      humanCheck: (chatId) => { try { return browserHumanCheckActive(getDb(), chatId, Date.now()); } catch { return false; } },
+      following: () => !this.disposed && [...this.deviceConnectionIds.values()].some((connections) => connections.size > 0),
+      ladderBlocked: (chatId) => { try { const signal = browserLadderSignal(getDb(), chatId, Date.now())?.signal; return signal?.kind === "login_wall" || (signal?.kind === "boundary" && signal.code === "human_check_required"); } catch { return false; } },
+    });
+  }
+  private noteLiveCard(runId: string, chatId: string, event: McpInvocationEvent): void {
+    if (event.agentId) return; // a teammate's own browser is not this card
+    if (event.kind === "plan") {
+      const entries = (event.plan as { entries?: Array<{ text?: string; activeText?: string; status?: string }> } | undefined)?.entries ?? [];
+      const active = entries.find((entry) => entry.status === "in_progress") ?? null;
+      if (active) this.liveCard().setStep(runId, chatId, String(active.activeText || active.text || ""));
+      return;
+    }
+    if (event.kind === "final" || event.kind === "error") { this.liveCardInstance?.end(runId); return; }
+    if (event.kind !== "tool-use" || !event.tool || event.tool.isError) return;
+    const call = normalizeBrowserCall(event.tool.name, event.tool.args);
+    if (!call) return;
+    const locale = currentUiLocale();
+    if (event.tool.result === undefined) {
+      // The call has STARTED. A navigation shows a frame now (the call can stay open for minutes behind a human check): no picture, the address's origin, the step.
+      if (call.tool === "browser_navigate") this.liveCard().noteBrowserCallStart(runId, chatId, { action: browserActionTitle(call.tool, call.args, locale), url: String(call.args.url ?? "") });
+      return;
+    }
+    this.liveCard().setAction(runId, chatId, browserActionTitle(call.tool, call.args, locale));
+    this.liveCard().noteBrowserActivity(runId, chatId, /^browser_navigate(?:_back)?$/u.test(call.tool));
+  }
+
   private attachDesktopSubscriptions(): void {
     if (this.upstreamUnsubscribers.length > 0) return;
     // One handler for Main-hosted and daemon-hosted runs (personal One runs in the daemon since 2026-10-12).
     const forwardInvocationEvent = ({ runId, chatId, event }: { runId: string; chatId: string; event: McpInvocationEvent }) => {
+      // The phone's live browser card (browser/live-card.ts): a finished browser tool call makes a frame, a plan step names the card, the run's end drops it. Cheap: nothing is captured while no phone is attached.
+      try { this.noteLiveCard(runId, chatId, event); } catch { /* a card never breaks the event stream */ }
       // A teammate's partial goes to the phone whole. Main-hosted: from this host's base (a daemon-hosted one already
       // arrives whole from native-gui-events.ts, and is returned unchanged).
       event = hostedTeammatePartialForPhone(runId, event, (hostedRunId, agentId) => invocationService.liveAgentPartialText(hostedRunId, agentId));

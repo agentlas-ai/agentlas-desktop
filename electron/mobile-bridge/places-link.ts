@@ -56,6 +56,8 @@ export function setPluralRunningProvider(provider: (() => string[]) | null): voi
 let last: PluralAnswer | null = null;
 /** Told after every GET answer that parsed. The answer is data from the server; a listener re-reads nothing from here. */
 export function onPluralAnswer(listener: (answer: PluralAnswer) => void): () => void { listeners.add(listener); return () => listeners.delete(listener); }
+/** Test seam: deliver an answer to the listeners as a GET would (and keep it as the newest). */
+export function __emitPluralAnswerForTest(answer: PluralAnswer): void { last = answer; for (const listener of listeners) listener(answer); }
 /** The newest parsed answer of this process (null before the first). */
 export function lastPluralAnswer(): PluralAnswer | null { return last; }
 

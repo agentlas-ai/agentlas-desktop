@@ -499,6 +499,7 @@ async function startBridgeInternal(
         ...pluralReal.realRequestDeps((line) => console.info(`[mobile-bridge-places] ${line}`)),
         hostId: () => identity.hostId, readAgain: () => { void link.read(); },
       });
+      pluralReceiver = pluralWork.receiver;
       // the rows this desktop SENT come back in the same answer (still going, ended, waiting questions); the sender folds them into cards and takes an ended row once its card is kept.
       const pluralSend = (require("../one/plural-handoff-cards") as typeof import("../one/plural-handoff-cards")).startSentCardsIntake();
       stopPlaces = () => { stopProfile(); link.stop(); sharedMemory.stop(); pluralWork.stop(); pluralSend.stop(); places = null; };
@@ -518,6 +519,7 @@ async function startBridgeInternal(
         origin: authority.origin, request: authority.request, log: (line) => console.info(`[mobile-bridge-places] ${line}`),
         hostId: () => identity.hostId, readAgain: () => { void link.read(); },
       });
+      pluralReceiver = pluralWork.receiver;
       stopPlaces = () => { link.stop(); pluralWork.stop(); places = null; };
     }
     if (push) {
@@ -559,6 +561,13 @@ async function stopRunningBridge(emitStopped: boolean): Promise<void> {
     state.authority.dispose();
     if (emitStopped) emitMobileBridgeStateChange("runtime-stopped");
   }
+}
+
+/** The plural receiver of the running bridge, kept after the bridge stops so a draining host can still flush its replies (flushPluralReplies). */
+let pluralReceiver: import("../one/plural-work-core").PluralWorkReceiver | null = null;
+/** A host that is draining (a pause, an image refresh) calls this after its runs settled: every settled reply of left words is reported now, and when none is still pending the service is told all replies are flushed. */
+export async function flushPluralReplies(): Promise<{ pending: number; drained: boolean }> {
+  try { return pluralReceiver ? await pluralReceiver.flushReplies() : { pending: 0, drained: false }; } catch { return { pending: 0, drained: false }; }
 }
 
 export async function startAgentlasMobileBridge(

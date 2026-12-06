@@ -70,6 +70,8 @@ export interface PluralWorkPorts {
   /** The reply the supervisor gave to left words (a message command): pending while it is being made, `done` with its text, `ended` when it failed or was stopped. null = unknown. Optional: a process without it reports no blocked replies. */
   /** Direct sends of the phone's cloud face (managed host only) answered in the last `sinceMs`: [{ commandId, words, text }] whose reply opened with the SITE:BLOCKED marker. Optional. */
   directBlockedOf?(sinceMs: number): Array<{ commandId: string; words: string; text: string }>;
+  /** Test seam: the look interval for waiting replies (default PLURAL_REPLY_WATCH_MS). */
+  replyWatchMs?: number;
   replyOf?(commandId: string): { state: "pending" | "done" | "ended"; text?: string } | null;
   /** Where a running Work stands, from words the run already wrote (its latest assistant message): no model call. null = nothing readable yet. Optional: a process without it reports no progress. */
   progressOf?(commandId: string): string | null;
@@ -95,6 +97,8 @@ export { PLURAL_WATCH_MARK };
 export { PLURAL_SITE_MARK };
 /** How long a reply to left words (and a direct send) is looked at for the marker (ms). */
 export const PLURAL_REPLY_WAIT_MS = 20 * 60_000;
+/** How often waiting left words are looked at for a settled reply (only while one waits). */
+export const PLURAL_REPLY_WATCH_MS = 3_000;
 const SECRET_WORDS = /\b(password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|credential)s?\b(\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /**
  * A run's words made fit to leave this machine as a progress report (and to be read as a carry): control characters out, secrets and absolute paths replaced, at most PLURAL_CARRY_CHARS characters.
@@ -311,6 +315,8 @@ export function createPluralWorkReceiver(ports: PluralWorkPorts) {
       }
       catch (error) { log(`message ${row.id} not placed: ${error instanceof Error ? error.message.slice(0, 120) : "unknown"}`); return; }   // nothing more is acknowledged: the next read brings the same words again, placed once (the same command id is the same request)
       if (!g.a && ports.replyOf) { pendingReplies.set(messageCommand(row.id, g.items[g.items.length - 1]!.k), { rowId: row.id, k: g.items[g.items.length - 1]!.k, words: g.items.map(i => i.t).join("\n"), at: (ports.now ?? Date.now)() }); while (pendingReplies.size > 20) pendingReplies.delete(pendingReplies.keys().next().value as string); }
+      armReplyWatch();
+      if (!g.a && ports.replyOf) log(`reply ${g.items[g.items.length - 1]!.k.slice(0, 14)}: waiting for its reply`);
       for (const i of g.items) delivered.add(`${row.id}/${i.k}`);
       while (delivered.size > 200) delivered.delete(delivered.values().next().value as string);
     }
@@ -357,12 +363,12 @@ export function createPluralWorkReceiver(ports: PluralWorkPorts) {
     }
   }
   /** The replies to left words that opened with the SITE:BLOCKED line are reported (op `blocked`) once; any other reply is forgotten. A report the service could not take is tried again at the next look (at most PLURAL_REPLY_WAIT_MS after the words). */
-  async function reportReplies(): Promise<void> {
+  async function reportReplies(force = false): Promise<void> {
     await reportDirect();
     if (!ports.replyOf) return;
     const now = (ports.now ?? Date.now)();
     for (const [commandId, p] of [...pendingReplies]) {
-      if (stopped) return;
+      if (stopped && !force) return;
       if (now - p.at > PLURAL_REPLY_WAIT_MS) { pendingReplies.delete(commandId); continue; }
       let r: ReturnType<NonNullable<PluralWorkPorts["replyOf"]>> = null;
       try { r = ports.replyOf(commandId); } catch { continue; }
@@ -370,20 +376,44 @@ export function createPluralWorkReceiver(ports: PluralWorkPorts) {
       if (r.state === "ended" || !startsWithSiteBlocked(String(r.text ?? ""))) {
         // the reply is settled (any text, or it failed / was stopped): the service stops holding these words in flight (op `replied`; a lost report is tried again at the next look). The blocked path below keeps its own report.
         let out: CallAnswer;
-        try { out = await ports.post({ op: "replied", id: p.rowId, key: p.k }); } catch { continue; }
+        try { out = await ports.post({ op: "replied", id: p.rowId, key: p.k }); } catch { log(`reply ${p.k.slice(0, 14)}: replied not sent`); continue; }
         const status = typeof out.body?.status === "string" ? out.body.status : "";
+        log(`reply ${p.k.slice(0, 14)}: replied http=${out.status} status=${status || "-"}`);   // bounded, secret-free: which step of the report ran, and what the service answered
         if ((out.ok && !TRANSIENT_WORDS.has(status) && status !== "unavailable") || (!out.ok && !out.unreachable && out.status >= 400 && out.status < 500 && out.status !== 429 && out.status !== 408)) pendingReplies.delete(commandId);
         continue;
       }
       let out: CallAnswer;
-      try { out = await ports.post({ op: "blocked", id: p.rowId, key: p.k, words: p.words.slice(0, 600), result: [...String(r.text)].slice(0, RESULT_HEAD_CHARS).join("") }); } catch { continue; }
+      try { out = await ports.post({ op: "blocked", id: p.rowId, key: p.k, words: p.words.slice(0, 600), result: [...String(r.text)].slice(0, RESULT_HEAD_CHARS).join("") }); } catch { log(`reply ${p.k.slice(0, 14)}: blocked not sent`); continue; }
       const status = typeof out.body?.status === "string" ? out.body.status : "";
+      log(`reply ${p.k.slice(0, 14)}: blocked http=${out.status} status=${status || "-"}`);
       if (out.ok && !TRANSIENT_WORDS.has(status) && status !== "unavailable" && status !== "contended") pendingReplies.delete(commandId);
       else if (!out.ok && !out.unreachable && out.status >= 400 && out.status < 500 && out.status !== 429 && out.status !== 408) pendingReplies.delete(commandId);
     }
   }
+  // A reply that settles while nothing else happens is reported at once, not at the next read or the 30 s progress tick: while any left word waits for its reply, a short timer looks at them (bounded: each word is dropped after
+  // PLURAL_REPLY_WAIT_MS, and the timer is not armed when none waits, so there is no idle loop). Two reports never run at once.
+  let replyRun: Promise<void> | null = null;
+  let replyWatch: ReturnType<typeof setTimeout> | null = null;
+  const runReplyReport = (force = false): Promise<void> => (replyRun ??= reportReplies(force).catch(() => undefined).finally(() => { replyRun = null; }));
+  function armReplyWatch(): void {
+    if (replyWatch || stopped || pendingReplies.size === 0 || !ports.replyOf) return;
+    replyWatch = setTimeout(() => { replyWatch = null; void runReplyReport().finally(() => armReplyWatch()); }, ports.replyWatchMs ?? PLURAL_REPLY_WATCH_MS);
+    (replyWatch as { unref?: () => void }).unref?.();
+  }
+  /** The host is draining (a pause, an image refresh): report every settled reply now, whatever else happens, then - only when no reply is still pending - tell the service that all replies are flushed (op `drained`), so a later generation does not deliver those words again. -> how many replies are still unsettled. */
+  async function flushReplies(): Promise<{ pending: number; drained: boolean }> {
+    if (replyWatch) { clearTimeout(replyWatch); replyWatch = null; }
+    await (replyRun ?? Promise.resolve());
+    await runReplyReport(true);
+    const pending = pendingReplies.size;
+    let drained = false;
+    if (pending === 0 && ports.replyOf) {
+      try { const out = await ports.post({ op: "drained" }); drained = out.ok === true && String(out.body?.status ?? "") === "ok"; } catch { drained = false; }
+    }
+    return { pending, drained };
+  }
   async function reportAllProgress(): Promise<void> {
-    await reportReplies();
+    await runReplyReport();
     for (const id of ports.runningRows()) { if (stopped) return; await reportProgress(commandOf(id)); }
   }
 
@@ -439,7 +469,9 @@ export function createPluralWorkReceiver(ports: PluralWorkPorts) {
     flushCloses,
     /** Reports where each running Work stands (throttled per row; the caller's timer or the `held` pass drives it). */
     reportProgress: reportAllProgress,
-    stop(): void { stopped = true; },
+    /** See flushReplies. Works after stop(): a draining host stops the bridge first and flushes after its runs settled. */
+    flushReplies,
+    stop(): void { stopped = true; if (replyWatch) { clearTimeout(replyWatch); replyWatch = null; } },
     get switchClosed(): boolean { return closed; },
   };
 }

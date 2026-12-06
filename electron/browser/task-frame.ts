@@ -1,6 +1,6 @@
 import type { BrowserLiveFrame } from "../../shared/types";
 import { getDb } from "../store/db";
-import { captureBrowserLiveFrame } from "./live-view";
+import { captureBrowserLiveFrame, type BrowserThumbnailOptions } from "./live-view";
 
 type ToolObservation = { toolName?: unknown; toolArgs?: unknown; toolResultPreview?: unknown; toolIsError?: unknown };
 export type TaskBrowserSource = { kind: "canonical"; url: string } | { kind: "unlinked" | "missing" };
@@ -57,11 +57,11 @@ function emptyFrame(error: BrowserLiveFrame["error"]): BrowserLiveFrame {
     width: null, height: null, viewport: "desktop", capturedAt: new Date().toISOString(), error };
 }
 
-export async function captureTaskBrowserFrame(chatId: unknown): Promise<BrowserLiveFrame> {
+export async function captureTaskBrowserFrame(chatId: unknown, thumbnail?: BrowserThumbnailOptions): Promise<BrowserLiveFrame> {
   if (typeof chatId !== "string" || !chatId || chatId.length > 200) return emptyFrame("task-scope-missing");
   const source = resolveTaskSource(chatId);
   if (source.kind !== "canonical") return emptyFrame(source.kind === "unlinked" ? "browser-session-unlinked" : "no-page");
-  const frame = await captureBrowserLiveFrame(source.url);
+  const frame = await captureBrowserLiveFrame(source.url, "desktop", thumbnail);
   const current = resolveTaskSource(chatId);
   if (current.kind !== "canonical" || current.url !== source.url || current.runId !== source.runId) return emptyFrame("no-page");
   return frame;

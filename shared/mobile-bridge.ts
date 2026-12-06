@@ -777,8 +777,22 @@ export interface MobileBridgeOneArtifactsPageDto {
   nextCursor: string | null;
 }
 
+export interface MobileBridgeBrowserFrameDto {
+  runId: string;
+  /** Per run, rises with each frame sent. */
+  sequence: number;
+  /** The run's current step in plain words when known, else "". */
+  title: string;
+  pageTitle: string;
+  /** Credentials and credential-shaped values removed (browser/live-view.ts). */
+  url: string;
+  image: string | null;
+  reason?: "sensitive_page" | "human_check" | "loading" | "too_large";
+  at: string;
+}
+
 export interface MobileBridgeInvocationEventDto {
-  kind: "thinking" | "tool-use" | "partial" | "final" | "error" | "surface" | "usage" | "reasoning" | "notice" | "plan";
+  kind: "thinking" | "tool-use" | "partial" | "final" | "error" | "surface" | "usage" | "reasoning" | "notice" | "plan" | "browser.frame";
   status?: string;
   /**
    * kind:"final" only, a run's own answer (not a teammate's, not the personal agent's): the saved answer's id, or null when none was
@@ -819,6 +833,8 @@ export interface MobileBridgeInvocationEventDto {
   delta?: string;
   textLen?: number;
   /** `register`: with the closed codes needs_registration / agent_no_folder / seat_archived / agent_archived, what the owner can do (register, reconnect, restore) and which agents; an older phone reads code and message only and ignores it. */
+  /** kind "browser.frame" only: the phone's live browser card (electron/browser/live-card.ts). `image` is a JPEG data URL (at most 100 KB) or null with `reason`. */
+  browserFrame?: MobileBridgeBrowserFrameDto;
   error?: { code: string; message: string; register?: { next: "register" | "reconnect" | "restore" | "none"; slugs: string[]; agentIds: string[] } };
   tool?: MobileBridgeInvocationToolDto;
   tokens?: number;

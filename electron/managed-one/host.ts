@@ -182,6 +182,8 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
     const settled = drainInvocationService(invocationService);
     const children = await drainRunChildrenForHostShutdown([], 10_000);
     const complete = await Promise.race([settled.then(() => true), new Promise<false>(resolve => { const timer=setTimeout(()=>resolve(false),20_000);timer.unref(); })]);
+    // The replies of left words that settled while this host drained go to the service now (op replied / blocked, then `drained` when none is still pending): a later generation must not deliver those words again.
+    await Promise.race([bridge.flushPluralReplies(), new Promise<void>(resolve => { const timer=setTimeout(resolve,8_000);timer.unref(); })]).catch(() => undefined);
     const automationsDeadline = Date.now() + 20_000;
     while (scheduler && scheduler.automationWorkInFlight() > 0 && Date.now() < automationsDeadline) await new Promise(resolve => setTimeout(resolve, 100));
     // Read after the runs settled (an automation advances its own next time) and before the store closes. A failed read says nothing.

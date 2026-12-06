@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { liveFrameOfRun } from "../browser/live-card";
 import type { McpInvocationEvent } from "../../shared/types";
 import type { SupervisorActivityItem, SupervisorReplyTurn } from "../../shared/one-supervisor";
 import type { SupervisorRequestRow } from "./supervisor-store";
@@ -77,8 +78,10 @@ export function supervisorReplyTurns(db:Database.Database,chatId:string,requests
     if (state==='failed') { try { if (JSON.parse(row.receipt_json).reason==='interrupted_requires_review') state='cancelled'; } catch { /* a malformed receipt stays failed */ } }
     // Why a failed turn ended: the run's last terminal error code (run_events, the same code the phone's invoke.event error carried). Read only for a turn that ended failed; bounded; machine code only.
     const endCode=hasEvents && row.state==='failed' ? supervisorEndCode(db,chatId,row.run_id!) : null;
+    // The last browser frame of a run that is still going (the phone's live card): in-memory, bounded by the card module, gone when the run ends.
+    const liveFrame=!inactive ? liveFrameOfRun(row.run_id) : undefined;
     return {commandId:row.command_id,runId:row.run_id!,userMessageId:row.user_message_id!,
-      assistantMessageId:supervisorExactResult(db,chatId,row.run_id)?.id ?? null,state,createdAt:row.created_at,...(endCode ? {endCode} : {}),
+      assistantMessageId:supervisorExactResult(db,chatId,row.run_id)?.id ?? null,state,createdAt:row.created_at,...(endCode ? {endCode} : {}),...(liveFrame ? {liveFrame} : {}),
       activity:[...activity.values()].slice(-20).map(item=>inactive && item.state==='running'?{...item,state:'interrupted' as const}:item)};
   });
 }

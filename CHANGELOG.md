@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.20 — 2026-12-06
+
+- Live browser card: while the desktop or the cloud computer drives a browser for a phone's request, the phone shows a live card of the page (a small frame, titled by the last action), including the moment a navigation starts and a human check (CAPTCHA) stops the run.
+- The managed cloud computer takes the browser fallback ladder's shortcut when a site blocks it, so the phone hears about it sooner.
+- Hand-off: left words that were answered are reported back as soon as the reply settles, and the receiver logs what it does.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.19 — 2026-12-06
 
 - Cloud computer: the managed cloud computer now runs the phone's hand-off work end to end. It reads and answers hand-off rows, runs automations headless, reports progress, keeps no durable memory, reaches the Hub through a managed relay, and is not paused while a Build or a hand-off is running.

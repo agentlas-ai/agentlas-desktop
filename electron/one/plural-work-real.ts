@@ -195,6 +195,9 @@ export interface PluralIntakeDeps extends PluralRequestDeps {
   /** One more GET of the place link. */
   readAgain(): void;
   db?(): Database.Database;
+  /** Test seams: the supervisor the receiver places words with (default: the real one) and the look interval for waiting replies. */
+  supervisor?: { call: () => Record<string, (...args: unknown[]) => Promise<unknown>>; ready: () => boolean };
+  replyWatchMs?: number;
   /** Close the local card of a request with the row's answer. Default: realLocalApprovalAnswer (Main's queue, then the service's card through the native channel). */
   answerApproval?(qid: string, decision: "allow_once" | "deny"): Promise<boolean>;
   /** Told when this account signs out (auth.ts onExplicitSignOut); default: that hook. Tests pass their own. */
@@ -269,8 +272,9 @@ function recordReceivedEnd(db: Database.Database, commandId: string): void {
 
 export function startPluralWorkIntake(deps: PluralIntakeDeps): { stop(): void; receiver: PluralWorkReceiver } {
   const db = (): Database.Database => deps.db ? deps.db() : req<typeof import("../store/db")>("../store/db").getDb();
-  const target = supervisorTarget();
+  const target = deps.supervisor ?? supervisorTarget();
   const ports: PluralWorkPorts = {
+    ...(deps.replyWatchMs !== undefined ? { replyWatchMs: deps.replyWatchMs } : {}),
     post: realPluralPort(deps.hostId, deps),
     sleep: (ms) => new Promise<void>((resolve) => { const timer = setTimeout(resolve, ms); timer.unref?.(); }),
     readAgain: deps.readAgain,

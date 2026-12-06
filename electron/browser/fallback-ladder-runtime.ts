@@ -14,6 +14,7 @@
  * Every transition is a run_events row (kind browser_fallback_ladder) so a soak can count rungs, and the blocked-goal
  * sweep reads the stop reason (browser/ladder-signal.ts).
  */
+import { wasManagedOneConfigured } from "../managed-one/auth";
 import { randomUUID } from "node:crypto";
 import type { McpInvocationEvent } from "../../shared/types";
 import { registrableDomain } from "../../shared/registrable-domain";
@@ -375,7 +376,10 @@ async function readSiteTabs(grant: NativeBrowserRelayGrant | null, site: string 
   return Promise.all(ofSite.map(async ({ page, key }) => ({ key, page, humanCheck: Boolean((await pageFacts(page).catch(() => undefined))?.humanCheck) })));
 }
 
+export const __humanCheckWait = (scope: LadderScope, ladderId: string): Promise<RungOutcome> => humanCheckWait(scope, ladderId);
 async function humanCheckWait(scope: LadderScope, ladderId: string): Promise<RungOutcome> {
+  // The managed cloud computer has no owner screen: nobody can pass a human check there, so waiting only delays the answer. The rung is not available; the ladder stops at once with the human-check code and the turn answers (SITE:BLOCKED).
+  if (wasManagedOneConfigured()) return { result: "unavailable", detail: { reason: "managed_host_no_owner_screen" } };
   const page = scope.page;
   if (!page) return { result: "unavailable", detail: { reason: "no-page" } };
   const key = `${scope.binding?.chatId ?? "unbound"}:${scope.site ?? "site"}`;

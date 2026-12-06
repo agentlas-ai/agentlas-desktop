@@ -69,3 +69,18 @@ export function browserToolBreakageStops(db: Database.Database, chatId: string, 
     AND json_extract(payload_json, '$.final') = 'stopped'`).all(chatId, new Date(sinceMs).toISOString()) as Array<{ code: string | null }>;
   return rows.filter((row) => typeof row.code === "string" && HARNESS_TOOL_BREAKAGE_LADDER_CODES.has(row.code)).length;
 }
+
+/**
+ * A human check is up for this chat NOW: the browser ladder's latest event of the last `windowMs` names human-check-required (any step: the check is detected before its wait ends), and no agentlas-browser call has executed since.
+ * Typed fields only (run_events payload). Cheap: two indexed reads of one chat.
+ */
+export function browserHumanCheckActive(db: Database.Database, chatId: string, nowMs: number, windowMs = 10 * 60_000): boolean {
+  if (!tableExists(db, "run_events")) return false;
+  const since = new Date(nowMs - windowMs).toISOString();
+  const row = db.prepare(`SELECT ts, json_extract(payload_json, '$.code') AS code, json_extract(payload_json, '$.final') AS final FROM run_events
+    WHERE chat_id = ? AND kind = 'browser_fallback_ladder' AND ts >= ? ORDER BY ts DESC LIMIT 1`).get(chatId, since) as { ts: string; code: string | null; final: string | null } | undefined;
+  if (!row || row.code !== "human-check-required" || row.final === "recovered") return false;
+  const later = db.prepare(`SELECT 1 FROM run_events WHERE chat_id = ? AND kind = 'mcp_tool-use' AND ts > ?
+    AND json_extract(payload_json, '$.toolName') LIKE 'agentlas-browser.%' AND json_extract(payload_json, '$.runtimeEvidence.phase') = 'executed' LIMIT 1`).get(chatId, row.ts);
+  return !later;
+}
