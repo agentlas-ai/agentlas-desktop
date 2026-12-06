@@ -11,6 +11,7 @@
 //    이 결정론적 substrate는 "원료를 흘려보내는" 역할까지만 한다.
 //
 // 재적재 방지: canonical DB의 owner/actor/source byte cursor와 원자적 admission receipt를 사용한다.
+import { durableMemorySkipReason } from "./durable-policy";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -99,6 +100,7 @@ export function harvestCompactionSummaries(opts: {
   ctx: CurationContext;
 }): { intake: number } {
   const { sessionId, cwd, ctx } = opts;
+  if (durableMemorySkipReason()) return { intake: 0 };
   if (!sessionId || !cwd || !ctx.agentId || ctx.experienceIntake?.runtimeKind !== "claude-code"
     || !/^[a-zA-Z0-9_-]{1,256}$/.test(sessionId)) return { intake: 0 };
   const custody = currentMemorySourceCustody();

@@ -3,6 +3,16 @@ import type { McpInvocationEvent } from "../../shared/types";
 import type { SupervisorActivityItem, SupervisorReplyTurn } from "../../shared/one-supervisor";
 import type { SupervisorRequestRow } from "./supervisor-store";
 
+/** The terminal error code of a root run (the last mcp_error / invoke_failed / invoke_threw event's errorCode or error.code), or null. [a-z0-9_.-]{1,64} only. */
+export function supervisorEndCode(db:Database.Database,chatId:string,runId:string):string|null {
+  try {
+    const row=db.prepare(`SELECT COALESCE(json_extract(payload_json,'$.errorCode'),json_extract(payload_json,'$.error.code'),json_extract(payload_json,'$.code')) AS code FROM run_events
+      WHERE run_id=? AND chat_id=? AND node_id IS NULL AND kind IN ('mcp_error','invoke_failed','invoke_threw') AND json_valid(payload_json)
+      ORDER BY seq DESC LIMIT 1`).get(runId,chatId) as {code?:unknown}|undefined;
+    return typeof row?.code==='string' && /^[a-z0-9_.-]{1,64}$/.test(row.code) ? row.code : null;
+  } catch { return null; }
+}
+
 /** A time-nearby assistant row or a worker final is not this root run's answer. */
 export function supervisorExactResult(db:Database.Database,chatId:string,runId:string|null):{id:string;text:string}|null {
   if (!runId || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='run_events'").get()) return null;
@@ -65,8 +75,10 @@ export function supervisorReplyTurns(db:Database.Database,chatId:string,requests
     // owner it is a stopped turn, not a failed one: no "failed" mark, no incident-report button (catalog work row 91).
     let state=row.state;
     if (state==='failed') { try { if (JSON.parse(row.receipt_json).reason==='interrupted_requires_review') state='cancelled'; } catch { /* a malformed receipt stays failed */ } }
+    // Why a failed turn ended: the run's last terminal error code (run_events, the same code the phone's invoke.event error carried). Read only for a turn that ended failed; bounded; machine code only.
+    const endCode=hasEvents && row.state==='failed' ? supervisorEndCode(db,chatId,row.run_id!) : null;
     return {commandId:row.command_id,runId:row.run_id!,userMessageId:row.user_message_id!,
-      assistantMessageId:supervisorExactResult(db,chatId,row.run_id)?.id ?? null,state,createdAt:row.created_at,
+      assistantMessageId:supervisorExactResult(db,chatId,row.run_id)?.id ?? null,state,createdAt:row.created_at,...(endCode ? {endCode} : {}),
       activity:[...activity.values()].slice(-20).map(item=>inactive && item.state==='running'?{...item,state:'interrupted' as const}:item)};
   });
 }

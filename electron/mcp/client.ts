@@ -71,6 +71,7 @@ import { createToolObservationNovelty } from "./tool-observation-novelty";
 import { bindInvocationAgentContext, conversationSharesSession } from "../runtime/agent-context-admission";
 import { deriveSessionChannel } from "../runtime/session-scope";
 import { nativeBrowserGrantFailureDegrades } from "./native-browser-grant-degrade";
+import { wasManagedOneConfigured } from "../managed-one/auth";
 import { hostRecoveryOf, noteRuntimeWaitFacts, recordHarnessDefect } from "../invocation/host-recovery";
 import { mayRunWithoutToolTable } from "./config-build-degrade";
 import { invokeWithUnsettledContinuation, unsettledContinuationCarriesRequest, unsettledContinuationPrompt } from "../runtime/unsettled-continuation";
@@ -974,6 +975,13 @@ export function invocationFailure(
   if (req.agentAppMode) return untrustedRuntimeFailurePayload();
   const runtimeFailure = invocationRuntimeFailure(error);
   const typedFailure = InvocationRunnerFailureError.providerFailure(error);
+  // The Agentlas serving runtime said, with its own structured provider code, that the balance is exhausted, and the turn then ended unsettled (after dispatch, even after a partial stream): the terminal error CODE the phone reads is
+  // insufficient_credits, as for a refusal before dispatch. Only the code changes: the thrown error, its protective code, the replay guards, the delivery fact and `runtimeFailure` are untouched, so the effect boundary stays uncertain. Never read from the message.
+  const unsettled = error instanceof RuntimeTurnUnsettledError ? error : null;
+  const exhausted = unsettled ? unsettledTurnCauseFailure(unsettled) : undefined;
+  if (exhausted && exhausted.source === "marker" && exhausted.runtime === "agentlas" && exhausted.providerCode === "insufficient_credits") {
+    return { code: "insufficient_credits", message: unsettled!.message, ...(runtimeFailure ? { runtimeFailure } : {}) };
+  }
   if (typedFailure?.source === "marker" && runtimeFailureBlocksReplay(typedFailure)) {
     return { code: typedFailure.providerCode!, message: error instanceof Error ? error.message : String(error),
       ...(runtimeFailure ? { runtimeFailure } : {}) };
@@ -2287,6 +2295,7 @@ async function runMcpInvocationInContext(
   const historyNative = await import('../one/personal-integrations-runtime');
   const historyRun = await historyNative.bindOneHistoryNativeRun({ runId: req.runId!, chatId: req.chatId });
   let nativeBrowserGrant: NativeBrowserRelayGrant | undefined;
+  const nativeBrowserBrokerAbsent = wasManagedOneConfigured();
   const workspaceLeases = new Map<string, string>();
   const workspacePins = new Map<string, { revisionId: string; treeDigest: string }>();
   // The agent's files are taken without waiting (a file lock): while the owner's editor or a learning change holds them for a moment, a run
@@ -3114,7 +3123,7 @@ async function runMcpInvocationInContext(
     effectiveUserPromptParts = [currentUserRequestPart(routedGoal)];
     effectiveUserPrompt = composeCurrentUserPrompt(effectiveUserPromptParts);
   }
-  const borrowedAgentSlugs = [...new Set((req.borrowAgents ?? []).map((slug) => slug.trim()).filter(Boolean))];
+  let borrowedAgentSlugs = [...new Set((req.borrowAgents ?? []).map((slug) => slug.trim()).filter(Boolean))];
   // 이번 턴에 사용자가 대상을 직접 지목했는가. 아래 경로들이 req를 다시 만들며
   // taskForceTargets를 지우므로, 지목 사실은 여기서 한 번 붙잡아 둔다.
   const userNamedTargetsThisTurn = (req.taskForceTargets?.length ?? 0) > 0;
@@ -3162,8 +3171,17 @@ async function runMcpInvocationInContext(
       );
     } catch (error) {
       if (signal?.aborted) throw error;
-      sink({ kind: "error", error: { code: "borrowed-agent-unavailable", message: ownerSafeErrorMessage(req, error) } });
-      return earlyResult();
+      if (req.borrowFallback === "plain" && error instanceof BorrowedAgentUnavailableError) {
+        // A hand-off that named an agent the Hub could not hand over (no Hub sign-in on this computer, Hub down): the Work runs as a plain
+        // Work, the progress line says so, and nothing is borrowed (no memory keys, no Hub-first routing). Never imitates the agent's directive.
+        sink({ kind: "tool-use", status: locale === "ko"
+          ? `Hub 에이전트를 가져오지 못해 일반 작업으로 진행: ${error.slugs.join(", ")} (${error.reasons.slice(0, 2).join(", ").slice(0, 160)})`
+          : `Could not fetch the Hub agent, running as a plain Work: ${error.slugs.join(", ")} (${error.reasons.slice(0, 2).join(", ").slice(0, 160)})` });
+        borrowedAgentSlugs = [];
+      } else {
+        sink({ kind: "error", error: { code: "borrowed-agent-unavailable", message: ownerSafeErrorMessage(req, error) } });
+        return earlyResult();
+      }
     }
   }
 
@@ -4399,7 +4417,9 @@ async function runMcpInvocationInContext(
       // Every owner task uses the same native login session. Visibility and
       // executionContext choose presentation/authority, never another cookie store.
       // AgentApp sessions retain their explicitly separate runtime boundary.
-      if (!req.agentAppMode &&
+      // A Cloud computer (managed One host) has no Desktop Main broker and no window: its browser is the launcher's own headless Chromium
+      // (the same standalone surface an AgentApp run uses), so it never asks for a grant that can only fail with "host unavailable".
+      if (!req.agentAppMode && !nativeBrowserBrokerAbsent &&
         (installedTools.some((tool) => tool.id === "agentlas-browser") || req.requiredToolCatalogIds?.includes("agentlas-browser"))) {
         mcpPrepStage = "native-browser-grant";
         const { createCanonicalNativeBrowserGrant } = await import("../browser/main-browser-channel");
@@ -4599,14 +4619,14 @@ async function runMcpInvocationInContext(
         void import("../browser/fallback-ladder-runtime").then((ladder) => {
           if (browserAttached) {
             const unbind = ladder.bindBrowserLadderRun({ chatId: ladderChatId, runId: ladderRunId, locale: pickLocale(req), notify: ladderNotify,
-              nativeGrant: nativeBrowserGrant ?? null, nativeRequired: !req.agentAppMode,
+              nativeGrant: nativeBrowserGrant ?? null, nativeRequired: !req.agentAppMode && !nativeBrowserBrokerAbsent,
               nativeComputerUseAvailable: cfg?.nativeComputerUseBound === true,
               // The browser self-mend is the run's: the owner's Stop (or the end of the run) ends it.
               isLive: () => !browserLadderSettled && isMcpConfigCurrent() });
             if (browserLadderSettled) unbind(); else unbindBrowserLadder = unbind;
           } else if (browserNeeded) {
             ladder.recordBrowserMcpNotAttached({ chatId: ladderChatId, runId: ladderRunId, locale: pickLocale(req), notify: ladderNotify,
-              nativeRequired: !req.agentAppMode });
+              nativeRequired: !req.agentAppMode && !nativeBrowserBrokerAbsent });
           }
         }).catch(() => undefined);
       }
@@ -4665,7 +4685,7 @@ async function runMcpInvocationInContext(
               try { grant?.release(); } finally { childConfig?.cleanup?.(); }
             };
             try {
-              if (ids.includes("agentlas-browser") && !req.agentAppMode) {
+              if (ids.includes("agentlas-browser") && !req.agentAppMode && !nativeBrowserBrokerAbsent) {
                 const { createCanonicalNativeBrowserGrant } = await import("../browser/main-browser-channel");
                 const grantSignal = input.signal ?? signal ?? new AbortController().signal;
                 try {

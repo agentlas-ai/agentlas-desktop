@@ -1,4 +1,6 @@
 import { consumeMobileBuildInterviewWitness } from "./mobile-interview-witness";
+import { fetchTransportLost, MODEL_CONNECTION_LOST_CODE } from "../runtime/transport-lost";
+import { servingCreditsExhausted, INSUFFICIENT_CREDITS_CODE } from "../runtime/serving-credits";
 import type { DeclaredPromptPart } from "../runtime/prompt-order";
 import { fixedPurposePrompt, purposePrompt } from "../runtime/purpose-prompts";
 import { currentHistoryRuntimeFence } from "../one/history-runtime-fences";
@@ -795,6 +797,13 @@ export function localRegistrationStageText(ko: boolean, migrateJson: unknown): s
     : "The card is saved. An older installed engine may not list it in search yet; update the engine.";
 }
 
+/** The machine code a failed Build reports beside its raw line (structured facts only): the agentlas serving's own insufficient_credits, or a dropped model connection. {} = none known. */
+function buildFailureCode(error: unknown): { code: string } | Record<string, never> {
+  if (servingCreditsExhausted(error)) return { code: INSUFFICIENT_CREDITS_CODE };
+  if (fetchTransportLost(error)) return { code: MODEL_CONNECTION_LOST_CODE };
+  return {};
+}
+
 export function selectBuildRuntimeStatus(
   runtimes: RuntimeStatus[],
   selection: HephaestusBuildRequest["runtime"],
@@ -927,7 +936,8 @@ async function runHephaestusBuildInScope(
   } catch (error) {
     sink({ runId, kind: "error", text: signal.aborted
       ? (ko ? "빌드 취소됨" : "Build cancelled")
-      : (ko ? `빌드 실패: ${(error as Error).message}` : `Build failed: ${(error as Error).message}`) });
+      : (ko ? `빌드 실패: ${(error as Error).message}` : `Build failed: ${(error as Error).message}`),
+      ...(!signal.aborted ? buildFailureCode(error) : {}) });
     return;
   }
   // The runtime the Build turn runs on. It changes only when the turn moves down the owner's worker pool (see the ladder below).
@@ -1820,7 +1830,7 @@ async function runHephaestusBuildInScope(
     if (signal.aborted) {
       sink({ runId, kind: "error", text: ko ? "빌드 취소됨" : "Build cancelled" });
     } else {
-      sink({ runId, kind: "error", text: ko ? `빌드 실패: ${(e as Error).message}` : `Build failed: ${(e as Error).message}` });
+      sink({ runId, kind: "error", text: ko ? `빌드 실패: ${(e as Error).message}` : `Build failed: ${(e as Error).message}`, ...buildFailureCode(e) });
     }
   } finally {
     // The turn is over on every path (done, interview, error, cancel). A ticker

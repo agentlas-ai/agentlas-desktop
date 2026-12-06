@@ -1967,6 +1967,12 @@ export interface MobileBridgeBuildRefusalDto {
     | "desktop_approval_denied"
     | "desktop_approval_unavailable"
     | "desktop_approval_timed_out"
+    // the cloud computer has no builder toolchain registered in its process: nothing was started (the phone says "not available on the cloud computer yet")
+    | "build_unavailable_on_cloud"
+    // the connection to the model service dropped during the build (after the host's own retries): nothing is lost, the phone offers a retry
+    | "model_connection_lost"
+    // the Agentlas credit balance ran out during the build (the serving runtime's own typed code): not retryable until credits are added
+    | "insufficient_credits"
     // PB-D: the words that refuse a continuation of a saved Build (`build.start { buildKey }`), with an empty `message`.
     | "build_not_found"
     | "folder_unavailable"

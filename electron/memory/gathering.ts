@@ -15,6 +15,7 @@
 //
 // Crash safety: a batch is one row of memory_dreaming_sources (state processing -> answered -> gone). The model's answer is stored BEFORE any line is written and the row keeps how many tickets were applied, so a
 // kill after the read, after the answer or half way through the tickets is finished by the next start from the stored answer (no second model call, no line twice: a ticket applied twice is a merge).
+import { durableMemorySkipReason } from "./durable-policy";
 import { createHash, randomUUID } from "node:crypto";
 import { getMemoryDb, getMemoryStoreInfo, memoryRoot } from "./database";
 import { storeSkips } from "./stores";
@@ -39,7 +40,7 @@ import { projectHashCandidates } from "./tickets";
  * both on would be MORE model calls, not fewer. Flipped by the commit that deletes them.
  */
 const PER_TURN_JOBS_GONE = true;
-export function gatheringEnabled(): boolean { return PER_TURN_JOBS_GONE && ticketToolText() !== null && gatheringRules() !== null; }
+export function gatheringEnabled(): boolean { return !durableMemorySkipReason() && PER_TURN_JOBS_GONE && ticketToolText() !== null && gatheringRules() !== null; }
 
 // ── the text and the values (the ruleset's `curator.gathering`, 1.15.0: ONE source for every surface; each value there says what it rests on and what happens when it is reached) ─────────────────────
 /**

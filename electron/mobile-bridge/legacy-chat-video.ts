@@ -180,6 +180,61 @@ export class LegacyChatVideoTransfers {
    * chat-assets judgement admits it. Nothing is listed first; the transfer starts here.
    */
   openFile(principal:ChatVideoPrincipal,chatId:string,messageId:string,ordinal:number,name:string,id:string,dispatch?:LegacyDispatchScope):{transferId:string;expiresAt:number;name:string;size:number;mediaType:string} {
+    // The message's own path token first (the existing behaviour, untouched). Only when the message gives no such file (no token at that ordinal, a token of another name, or a named file that is not there) the phone's `name` is looked for as a
+    // DIRECT child of this Work chat's own output folder (ownOutputFile): the answer of a Work often says only "파일: a.md".
+    try { return this.openFileByToken(principal,chatId,messageId,ordinal,name,id,dispatch); }
+    catch(error){
+      if(error instanceof ChatFileRefusal && (error.code==='chat_file_missing' || error.code==='chat_file_changed')){
+        const fallback=this.openOwnOutputFile(principal,chatId,messageId,name,id,dispatch);
+        if(fallback)return fallback;
+      }
+      throw error;
+    }
+  }
+  /**
+   * The name-only fallback of chat.file.open. Resolves ONLY a Work chat's own output folder (<userData>/one/<oneId>/personal/output/<chatId>/, the chat is a supervisor Work job) and ONLY a direct child of it: the name has no separator, no
+   * leading dot and no control character; the file is a regular, single-link, non-symlink file under the same size cap, found under the folder's real path (a symlinked folder or parent is refused). Nothing else of the file system is touched.
+   * The message the phone names must still be a stored assistant row of this chat (it binds the transfer like any other). null = this fallback does not apply (the original refusal stands).
+   */
+  private openOwnOutputFile(principal:ChatVideoPrincipal,chatId:string,messageId:string,name:string,id:string,dispatch?:LegacyDispatchScope):{transferId:string;expiresAt:number;name:string;size:number;mediaType:string}|null {
+    if(typeof name!=='string' || name.length===0 || [...name].length>180 || name.startsWith('.') || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\\/]/.test(name) || name==='..')return null;
+    if(typeof chatId!=='string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,191}$/.test(chatId))return null;
+    const assertChat=this.captureChat?.(chatId) ?? (()=>{});assertChat();
+    const row=this.message(chatId,messageId,dispatch,true);if(!row)return null;
+    let oneId:string;
+    try{
+      const job=this.database.prepare("SELECT one_id FROM one_supervisor_work_jobs WHERE chat_id=?").get(chatId) as {one_id?:unknown}|undefined;
+      if(!job || typeof job.one_id!=='string')return null;
+      oneId=job.one_id;
+    }catch{return null}
+    let outDir:string,realOut:string;
+    try{
+      const {personalOneRoot}=require('../one/personal-workspace') as typeof import('../one/personal-workspace');
+      outDir=path.join(personalOneRoot(oneId),'output',chatId);
+      if(fs.lstatSync(outDir).isSymbolicLink())return null;
+      realOut=fs.realpathSync.native(outDir);
+    }catch{return null}
+    let outStat:fs.BigIntStats;
+    try{outStat=fs.statSync(realOut,{bigint:true});if(!outStat.isDirectory())return null}catch{return null}
+    const filename=path.join(realOut,name);
+    if(path.dirname(filename)!==realOut || isChatFileSecretPath(filename) || isChatFileNetworkPath(filename))return null;
+    const mime=CHAT_FILE_MIME[path.extname(filename).toLowerCase()];
+    let stat:fs.BigIntStats;
+    try{stat=fs.lstatSync(filename,{bigint:true})}catch{return null}
+    if(!stat.isFile() || stat.isSymbolicLink() || stat.nlink!==1n)return null;
+    try{if(fs.realpathSync.native(filename)!==filename)return null}catch{return null}
+    if(!mime)throw new ChatFileRefusal('chat_file_type_unsupported');
+    if(stat.size>BigInt(MAX_BYTES))throw new ChatFileRefusal('chat_file_too_large');
+    let source:string;try{source=this.sourceText(chatId,row)}catch{return null}
+    const candidate:Candidate={principal:{...principal},listId:id,chatId,messageId,...(dispatch?{dispatch:{...dispatch}}:{}),messageHash:sha(source),fileSource:true,workspaceInput:row.workspaceInput,
+      root:{input:outDir,real:realOut,dev:String(outStat.dev),ino:String(outStat.ino),own:true},filename,relative:name,mime,identity:identity(stat),expires:this.now()+TTL,assertChat};
+    try{this.start(principal,candidate,id)}catch(error){
+      if(error instanceof Error && error.message==='legacy_video_changed')throw new ChatFileRefusal('chat_file_changed');
+      if(error instanceof Error && error.message==='legacy_video_unavailable')throw new ChatFileRefusal('chat_file_busy');
+      throw error}
+    return {transferId:id,expiresAt:candidate.expires,name:path.basename(filename),size:Number(stat.size),mediaType:mime};
+  }
+  private openFileByToken(principal:ChatVideoPrincipal,chatId:string,messageId:string,ordinal:number,name:string,id:string,dispatch?:LegacyDispatchScope):{transferId:string;expiresAt:number;name:string;size:number;mediaType:string} {
     this.assertCurrent(principal);this.fence.assertOpen(principal,id);if(this.disposed)throw Error('legacy_video_unavailable');
     if(this.transfers.has(id) || this.transfers.size>=4 || [...this.transfers.values()].some(t=>t.candidate.principal.deviceId===principal.deviceId))throw new ChatFileRefusal('chat_file_busy');
     const assertChat=this.captureChat?.(chatId) ?? (()=>{});assertChat();

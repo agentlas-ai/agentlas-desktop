@@ -4933,6 +4933,8 @@ export interface McpInvocationRequest {
   /** 추천 시트의 네트워크 모드에서 고른 Hub 에이전트 슬러그 — runMcpInvocation 이 hep-call 로
    *  이들을 빌려와(BYOM) 프롬프트 앞에 borrow 지시를 붙여 데스크탑 런타임으로 실행한다. */
   borrowAgents?: string[];
+  /** "plain": a plural hand-off Work named the agent; when the Hub cannot hand it over the Work runs without it (progress says so) instead of failing. Absent = fail-closed (the owner picked the agent). */
+  borrowFallback?: "plain";
   /** 슬러그별 packageHash 핀(선택). borrowAgents와 병렬 맵으로 두는 이유: `string[]`을
    *  객체 배열로 바꾸면 이 필드를 읽는 15+ 지점과 모바일 브리지 wire 프로토콜이 깨진다.
    *  미지정 슬러그는 latest. 반복 자동화가 재게시 drift를 겪지 않도록 스케줄러가 채운다. */
@@ -6117,6 +6119,8 @@ export interface HephaestusBuildEvent {
   runId: string;
   kind: "log" | "stage" | "partial" | "done" | "error" | "heartbeat";
   text?: string;
+  /** An `error` event only: the machine code of the failure when the host knows it (model_connection_lost: the connection to the model service dropped; insufficient_credits: the Agentlas credit balance ran out). The phone words it; `text` stays the raw line. */
+  code?: string;
   stage?: string;
   /** CLI 런타임이 반환한 재개 가능한 세션 id. 다음 인터뷰 턴에서 그대로 이어간다. */
   sessionId?: string;

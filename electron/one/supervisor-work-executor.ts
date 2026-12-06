@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { UNCONFIRMED_MAX_RESENDS, unconfirmedRunShouldBeSentAgain, withEarlierAttempt } from "../invocation/earlier-attempt";
-import { supervisorError, withDoneWhen } from "../../shared/one-supervisor";
+import { supervisorError, withDoneWhen, workAgentRequest } from "../../shared/one-supervisor";
 import { reportHostAlertToOne } from "./host-alerts";
 import type { InvocationRunReceipt, McpInvocationRequest } from "../../shared/types";
 import type { SupervisorHostNoticePurpose } from "../../shared/one-supervisor";
@@ -351,6 +351,7 @@ export class OneSupervisorWorkExecutor {
       const request = {runId: starting.run_id, chatId: starting.chat_id,
         userPrompt: withDoneWhen(input.text, input.doneWhen), taskIntent: "task" as const, permissions: input.permissions,
         locale: frame.locale, runtimeSelection: frame.runtimeSelection,
+        ...workAgentRequest(input.agentId),
         ...(byOne ? {promptOrigin: "system" as const} : {})};
       const resends=supervisorDispatchRetry(this.deps.store.get(row.command_id)!)?.unconfirmedResends ?? 0;
       if (companionBinding) {

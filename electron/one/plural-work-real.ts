@@ -7,8 +7,11 @@
  *     (`setPluralRowAsker`: ask / answer / close of a question by its request id). There is no five-minute cancel of the Work any more: a question of a row sits until the sender answers or the row ends.
  * What an ended Work answered, and whether a job still goes, is read from the supervisor's own tables (one_supervisor_work_jobs / _requests / _notices): this wiring owns no table and no timer.
  */
+import path from "node:path";
 import type Database from "better-sqlite3";
-import { createPluralWorkReceiver, isPluralCommand, type PluralWorkPorts, type PluralWorkReceiver, PLURAL_RUNNING_IDS_MAX } from "./plural-work-core";
+import { stripWatchMarker } from "./watch-marker";
+import { startsWithSiteBlocked } from "./site-blocked-block";
+import { createPluralWorkReceiver, isPluralCommand, PLURAL_CARRY_MARK, PLURAL_SITE_MARK, PLURAL_WATCH_MARK, type PluralWorkPorts, type PluralWorkReceiver, PLURAL_RUNNING_IDS_MAX } from "./plural-work-core";
 import type { AskAnswer, FinishWhy, PluralEnd, RemoteAsk } from "./plural-handoff-wire";
 import { realCall } from "./shared-memory-real";
 import { toolApprovalActionId } from "../../shared/tool-approval-action";
@@ -89,10 +92,66 @@ export function storeEndOf(db: Database.Database): (commandId: string) => Plural
       const notice = db.prepare(`SELECT run_id FROM one_supervisor_notices WHERE one_id=? AND task_id=? AND state='completed' ORDER BY rowid DESC LIMIT 1`).get(job.one_id, job.task_id) as { run_id: string } | undefined;
       const { supervisorExactResult } = req<typeof import("./supervisor-presentation")>("./supervisor-presentation");
       const text = supervisorExactResult(db, job.chat_id, notice?.run_id ?? job.run_id)?.text ?? supervisorExactResult(db, job.chat_id, job.run_id)?.text ?? "";
-      return { state: "done", started: true, text };
+      // the files this Work wrote into its own output folder travel with its end (metadata only; the phone opens them from this host)
+      let files: PluralEnd["files"];
+      try {
+        const { personalOneRoot } = req<typeof import("./personal-workspace")>("./personal-workspace");
+        const { listWorkOutputFiles, withChatFileLinks } = req<typeof import("./plural-output-files")>("./plural-output-files");
+        const outputDir = path.join(personalOneRoot(job.one_id), "output", job.chat_id);
+        const found = listWorkOutputFiles(outputDir, job.chat_id);
+        // the host's own answer message that names a file by its path makes it openable by the phone (chat.file.v1): messageId + ordinal, else neither
+        const answer = supervisorExactResult(db, job.chat_id, notice?.run_id ?? job.run_id) ?? supervisorExactResult(db, job.chat_id, job.run_id);
+        if (found.length > 0) files = withChatFileLinks(found, outputDir, answer);
+      } catch { /* a folder that cannot be read is no files, never a failed end */ }
+      return { state: "done", started: true, text, ...(files ? { files } : {}) };
     } catch { return null; }
   };
 }
+/** The supervisor's reply to left words (a `reply` request of the message command): pending until it is completed, then its exact result text. null = no such request. */
+export function storeReplyOf(db: Database.Database): NonNullable<PluralWorkPorts["replyOf"]> {
+  return (commandId) => {
+    try {
+      const r = db.prepare("SELECT kind, state, run_id, origin_chat_id FROM one_supervisor_requests WHERE command_id=?").get(commandId) as { kind: string; state: string; run_id: string | null; origin_chat_id: string } | undefined;
+      if (!r) return null;
+      if (r.state === "failed" || r.state === "cancelled") return { state: "ended" };
+      if (r.state !== "completed") return { state: "pending" };
+      const { supervisorExactResult } = req<typeof import("./supervisor-presentation")>("./supervisor-presentation");
+      return { state: "done", text: supervisorExactResult(db, r.origin_chat_id, r.run_id)?.text ?? "" };
+    } catch { return null; }
+  };
+}
+/** Direct sends (the phone's cloud face writes straight into the supervisor: not a left word, not a work row) answered in the last `sinceMs` whose reply opens with the SITE:BLOCKED marker. */
+export function storeDirectBlockedOf(db: Database.Database): NonNullable<PluralWorkPorts["directBlockedOf"]> {
+  return (sinceMs) => {
+    try {
+      const since = new Date(Date.now() - sinceMs).toISOString();
+      const rows = db.prepare(`SELECT command_id, origin_chat_id, run_id, payload_json FROM one_supervisor_requests WHERE kind='reply' AND state='completed' AND user_message_id IS NOT NULL AND run_id IS NOT NULL
+        AND command_id NOT LIKE 'pluralmsg\\_%' ESCAPE '\\' AND command_id NOT LIKE 'review:%' AND updated_at >= ? ORDER BY rowid DESC LIMIT 10`).all(since) as Array<{ command_id: string; origin_chat_id: string; run_id: string; payload_json: string }>;
+      const { supervisorExactResult } = req<typeof import("./supervisor-presentation")>("./supervisor-presentation");
+      const out: Array<{ commandId: string; words: string; text: string }> = [];
+      for (const r of rows) {
+        const text = supervisorExactResult(db, r.origin_chat_id, r.run_id)?.text ?? "";
+        if (!startsWithSiteBlocked(text)) continue;
+        let words = ""; try { words = String((JSON.parse(r.payload_json) as { text?: unknown }).text ?? ""); } catch { continue; }
+        out.push({ commandId: r.command_id, words, text });
+      }
+      return out;
+    } catch { return []; }
+  };
+}
+/** Where a running plural Work stands: the latest assistant message of its own chat (words the run already wrote; no model call). null = none yet or unreadable. The caller redacts and bounds it (core safeProgressText). */
+export function storeProgressOf(db: Database.Database): (commandId: string) => string | null {
+  return (commandId) => {
+    try {
+      const job = db.prepare("SELECT chat_id FROM one_supervisor_work_jobs WHERE command_id=?").get(commandId) as { chat_id: string } | undefined;
+      if (!job) return null;
+      const m = db.prepare("SELECT text FROM chat_messages WHERE chat_id=? AND role='assistant' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(job.chat_id) as { text: string } | undefined;
+      return m?.text ? m.text.slice(0, 20_000) : null;
+    } catch { return null; }
+  };
+}
+/** How often the intake looks at running Works to report their progress (the core throttles each row to once per PLURAL_PROGRESS_MIN_MS). */
+export const PLURAL_PROGRESS_TICK_MS = 30_000;
 /** The command id of the stop request this wiring files for a Work (the same word in stopWork and in storeEndOf). */
 export const stopCommandOf = (commandId: string): string => `plural_stop_${commandId.slice(7, 47)}`;
 
@@ -194,7 +253,8 @@ function recordReceivedCardOf(remoteAsk: RemoteAsk, text: string, phase: "runnin
   try {
     const cards = req<{ recordReceivedCard(input: { rowId: string; fromName: string; brief: string; chatId: string | null; phase: "running" | "end"; end?: PluralEnd }): unknown }>("./plural-handoff-cards");
     const at = text.indexOf("\n");
-    cards.recordReceivedCard({ rowId: remoteAsk.rowId, fromName: remoteAsk.fromName, brief: at >= 0 ? text.slice(at + 1) : text, chatId: null, phase, ...(end ? { end } : {}) });
+    const body = at >= 0 ? text.slice(at + 1) : text, cuts = [PLURAL_CARRY_MARK, PLURAL_WATCH_MARK, PLURAL_SITE_MARK].map(m => body.indexOf(`\n\n${m}`)).filter(n => n >= 0), cut = cuts.length ? Math.min(...cuts) : -1;   // the prior-progress block of a moved Work and the server-watch line are not the brief
+    cards.recordReceivedCard({ rowId: remoteAsk.rowId, fromName: remoteAsk.fromName, brief: cut >= 0 ? body.slice(0, cut) : body, chatId: null, phase, ...(end ? { end: end.text ? { ...end, text: stripWatchMarker(end.text) } : end } : {}) });   // the card shows the result without the watch marker (the finish report keeps it)
   } catch { /* a card is a courtesy */ }
 }
 function recordReceivedEnd(db: Database.Database, commandId: string): void {
@@ -217,13 +277,16 @@ export function startPluralWorkIntake(deps: PluralIntakeDeps): { stop(): void; r
     ready: target.ready,
     jobOf: (id) => storeJobOf(db())(id),
     outcomeOf: (id) => storeEndOf(db())(id),
+    replyOf: (id) => storeReplyOf(db())(id),
+    directBlockedOf: (sinceMs) => storeDirectBlockedOf(db())(sinceMs),
+    progressOf: (id) => storeProgressOf(db())(id),
     runningRows: () => storeRunningRows(db()),
     answerLocal: async (qid, answer: AskAnswer) => (deps.answerApproval ?? realLocalApprovalAnswer)(qid, answer === "deny" ? "deny" : "allow_once"),   // "allow_task" is an allow of this one call; the row keeps what the task allows
-    startWork: async ({ commandId, text, doneWhen, remoteAsk }) => {
-      await target.call().startWork({ commandId, text, remoteAsk, ...(doneWhen.length ? { doneWhen } : {}) });
-      recordReceivedCardOf(remoteAsk, text, "running");   // BO: the received-work card in the conversation (best effort, a card never changes the Work)
+    startWork: async ({ commandId, text, doneWhen, remoteAsk, agentId }) => {
+      await target.call().startWork({ commandId, text, ...(remoteAsk ? { remoteAsk } : {}), ...(agentId ? { agentId } : {}), ...(doneWhen.length ? { doneWhen } : {}) });
+      if (remoteAsk) recordReceivedCardOf(remoteAsk, text, "running");   // BO: the received-work card in the conversation (best effort, a card never changes the Work)
     },
-    sendMessage: async ({ commandId, text }) => { await target.call().send({ commandId, text }, { surface: "mobile" }); },
+    sendMessage: async ({ commandId, text, serverWatch }) => { await target.call().send({ commandId, text, ...(serverWatch ? { serverWatch: true } : {}) }, { surface: "mobile" }); },
     stopWork: async (commandId) => {
       const d = db();
       const job = d.prepare("SELECT * FROM one_supervisor_work_jobs WHERE command_id=?").get(commandId) as JobRow | undefined;
@@ -248,7 +311,10 @@ export function startPluralWorkIntake(deps: PluralIntakeDeps): { stop(): void; r
   try { offSignOut = (deps.onSignOut ?? ((l) => req<typeof import("../auth")>("../auth").onExplicitSignOut(() => l())))(() => { void receiver.gone(); }); } catch { /* a process without the auth module has no sign-out of its own */ }
   const last = places.lastPluralAnswer();
   if (last) onAnswer(last);
-  return { receiver, stop: () => { receiver.stop(); off(); offSignOut(); places.setPluralRunningProvider(null); } };
+  // where each running Work stands goes to the server now and then (the core throttles per row and sends only a change): the row that moves to the other place carries it
+  const progressTimer = setInterval(() => { void receiver.reportProgress().catch(() => undefined); }, PLURAL_PROGRESS_TICK_MS);
+  progressTimer.unref?.();
+  return { receiver, stop: () => { clearInterval(progressTimer); receiver.stop(); off(); offSignOut(); places.setPluralRunningProvider(null); } };
 }
 
 export interface PluralHostDeps extends PluralRequestDeps {
@@ -310,6 +376,11 @@ export function startPluralWorkHost(deps: PluralHostDeps): { stop(): void; recei
 
 /** The login session's request, read from the auth module when it is asked (a process that is signed out answers null: nothing is sent). */
 export function realRequestDeps(log?: (line: string) => void): PluralRequestDeps {
+  // The paid cloud computer has no login session: its managed bearer is the proof (managed-one/places.ts). A desktop was never a managed host process.
+  if (req<typeof import("../managed-one/auth")>("../managed-one/auth").wasManagedOneConfigured()) {
+    const managed = req<typeof import("../managed-one/places")>("../managed-one/places").createManagedPlacesRequestDeps();
+    return { origin: managed.origin, request: managed.request, ...(log ? { log } : {}) };
+  }
   const auth = (): typeof import("../auth") => req<typeof import("../auth")>("../auth");
   return {
     origin: () => auth().webBaseUrl(),

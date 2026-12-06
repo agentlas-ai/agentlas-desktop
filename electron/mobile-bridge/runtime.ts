@@ -15,6 +15,8 @@ import {
   MOBILE_BRIDGE_PROTOCOL_VERSION,
   type MobileBridgePairingPayload,
 } from "../../shared/mobile-bridge";
+import path from "node:path";
+import { createDesktopMobileBridgeBuildActions } from "./cloud-actions";
 import { createMobileBridgeAuthority, durableMobileApprovalState, observeMobilePushNotices, oneMessagePreviewForPhone, type MobileBridgeAuthorityHandle } from "./authority";
 import {
   MobileBridgePairingManager,
@@ -33,7 +35,7 @@ import { MobileBridgeAccountPairingClient } from "./account-pairing";
 import { MobileBridgeCloudRelay, type MobileBridgeRelayAuthentication } from "./relay";
 import { loadOrCreateMobileBridgeTls, preferredMobileBridgeHost } from "./tls";
 import { getAuthSession, getSessionCookieHeader, getAuthenticatedSessionBinding, fetchWithHubSession, webBaseUrl } from "../auth";
-import { createPlacesLink, applyRemoval, onPlacePathsChanged, PLACES_PROTOCOL_V, PLACES_REQUEST_TIMEOUT_MS, type PlacesLink } from "./places-link";
+import { createPlacesLink, applyRemoval, onPlacePathsChanged, PLACES_PROTOCOL_V, PLACES_REQUEST_TIMEOUT_MS, type PlacesLink, type PlacesLinkDeps } from "./places-link";
 import { faceIsDefault, placePresetOf, placeValuesOf, DEFAULT_PLACE_PRESET } from "../../shared/place-values";
 import { toolApprovalConsentActorBinding } from "../runtime/host-tool-permission-policy";
 import { toolApprovalActionId } from "../../shared/tool-approval-action";
@@ -54,6 +56,10 @@ export interface MobileBridgeRuntimeOptions {
     relayAuthentication: MobileBridgeRelayAuthentication;
     relayEndpoint?: string;
     goalControl: false;
+    /** This process is the paid cloud computer (managed-one host): its only paired phones are its owner's own, and it has no screen for an approval window (authority.ts build.start). */
+    managedHost?: true;
+    /** The paid cloud computer reads and answers its hand-off rows with its managed bearer (managed-one/places.ts); absent = the host has no place of its own. */
+    places?: Readonly<{ origin(): string; userId(): string | null; request: PlacesLinkDeps["request"] }>;
   }>;
   userDataPath: string;
   appVersion: string;
@@ -373,6 +379,11 @@ async function startBridgeInternal(
     cancelInvocationRun: stopInvocationRunByOwner,
     ...(push ? { mobilePush: push } : {}),
     goalControl: options.hostAuthority?.goalControl === false ? undefined : desktopGoalControlServices(),
+    ...(options.hostAuthority?.managedHost === true ? {
+      managedHost: true as const,
+      // the cloud computer's Build workspaces are made under its own data dir, never in a Documents folder it does not have
+      buildActions: createDesktopMobileBridgeBuildActions({ workspaceParent: () => path.join(options.userDataPath, "mobile-builds") }),
+    } : {}),
     domainAccountAdmission,
     companionAccountBinding: deviceId => pairing.deviceAccountBinding(deviceId),
     hostIdentity: identity,
@@ -491,6 +502,23 @@ async function startBridgeInternal(
       // the rows this desktop SENT come back in the same answer (still going, ended, waiting questions); the sender folds them into cards and takes an ended row once its card is kept.
       const pluralSend = (require("../one/plural-handoff-cards") as typeof import("../one/plural-handoff-cards")).startSentCardsIntake();
       stopPlaces = () => { stopProfile(); link.stop(); sharedMemory.stop(); pluralWork.stop(); pluralSend.stop(); places = null; };
+    }
+    else if (options.hostAuthority.places) {
+      // The paid cloud computer: its place was registered by the web service (it reports no values of its own); it only reads and answers its rows, with its managed bearer.
+      const authority = options.hostAuthority.places;
+      const link = createPlacesLink({
+        userDataPath: options.userDataPath, hostId: identity.hostId,
+        origin: authority.origin, request: authority.request, userId: authority.userId,
+        values: () => null, onRemoved: () => undefined, onSuggestedPreset: () => undefined,
+        log: (line) => console.info(`[mobile-bridge-places] ${line}`),
+      });
+      places = link;
+      const pluralReal = require("../one/plural-work-real") as typeof import("../one/plural-work-real");
+      const pluralWork = pluralReal.startPluralWorkIntake({
+        origin: authority.origin, request: authority.request, log: (line) => console.info(`[mobile-bridge-places] ${line}`),
+        hostId: () => identity.hostId, readAgain: () => { void link.read(); },
+      });
+      stopPlaces = () => { link.stop(); pluralWork.stop(); places = null; };
     }
     if (push) {
       const service = push;

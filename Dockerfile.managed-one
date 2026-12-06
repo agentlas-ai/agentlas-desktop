@@ -30,6 +30,8 @@ RUN node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p electron/t
     && cp electron/memory/code-map-gen.mjs dist/electron/memory/code-map-gen.mjs \
     && cp electron/memory/curator-ruleset.json dist/electron/memory/curator-ruleset.json \
     && cp electron/mcp-tools/proxy-child.cjs dist/electron/mcp-tools/proxy-child.cjs \
+    && mkdir -p dist/shared/web-search \
+    && cp shared/web-search/web-search.json shared/web-search/web-search-serp.js dist/shared/web-search/ \
     && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:22-bookworm-slim AS managed-one
@@ -60,6 +62,8 @@ RUN node node_modules/playwright/cli.js install --with-deps --no-shell chromium 
     && rm -rf /var/lib/apt/lists/* /root/.cache \
     && chmod -R a+rX /opt/ms-playwright
 RUN test -f dist/electron/managed-one/main.js \
+    && test -f dist/shared/web-search/web-search.json \
+    && test -f dist/shared/web-search/web-search-serp.js \
     && test -f Hephaestus/agentlas-embedded-core.json \
     && node -e "require('better-sqlite3')(':memory:').close()" \
     && git --version && gcc --version | head -1 && make --version | head -1 \

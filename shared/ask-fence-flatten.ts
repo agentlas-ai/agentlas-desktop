@@ -7,7 +7,7 @@
 // stripAgentControlBlocks 로 펜스를 통째 제거했고, 텔레그램만 자기 평문화기를 갖고
 // 있었다). 표면마다 손으로 다시 짜면 한 표면씩 빠진다 — 그래서 한 벌이 소유한다.
 import { AGENT_ASK_OPEN, AGENT_ASK_CLOSE, repairAskOpenMarkers } from "./agent-control-blocks";
-import { renderPlainAskBody } from "./ask-plaintext";
+import { plainAskReplyLine, renderPlainAskBody } from "./ask-plaintext";
 import { isUnfilledQuestionTemplate } from "./types";
 import { mapIntellectUiProse } from "./intellect-ui";
 
@@ -183,6 +183,7 @@ function flattenProseAskFences(input: string, replyLocale: "ko" | "en"): string 
   if (!text.includes(AGENT_ASK_OPEN)) return text;
   let result = "";
   let rest = text;
+  let withOptions = false;
   for (;;) {
     const open = rest.indexOf(AGENT_ASK_OPEN);
     if (open < 0) {
@@ -199,9 +200,12 @@ function flattenProseAskFences(input: string, replyLocale: "ko" | "en"): string 
       // 열림 마커부터 끝까지 버린다(다 온 뒤에 질문이 평문으로 보인다).
       break;
     }
-    const flat = flattenAskFenceBody(afterOpen.slice(0, close), replyLocale);
+    const body = afterOpen.slice(0, close);
+    const flat = renderPlainAskBody(body, replyLocale, { replyLine: false });
+    if (flat !== null && flat !== renderPlainAskBody(body, replyLocale)) withOptions = true;
     result += flat ?? "";
     rest = afterOpen.slice(close + AGENT_ASK_CLOSE.length);
   }
-  return result;
+  // The reply line once, at the end, however many questions the message held (it was one per question: three copies on the phone).
+  return withOptions ? `${result.trimEnd()}\n\n${plainAskReplyLine(replyLocale)}` : result;
 }

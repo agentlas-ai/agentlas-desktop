@@ -256,22 +256,22 @@ export class OneSupervisorStore {
     return (this.db.prepare("SELECT * FROM one_supervisor_requests WHERE one_id=? AND state IN ('stored','dispatching','accepted','held') ORDER BY rowid ASC").all(oneId) as SupervisorRequestRow[]).filter(row => this.known(row));
   }
   /** Written in the same transaction as the settlement, so a crash cannot lose a finished delegation's report (D06).
-   * The owner's own cancellation needs no report back. */
-  notice(row: SupervisorRequestRow, state: string): boolean {
+   * The owner's own cancellation needs no report back. `skip` = a closed reason (server_watch_check | site_blocked): the result is recorded but never reviewed into the conversation (review_state skipped). */
+  notice(row: SupervisorRequestRow, state: string, skip?: string): boolean {
     if (!row.task_id || !row.run_id) return false;
     const written = this.db.prepare(`INSERT OR IGNORE INTO one_supervisor_notices(id,one_id,task_id,origin_chat_id,run_id,state,created_at,review_state,review_reason)
       VALUES(?,?,?,?,?,?,?,?,?)`).run(supervisorHash([row.one_id,row.task_id,row.run_id]),row.one_id,row.task_id,row.origin_chat_id,row.run_id,state,new Date().toISOString(),
-      state === "cancelled" ? "skipped" : "pending", state === "cancelled" ? "owner_cancelled" : null).changes === 1;
+      state === "cancelled" || skip ? "skipped" : "pending", state === "cancelled" ? "owner_cancelled" : skip ?? null).changes === 1;
     if (written) this.activity();
     return written;
   }
   /** A hand-off's outcome carried by a later run of the same worker conversation: the turn that brought the reports of sessions the
    * worker delegated back, after the hand-off's own turn ended with them still running (supervisor-service noticeDelegatedOutcome). */
-  noticeRun(row: SupervisorRequestRow, runId: string, state: string): boolean {
+  noticeRun(row: SupervisorRequestRow, runId: string, state: string, skip?: string): boolean {
     if (!row.task_id || !runId) return false;
     return this.db.prepare(`INSERT OR IGNORE INTO one_supervisor_notices(id,one_id,task_id,origin_chat_id,run_id,state,created_at,review_state,review_reason)
       VALUES(?,?,?,?,?,?,?,?,?)`).run(supervisorHash([row.one_id,row.task_id,runId]),row.one_id,row.task_id,row.origin_chat_id,runId,state,new Date().toISOString(),
-      state === "cancelled" ? "skipped" : "pending", state === "cancelled" ? "owner_cancelled" : null).changes === 1;
+      state === "cancelled" || skip ? "skipped" : "pending", state === "cancelled" ? "owner_cancelled" : skip ?? null).changes === 1;
   }
   /** A teammate result linked to the exact one_chat_send run that started it (22 O1). Once per teammate run. */
   noticeTeamResult(oneId: string, input: {dispatchId: string; childRunId: string; chatId: string; state: string; detail: string}): boolean {

@@ -10,6 +10,7 @@ import { RUNTIME_BACKENDS } from "../../shared/runtime-backends";
 import { getDb } from "./db";
 import { isStoreBusyError, runWithStoreBusyRetry } from "./store-busy-retry";
 import { takePreparedUserRow } from "./prepared-user-rows";
+import { stripWatchMarker } from "../one/watch-marker";
 import { groupRoomTitleOf } from "./group-room-title";
 import { bindChatFileGroupToMessage } from "./chat-file-message-bindings";
 import { oneDispatchSidebarPredicate, createOneDispatchNoticeProjector } from "../one/dispatch-presentation";
@@ -1955,7 +1956,7 @@ function projectChatMessageRows(chatId: string, rows: MessageRow[]): StoredChatE
       role: r.role,
       ...(r.role === "assistant" && r.speaker_agent_id ? { speakerAgentId: r.speaker_agent_id } : {}),
       ...(r.client_intent_id ? { clientIntentId: r.client_intent_id } : {}),
-      text: r.text,
+      text: r.role === "assistant" ? stripWatchMarker(r.text) : r.text,   // a server-owned watch check answers with a machine marker first line: the person never sees it (one/watch-marker.ts); the stored text keeps it
       createdAt: r.created_at,
       ...(hostNotice ? { hostNotice } : {}),
       ...(imageUrls.has(r.id) ? { imageDataUrls: imageUrls.get(r.id) } : {}),

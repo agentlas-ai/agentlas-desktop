@@ -72,6 +72,8 @@ export interface SupervisorReplyTurn {
   assistantMessageId: string | null;
   state: SupervisorRequestState;
   createdAt: string;
+  /** The machine code the turn ended with (the run's terminal error code: insufficient_credits, runtime_turn_unsettled, ...), so a phone that reopens the app still knows why. Absent for a turn that did not end in an error. At most 64 characters of [a-z0-9_.-]. */
+  endCode?: string;
   activity: SupervisorActivityItem[];
 }
 /** Host-authored handoff provenance. A nearby message or similar title is never an origin. */
@@ -121,7 +123,9 @@ export interface SupervisorWorkInput extends SupervisorSendInput { projectId?: s
   /** What must be true when the work is finished, one checkable item each: handed to Work with the brief and to One's review. */
   doneWhen?: string[];
   /** A Work started from a hand-off row: how its money / delete / send questions are asked (electron/one/plural-remote-ask.ts). */
-  remoteAsk?: { rowId: string; askVia: "row" | "local"; from: string; fromName: string } }
+  remoteAsk?: { rowId: string; askVia: "row" | "local"; from: string; fromName: string };
+  /** Run this Work AS a Hub / Cloud agent (a hand-off row named it; the service checked the account may use it). The Work request carries it as `borrowAgents` + hub-allowed: the engine fetches the agent itself and fails closed. */
+  agentId?: string }
 export const SUPERVISOR_DONE_WHEN_LIMITS = { items: 8, chars: 240 } as const;
 /** Lenient by design: a hand-off never fails over its checklist. Non-strings and blanks drop, items are cut, the first 8 stay. */
 export function supervisorDoneWhen(value: unknown): string[] | undefined {
@@ -283,4 +287,16 @@ export function supervisorObject(value: unknown, keys: readonly string[]): Recor
 /** Preserve existing machine-readable domain refusals over authenticated RPC. */
 export function supervisorError(code:string,typeError=false):Error & {code:string} {
   return Object.assign(typeError ? new TypeError(code) : new Error(code),{code});
+}
+
+const WORK_AGENT_ID = /^[A-Za-z0-9_.:@-]{1,128}$/;
+/** The agent id of a Work input: the shape the service accepts (a bad value is the caller's refusal, never half applied). */
+export function workAgentId(value: unknown): string {
+  if (typeof value !== "string" || !WORK_AGENT_ID.test(value)) throw supervisorError("supervisor_work_agent_invalid", true);
+  return value;
+}
+/** What a Work that names an agent adds to its run request: the engine's existing Hub borrow (hep-call) for exactly that id; nothing when no agent is named.
+ * `borrowFallback: "plain"`: a hand-off is a person's request to get the thing made, so when the Hub cannot hand the agent over (the cloud computer's engine has no Hub sign-in; the Hub is down) the Work still runs, as a plain Work, and says so in its progress; a Hub agent the OWNER picked in the app stays fail-closed (that request never carries this). */
+export function workAgentRequest(agentId: string | undefined): { hubMode?: "hub-allowed"; borrowAgents?: string[]; borrowFallback?: "plain" } {
+  return agentId ? { hubMode: "hub-allowed", borrowAgents: [agentId], borrowFallback: "plain" } : {};
 }

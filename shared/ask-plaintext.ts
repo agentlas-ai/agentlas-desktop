@@ -1,5 +1,10 @@
 /** Plain channels retain free-text questions independently of sheet option rules. */
-export function renderPlainAskBody(body: string, locale: "ko" | "en"): string | null {
+/** The one reply line under plain options. A message with several questions says it once, under the last one (flattenAskFences). */
+export function plainAskReplyLine(locale: "ko" | "en"): string {
+  return locale === "en" ? "Reply with the number (or the option) you want." : "원하는 번호(또는 항목)를 답장으로 보내주세요.";
+}
+
+export function renderPlainAskBody(body: string, locale: "ko" | "en", options: { replyLine?: boolean } = {}): string | null {
   const stripped = body.replace(/^```(?:json)?\s*/i, "").replace(/```$/i, "").trim();
   let value: unknown;
   try { value = JSON.parse(stripped); } catch { return null; }
@@ -16,8 +21,6 @@ export function renderPlainAskBody(body: string, locale: "ko" | "en"): string | 
       ? ` — ${item.description.trim()}` : "";
     lines.push(`${++count}. ${item.label.trim()}${description}`);
   }
-  if (count) lines.push(locale === "en"
-    ? "\nReply with the number (or the option) you want."
-    : "\n원하는 번호(또는 항목)를 답장으로 보내주세요.");
+  if (count && options.replyLine !== false) lines.push(`\n${plainAskReplyLine(locale)}`);
   return lines.join("\n");
 }

@@ -128,11 +128,15 @@ export interface MobileBridgeBuildActions {
    * confirmed by the owner (`phoneVouch === "eligible"`, trust-root.md section 1) - a phone that works on this computer without a window already. Any other phone: the window.
    */
   waivesApproval?(deviceId: string, vouch: string | null): boolean;
+  /** Whether this process holds the builder toolchain (the Build window's backend). Absent = buildWorkbenchAvailable(). */
+  workbenchAvailable?(): boolean;
 }
 
 /** What a gate may replace; production passes nothing. */
 export interface DesktopBuildActionsOptions {
   turns?: PhoneBuildTurns;
+  /** Where a phone Build's workspace folder is made (the managed cloud computer: under its own data dir). Absent = the desktop's Documents. */
+  workspaceParent?: () => string;
   workbenchAvailable?: () => boolean;
 }
 
@@ -221,14 +225,15 @@ export function mobileBuildsParent(documents: () => string): string {
   return home === path.join(os.homedir(), ".agentlas") ? path.join(documents(), "Agentlas Mobile Builds") : path.join(home, "mobile-builds");
 }
 
-async function createMobileBuildWorkspace(signal?: AbortSignal): Promise<string> {
+async function createMobileBuildWorkspace(signal?: AbortSignal, parent?: () => string): Promise<string> {
   // Lazy electron import keeps this module loadable by plain-node tooling that
   // injects fake build actions and never calls the desktop default.
-  const { app } = await import("electron");
+  // `parent` (the managed cloud computer): a folder under the host's own data dir; no Electron `app` exists there.
+  const app = parent ? null : (await import("electron")).app;
   signal?.throwIfAborted();
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const workspace = path.join(
-    mobileBuildsParent(() => app.getPath("documents")),
+    parent ? parent() : mobileBuildsParent(() => app!.getPath("documents")),
     `build-${stamp}-${randomUUID().slice(0, 8)}`,
   );
   fs.mkdirSync(workspace, { recursive: true });
@@ -241,7 +246,7 @@ export function createDesktopMobileBridgeBuildActions(options: DesktopBuildActio
     turnEnv: () => phoneBuildTurnEnv(),
     trackedDeps: () => trackedBuildDepsOrNull(),
     agentBusy: (folder) => buildTurnRefusal(folder),
-    createWorkspace: (signal) => createMobileBuildWorkspace(signal),
+    createWorkspace: (signal) => createMobileBuildWorkspace(signal, options.workspaceParent),
     grantFolder: (folder) => { const { grantPath } = require("../fs/access") as typeof import("../fs/access"); return grantPath(folder, { durable: false }); },
     grantFile: (file) => { const { grantPath } = require("../fs/access") as typeof import("../fs/access"); return grantPath(file, { durable: false, exactFile: true }); },
     newId: () => randomUUID(),
@@ -288,6 +293,7 @@ export function createDesktopMobileBridgeBuildActions(options: DesktopBuildActio
     run: (input) => turns.run(input),
     precheckContinue: (input) => turns.precheckContinue(input),
     anyBuildActive: () => turns.anyBuildActive(),
+    workbenchAvailable: () => (options.workbenchAvailable ?? buildWorkbenchAvailable)(),
     waivesApproval(_deviceId, vouch) {
       return (options.workbenchAvailable ?? buildWorkbenchAvailable)() && vouch === "eligible";
     },

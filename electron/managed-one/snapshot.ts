@@ -5,10 +5,8 @@
  *
  * What is in it (everything the owner would miss on a new computer):
  *  - agentlas.sqlite            the app database (conversations, One, Work), copied with VACUUM INTO
- *  - memory/registry.json       the memory custody id; the memory path below is derived from it
- *  - memory/owners/<h>/memory.sqlite   the memory database, copied with VACUUM INTO
  *  - finance/{workspaces,experience,planning-reviews}/**   watchlists and Finance settings (plain files)
- * Not in it: bootstrap or credential files, the mobile bridge identity and pairings (they belong to one host id),
+ * Not in it: memory (a managed computer keeps none: the phone is the memory home; managedEngineMemoryRoot is throwaway), bootstrap or credential files, the mobile bridge identity and pairings (they belong to one host id),
  * agent working folders, caches.
  *
  * Consistency: each database is read through its own connection. In WAL mode a reader sees one committed state and
@@ -35,7 +33,8 @@ export interface ManagedSnapshotResult { path: string; bytes: number; sha256: st
 interface ManifestEntry { name: string; bytes: number; sha256: string }
 interface Manifest { schema: typeof MANAGED_SNAPSHOT_SCHEMA; createdAt: string; userDataDir: string; entries: ManifestEntry[] }
 
-export function managedMemoryRoot(root: string): string { return path.join(root, "memory"); }
+/** The throwaway memory folder the engine needs to run. Emptied at every host start; never read by a snapshot. */
+export function managedEngineMemoryRoot(root: string): string { return path.join(root, ".engine-memory"); }
 
 function sha256File(file: string): Promise<{ sha256: string; bytes: number }> {
   return new Promise((resolve, reject) => {
@@ -147,13 +146,6 @@ export function createManagedOneSnapshot(root: string, now: () => number = Date.
       const product = path.join(root, "agentlas.sqlite");
       if (!isRegularFile(product)) throw new Error("managed_one_snapshot_database_missing");
       copyDatabase(product, stageFile("agentlas.sqlite"));
-      const memoryRoot = managedMemoryRoot(root);
-      if (isRegularFile(path.join(memoryRoot, "registry.json"))) fs.copyFileSync(path.join(memoryRoot, "registry.json"), stageFile("memory/registry.json"));
-      const owners = path.join(memoryRoot, "owners");
-      if (isDirectory(owners)) for (const owner of fs.readdirSync(owners)) {
-        const database = path.join(owners, owner, "memory.sqlite");
-        if (/^[0-9a-f]{64}$/.test(owner) && isRegularFile(database)) copyDatabase(database, stageFile(`memory/owners/${owner}/memory.sqlite`));
-      }
       for (const name of financeFiles(root)) {
         try { fs.copyFileSync(path.join(root, name), stageFile(name)); }
         catch (error) { staged.delete(name); if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -230,6 +222,8 @@ export async function restoreManagedOneSnapshot(input: { root: string; file: str
       let position = dataStart, counter = 0;
       const chunk = Buffer.allocUnsafe(1024 * 1024);
       for (const entry of manifest.entries) {
+        // A snapshot an earlier host made may carry memory; this host keeps none, so those entries are stepped over, never restored.
+        if (entry.name.startsWith("memory/")) { position += entry.bytes; continue; }
         const target = path.join(stage, `${counter++}.bin`);
         const out = await fs.promises.open(target, "wx", 0o600);
         const hash = createHash("sha256");
@@ -266,16 +260,4 @@ export async function restoreManagedOneSnapshot(input: { root: string; file: str
   // The sandbox copy holds the owner's data in the clear; the server keeps the encrypted original.
   try { fs.rmSync(file, { force: true }); } catch { /* best effort */ }
   return "restored";
-}
-
-/** An earlier Cloud host kept memory under the sandbox user's home. Move it into the data folder once, before the
- * memory store is first opened, so a snapshot of the data folder includes it. Returns the old path that was copied. */
-export function adoptLegacyMemoryRoot(root: string, legacyRoot: string): string | null {
-  const target = managedMemoryRoot(root);
-  if (fs.existsSync(target) || !isDirectory(legacyRoot) || path.resolve(legacyRoot) === path.resolve(target)) return null;
-  const temporary = `${target}.adopt-${process.pid}`;
-  fs.rmSync(temporary, { recursive: true, force: true });
-  fs.cpSync(legacyRoot, temporary, { recursive: true, verbatimSymlinks: false, errorOnExist: true });
-  fs.renameSync(temporary, target);
-  return legacyRoot;
 }

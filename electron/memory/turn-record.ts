@@ -3,6 +3,7 @@
 // The queue's old rows are retired here (retireCurationQueue), so a job an earlier build left behind neither runs nor sits as a promise nobody keeps.
 import { beginMemoryTicket, completeMemoryTicket, type MemoryTicketReport } from "./tickets";
 import type { CurationContext } from "./curator";
+import { durableMemorySkipReason } from "./durable-policy";
 import { getMemoryDb } from "./database";
 import { currentMemorySourceCustody, withMemorySourceCustody } from "./source-custody";
 
@@ -15,6 +16,7 @@ export function recordTurnRecord(input: {
   allowDurable?: boolean;
   report?: MemoryTicketReport;
 }): { ticketId: string; created: boolean } {
+  if (durableMemorySkipReason()) return { ticketId: "", created: false };
   return withMemorySourceCustody(currentMemorySourceCustody(), () => {
     const ticket = beginMemoryTicket({ context: input.context, emitterStatus: input.allowDurable === false ? "read_only" : "valid", candidateCount: 0, turnSummary: input.turnSummary });
     if (ticket.created) completeMemoryTicket(ticket.ticketId, input.report ?? EMPTY, input.allowDurable === false ? "read_only" : "policy", {

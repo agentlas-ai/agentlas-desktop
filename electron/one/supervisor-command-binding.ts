@@ -1,3 +1,5 @@
+import { supervisorDispatchRetry } from "./supervisor-dispatch-retry";
+import { turnPromptOf } from "./site-blocked-block";
 import { withDoneWhen } from "../../shared/one-supervisor";
 import type { OneSupervisorStore, SupervisorRequestRow } from "./supervisor-store";
 
@@ -13,6 +15,12 @@ export function supervisorCommandBinding(store: Pick<OneSupervisorStore, "db">, 
     const delegated = store.db.prepare("SELECT payload_json FROM one_supervisor_requests WHERE one_id=? AND task_id=? AND kind='work' ORDER BY rowid LIMIT 1")
       .get(oneId, row.task_id) as { payload_json: string } | undefined;
     if (delegated) target = JSON.parse(delegated.payload_json).workerChatId;
+  }
+  // A reply's turn input is the stored words plus the turn-context blocks the dispatch decided on (the payload's serverWatch flag, the persisted frame's siteBlocked): derived from what is stored, so the comparison stays exact.
+  if (row.kind === "reply" && typeof payload.text === "string" && !row.command_id.startsWith("review:")) {
+    let siteBlocked = false;
+    try { siteBlocked = supervisorDispatchRetry(row)?.frame?.siteBlocked === true; } catch { siteBlocked = false; }
+    return { target, prompt: turnPromptOf(payload.text, { serverWatch: payload.serverWatch === true, siteBlocked: payload.siteBlocked === true || siteBlocked }) };
   }
   return { target, prompt: row.kind === "work" && typeof payload.text === "string" ? withDoneWhen(payload.text, payload.doneWhen) : payload.text };
 }

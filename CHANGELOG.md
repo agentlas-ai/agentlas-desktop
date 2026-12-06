@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.19 — 2026-12-06
+
+- Cloud computer: the managed cloud computer now runs the phone's hand-off work end to end. It reads and answers hand-off rows, runs automations headless, reports progress, keeps no durable memory, reaches the Hub through a managed relay, and is not paused while a Build or a hand-off is running.
+- Hand-off from the phone: a row or left words that name an agent run as that agent; a site that blocks machine access is reported back to the phone instead of looping; a finished Work reports the files it wrote so the phone can open them; the reply to left words ends the wait; server-side watches run once and never show their internal marker.
+- Building an agent from the phone needs the person's own desktop, so the cloud computer refuses a phone Build before anything runs. A Build that runs out of credits ends with the code `insufficient_credits`, and a model call whose connection dropped before any response is sent again (two retries).
+- Chat: a plain question's reply line is said once under the last question, and the per-turn context-budget notice is gone from the conversation.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.18 — 2026-12-04
 
 - Usage statistics: the app sends anonymous counts of which menus are opened and whether chat turns, agent runs, automations and builds succeed, with a short runtime-family code such as `claude-code` or `byok`. It never sends conversations, files, paths, emails or keys. Settings has "Send usage statistics" to turn it off; it is on by default.

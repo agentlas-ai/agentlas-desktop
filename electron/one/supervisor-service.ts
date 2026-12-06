@@ -1,7 +1,7 @@
 import { ensurePhoneOriginStore, insertPhoneCommandOrigin, validPhoneCommandOrigin, type PhoneCommandOrigin } from "./personal-one-phone-origin";
 import { createCompanionWorkInbox } from "./companion-work-inbox";
 import { seedCompanionWorkHistory } from "./companion-work-history";
-import { supervisorDoneWhen, supervisorError, withDoneWhen } from "../../shared/one-supervisor";
+import { supervisorDoneWhen, supervisorError, withDoneWhen, workAgentId, workAgentRequest } from "../../shared/one-supervisor";
 import { readOrdinaryOneTurn, type OrdinaryOneTurnSource } from "../invocation/ordinary-one-turn";
 import { createSupervisorNativeOrigin, supervisorCommandBinding } from "./supervisor-native-runtime";
 import { randomUUID } from "node:crypto";
@@ -41,7 +41,8 @@ import {admitPeerDelivery, peerChainIdForRun} from "../harness/peer-chain";
 import {markOwnerSpoke} from "../invocation/owner-spoke";
 import type {SupervisorDispatchFrame} from "./supervisor-dispatch-retry";
 import {oneWriteRefusal,oneHomeTurnStart} from "./home";
-import {remoteAskInput} from "./plural-remote-ask";
+import {remoteAskInput, remoteAskOfChat} from "./plural-remote-ask";
+import {startsWithSiteBlocked, turnPromptOf} from "./site-blocked-block";
 import {retainSupervisorStartVerdict, resumeLegacySupervisorHeld, supervisorInternalStartRefusal, supervisorDispatchFrame, supervisorDispatchRetry, supervisorRetryExhausted, reserveSupervisorDispatch, supervisorRefusalDelay, wakeSupervisorLongWait} from "./supervisor-dispatch-retry";
 import {ONE_BUDGET_REJECTION_CODES,type OneBudgetConfigureInput,type OneBudgetConfigureResult,type OneBudgetListInput,type OneBudgetRejectionCode} from "../../shared/one-budget";
 
@@ -832,10 +833,21 @@ export class OneSupervisorService {
     if (wait) return this.deps.store.noticeNeedsOwner(row.one_id, row.task_id!, row.origin_chat_id, `question:${wait.sourceMessageId}`, wait.detail);
     if (receipt.status === "completed" && this.deps.delegatedWorkPending?.(receipt.chatId, receipt.runId)) return false; // deferred
     const state = receipt.status === "completed" || receipt.status === "cancelled" ? receipt.status : receipt.status === "interrupted" ? "interrupted" : "failed";
-    if (!row.run_id || receipt.runId === row.run_id) return this.deps.store.notice(row, state);
-    return this.deps.store.noticeRun(row, receipt.runId, state);
+    // A check of a watch the service owns, and a Work whose answer says the site blocks the cloud (the service re-runs it on the phone), report to the service only: the result is recorded as skipped, One never posts a review of it into the main conversation.
+    const skip = row.kind === "work" ? this.serviceOnlyResult(receipt) : undefined;
+    if (!row.run_id || receipt.runId === row.run_id) return this.deps.store.notice(row, state, skip);
+    return this.deps.store.noticeRun(row, receipt.runId, state, skip);
   }
   /** The question card a settled run left for the owner. Main's envelope is exact; without it, the durable card. */
+  /** `server_watch_check` for a Work started from a serverWatch row, `site_blocked` for one whose answer opens with the SITE:BLOCKED marker line; otherwise undefined (reviewed as always). */
+  private serviceOnlyResult(receipt: RunEnd): "server_watch_check" | "site_blocked" | undefined {
+    try {
+      if (remoteAskOfChat(receipt.chatId)?.serverWatch === true) return "server_watch_check";
+      if (receipt.status !== "completed") return undefined;
+      const text = supervisorExactResult(this.deps.store.db, receipt.chatId, receipt.runId)?.text ?? "";
+      return startsWithSiteBlocked(text) ? "site_blocked" : undefined;
+    } catch { return undefined; }
+  }
   private questionWait(receipt: RunEnd, event?: SupervisorSettledEvent): {sourceMessageId: string; detail: string} | null {
     if (event?.pendingQuestion === false) return null;
     let durable: {sourceMessageId: string; detail: string} | null = null;
@@ -1029,14 +1041,19 @@ export class OneSupervisorService {
     if (envelope && (Object.keys(envelope).some(key => key !== "surface" && key !== "phoneOrigin") || !["desktop", "mobile"].includes(envelope.surface) || (envelope.surface === "desktop" && envelope.phoneOrigin))) throw supervisorError('phone_origin_invalid', true);
     const phoneOrigin = envelope ? envelope.phoneOrigin : origin as PhoneCommandOrigin | undefined;
     if (phoneOrigin !== undefined && !validPhoneCommandOrigin(phoneOrigin)) throw supervisorError('phone_origin_invalid', true);
-    const value = supervisorObject(raw,["commandId","text","runtimeSelection","oneId","permissions","images","fileGroupId"]);
+    const value = supervisorObject(raw,["commandId","text","runtimeSelection","oneId","permissions","images","fileGroupId","serverWatch"]);
+    if(value.serverWatch!==undefined && value.serverWatch!==true)throw supervisorError('supervisor_send_invalid', true);
     if(value.permissions!==undefined && !['read','write','full'].includes(String(value.permissions)))throw supervisorError('supervisor_permission_invalid', true);
     const runtimeSelection=this.deps.normalizeRuntimeSelection(value.runtimeSelection);
     const input = {commandId:supervisorIdentifier(value.commandId),text:supervisorText(value.text),
       ...(value.permissions?{permissions:value.permissions as 'read'|'write'|'full'}:{}),
       ...(runtimeSelection ? {runtimeSelection} : {}),
       ...(value.images===undefined ? {} : {images:value.images as ImageAttachment[]}),
-      ...(value.fileGroupId===undefined ? {} : {fileGroupId:supervisorIdentifier(value.fileGroupId)})};
+      ...(value.fileGroupId===undefined ? {} : {fileGroupId:supervisorIdentifier(value.fileGroupId)}),
+      ...(value.serverWatch===true ? {serverWatch:true as const} : {}),
+      // The managed host (the cloud computer): every send into its conversation - a direct send, a left word the plural receiver places - carries the site-blocked instruction as TURN CONTEXT. The flag is stored with the request (not read from
+      // the dispatch frame alone: a frame written earlier by another path never held it), and the stored/shown text is untouched. Set by the host here, never accepted from a caller (not in the key list above).
+      ...(this.deps.executor === "agentlas-cloud" ? {siteBlocked:true as const} : {})};
     const {oneId,chatId} = this.binding(value.oneId);
     if (phoneOrigin && phoneOrigin.oneId !== oneId) throw supervisorError('phone_origin_invalid', true);
     if (phoneOrigin) ensurePhoneOriginStore(this.deps.store.db);
@@ -1149,7 +1166,8 @@ export class OneSupervisorService {
       const frame = supervisorDispatchFrame(this.deps.store, row, () => this.replyDispatchFrame(payload, ownerWroteReply(row)));
       // The previous attempt's refusal cause is history, not the state of this attempt (an accepted reply keeps no stale cause).
       this.deps.store.update(row,{state:"dispatching",reason:null});
-      const startRequest = {runId:row.run_id!,chatId,userPrompt:payload.text,promptOrigin:"system" as const,oneMode:true,
+      // The managed host (the cloud computer) tells the model, after the owner's words, what to do when a site blocks it (turn-context, desktop.supervisor.site-blocked-turn); the stored visible message is not touched.
+      const startRequest = {runId:row.run_id!,chatId,userPrompt:reportOnly ? payload.text : turnPromptOf(payload.text,{serverWatch:(payload as {serverWatch?:unknown}).serverWatch === true,siteBlocked:(payload as {siteBlocked?:unknown}).siteBlocked === true || frame.siteBlocked === true}),promptOrigin:"system" as const,oneMode:true,
           taskIntent:"conversation" as const,permissions:reportOnly ? "read" as const : "full" as const,onePermissionMode:reportOnly ? "read" as const : "full" as const,
           ...(reportOnly ? {} : {toolMode:"computer-use" as const}),locale:frame.locale,runtimeSelection:frame.runtimeSelection,
           images:payload.images,fileGroupId:payload.fileGroupId};
@@ -1163,7 +1181,7 @@ export class OneSupervisorService {
   }
   /** One source for both a fresh reply and a legacy reply's first recovery. Delegated turns never read it. */
   private replyDispatchFrame(payload: SupervisorSendInput, ownerSpoke = false): SupervisorDispatchFrame {
-    return {locale:this.deps.locale(),runtimeSelection:payload.runtimeSelection ?? this.frontSelection(),...(ownerSpoke ? {ownerSpoke:true as const} : {})};
+    return {locale:this.deps.locale(),runtimeSelection:payload.runtimeSelection ?? this.frontSelection(),...(ownerSpoke ? {ownerSpoke:true as const} : {}),...(ownerSpoke && this.deps.executor === "agentlas-cloud" ? {siteBlocked:true as const} : {})};
   }
   /** The opted-in light front for this reply turn; a damaged or throwing source is the owner's own lane, never a failed turn. */
   private frontSelection():RuntimeSelection|undefined {
@@ -1989,7 +2007,7 @@ export class OneSupervisorService {
     if (source && typeof source !== "string" && (Object.keys(source).length !== 1 || !["desktop","mobile"].includes(source.surface))) throw supervisorError('supervisor_run_origin_invalid',true);
     const originReplyRunId=typeof source === "string" ? source : undefined;
     this.assertAutomaticWriteAllowed(originReplyRunId);
-    const value=supervisorObject(raw,["commandId","text","projectId","permissions","runtimeSelection","oneId","budgetId","doneWhen","remoteAsk"]);
+    const value=supervisorObject(raw,["commandId","text","projectId","permissions","runtimeSelection","oneId","budgetId","doneWhen","remoteAsk","agentId"]);
     const remoteAsk=remoteAskInput(value.remoteAsk,()=>supervisorError("supervisor_remote_ask_invalid",true));
     if (value.permissions!==undefined && !["read","write","full"].includes(String(value.permissions))) throw supervisorError('supervisor_permission_invalid', true);
     // One's own hand-offs pass "full" (owner 2026-10-04). A brief the owner starts keeps a permission they chose; with none
@@ -2000,7 +2018,8 @@ export class OneSupervisorService {
       ...(value.projectId ? {projectId:supervisorIdentifier(value.projectId)} : {}),
       ...(value.budgetId!==undefined ? {budgetId:supervisorIdentifier(value.budgetId)} : {}),
       ...(runtimeSelection ? {runtimeSelection} : {}),
-      ...(remoteAsk ? {remoteAsk} : {})};
+      ...(remoteAsk ? {remoteAsk} : {}),
+      ...(value.agentId!==undefined ? {agentId:workAgentId(value.agentId)} : {})};
     const doneWhen=supervisorDoneWhen(value.doneWhen);
     if (doneWhen) input.doneWhen=doneWhen;
     const {oneId,chatId}=this.binding(value.oneId);
@@ -2051,7 +2070,7 @@ export class OneSupervisorService {
     try {
       const payload=JSON.parse(claimed.payload_json) as SupervisorWorkInput & {workerChatId:string};
       return this.observeDispatch(this.deps.store.get(row.command_id)!, () => this.deps.runtime.start({runId:claimed.run_id!,chatId:payload.workerChatId,userPrompt:withDoneWhen(input.text, input.doneWhen),taskIntent:"task",permissions:input.permissions,
-        locale:this.deps.locale(),runtimeSelection:input.runtimeSelection,...(originReplyRunId ? {promptOrigin:"system" as const} : {})},
+        locale:this.deps.locale(),runtimeSelection:input.runtimeSelection,...workAgentRequest(input.agentId),...(originReplyRunId ? {promptOrigin:"system" as const} : {})},
         originReplyRunId ? "one-dispatch-brief" : undefined));
     } catch (error) {
       const current=this.deps.store.get(row.command_id)!;

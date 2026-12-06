@@ -7,6 +7,7 @@
  *   - the conversation is `chat_messages` of the chat the personal agent is bound to (rows with scope NULL or `view`, the same lines the move packs); words that came from the server (`hope-server:<seq>`) are never sent back.
  * Nothing is stored here: the record of what the server has lives in home-mirror.ts's own `meta` row.
  */
+import { durableMemorySkipReason } from "../memory/durable-policy";
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { factFingerprint, wireId, type CardWrite, type LocalProfile, type MirrorMessage, type MirrorStorePort, type PersonalRow, type ProfileWords } from "./home-mirror";
@@ -271,6 +272,8 @@ export function realMirrorStore(): MirrorStorePort {
       }
       const prior = idsByTag(card.serverId)[0];
       if (prior) return { result: "already", localId: prior };
+      // No durable memory in this process (durable-policy.ts): the card is neither written nor acknowledged, so the server keeps it.
+      if (durableMemorySkipReason()) return { result: "rejected", why: "write_failed" };
       const content = redactSecrets(card.content, "[masked]");
       if (looksSecret(content) || !content.split("[masked]").join("").trim()) return { result: "rejected", why: "secret_like" };
       const same = card.fp ? fpIndex().get(card.fp) : undefined;

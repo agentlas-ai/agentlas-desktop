@@ -22,6 +22,7 @@ import { FORGOTTEN_IMPORT_SOURCE } from "./import-source-receipt";
 import { firstRunOpenCodes } from "../migration/gate";
 import { equivalentMemoryKinds } from "./classification";
 import { recallReasonOfError, type RecallReadReason } from "./recall-contract";
+import { durableMemorySkipReason } from "./durable-policy";
 import { coerceOriginClass, stampOrigin, type Certainty, type OriginClass } from "./origin-class";
 
 export interface RequestContext {
@@ -324,6 +325,8 @@ export function insertMemoryEntryOnce(e: NewMemoryEntry, source: { key: string; 
 }
 
 function insertMemoryEntryInternal(e: NewMemoryEntry, source?: { key: string; digest: string; ownerNamespace: string }): MemoryEntry | null {
+  // A process that keeps no durable memory (managed cloud computer, durable-policy.ts) writes nothing: the same "not written" answer a skipped route gives.
+  if (durableMemorySkipReason()) return source ? null : unwrittenEntry(e);
   // with the layout switch ON a row goes to the store that owns it (one function decides, store-write.ts storeForRow). With the switch OFF — every
   // device today — this is one meta read and the code below runs exactly as before.
   const routed = routeNewRow(e);

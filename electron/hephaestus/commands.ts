@@ -209,10 +209,14 @@ export function hepCall(
 ): Promise<HephaestusResult> {
   // Agentlas 2.0 D6-2: the desktop's door judged this call; the engine's own registered-door stays off for it (agents/usability.ts engineHostGateEnv; switch off: no change).
   const gate = (require("../agents/usability") as typeof import("../agents/usability")).engineHostGateEnv(); // eslint-disable-line @typescript-eslint/no-require-imports
+  // The paid cloud computer has no engine sign-in and must never open a sign-in window: its Hub calls go through the managed relay (managed-one/hub-link.ts,
+  // the engine's hub_url), which signs them with the host's own bearer. A refusal there is final, not a prompt.
+  const managed = (require("../managed-one/auth") as typeof import("../managed-one/auth")).wasManagedOneConfigured() ? { HEPHAESTUS_AUTO_AUTH: "0" } : {}; // eslint-disable-line @typescript-eslint/no-require-imports
+  const env = { ...managed, ...gate, ...opts.env };
   return runHephaestus("agentlas_cloud", buildHepCallArgs(agents, context, opts), {
     timeoutMs: 180_000,
     ...opts,
-    ...(Object.keys(gate).length ? { env: { ...gate, ...opts.env } } : {}),
+    ...(Object.keys(env).length ? { env } : {}),
   });
 }
 

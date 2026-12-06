@@ -14,7 +14,7 @@ export const SUPERVISOR_UNCONFIRMED_MAX_SENDS = UNCONFIRMED_MAX_RESENDS + UNCONF
  * What a command's start is made of, read ONCE and kept so a start sent again is byte-identical. `ownerSpoke` (#3): the reply turn answers a message the owner
  * wrote on the personal agent's screen (invocation/owner-spoke.ts). A frame written before this build has none and keeps starting without it.
  */
-export interface SupervisorDispatchFrame { locale: "ko" | "en"; runtimeSelection: RuntimeSelection | undefined; ownerSpoke?: true }
+export interface SupervisorDispatchFrame { locale: "ko" | "en"; runtimeSelection: RuntimeSelection | undefined; ownerSpoke?: true; /** The managed host's direct send of the phone: the model's turn input carries the site-blocked block (one/site-blocked-block.ts). Read once, so a start sent again is byte-identical. */ siteBlocked?: true }
 /** Older host adapters use this machine code without a typed provider failure. Signing in remains an owner action. */
 export function supervisorInternalStartRefusal(error: unknown): boolean {
   const code = sendRefusalCode(error);

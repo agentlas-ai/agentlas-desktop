@@ -19,12 +19,13 @@ export function parseRemoteAsk(value: unknown): RemoteAsk | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
   const keys = Object.keys(v);
-  if (keys.some((k) => !["rowId", "askVia", "from", "fromName"].includes(k))) return null;
+  if (keys.some((k) => !["rowId", "askVia", "from", "fromName", "serverWatch"].includes(k))) return null;
   if (typeof v.rowId !== "string" || !ROW_ID.test(v.rowId)) return null;
   if (v.askVia !== "row" && v.askVia !== "local") return null;
   if (typeof v.from !== "string" || !v.from || v.from.length > REMOTE_ASK_LIMITS.fromChars) return null;
   if (typeof v.fromName !== "string" || v.fromName.length > REMOTE_ASK_LIMITS.nameChars) return null;
-  return { rowId: v.rowId, askVia: v.askVia, from: v.from, fromName: v.fromName };
+  if (v.serverWatch !== undefined && typeof v.serverWatch !== "boolean") return null;
+  return { rowId: v.rowId, askVia: v.askVia, from: v.from, fromName: v.fromName, ...(v.serverWatch === true ? { serverWatch: true } : {}) };
 }
 
 export interface PluralRowAsker {

@@ -6,6 +6,7 @@
 //   remove    forgetOwnedLine -> forgetOwnedMemory (the one forget every door ends in: stamp, line, older versions, turn records, index, views, mirror), for the asking subject's own lines only (K7')
 // The answer of a ticket says what really happened (the host reads the write's own report), so "saved" is a fact the model may repeat and nothing else is. Nothing here reads a word of the
 // owner's request, names a model or asks the model again; a ticket the host cannot place is answered `not_here`, one whose line is gone `target_unknown`, and the turn goes on.
+import { DURABLE_MEMORY_SKIPPED, durableMemorySkipReason } from "./durable-policy";
 import type { MemoryKind, MemoryScope } from "../architecture/manifest";
 import { resolveToolCaller, type ToolCaller } from "../harness/tool-caller";
 import { addTurnToolWrites, noteTurnMemoryCall, noteTurnTickets, shownMemoryIds, turnMemoryFacts, type TurnMemoryFacts } from "../turn-tools/memory-facts";
@@ -233,6 +234,8 @@ export function applyTicketReceipt(input: TicketApplyInput): TicketApplyResult {
 
 /** One call of the memory_ticket tool. Never throws for a ticket: each answers on its own. */
 export async function receiveMemoryTicketCall(input: MemoryTicketCallInput): Promise<MemoryTicketCallResult> {
+  // No durable memory in this process (durable-policy.ts): the tool answers with the machine marker, stores nothing, and the turn goes on.
+  if (durableMemorySkipReason()) return { tickets: [], unreadable: DURABLE_MEMORY_SKIPPED };
   const key = `${input.chatId}|${input.runId}`;
   const facts: TurnMemoryFacts | null = turnMemoryFacts(key);
   const caller = input.caller ?? await resolveToolCaller({ chatId: input.chatId, runId: input.runId });

@@ -53,6 +53,7 @@ import { cumulativeSurfaceGateText, httpRetryAfterHint, markRefusedBeforeDispatc
 import { tStatus } from "./status-i18n";
 import { createToolLoopProgress, createToolLoopUsage, prepareMainToolLoop, runMainToolDispatch, runOffersWebTools } from "./local-tool-loop";
 import { fetchWithReconnect } from "./reconnecting-fetch";
+import { fetchTransportLost } from "./transport-lost";
 import { apiSilenceError } from "./api-silence-fetch";
 import { serverFailure, serverFailureCodeForStatus, serverFailureResendDelayMs, serverResendHintNote, SERVER_FAILURE_CONSECUTIVE_RESENDS, waitForServerResend } from "./provider-overload";
 
@@ -452,10 +453,29 @@ async function postServing(body: string, cookie: string, req: RunnerRequest, wor
  * (SERVER_FAILURE_CONSECUTIVE_RESENDS, exponential wait). A proxy's 502 / 504 is not the endpoint's word, the request may
  * have been processed and charged, so it is never resent. `failure` is set exactly when the response is not ok.
  */
+/** The waits before each transport retry (ms): short, two tries after the first. */
+let servingTransportRetryDelays: number[] = [2_000, 5_000];
+export const __testSetServingTransportRetryDelays = (delays: number[]): void => { servingTransportRetryDelays = delays; };
+export const __testPostServingChecked = (...args: Parameters<typeof postServingChecked>): ReturnType<typeof postServingChecked> => postServingChecked(...args);
 async function postServingChecked(body: string, cookie: string, req: RunnerRequest, events: RunnerEvents, workStarted: boolean):
   Promise<{ response: Response; failure: RunnerFailure | null }> {
+  let transportRetries = 0;
   for (let resends = 0; ; resends += 1) {
-    const response = await postServing(body, cookie, req, workStarted, events);
+    let response: Response;
+    try { response = await postServing(body, cookie, req, workStarted, events); }
+    catch (error) {
+      // The connection dropped before any response (an idle / proxy timeout, a reset): a model call has no effect of its own, so the same request is sent again, at most SERVING_TRANSPORT_RETRY_DELAYS_MS.length times, only for
+      // such transport failures (typed, transport-lost.ts); an HTTP answer (401, 402, 4xx, 5xx) is never retried here, and the owner's Stop ends it at once.
+      if (!fetchTransportLost(error) || req.signal?.aborted || transportRetries >= servingTransportRetryDelays.length) throw error;
+      const wait = servingTransportRetryDelays[transportRetries]!;
+      transportRetries += 1;
+      events.onStatus(req.locale === "ko" ? `모델 서버와의 연결이 끊겨 같은 요청을 다시 보냅니다(${transportRetries}/${servingTransportRetryDelays.length})…`
+        : `The connection to the model service dropped; sending the same request again (${transportRetries}/${servingTransportRetryDelays.length})…`);
+      await waitForServerResend(wait, req.signal);
+      if (req.signal?.aborted) throw error;
+      resends -= 1; // a transport retry is not one of the 503 resends
+      continue;
+    }
     if (response.ok) return { response, failure: null };
     const failure = await servingHttpFailure(response, req.locale);
     const delay = response.status === 503 && failure.providerCode === "serving_unavailable" && resends < SERVER_FAILURE_CONSECUTIVE_RESENDS && !req.signal?.aborted
@@ -720,10 +740,7 @@ export const runAgentlasServing: Runner = async (req, events): Promise<RunnerRes
 
   const model = servingModelId(req);
   events.onStatus(tStatus(req.locale, "callingBackend", { backend: req.backendLabel }));
-  events.onNotice?.({ level: "info", code: "model-context-capacity-estimated",
-    message: req.locale === "ko"
-      ? "서버의 실제 모델 용량은 공개되지 않아 보수적 문맥 예산으로 전송합니다."
-      : "The server's exact model capacity is undisclosed; using a conservative transport budget." });
+  // The conservative transport budget below is internal: it was said as a chat notice on every turn and reached the person's chat (the chat shows results only).
 
   const outputReserve = Math.min(MAX_TOKENS[model] ?? SERVING_MAX_OUTPUT_TOKENS, req.maxOutputTokens ?? Number.POSITIVE_INFINITY);
   // The conversation's "session" (stateless-generation.ts, native-harness NH10): the handoff it installed, a new one when a

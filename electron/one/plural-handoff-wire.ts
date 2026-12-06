@@ -16,13 +16,13 @@ export type FailedWhy = "interrupted" | "no_runner" | "limit" | "desktop_update"
 export type StoppedWhy = "cancelled" | "stopped_here" | "interrupted" | "released";
 export type FinishWhy = FailedWhy | StoppedWhy;
 /** The end the desktop reports for a row it ran: a machine value read from the Work's own end, never from model text. `started` = the Work went into execution. */
-export interface PluralEnd { state: FinishState; why?: FinishWhy; started: boolean; text?: string }
+export interface PluralEnd { state: FinishState; why?: FinishWhy; started: boolean; text?: string; /** The files the Work made (done only): at most 8 { name, path, size, mime, chatId } (plural-output-files.ts). */ files?: Array<{ name: string; path: string; size: number; mime: string; chatId: string; messageId?: string; ordinal?: number }> }
 
 /**
  * How a Work started from a row asks about money / delete / send. `row` = every question goes up to the row first (the sender answers on a phone or another desktop); `local` = an older phone (172) sent the row:
  * the questions stay on this desktop's own card with the old five minutes. Carried: row -> startWork -> the Work's request payload -> the host gate (looked up by the Work's chat, see plural-remote-ask.ts).
  */
-export interface RemoteAsk { rowId: string; askVia: "row" | "local"; from: string; fromName: string }
+export interface RemoteAsk { rowId: string; askVia: "row" | "local"; from: string; fromName: string; /** One check of a watch the service owns: its result goes to the service only, One never reviews it into the conversation. */ serverWatch?: boolean }
 
 /** One question as it goes up: the qid is this process's own request id. */
 export interface PluralQuestion { qid: string; kind: AskKind; target: string; preview?: string }

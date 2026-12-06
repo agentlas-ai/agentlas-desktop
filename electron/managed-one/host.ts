@@ -1,14 +1,16 @@
 /** A host bootstrap for the existing One domain and prepared invocation service.
  * No provider loop, prompt, queue or Mobile protocol is reimplemented here. */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import os from "node:os";
 import { timingSafeEqual, randomUUID } from "node:crypto";
 import type { ManagedOneBootstrap, ManagedOneHealth } from "../../shared/managed-one";
 import { configureManagedOneAuthentication, managedOneAuthentication, managedOneHeaders, managedOneAuthenticationEpoch, managedOneFeatures } from "./auth";
-import { createManagedOneActivityMonitor, oneScheduledWork, shouldPushManagedOneRenewal, isManagedOneActivityOnlyRenewal } from "./activity";
-import { adoptLegacyMemoryRoot, createManagedOneSnapshot, managedMemoryRoot, restoreManagedOneSnapshot } from "./snapshot";
+import { activeBuilds } from "../hephaestus/build-turn-tracked";
+import { createManagedOneActivityMonitor, managedScheduledWork, managedOneNextWakeAt, shouldPushManagedOneRenewal, isManagedOneActivityOnlyRenewal } from "./activity";
+import { createManagedOneSnapshot, managedEngineMemoryRoot, restoreManagedOneSnapshot } from "./snapshot";
+import { createManagedPlacesRequestDeps } from "./places";
 import { sameFileIdentity } from "../../shared/file-identity";
 
 export interface ManagedOneHostOptions { port?: number; fetch?: typeof globalThis.fetch; onDrained?(): void }
@@ -59,12 +61,12 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   process.env.AGENTLAS_USER_DATA = root;
   process.env.AGENTLAS_MOBILE_BRIDGE_HOST = "127.0.0.1";
   process.env.AGENTLAS_STORE_PATH = path.join(root, "agentlas.sqlite");
-  // The memory database lives inside the data folder, so a snapshot of the folder holds it. It used to be created under the
-  // sandbox user's home. A computer that already has memory there keeps it: it is copied in once, before the first open.
-  const dataMemoryRoot = managedMemoryRoot(root);
-  const legacyMemoryRoot = path.join(process.env.AGENTLAS_HOME?.trim() || path.join(os.homedir(), ".agentlas"), "memory");
-  process.env.AGENTLAS_MEMORY_ROOT = dataMemoryRoot;
-  const adoptedLegacyMemory = adoptLegacyMemoryRoot(root, legacyMemoryRoot);
+  // The cloud computer is a tool and keeps NO durable memory: the phone is the memory home, the server holds
+  // the working copy, and any context a task needs arrives inside the handed task. The engine still needs a memory database to run, so it
+  // gets a throwaway one that is emptied at every start and lives outside everything a snapshot reads. An earlier memory folder is not used.
+  process.env.AGENTLAS_MEMORY_ROOT = managedEngineMemoryRoot(root);
+  fs.rmSync(process.env.AGENTLAS_MEMORY_ROOT, { recursive: true, force: true });
+  fs.mkdirSync(process.env.AGENTLAS_MEMORY_ROOT, { recursive: true, mode: 0o700 });
   // The image installs Chromium under /opt/ms-playwright. A sandbox command may not inherit the image's ENV, so name the folder here.
   if (!process.env.PLAYWRIGHT_BROWSERS_PATH && fs.existsSync("/opt/ms-playwright")) process.env.PLAYWRIGHT_BROWSERS_PATH = "/opt/ms-playwright";
   // A daily HH:MM check-in is evaluated in the process time zone; the owner's zone, when given, makes it the owner's local time.
@@ -81,15 +83,20 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   ]);
   setUserDataDir(root);
   identity.configureInstallIdentity(identity.managedCloudInstallIdentity(root));
+  // A managed identity is not the official channel, so the browser launcher refuses to start until its private profile, launcher and
+  // port record exist (install-browser-boundary: "browser-install-port-unconfigured" made every browser probe fail).
+  // Desktop does this in main.ts; this host has no main.ts, so it does it here, before any tool probe.
+  {
+    const boundary = await import("../browser/install-browser-boundary");
+    const appData = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+    boundary.configureInstallBrowserBoundary(root, path.join(appData, "Agentlas"));
+    await boundary.prepareInstallBrowserBoundary();
+  }
   (await import("../runtime/selection")).configureServingOnlyHostPolicy(()=>!!managedOneAuthentication());
   (await import("../one/supervisor-os-execution")).configureSupervisorScreenPolicy(Object.freeze({computerUse:false,reason:"managed_one_computer_use_unavailable"}));
+  (await import("../memory/durable-policy")).configureDurableMemoryPolicy(Object.freeze({reason:"managed_one_keeps_no_memory"}));
   // Explicit writer authority is restricted to this fenced, isolated service store.
   store.initStore({ migrationRole: "owner" });
-  if (adoptedLegacyMemory) {
-    // The store remembers where the memory file moved from; point that record at the copy.
-    try { store.getDb().prepare("UPDATE main.meta SET value=? || substr(value,?) WHERE key LIKE 'memory-store-cutover:%' AND substr(value,1,?)=?").run(dataMemoryRoot, adoptedLegacyMemory.length + 1, adoptedLegacyMemory.length, adoptedLegacyMemory); }
-    catch { console.warn("[managed-one] memory cutover record not updated"); }
-  }
   owners.configureInvocationProcessOwner("daemon", `managed-one:${config.hostId}:${config.generation}:${randomUUID()}`);
   owners.invocationRunOwners.releaseAbandoned("daemon", owners.invocationProcessOwner().ownerId);
   // The same proof ends the sign-in waits an earlier host parked and could no longer resume (invocation/browser-login-wait).
@@ -108,6 +115,9 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   const domain = supervisor.oneSupervisor();
   await domain.snapshot();
   supervisorReady = true;
+  // The Build backend (what Main registers for the Build window), so the phone's build.start runs a Build turn in this process (managed-one/build-backend.ts).
+  try { (await import("./build-backend")).registerManagedBuildBackend(); }
+  catch (error) { console.warn(`[managed-one] build backend not registered: ${error instanceof Error ? error.message.slice(0, 120) : "unknown"}`); }
   const bridge = await import("../mobile-bridge/runtime");
   const pairing = await import("../mobile-bridge/pairing");
   const { MOBILE_BRIDGE_PROTOCOL_VERSION } = await import("../../shared/mobile-bridge");
@@ -115,11 +125,20 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   fs.mkdirSync(path.dirname(identityFile), { recursive: true, mode: 0o700 });
   if (!fs.existsSync(identityFile)) fs.writeFileSync(identityFile, JSON.stringify({ version: MOBILE_BRIDGE_PROTOCOL_VERSION, hostId: config.hostId, createdAt: new Date().toISOString() }), { flag: "wx", mode: 0o600 });
   if (pairing.loadOrCreateMobileBridgeHostIdentity(root).hostId !== config.hostId) throw new Error("managed_one_mobile_host_identity_changed");
+  // The paid cloud computer reads and answers its hand-off rows with its managed bearer; the server accepts it only for this host's own rows.
+  const managedPlaces = Object.freeze(createManagedPlacesRequestDeps({ ...(options.fetch ? { fetch: options.fetch } : {}) }));
+  // A borrowed Hub agent needs the Hub's runtime bundle. The engine has no sign-in here, so its Hub client is pointed at a loopback relay that adds this host's
+  // managed bearer for the owner's own Hub runtime fetches (hub-link.ts). Not fatal: without it a borrow reports the Hub unavailable and the rest keeps working.
+  let hubLink: import("./hub-link").ManagedHubLink | null = null;
+  try { const hub = await import("./hub-link"); hubLink = await hub.startManagedHubLink(hub.managedHubRelayDeps({ ...(options.fetch ? { fetch: options.fetch } : {}) })); }
+  catch { console.warn("[managed-one] hub link not started"); }
   await bridge.startAgentlasMobileBridge({ userDataPath: root, appVersion, displayName: "Agentlas One Cloud",
     hostAuthority:Object.freeze({
+      places:managedPlaces,
       sessionActive:()=>!!managedOneAuthentication(),
       workspaceId:()=>managedOneAuthentication()?.workspaceId ?? null,
       goalControl:false as const,
+      managedHost:true as const,
       relayEndpoint:config.relayUrl,
       relayAuthentication:Object.freeze({current(){
         const epoch=managedOneAuthenticationEpoch("relay"),headers=managedOneHeaders("relay");
@@ -131,22 +150,44 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   const { drainInvocationService } = await import("../runtime/invocation-lifecycle");
   const { drainRunChildrenForHostShutdown, liveRunChildCount } = await import("../runtime/exec");
   const { mobileBridgePhoneActivityAt } = await import("../mobile-bridge/relay");
-  // What the server needs to let an idle computer pause: a live run or a scheduled review, or a recent phone request.
+  // Graph automations: the same scheduler the window app runs (its 5 s startup tick catches up what came due while this computer was paused).
+  // It never needs the 'electron' module here (isElectronMainProcess is false: no desktop notifications). A load failure leaves the
+  // computer without schedules but never stops it from serving the phone.
+  let scheduler: typeof import("../automation-scheduler") | null = null;
+  try { scheduler = await import("../automation-scheduler"); scheduler.startAutomationScheduler(); }
+  catch { scheduler = null; console.warn("[managed-one] automation scheduler not started"); }
+  // The server refused to extend this computer (session limit) while a run was still live: it will pause, so ask to be woken at once.
+  let sessionLimited = false;
+  // A Build turn (a phone's "만들기", build-turn-tracked's registry) is live work too: without it the computer paused mid-build and the engine died.
+  const liveRuns = () => invocationService.activeRunIds().length + liveRunChildCount() + activeBuilds.size;
+  // What the server needs to let an idle computer pause: a live run, an automation, or a scheduled review, or a recent phone request.
   const activity = createManagedOneActivityMonitor({
     now: Date.now, phoneActivityAt: mobileBridgePhoneActivityAt,
-    liveWork: () => invocationService.activeRunIds().length + liveRunChildCount(),
-    scheduledWork: lookaheadMs => oneScheduledWork(store.getDb(), Date.now(), lookaheadMs),
+    liveWork: () => liveRuns() + (scheduler?.automationWorkInFlight() ?? 0),
+    scheduledWork: lookaheadMs => managedScheduledWork(store.getDb(), Date.now(), lookaheadMs),
+    nextWakeAt: () => managedOneNextWakeAt(store.getDb(), Date.now()),
+    workRemainsOverLimit: () => sessionLimited && liveRuns() + (scheduler?.automationWorkInFlight() ?? 0) > 0,
   });
+  // The wake time of this computer at the moment it drained (the /drain reply), read before the store closes. undefined = not read;
+  // null = read, nothing scheduled (the server then clears the time the last renewal gave it).
+  let drainNextWakeAt: string | null | undefined;
   let drainPromise: Promise<boolean> | undefined;
   const drain = (): Promise<boolean> => drainPromise ??= (async () => {
     accepting = false; supervisorReady = false;
     supervisor.closeOneSupervisorHostAdmission();
+    // No new automation starts; one already running gets the same bounded time as a model run to finish and record its outcome.
+    scheduler?.closeAutomationDispatchForShutdown();
     clearInterval(renewTimer);
     await bridge.stopAgentlasMobileBridge();
     const settled = drainInvocationService(invocationService);
     const children = await drainRunChildrenForHostShutdown([], 10_000);
     const complete = await Promise.race([settled.then(() => true), new Promise<false>(resolve => { const timer=setTimeout(()=>resolve(false),20_000);timer.unref(); })]);
-    if (!complete || children.timedOut || children.remaining || children.pendingEscalations || invocationService.activeRunIds().length || liveRunChildCount()) return false;
+    const automationsDeadline = Date.now() + 20_000;
+    while (scheduler && scheduler.automationWorkInFlight() > 0 && Date.now() < automationsDeadline) await new Promise(resolve => setTimeout(resolve, 100));
+    // Read after the runs settled (an automation advances its own next time) and before the store closes. A failed read says nothing.
+    try { drainNextWakeAt = activity.sample().nextWakeAt ?? null; } catch { drainNextWakeAt = undefined; }
+    if (!complete || children.timedOut || children.remaining || children.pendingEscalations || invocationService.activeRunIds().length || liveRunChildCount() || (scheduler?.automationWorkInFlight() ?? 0) > 0) return false;
+    await hubLink?.close().catch(() => undefined);
     await proxy.stopMcpProxyApprovalServer();
     store.closeStore();
     fs.closeSync(lock); fs.unlinkSync(lockFile);
@@ -178,6 +219,7 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
       // either way and only leaves a trace when the answer changes; what to do about it is the server's call.
       if (value.extended === false && lastExtended) console.warn(`[managed-one] the server did not extend this computer's time (${typeof value.reason === "string" ? value.reason.slice(0, 80) : "no reason given"})`);
       lastExtended = value.extended !== false;
+      sessionLimited = value.extended === false && value.reason === "session_limit";
       if (value.credentials) {
         configureManagedOneAuthentication({ ...config, credentials: value.credentials, expiresAt: value.expiresAt });
         bridge.refreshMobileBridgeRelayAuthentication();
@@ -218,7 +260,7 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
           if (Object.hasOwn(command,"exit") && command.exit !== true) return send(400, { error: "managed_one_control_body_invalid" });
           const confirmed = stopped || await drain();
           if (confirmed && command.exit) response.once("finish", () => options.onDrained?.());
-          send(confirmed ? 200 : 503, { stopped: confirmed }); return;
+          send(confirmed ? 200 : 503, { stopped: confirmed, ...(drainNextWakeAt !== undefined ? { nextWakeAt: drainNextWakeAt } : {}) }); return;
         }
         if (typeof command.requestId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(command.requestId)) return send(400, { error: "managed_one_control_body_invalid" });
         if (!health().supervisorReady || !health().relayReady) return send(503, { error: "managed_one_host_not_ready" });

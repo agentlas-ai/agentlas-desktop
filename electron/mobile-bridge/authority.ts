@@ -404,6 +404,8 @@ export interface MobileNativeToolApprovalPort {
 }
 
 export interface AgentlasDesktopMobileBridgeAuthorityOptions {
+  /** This bridge runs in the managed cloud computer (never supplied by a request): the owner's own phone's explicit Build request needs no approval window there (it has no screen); see build.start. */
+  managedHost?: true;
   nativeToolApprovals?: MobileNativeToolApprovalPort;
   domainAccountAdmission?: (deviceId: string) => Promise<{ assertCurrent(): void }>;
   /** Original paired-device account binding, never supplied by a request. */
@@ -5107,6 +5109,11 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           // A new Build is also refused while the Build window (or another phone run) has a Build turn running: one Build at a time. The sentence is the one phones already read.
           throw new Error("A Mobile build is already running on this Desktop");
         }
+        // The cloud computer: the builder toolchain must be registered in this process; when it is not, a word the phone can say ("not available on the cloud computer yet"), and nothing is started or recorded.
+        const managedHost = this.options.managedHost === true && !context.devBootstrap;
+        // Building an agent needs the person's own desktop (one build cost 14-18k credits on the cloud computer). The cloud computer refuses every
+        // Build before anything is recorded or spent, whatever app version asks; the phone says "connect your desktop". The headless builder stays registered but unused.
+        if (managedHost) return asJsonValue({ refusal: { code: "build_unavailable_on_cloud", message: "Building an agent needs your desktop. Connect your desktop to build.", retryable: false } satisfies MobileBridgeBuildRefusalDto }, request.method);
         const runId = params.clientRunId === undefined ? randomUUID() : requiredIdentifier(params, "clientRunId", RUN_ID_RE);
         if (this.buildRuns.has(runId)) throw new Error("build_run_id_already_used");
         const buildFiles = this.claimMobileBuildFiles(context.deviceId, media.fileGroupId, runId);
@@ -5132,7 +5139,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         });
         this.pruneBuildRuns();
         // A phone whose pairing this computer vouches for (made at its screen, or confirmed by the owner) needs no approval window: it works on this computer without one already.
-        const approval: MobileBridgeBuildApprovalDecision | { approved: false; code: "desktop_approval_timed_out" } = !context.devBootstrap && this.buildActions.waivesApproval?.(context.deviceId, this.phoneVouchOf(context.deviceId)) === true
+        // On the managed cloud computer the phone that asked IS the owner (its only paired phones are the owner's own, over the same authenticated bridge call, and it has no screen to show a window): this explicit phone request is approved. A model-initiated build never comes through build.start.
+        const approval: MobileBridgeBuildApprovalDecision | { approved: false; code: "desktop_approval_timed_out" } = !context.devBootstrap && (managedHost || this.buildActions.waivesApproval?.(context.deviceId, this.phoneVouchOf(context.deviceId)) === true)
           ? { approved: true }
           : await this.awaitBuildApproval({ runId, goal, locale, controller });
         const reserved = this.buildRuns.get(runId);
@@ -5977,6 +5985,16 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       run.status = "failed";
       run.questions = [];
       run.questionSetId = null;
+      // The host knows why (a typed code on the event, not the raw line): the phone words the refusal; the raw "fetch failed" never reaches it.
+      if (event.code === "model_connection_lost") {
+        run.refusal = { code: "model_connection_lost", message: "The connection to the model service was lost. Your build is not lost; try again.", retryable: true };
+        projectedKind = "error";
+        text = run.refusal.message;
+      } else if (event.code === "insufficient_credits") {
+        run.refusal = { code: "insufficient_credits", message: "Your Agentlas credits ran out during the build. Add credits and start again.", retryable: false };
+        projectedKind = "error";
+        text = run.refusal.message;
+      }
     }
     if (text && (event.kind === "stage" || event.kind === "done" || event.kind === "error")) {
       run.summary = boundedRedactedText(text, BUILD_SUMMARY_MAX_BYTES);

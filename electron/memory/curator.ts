@@ -1,6 +1,7 @@
 // Memory governance boundary — runs after EVERY completed turn. A no-tools
 // semantic Curator may propose disposition/scope; deterministic policy remains
 // the final privacy, owner isolation, deduplication, graph, and write authority.
+import { DURABLE_MEMORY_SKIPPED, durableMemorySkipReason } from "./durable-policy";
 import {
   type AgentNestExperienceItem,
   appendMemoryLog,
@@ -205,6 +206,8 @@ export interface CuratedReply {
   ticketId: string;
   emitterStatus: MemoryEmitterStatus;
   curatorMode: MemoryCuratorMode;
+  /** Machine marker: set only when the process keeps no durable memory and nothing was stored (never an error). */
+  skipped?: typeof DURABLE_MEMORY_SKIPPED;
 }
 
 function emptyReport(): CurationReport {
@@ -222,6 +225,7 @@ export function recordTerminalMemoryTurn(
   ctx: CurationContext,
   status: TerminalMemoryTurnStatus,
 ): { ticketId: string; created: boolean } {
+  if (durableMemorySkipReason()) return { ticketId: "", created: false };
   const report = emptyReport();
   const ticket = beginMemoryTicket({
     context: ctx,
@@ -627,6 +631,8 @@ export function curateEvents(
   options: EventCurationOptions = {},
 ): CurationReport {
   const report = emptyReport();
+  // No durable memory in this process (durable-policy.ts): nothing is classified, stored, logged or projected; the batch is counted as skipped.
+  if (durableMemorySkipReason()) { report.discarded = events.length; return report; }
   const writeProjections = options.writeProjections === true;
   const projectProjections: Array<{
     lease: MemoryProjectionWriterLease;
@@ -1077,6 +1083,10 @@ export function curateReply(
   options: CurateReplyOptions = {},
 ): CuratedReply {
   const parsed = parseMemoryEvents(replyText);
+  // No durable memory in this process (durable-policy.ts): the reply is shown without its memory blocks; no ticket, no curation, no write.
+  if (durableMemorySkipReason()) {
+    return { cleanedText: parsed.cleanedText, report: { ...emptyReport(), discarded: parsed.events.length }, ticketId: "", emitterStatus: "read_only", curatorMode: "read_only", skipped: DURABLE_MEMORY_SKIPPED };
+  }
   if (options.automaticOwnerNamespace && options.automaticOwnerNamespace !== getMemoryStoreInfo().ownerNamespace) {
     throw new Error("memory_owner_changed");
   }
