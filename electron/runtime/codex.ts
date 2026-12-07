@@ -498,7 +498,7 @@ function permissionArgs(
     // confirmed: workspace-write curl to CDP exits 7, adding network_access=true
     // reaches Chrome. Keep the filesystem sandbox; open network. The user drives
     // their own machine — a network-blind agent is a dead automation, not safety.
-    return ["--sandbox", "workspace-write", ...CODEX_WORKSPACE_WRITE_CONFIG_ARGS];
+    return ["--sandbox", "workspace-write", ...CODEX_WORKSPACE_WRITE_CONFIG_ARGS, ...execApprovalPolicyArgs(reviewer)];
   }
   const args = ["--sandbox", "read-only"];
   if (reviewer === "auto_review") {
@@ -506,8 +506,21 @@ function permissionArgs(
     // need Codex's on-request policy so MCP calls can reach the configured
     // automatic reviewer without changing the filesystem ceiling.
     args.push("-c", `approval_policy="on-request"`);
+  } else {
+    args.push(...execApprovalPolicyArgs(reviewer));
   }
   return args;
+}
+
+/**
+ * Since codex-cli 0.174.0 `codex exec` applies the configured approval policy to a new
+ * session and inherits the saved one on resume/fork, and refuses every tool call that
+ * would need a person. Nobody answers an exec prompt, so a run without the automatic
+ * reviewer states `never` itself instead of inheriting whatever the config or the saved
+ * session holds. With the reviewer, `--approve-for-me` (write) owns the policy.
+ */
+function execApprovalPolicyArgs(reviewer?: RunnerRequest["approvalsReviewer"]): string[] {
+  return reviewer === "auto_review" ? [] : ["-c", `approval_policy="never"`];
 }
 
 function resumePermissionArgs(
@@ -528,10 +541,10 @@ function resumePermissionArgs(
   // config override. Reassert the boundary — and, for write, keep network open so
   // a resumed automation can still reach the local browser and HTTP.
   if (permission === "write") {
-    return ["-c", `sandbox_mode="workspace-write"`, ...CODEX_WORKSPACE_WRITE_CONFIG_ARGS];
+    return ["-c", `sandbox_mode="workspace-write"`, ...CODEX_WORKSPACE_WRITE_CONFIG_ARGS, ...execApprovalPolicyArgs(reviewer)];
   }
   const args = ["-c", `sandbox_mode="read-only"`];
-  if (reviewer === "auto_review") args.push("-c", `approval_policy="on-request"`);
+  args.push("-c", reviewer === "auto_review" ? `approval_policy="on-request"` : `approval_policy="never"`);
   return args;
 }
 

@@ -1,5 +1,6 @@
 // Cursor Agent CLI discovery: the binary and its `agent models` listing. Runs go through the ACP runner
 // (acp.ts ACP_AGENTS.cursor, `cursor-agent acp`); this file never starts a turn.
+import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { StringDecoder } from "node:string_decoder";
@@ -28,8 +29,39 @@ function isGenericAgentCandidate(candidate: string): boolean {
   return path.basename(candidate).toLowerCase() === "agent";
 }
 
+/**
+ * xAI's Grok Build installs its own `agent` command (~/.grok/bin/agent), and its help
+ * mentions Cursor once the two CLIs share a channel. A binary that lives under ~/.grok or
+ * whose help names itself Grok Build is Grok, never Cursor: the Grok runner owns it.
+ */
+const GROK_HELP_RE = /^\s*grok build\b|^usage:\s*grok\b/im;
+
+function realPathOf(candidate: string): string | null {
+  if (!path.isAbsolute(candidate)) {
+    const resolved = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
+      .map((dir) => path.join(dir, candidate)).find((file) => fs.existsSync(file));
+    if (!resolved) return null;
+    candidate = resolved;
+  }
+  try { return fs.realpathSync(candidate); } catch { return null; }
+}
+
+function isGrokInstall(candidate: string): boolean {
+  const real = realPathOf(candidate);
+  if (!real) return false;
+  const grokHome = path.join(os.homedir(), ".grok") + path.sep;
+  return real.startsWith(grokHome) || path.basename(real).toLowerCase().startsWith("grok");
+}
+
+/** Pure so a check can pin it: what a candidate's `--help` must show to count as Cursor. */
+export function cursorHelpAccepts(candidate: string, help: string): boolean {
+  if (GROK_HELP_RE.test(help)) return false;
+  // `cursor-agent` is Cursor's own name; only the generic `agent` must prove it.
+  return !isGenericAgentCandidate(candidate) || /cursor\s+agent|cursor\.com/i.test(help);
+}
+
 async function hasCursorAgentSignature(candidate: string): Promise<boolean> {
-  if (!isGenericAgentCandidate(candidate)) return true;
+  if (isGrokInstall(candidate)) return false;
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawnCli>;
     let output = "";
@@ -56,7 +88,7 @@ async function hasCursorAgentSignature(candidate: string): Promise<boolean> {
     child.stdout?.on("data", (chunk: Buffer) => { output = (output + stdoutDecoder.write(chunk)).slice(0, 16_000); });
     child.stderr?.on("data", (chunk: Buffer) => { output = (output + stderrDecoder.write(chunk)).slice(0, 16_000); });
     child.on("error", () => finish(false));
-    child.on("close", () => finish(/cursor\s+agent|cursor\.com/i.test(output)));
+    child.on("close", () => finish(cursorHelpAccepts(candidate, output)));
   });
 }
 

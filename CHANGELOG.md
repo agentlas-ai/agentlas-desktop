@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.21 — 2026-12-07
+
+- Codex: unattended `codex exec` runs state `approval_policy="never"` for new and resumed sessions. Codex CLI 0.174.0 started applying the configured approval policy to exec and inheriting the saved one on resume, which refused tool calls nobody could approve.
+- Cursor: discovery no longer mistakes Grok Build's own `agent` command (or a `cursor-agent` that is really Grok) for the Cursor CLI.
+- Kimi Code: product runs load MCP tools up front (`mcp.default_deferred = false`), so the first turn sees the tools Agentlas hands it on Kimi Code 2.9, which defers them by default.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.20 — 2026-12-06
 
 - Live browser card: while the desktop or the cloud computer drives a browser for a phone's request, the phone shows a live card of the page (a small frame, titled by the last action), including the moment a navigation starts and a human check (CAPTCHA) stops the run.

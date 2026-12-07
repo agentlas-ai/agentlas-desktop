@@ -83,9 +83,19 @@ export function allowlistedToml(text: string, keep: (statement: TomlStatement) =
 const KIMI_PRODUCT_CONFIG_KEYS: ReadonlySet<string> = new Set(["providers", "default_provider", "services", "default_model", "models", "thinking"]);
 
 export function productKimiConfig(text: string): string {
-  return allowlistedToml(text, (s) => KIMI_PRODUCT_CONFIG_KEYS.has(s.path[0])
+  const kept = allowlistedToml(text, (s) => KIMI_PRODUCT_CONFIG_KEYS.has(s.path[0])
     || (s.path.length === 1 && s.path[0] === "telemetry" && s.value.trim() === "false"));
+  return `${kept}${KIMI_EAGER_MCP_LINE}\n`;
 }
+
+/**
+ * Kimi Code 2.9 loads MCP tools lazily by default (McpSectionSchema.defaultDeferred, read from the 2.9.0 package):
+ * a server slower than the 2 s start wait connects in the background, so the first turn of a product run could see
+ * none of the MCP tools Agentlas handed it over ACP. Product runs ask for them up front. Kimi 0.28 has no `mcp`
+ * section and its config object drops unknown keys, so the line is inert there. The person's own `mcp` keys are
+ * never carried (not in KIMI_PRODUCT_CONFIG_KEYS), so this is the only `mcp` key in the mirror.
+ */
+const KIMI_EAGER_MCP_LINE = "mcp.default_deferred = false";
 
 /**
  * The mirror's own Cursor Agent cli-config.json. Kept from the person's, each for one reason: `version` (the file's
