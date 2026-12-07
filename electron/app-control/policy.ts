@@ -50,6 +50,9 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
   [/^(resolveToolApproval|grantChatAlwaysApproval|revokeChatAlwaysApproval|revokeCapabilityGrant)$/, "approvals and grants are the owner's decision", "consent"],
   [/^plural(HandoffAct|AllowOff)$/, "the buttons of a hand-off card (cancel, retry, the answer to a confirmation or to the Allow / Always allow / Deny chip) and the switch-off of an Always allow rule are the owner's decision", "consent"],
   [/^confirm\./, "the owner answers questions agents ask", "consent"],
+  // The first-run chat's own repair helper: a model call the onboarding chat makes for its own install repair card. It is not a
+  // tool for One (a model call spends the weekly free allowance and carries no owner turn), so a call by name is refused.
+  [/^runtime\.adviseCliRepair$/, "the first-run chat's own repair helper; it is not an operation One calls", "write"],
   // The owner's standing permission to apply learning changes without reading the diff. An agent switching it on for itself would
   // be self-escalation (the review grant exists so no tool can approve a diff), so it is the owner's own switch only.
   [/^agentWorkspace\.setAutoEvolution$/, "applying learning changes without the owner reading the diff is the owner's own switch", "consent"],
@@ -59,6 +62,8 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
   [/^agentEvolution\.createProposal$/, AGENT_FILE_CHANGE_ROUTE, "write"],
   [/^agentEvolution\.approveAndApply$/, AGENT_FILE_CHANGE_ROUTE, "consent"],
   [/^agentEvolution\.rollback$/, AGENT_FILE_CHANGE_ROUTE, "destructive"],
+  // Old pre-2.0 team structures: Convert / Delete is the owner's own choice in the "old structures" popup. One can read the list, never decide it.
+  [/^agents\.(convertLegacyStructure|deleteLegacyStructure)$/, "converting or deleting an old team structure is the owner's own choice in the Agents popup", "destructive"],
   [/^oneMemory\.(propose|save|editAndSave|useOnce|updateAsset)$/, "this memory approval was retired and saves nothing; durable memory is written by the host's memory curator after each answer", "write"],
   // Where the personal agent's conversation is processed (Agentlas server and its model provider, or the owner's own CLI) is
   // the owner's decision, and the one-time notice that makes it effective is the owner's to answer. getState is a read.
@@ -134,6 +139,8 @@ const EXPLICIT_READ_PATHS: ReadonlySet<string> = new Set([
   // agent-mail/ipc.ts
   "agentMail.contact", "agentMail.contacts", "agentMail.directoryLookup", "agentMail.directoryMe", "agentMail.directorySearch", "agentMail.drafts",
   "agentMail.suggestAddresses",
+  // agents/legacy-structures.ts (pre-2.0 team structures nobody decided about yet)
+  "agents.legacyStructures",
   // agents/workspace-ipc.ts
   "agentWorkspace.memoryCounts",
   // support/defect-report-host.ts
@@ -141,6 +148,7 @@ const EXPLICIT_READ_PATHS: ReadonlySet<string> = new Set([
   // capabilities/one-capabilities-ipc.ts
   "oneCapabilities.detail",
   // ipc.ts
+  "externalCliSessions.discoverFolders",
   "automations.computerUsePermissions", "chats.agentRoomWork", "chats.messagesPage", "experience.cloudList", "harness.uiList",
   "hephaestus.updateJournal", "migration.scan", "runLedger.chatTimeline", "site.agentAppMcpRecommendation",
   "site.agentAppRuntimeStatus", "site.agentAppThumbnail", "site.operationStatus", "site.prepareRender",
@@ -175,7 +183,7 @@ const EXPLICIT_WRITE_PATHS: ReadonlySet<string> = new Set([
   "chats.openOneMember", "chats.rename", "chats.requestGoalRuntimeSelection", "chats.reviseGoal", "chats.setContinuousMode", "chats.setGoalMode",
   "chats.setRuntimeSelection", "chats.setSwarmMode", "chats.unarchive", "cloudAgents.saveBuiltPrivate", "cloudAgents.savePrivate",
   "cloudAgents.saveRegisteredPrivate", "computerHistory.prepareDraft", "config.setCustomBaseUrl", "config.setTerminalProfiles", "document.exportPdf",
-  "document.generate", "document.revise", "experience.cloudReconcile", "externalCliSessions.importToProject", "firms.resolveOrg", "fs.openPath",
+  "document.generate", "document.revise", "experience.cloudReconcile", "externalCliSessions.importFolders", "externalCliSessions.importToProject", "firms.resolveOrg", "fs.openPath",
   "fs.pickDirectory", "fs.saveTextFile", "fs.showItemInFolder", "harness.call", "hephaestus.build", "hephaestus.contractVerify",
   "hephaestus.coreAuthStatus", "hephaestus.localGui", "hephaestus.package", "hephaestus.recover", "hephaestus.runUpdate", "hephaestus.securityScan",
   "hephaestus.setEngineToggle", "hephaestus.setSupervisor", "hephaestus.startStudio", "hephaestus.stormbreaker", "interview.setMode", "judgment.judge",

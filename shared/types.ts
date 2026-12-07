@@ -1145,6 +1145,18 @@ export interface InstalledAgent {
   parentTeamId?: string | null;
 }
 
+/** A pre-2.0 multi-agent structure the owner has not decided about (electron/agents/legacy-structures.ts). */
+export interface LegacyStructureSummary {
+  id: string;
+  type: "firm" | "team";
+  name: string;
+  nameEn: string;
+  memberCount: number;
+  memberNames: string[];
+}
+export interface LegacyStructureConvertResult { id: string; type: "firm" | "team"; memberIds: string[]; renamedIds: string[]; chatId: string | null }
+export interface LegacyStructureDeleteResult { id: string; type: "firm" | "team"; removedAgentIds: string[]; retainedAgentIds: string[]; sourceMovedToTrash: boolean }
+
 /** Main-owned exact remote identity for an installed execution copy. */
 export interface InstalledAgentExactBinding {
   installedAgentId: string;
@@ -2262,6 +2274,50 @@ export interface ExternalCliSessionSummary {
   messageCount: number;
   /** Import is intentionally bounded; true means only the most recent safe window is copied. */
   truncated: boolean;
+}
+
+/** One working folder the person's Claude Code / Codex sessions ran in. The raw path stays in Main; folderKey is opaque. */
+export interface ExternalCliFolderSummary {
+  folderKey: string;
+  /** Basename only. */
+  label: string;
+  sessionCount: number;
+  lastUsedAt: string;
+  providers: Array<ExternalCliSessionSummary["provider"]>;
+  /** False when the folder no longer exists on this computer (cannot become a project). */
+  exists: boolean;
+  /** A project for this folder already exists; import reuses it. */
+  alreadyProject: boolean;
+}
+
+export interface ExternalCliFolderDiscovery {
+  /** Most recent first, capped. */
+  folders: ExternalCliFolderSummary[];
+  totalFolders: number;
+  totalSessions: number;
+}
+
+export interface ExternalCliFolderImportInput {
+  folderKeys: string[];
+  /** Per folder; Main clamps to 1..30 (default 20). */
+  maxSessionsPerFolder?: number;
+}
+
+export interface ExternalCliFolderImportRow {
+  folderKey: string;
+  label: string;
+  projectId: string | null;
+  createdProject: boolean;
+  imported: number;
+  /** Sessions already in the project from an earlier import; not copied again. */
+  skipped: number;
+  failed: number;
+  /** Machine reason when nothing or not everything was imported. */
+  reason: "missing_folder" | "not_directory" | "too_broad" | "unknown_folder" | "no_sessions" | "project_failed" | "some_sessions_failed" | null;
+}
+
+export interface ExternalCliFolderImportResult {
+  folders: ExternalCliFolderImportRow[];
 }
 
 export interface ExternalCliSessionImportInput {
@@ -7484,6 +7540,12 @@ export interface AgentlasIpc {
     rooms: (agentId: string) => Promise<Array<{ chatId: string; kind: "solo" | "group"; title: string; projectId: string | null; projectName: string | null; updatedAt: string }>>;
     /** Says how many memory cleanups of removed agents still wait (read only; the retry runs at app start and after the next removal). */
     forgetPending: () => Promise<{ pending: number; retried: number }>;
+    /** Pre-2.0 multi-agent structures (legacy firms and team packages) nobody has decided about yet. Read only. */
+    legacyStructures: () => Promise<LegacyStructureSummary[]>;
+    /** Refactor one old structure into the 2.0 shape: members become normal agents, the old container leaves the list, two or more members get one group Agent Chat room. No model call; all or nothing (a failure throws an Error whose message is a machine code). */
+    convertLegacyStructure: (id: string, type: "firm" | "team") => Promise<LegacyStructureConvertResult>;
+    /** Delete one old structure with its members and their memory (the same removal paths as removing an agent). */
+    deleteLegacyStructure: (id: string, type: "firm" | "team") => Promise<LegacyStructureDeleteResult>;
     borrowedOntologyGraph: (profileId: string) => Promise<ExperienceOntologyGraphSnapshot>;
     setBookmark: (agentId: string, bookmarked: boolean) => Promise<{ agentId: string; bookmarkedAt: string | null }>;
   };
@@ -7585,6 +7647,15 @@ export interface AgentlasIpc {
     installCli: (
       kind: "claude-code" | "codex" | "kimi" | "grok",
     ) => Promise<{ ok: boolean; message: string; command?: string }>;
+    /**
+     * First-run chat repair helper: a one-shot, read-only, no-tools model call that picks repair steps from a closed catalog
+     * (shared/cli-repair.ts). Agentlas Light (free allowance) first, then a signed-in CLI. `reply` is a re-serialised plan
+     * ({ explain, steps }) that Main already validated; ok=false means "use the rule-based advisor".
+     */
+    adviseCliRepair: (input: {
+      stage: "install" | "login"; cli: string; os: "darwin" | "win32" | "linux" | "unknown";
+      reasonCode?: string | null; message?: string | null; log: string[]; locale: "ko" | "en"; attempted?: string[];
+    }) => Promise<{ ok: true; reply: string; via: string } | { ok: false; reason: "invalid_input" | "rate_limited" | "no_runtime" | "no_plan" }>;
     /** 시스템 터미널을 열어 CLI 로그인 실행 — 사용자는 브라우저 로그인만 하면 됨. */
     openCliLogin: (
       kind: "claude-code" | "codex" | "antigravity" | "kimi" | "grok",
@@ -8260,6 +8331,10 @@ export interface AgentlasIpc {
   externalCliSessions: {
     list: (input: { projectId: string; query?: string; limit?: number }) => Promise<ExternalCliSessionSummary[]>;
     importToProject: (input: ExternalCliSessionImportInput) => Promise<CanonicalTaskWorkTarget>;
+    /** First-run onboarding: group this computer's Claude Code / Codex sessions by working folder. Read-only. */
+    discoverFolders: () => Promise<ExternalCliFolderDiscovery>;
+    /** First-run onboarding: after the person approves, create or reuse a project per folder and import its sessions. */
+    importFolders: (input: ExternalCliFolderImportInput) => Promise<ExternalCliFolderImportResult>;
   };
   /** One/Work/Mobile의 공통 정본. Chat은 이 Task의 대화 투영이다. */
   tasks: {

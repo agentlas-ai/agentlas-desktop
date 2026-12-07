@@ -60,6 +60,8 @@ export interface RunnerRequest {
   /** Host-authored Build/Main composition data; carries no permission or execution grant. */
   systemPromptComposition?: PromptCompositionTrace;
   history: ChatHistoryEntry[];
+  /** The conversation's full visible rows BEFORE this turn (internal session on only): a fresh thread or a stateless request is built from these by internal-session.ts, never from the whole log. */
+  sessionRows?: readonly ChatHistoryEntry[];
   userPrompt: string;
   /** Main-owned original user text for managed-local surface selection only. */
   surfaceUserPrompt?: string;

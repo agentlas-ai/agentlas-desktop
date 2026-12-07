@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.22 — 2026-12-08
+
+- Chats: every conversation stays one visible conversation while the model works on a bounded session. A long thread is kept while its prompt cache is warm; after a real cache expiry a large thread continues on a fresh session seeded with a rolling summary, the recent turns and recalled history, so facts from early turns stay answerable.
+- Codex: with no effort picked in the app, runs use the effort set in your own Codex configuration instead of the model's lowest default.
+- Onboarding: first launch is one guided chat (name, Chrome, AI, plan, tone, bringing existing Claude Code and Codex work, mailbox, tools). A failed install or sign-in is explained in plain words and the app offers to fix it for you.
+- Agents: old pre-2.0 team structures can be converted to the 2.0 shape (members become agents, the team becomes an agent chat room) or deleted from one popup; deleting them from the list works again.
+- Screens: agent faces in the left list are larger and recognisable, New chat shows one message box, and the project menu keeps New project / Empty project / No project on top with only the list scrolling.
+- Phone: pictures inside a desktop document open on the phone; result notifications carry the answer's words.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.21 — 2026-12-07
 
 - Codex: unattended `codex exec` runs state `approval_policy="never"` for new and resumed sessions. Codex CLI 0.174.0 started applying the configured approval policy to exec and inheriting the saved one on resume, which refused tool calls nobody could approve.

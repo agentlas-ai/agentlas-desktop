@@ -41,3 +41,42 @@ function normalize(value: unknown): string | undefined {
   const trimmed = value.trim();
   return trimmed && trimmed.length <= 128 ? trimmed : undefined;
 }
+
+/*
+ * The reasoning effort the person set for Codex in its own config.toml (`model_reasoning_effort`, or the selected profile's), the
+ * level the Codex app and `codex` in a terminal run at when nothing else is chosen.
+ *
+ * Why the app needs it: with no effort picked in Agentlas, the
+ * runtime fell back to the model's catalog default (models_cache.json `default_reasoning_level`), which is "low" for the
+ * gpt-6.x-sol models, so the personal agent's business-plan turns ran at low while the owner's own Codex ran at xhigh (run_events
+ * model_call_ledger: role main, effortRequested low). This value becomes the Codex runtime's own default
+ * (RuntimeStatus.effort); selection.ts effortForSelectedModel still checks it against the selected model's advertised levels
+ * and clamps an unsupported one down, which keeps the old guard (a global `max` must not reach a model that stops at `xhigh`).
+ * Only a plain lowercase word is returned; anything else (missing file, broken TOML, a non-string value) is "not set".
+ */
+export function cliConfiguredCodexEffort(codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex")): string | undefined {
+  let raw: string;
+  try { raw = fs.readFileSync(path.join(codexHome, "config.toml"), "utf8"); } catch { return undefined; }
+  let table: string | null = null;
+  let rootEffort: string | undefined;
+  let profile: string | undefined;
+  const profileEffort = new Map<string, string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const header = /^\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$/.exec(trimmed);
+    if (header) { table = header[1]!.replace(/\s+/g, ""); continue; }
+    if (trimmed.startsWith("[")) { table = "[[array]]"; continue; }
+    const pair = /^([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(trimmed);
+    if (!pair) continue;
+    const key = pair[1]!;
+    const value = (pair[2] ?? pair[3] ?? "").trim();
+    if (table === null && key === "model_reasoning_effort") rootEffort = value;
+    else if (table === null && key === "profile") profile = value;
+    else if (table?.startsWith("profiles.") && key === "model_reasoning_effort") profileEffort.set(table.slice("profiles.".length).replace(/^"|"$/g, ""), value);
+  }
+  const chosen = (profile !== undefined ? profileEffort.get(profile) : undefined) ?? rootEffort;
+  const level = chosen?.toLowerCase();
+  return level && /^[a-z]{2,16}$/.test(level) ? level : undefined;
+}
+

@@ -88,7 +88,9 @@ function ledgerMark(goalId: string): string {
   } catch { return "unknown"; }
 }
 
-interface Held { runId: string; chatId: string; asksOwner: boolean; failureRang: boolean; mark: string }
+/** The lock-screen words of the held final (conversation name, first lines of the answer), kept with the hold so the push that rings at the Goal's stop shows the answer, not the generic "result ready". */
+export interface GoalPushWords { title?: string; body?: string }
+interface Held { runId: string; chatId: string; asksOwner: boolean; failureRang: boolean; mark: string; words?: GoalPushWords }
 
 export interface GoalPushHoldOptions {
   hostId: string;
@@ -103,7 +105,7 @@ export interface GoalPushHoldOptions {
 
 export interface GoalPushHold {
   /** A Goal run's final: remember it instead of sending it. The newest final of a Goal replaces the one before. */
-  hold(goalId: string, runId: string, chatId: string, asksOwner: boolean): void;
+  hold(goalId: string, runId: string, chatId: string, asksOwner: boolean, words?: GoalPushWords): void;
   /** Any other final of the conversation (not a Goal run's) is newer than a held one: the held push is let go. */
   supersede(chatId: string): void;
   /** The conversation's failure push rang: a Goal that then stops as failed does not ring a second time. */
@@ -120,10 +122,10 @@ export function createGoalPushHold(options: GoalPushHoldOptions): GoalPushHold {
   const verdictOf = options.verdict ?? goalPushVerdict;
   const markOf = options.mark ?? ledgerMark;
   const clock = () => options.now?.() ?? Date.now();
-  const notice = (goalId: string, entry: { runId: string; chatId: string }, ownerAnswer: boolean): MobilePushNotice => ({
+  const notice = (goalId: string, entry: { runId: string; chatId: string; words?: GoalPushWords }, ownerAnswer: boolean): MobilePushNotice => ({
     category: "resultReady", destination: "thread", hostId: options.hostId,
     entityId: entry.chatId, dedupeKey: `run-result:${options.hostId}:${entry.runId}`,
-    subject: "Agentlas", occurredAt: new Date(clock()).toISOString(), ...(ownerAnswer ? { reason: "ownerAnswer" as const } : {}),
+    subject: "Agentlas", occurredAt: new Date(clock()).toISOString(), ...(entry.words?.title ? { title: entry.words.title } : {}), ...(entry.words?.body ? { body: entry.words.body } : {}), ...(ownerAnswer ? { reason: "ownerAnswer" as const } : {}),
   });
   const settle = (goalId: string, entry: Held, force: boolean): void => {
     const mark = markOf(goalId);
@@ -139,9 +141,9 @@ export function createGoalPushHold(options: GoalPushHoldOptions): GoalPushHold {
     options.emit(notice(goalId, entry, entry.asksOwner || verdict.ownerAnswer));
   };
   return {
-    hold(goalId, runId, chatId, asksOwner) {
+    hold(goalId, runId, chatId, asksOwner, words) {
       held.delete(goalId); // Map order: the newest hold is last
-      held.set(goalId, { runId, chatId, asksOwner, failureRang: false, mark: "" });
+      held.set(goalId, { runId, chatId, asksOwner, failureRang: false, mark: "", ...(words ? { words } : {}) });
       // Audit 62 (bridge B9): past the cap the OLDEST hold is not dropped silently (a Goal that then stopped would never ring): its push is sent now, as every final rang before the hold existed.
       while (held.size > MAX_HELD_GOALS) {
         const oldest = held.keys().next().value as string; const entry = held.get(oldest)!; held.delete(oldest);

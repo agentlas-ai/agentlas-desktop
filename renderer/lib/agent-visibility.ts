@@ -1,11 +1,6 @@
 import type { InstalledAgent } from "./types";
 
-const SYSTEM_AGENT_RE =
-  /(orchestrator|pm[\s-]?soul|memory[\s-]?curator|policy[\s-]?gate|eval[\s-]?qa|task[\s-]?bias|meta[\s-]?agent|app[\s-]?builder|marketplace[\s-]?packager|packager|governance)/i;
-
-export function isUserFacingAgentText(name?: string | null, role?: string | null): boolean {
-  return !SYSTEM_AGENT_RE.test(`${name ?? ""} ${role ?? ""}`);
-}
+export { isUserFacingAgentText } from "@shared/agent-user-facing";
 
 export interface VisibleAgentOptions {
   /** 팀(멀티에이전트) 엔티티도 포함한다 — 에이전트 선택기처럼 팀을 골라야 하는 곳에서 true. */

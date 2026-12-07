@@ -6,6 +6,7 @@ import { registerNativeApprovalChildSignal } from "./native-approval-provenance"
 // 호출 형식: codex exec "<prompt>"  (—— Codex CLI의 exec 모드)
 // V0는 single-turn; 이전 대화를 user 입력에 inline.
 import { prepareRotationHandoff } from "./handoff-facts";
+import { evaluateThreadRotation, flushBeforeRotation, internalCompactionRatio, internalSessionEnabledForChat, internalSessionStatusLine, planInternalSession, recordThreadObservation } from "./internal-session";
 import { reportModelPayload, ledgerFromCliSent, type LedgerHostTurn } from "./model-call-ledger";
 import { codexExecFallbackLedgerValue, codexExecFallbackStatus, codexExecTypedFailure, codexTurnErrorFailure,
   codexTurnStartRefusalFailure, codexTurnStartRefusalIsBusy, isCodexContextOverflowFailure, isCodexOutputLimitFailure,
@@ -1085,7 +1086,7 @@ function runCodexProcess(
       if (execCompactionSeen && ev.type !== "item.started") recordNativeCompaction({
         runtime: "codex", chatId: req.chatId, model: req.model, signal: String(payload?.type ?? ev.type ?? "unknown"),
         nativeRef: ev.item?.id != null ? String(ev.item.id) : null,
-        configuredWindowLimit: nativeCompactionLimit(KIND, req.model) ?? null });
+        configuredWindowLimit: nativeCompactionLimit(KIND, req.model, internalCompactionRatio(req)) ?? null });
       if ((ev.type === "item.started" || ev.type === "item.completed") && ev.item) {
         effects.frame(String(ev.item.type ?? "unknown"), codexNativeItemEffectCoverage(ev.item), codexNativeOperationalItemId(ev.item));
         if (ev.type === "item.completed" && codexNativeItemMayOutliveTurn(ev.item)) effects.uncertain("native-background-operation");
@@ -1841,7 +1842,7 @@ async function runCodexResidentTurn(input: {
    * reasoning summary 를 켜는 것은 exec 경로와 같은 이유다(끄면 요약 아이템이 비어 온다).
    */
   // Native compaction at 80% of the model's own window (session-generation.ts); unknown window keeps Codex's default.
-  const compactLimit = nativeCompactionLimit(KIND, req.model);
+  const compactLimit = nativeCompactionLimit(KIND, req.model, internalCompactionRatio(req));
   const pool = codexSessionPool();
   /*
    * Process identity. The invocation's MCP servers ride thread config on a resident keyed by the grant (the server
@@ -2109,8 +2110,12 @@ async function runCodexResidentTurn(input: {
   const persistTurnCounters = (): void => {
     if (!session.threadId) return;
     if (terminalObserved) {
-      recordThreadTurn(session.threadId, { lastInputTokens: health.lastInputTokens,
+      recordThreadTurn(session.threadId, { lastInputTokens: health.lastInputTokens, lastCachedInputTokens: health.lastCachedInputTokens,
         compactions: Math.max(health.compactionItems.size, health.compactedNotices) });
+      // Chat-level threads only: the agent-context layer keeps its own observation per binding generation (agent-context.ts).
+      if (req.sessionRows && !req.runtimeSessionId && internalSessionEnabledForChat(chatId))
+        recordThreadObservation(session.threadId, { lastInput: health.lastInputTokens, lastCached: health.lastCachedInputTokens,
+          compactions: readThreadHealth(session.threadId)?.compactions ?? null, model: req.model ?? null, effort: req.effort ?? null });
     }
     const total = terminalObserved ? usage.total : null;
     if (!saveRuntimeSession(chatId, KIND, session.threadId, fingerprint, {
@@ -3727,7 +3732,7 @@ export const runCodex: Runner = async (
   // reasoning summary 아이템을 켠다 — 실측(codex 0.147): 이 설정 없이는 `--json`에
   // reasoning 아이템이 0건이라 화면이 "생각 중" 외에 아무것도 말할 수 없었다. 켜면
   // 모델이 낸 헤드라인("**Preparing file count command execution**")이 아이템으로 온다.
-  const execCompactLimit = nativeCompactionLimit(KIND, runReq.model);
+  const execCompactLimit = nativeCompactionLimit(KIND, runReq.model, internalCompactionRatio(runReq));
   modelArgs.push("-c", "model_reasoning_summary=auto", ...(execCompactLimit ? ["-c", `model_auto_compact_token_limit=${execCompactLimit}`] : []));
   let appliedEffort: string | null = null;
   if (runReq.model) modelArgs.push("--model", runReq.model);
@@ -3760,17 +3765,40 @@ export const runCodex: Runner = async (
    * the model's own window (owner 2026-10-13: no fixed thresholds, nothing added to the prompt, nothing on screen).
    * The next turn starts fresh with a bounded text-only tail of the conversation. Caller-managed sessions never rotate.
    */
-  const rotation = matchedSessionId && existing && !runReq.runtimeSessionId && !runReq.singleUse
+  const baseRotation = matchedSessionId && existing && !runReq.runtimeSessionId && !runReq.singleUse
     ? decideGeneration({ kind: KIND, contextWindowTokens: runtimeContextWindow(KIND, runReq.model),
       lastInputTokens: readThreadHealth(matchedSessionId)?.lastInputTokens ?? null })
     : null;
+  // Internal session (internal-session.ts): cache-aware rotation beside the 80% rule - large AND cold, the 60% ceiling, one native
+  // compaction. A failed flush keeps the thread (status, never silence).
+  const internalOn = Boolean(matchedSessionId && baseRotation && runReq.sessionRows && internalSessionEnabledForChat(runReq.chatId));
+  let internalHistory: import("../../shared/types").ChatHistoryEntry[] | null = null;
+  const internalDecision = internalOn && baseRotation?.action === "continue" && matchedSessionId
+    ? evaluateThreadRotation({ key: matchedSessionId, kind: KIND, windowTokens: runtimeContextWindow(KIND, runReq.model), model: runReq.model ?? null, effort: runReq.effort ?? null })
+    : null;
+  let rotation: typeof baseRotation | { action: "new_generation"; reason: "session_ceiling" | "session_cache_cold" | "session_compaction" } = baseRotation;
+  if (internalDecision?.rotate && runReq.chatId && runReq.sessionRows) {
+    const flushed = flushBeforeRotation(runReq.chatId, runReq.sessionRows);
+    if (!flushed.ok) events.onStatus(internalSessionStatusLine(KIND, "rotation_aborted", `reason=${flushed.reason}`));
+    else {
+      rotation = { action: "new_generation", reason: internalDecision.reason };
+      events.onStatus(internalSessionStatusLine(KIND, "rotated", `reason=${internalDecision.reason}${internalDecision.reason === "session_cache_cold" ? ` cold=${internalDecision.cold}` : ""}`));
+    }
+  }
+  if (rotation?.action === "new_generation" && internalOn && runReq.chatId && runReq.sessionRows) {
+    // Every rotation inside an internal session (80% rule included) seeds from the bounded plan, not the last 12 messages.
+    const plan = planInternalSession({ chatId: runReq.chatId, rows: runReq.sessionRows, frame: "renew" });
+    internalHistory = plan.history;
+    if (plan.degraded) events.onStatus(internalSessionStatusLine(KIND, "degraded", `gap_rows=${plan.gapRows} summary=${plan.summarySource ?? "none"}`));
+  }
   const storedSessionId = rotation?.action === "new_generation" ? null : matchedSessionId;
   if (rotation?.action === "new_generation" && matchedSessionId && runReq.chatId) {
     // The new thread gets the bounded tail with host-built facts ahead of it, and the same rotation receipt as before
     // (docs native-harness 07 G07, G11: uncertain effects stay uncertain, grants as ids, goal refs, host-replay label).
     const handoff = await prepareRotationHandoff({ chatId: runReq.chatId, runtime: KIND, previousThreadId: matchedSessionId,
       reason: rotation.reason, history: runReq.history, health: readThreadHealth(matchedSessionId),
-      reportedInputTokens: existing?.reportedInputTokens ?? null, agentId: runReq.agentId ?? null });
+      reportedInputTokens: existing?.reportedInputTokens ?? null, agentId: runReq.agentId ?? null,
+      ...(internalHistory ? { preBounded: internalHistory } : {}) });
     runReq = { ...runReq, history: handoff.history };
   }
   /*

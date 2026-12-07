@@ -5,6 +5,7 @@ import type { ChildProcess } from "node:child_process";
 import { reportModelPayload, ledgerFromCliSent } from "./model-call-ledger";
 import { recordNativeCompaction } from "./native-compaction-event";
 import { nativeCompactionLimit, recordObservedContextWindow, runtimeContextWindow } from "./session-generation";
+import { internalCompactionRatio } from "./internal-session";
 import { ClaudeTaskPlanTracker, createRuntimePlanEmitter } from "./runtime-plan";
 import { claudeMcpIsolation, withClaudePersonalContext, withDisallowedTools } from "./claude-personal-context";
 import { builtinEgressReceipt, claudeBuiltinEgressDenial } from "./runtime-builtin-egress-policy";
@@ -1775,7 +1776,7 @@ const runClaudeTurn = async (
   const compactionModel = runReq.model?.trim() || null;
   const runEnv = withClaudeProductHome(req.env ?? process.env, {
     keepMcpServers: (selectionFor(runReq.agentId, undefined, runReq.chatId)?.items ?? []).filter((item) => item.source === "claude" && item.kind === "connector" && item.enabled).map((item) => item.name),
-    nativeCompaction: { windowTokens: runtimeContextWindow(KIND, compactionModel), limitTokens: nativeCompactionLimit(KIND, compactionModel) },
+    nativeCompaction: { windowTokens: runtimeContextWindow(KIND, compactionModel), limitTokens: nativeCompactionLimit(KIND, compactionModel, internalCompactionRatio(req)) },
   });
   // A write run's Bash points npm at the cache its sandbox may write (sandbox-tool-cache.ts). CLAUDE_ENV_FILE is sourced
   // before each Bash command only, so MCP servers keep the person's cache.

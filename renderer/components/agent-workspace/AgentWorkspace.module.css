@@ -271,3 +271,8 @@
 .heldRow .rosterRow { flex: 1; min-width: 0; }
 .importIcon { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); }
 .importIcon:hover { background: var(--paper-3); color: var(--ink); }
+
+/* The one quiet line under the Agents list that opens the "old structures" popup (pre-2.0 teams waiting for Convert or Delete). */
+.tidyLine { display: block; width: 100%; margin: 8px 0 2px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--muted-deep); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.tidyLine:hover { background: var(--paper-2); color: var(--ink); }
+.tidyLine:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

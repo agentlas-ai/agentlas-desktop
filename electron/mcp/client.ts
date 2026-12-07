@@ -27,7 +27,8 @@ import { beginAccountedInferenceBestEffort as beginAccountedInference } from "..
 import { createRuntimeUsageCollector } from "../../shared/observed-usage";
 import { withModelCallScope } from "../runtime/model-call-ledger";
 import { estimateTextTokens } from "../runtime/token-estimate";
-import { assertCurrentHistoryRunnerResult, runObservedRunner, observedRunnerUsage, ObservedRunnerFailureError } from "../runtime/observed-runner";
+import { assertCurrentHistoryRunnerResult, runObservedRunner, runObservedRunnerAs, observedRunnerUsage, ObservedRunnerFailureError } from "../runtime/observed-runner";
+import { internalRecallBlock, internalSessionEnabled, planInternalSession, registerSummaryJudge, scheduleSummaryFold } from "../runtime/internal-session";
 import { withInvocationUsage, beginInvocationUsageAttempt, currentInvocationObservedUsage } from "../runtime/invocation-usage";
 import { createNoProgressGuard, noteNoProgressEvent, toolObservationDigest } from "../automation-progress-guard";
 import { formatAutomationNextRun } from "../../shared/automation-next-run";
@@ -371,6 +372,7 @@ import {
   MOBILE_DURABLE_ASK_DIRECTIVE,
 } from "../runtime/runner";
 import { createAnswerTracker, locateAnswerStart } from "../runtime/final-answer-turns";
+import { withoutMcpTransportEnv } from "../runtime/runner";
 import { markRefusedBeforeDispatch, outwardFailureCode, refusalCode, unsettledTurnCauseFailure, unsettledTurnError, validatedRunnerNativeControlState } from "../runtime/runner";
 import {
   createToolOutcomeTally, decideTurnSettlement, EMPTY_AFTER_UNUSABLE_TOOLS_CODE, EMPTY_REPLY_MAX_RETRIES, endedWithoutAnswerAfterUnusableTools,
@@ -2754,6 +2756,15 @@ async function runMcpInvocationInContext(
     ? []
     : listChatMessages(chat.id, 80).filter(message => !excludedSupervisorInputs.has(message.id));
   const priorHistory = history;
+  // Internal session (runtime/internal-session.ts, ): the person's transcript is the whole conversation; the model gets a bounded
+  // one built from these rows (window + rolling summary + index recall). On by default for the personal agent's own chats (setting
+  // internal-session.enabled). Rows are the visible conversation before this turn; the summary and index never leave this machine.
+  // Every chat kind takes this one path (Work sessions, rooms and member sessions, Goal and automation threads); an automation or Goal
+  // checkpoint run seeds from its own checkpoint, so it carries no rows but still gets the cache-aware thread rotation.
+  const internalSessionOn = !req.agentAppMode && internalSessionEnabled(chat.originSurface);
+  const sessionRows: import("../../shared/types").ChatHistoryEntry[] | null = !internalSessionOn ? null
+    : executionContext?.source === "automation" ? []
+    : listChatMessages(chat.id, 1_000_000).filter(message => !excludedSupervisorInputs.has(message.id));
   const hadPriorConversationContext = req.agentAppMode || ingressFirstMessage
     ? false
     : hasPriorConversationContext(chat.id);
@@ -6538,6 +6549,12 @@ async function runMcpInvocationInContext(
     // within a tier), so unchanged blocks stay a byte-identical prefix. Runners drop acknowledged kept blocks wherever they sit.
     // Every producer declares its slot; an undeclared one is a host defect and the turn is refused, never sorted by guess
     // (native-harness notyet NH02).
+    // Index recall over the FULL conversation, a few hits, at the END of the turn context (the prefix stays cache-stable). Rows the
+    // model already carries verbatim are not recalled. Declared: composition ledger `internal-session.recall`.
+    if (sessionRows) {
+      const recalled = internalRecallBlock({ chatId: chat.id, rows: sessionRows, query: req.oneUserAuthoredPrompt ?? req.userPrompt });
+      if (recalled) { turnContextParts.push(recalled); declareLastTurnContext("internal-session.recall", "turn-context", ["owner-input", "task"]); }
+    }
     const declaredTurnContext = (parts: readonly string[]): Array<PromptOrderingMetadata & { text: string }> =>
       parts.flatMap((text, index) => {
         if (!text || !text.trim()) return [];
@@ -6570,7 +6587,9 @@ async function runMcpInvocationInContext(
       // the whole chat into a fresh native session is neither recovery nor state.
       // The no-checkpoint fallback above is intentionally bounded and only
       // covers the period before a Goal checkpoint can carry that state.
-      history: (activeGoalId && goalCheckpoint) || checkinTurn ? [] : history,
+      history: (activeGoalId && goalCheckpoint) || checkinTurn ? []
+        : sessionRows && sessionRows.length > 0 ? planInternalSession({ chatId: chat.id, rows: sessionRows }).history : history,
+      ...(sessionRows && !checkinTurn ? { sessionRows: (activeGoalId && goalCheckpoint) ? [] : sessionRows } : {}),
       // A Main-issued effect observation is one look, not a turn of this conversation. Resuming the
       // chat's native session carried its whole accumulated context into every look (measured
       // 2026-09-24: 79k-500k input tokens per observation, growing with each retry). Its own isolated
@@ -7313,9 +7332,34 @@ async function runMcpInvocationInContext(
     let goalResultOrdinal = 0;
     const goalUsageInvocationId = req.runId ?? randomUUID();
     let lastGoalUsage: LongRunUsageInput | undefined;
+    // After a reply (never while the person waits) the rolling summary catches up with the rows that left the window: the same
+    // runtime at low effort when it can, else a rule-based extract; a degraded fold is a status line, never silence.
     const invokeBrainRuntime = async (request: RunnerRequest): Promise<Awaited<ReturnType<Runner>>> => {
+      const result = await invokeBrainRuntimeInner(request);
+      if (sessionRows && !result.failure) {
+        const timer = setTimeout(() => { void scheduleSummaryFold(chat.id, () => listChatMessages(chat.id, 1_000_000)); }, 2_000);
+        timer.unref?.();
+      }
+      return result;
+    };
+    const invokeBrainRuntimeInner = async (request: RunnerRequest): Promise<Awaited<ReturnType<Runner>>> => {
       const currentPicked = picked;
       if (!currentPicked) throw new Error("no-runner");
+      if (sessionRows) {
+        const foldRunner = currentPicked.runner;
+        registerSummaryJudge(chat.id, async (input, foldSignal) => {
+          const folded = await runObservedRunnerAs("compaction", "internal-session", foldRunner, {
+            runtimeSource: request.runtimeSource, model: request.model,
+            effort: active.kind === "codex" || active.kind === "claude-code" ? "low" : request.effort,
+            env: withoutMcpTransportEnv({ ...(request.env ?? process.env) }), locale: request.locale,
+            systemPrompt: input.system, userPrompt: input.user, history: [], backendLabel: "Conversation summary",
+            maxOutputTokens: input.maxOutputTokens, permission: "read", untrustedNoTools: true, judgmentOnly: true, singleUse: true,
+            surfaceGate: "exclude", runPriority: "background", ...(foldSignal ? { signal: foldSignal } : {}),
+          }, { onPartial: () => {}, onStatus: () => {}, onTool: () => {} }, active.kind);
+          if (folded.failure || !folded.text) throw new Error("summary_model_unavailable");
+          return folded.text;
+        });
+      }
       // The recovery clock only reports how long recovery ran (details.elapsedMs): it starts at the first failure, not at the work.
       let recoveryStartedAt: number | null = null;
       const recoveryElapsedMs = () => (recoveryStartedAt == null ? 0 : Date.now() - recoveryStartedAt);
@@ -7332,6 +7376,7 @@ async function runMcpInvocationInContext(
       let requestForRuntime: RunnerRequest = carryRunnerTurnContext(requestForRuntimeBase, {
         ...requestForRuntimeBase,
         history: request.history,
+        ...(request.sessionRows ? { sessionRows: request.sessionRows } : {}),
         runtimeSessionId: request.runtimeSessionId,
         ownerControlInbox,
         images: request.images,

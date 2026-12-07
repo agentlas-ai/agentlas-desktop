@@ -125,9 +125,9 @@ export function runtimeContextWindow(kind: string, model: string | null | undefi
 }
 
 /** A native compaction threshold at the same 80% of the model's window; undefined leaves the runtime's default. */
-export function compactionTokenLimit(kind: string, model: string | null | undefined): number | undefined {
+export function compactionTokenLimit(kind: string, model: string | null | undefined, ratio: number = GENERATION_CONTEXT_RATIO): number | undefined {
   const window = runtimeContextWindow(kind, model);
-  return window ? Math.floor(window * GENERATION_CONTEXT_RATIO) : undefined;
+  return window ? Math.floor(window * ratio) : undefined;
 }
 
 /**
@@ -137,8 +137,9 @@ export function compactionTokenLimit(kind: string, model: string | null | undefi
  * model, stays in charge; a fixed number would be wrong for any model whose real window is smaller. The first `thread/tokenUsage/updated` that reports the window records it
  * (recordObservedContextWindow), and the next spawn derives 80% from that observed number.
  */
-export function nativeCompactionLimit(kind: string, model: string | null | undefined): number | undefined {
-  return compactionTokenLimit(kind, model);
+/** `ratio`: the internal session (internal-session.ts) asks for 60% so the CLI's own compaction is only a backstop behind the host's rotation. */
+export function nativeCompactionLimit(kind: string, model: string | null | undefined, ratio?: number): number | undefined {
+  return compactionTokenLimit(kind, model, ratio);
 }
 
 /**

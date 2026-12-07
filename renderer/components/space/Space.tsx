@@ -503,7 +503,7 @@ const PaneView = memo(function PaneView({ pane, index, across, canOpenNew, focus
       aria-label={copy.paneLabel(index + 1)}
       onPointerDownCapture={() => { if (!focused) updateSpaceLayout((source) => setFocus(source, pane.id)); }}
       onFocusCapture={() => { if (!focused) updateSpaceLayout((source) => setFocus(source, pane.id)); }}>
-      <header className={styles.paneHead} data-space-pane-head={pane.id} inert={cover ? true : undefined}>
+      <header className={styles.paneHead} data-space-pane-head={pane.id} data-covered={cover ? "true" : undefined} inert={cover ? true : undefined}>
         <span className={styles.paneKind} aria-hidden="true">{running.has(active.chatId) ? <span className={styles.running} role="img" aria-label={copy.running} /> : <KindIcon kind={active.kind} group={ok?.group ?? false} names={ok?.names ?? []} agentIds={ok?.agentIds ?? []} />}</span>
         <button type="button" className={styles.paneTitle} aria-haspopup="menu" title={title} data-space-pane-title={pane.id} onClick={open("title")}>
           <span className={styles.paneTitleText}>{title}</span>
@@ -523,7 +523,7 @@ const PaneView = memo(function PaneView({ pane, index, across, canOpenNew, focus
         <button type="button" className={styles.paneIcon} aria-label={copy.paneMenu} aria-haspopup="menu" data-space-pane-menu={pane.id} onClick={open("more")}><IconMoreHorizontal size={15} /></button>
         <button type="button" className={styles.paneIcon} aria-label={`${copy.closePane}: ${title}`} data-space-pane-close={pane.id} onClick={() => onClose(active.chatId)}><IconClose size={15} /></button>
       </header>
-      <div className={styles.body} data-space-chat={active.chatId} data-space-body={pane.id} inert={cover ? true : undefined}>
+      <div className={styles.body} data-space-chat={active.chatId} data-space-body={pane.id} data-covered={cover ? "true" : undefined} inert={cover ? true : undefined}>
         {/* One conversation that fails to draw must not blank the other panes (or the app). */}
         <ErrorBoundary resetKey={active.chatId}>
           <WorkspacePaneProvider value={paneContext}>

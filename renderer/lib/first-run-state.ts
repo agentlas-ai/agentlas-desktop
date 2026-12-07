@@ -23,6 +23,8 @@ export const FIRST_RUN_SCHEMA = 1 as const;
 const KEY_PREFIX = "agentlas.desktop.firstRun.v1";
 /** Same-window request to open the flow (Settings → "Run first-time setup again"). */
 export const FIRST_RUN_OPEN_EVENT = "agentlas:first-run-open";
+/** Same-window request to open the flow again where it stopped (the Work "처음 사용 안내" pill while first run is unfinished). Keeps receipts. */
+export const FIRST_RUN_RESUME_EVENT = "agentlas:first-run-resume";
 
 export const FIRST_RUN_STEPS = ["name", "browser", "ai", "preferences", "mailbox"] as const;
 export type FirstRunStep = (typeof FIRST_RUN_STEPS)[number];

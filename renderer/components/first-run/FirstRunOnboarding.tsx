@@ -43,6 +43,7 @@ import { CredentialImportDialog } from "@/components/connect/CredentialImportDia
 import { ChipGrid, ConnectChip, RUNTIME_CHIPS, RuntimeChip, RuntimeConnectPopup, connectCopy, useRuntimeAuth, type RuntimeChipSpec } from "@/components/connect/RuntimeConnect";
 import {
   FIRST_RUN_OPEN_EVENT,
+  FIRST_RUN_RESUME_EVENT,
   FIRST_RUN_STEPS,
   classifyAudience,
   newFirstRunRecord,
@@ -62,7 +63,7 @@ import { AgentMailOfferCard } from "@/components/one/mail/AgentMailOfferCard";
 import { mailErrorText } from "@/components/one/mail/mailErrorText";
 import { FIRST_RUN_NAME_SUGGESTIONS, FIRST_RUN_PILLS, fieldLines, joinNames, objectParticle, pillText, togglePillInField, withIyo } from "@/lib/first-run-copy";
 import styles from "./FirstRun.module.css";
-import { FirstRunPaywallLayer } from "./FirstRunPaywall";
+import { FirstRunChat } from "@/components/onboarding/FirstRunChat";
 import { Select } from "@/components/Select";
 
 const LEGACY_WORK_TOUR_KEY = "agentlas.work.firstRunOnboarding.v3";
@@ -171,8 +172,14 @@ export function FirstRunGate({ session, children }: { session: AuthSession; chil
       setRecord(reopened);
       setOpen(true);
     };
+    // The Work "처음 사용 안내" pill while first run is unfinished: reopen where it stopped, receipts kept.
+    const onResume = () => {
+      const current = readFirstRunRecord(window.localStorage, fingerprint);
+      if (current && !current.completedAt) { setRecord(current); setOpen(true); }
+    };
     window.addEventListener(FIRST_RUN_OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(FIRST_RUN_OPEN_EVENT, onOpen);
+    window.addEventListener(FIRST_RUN_RESUME_EVENT, onResume);
+    return () => { window.removeEventListener(FIRST_RUN_OPEN_EVENT, onOpen); window.removeEventListener(FIRST_RUN_RESUME_EVENT, onResume); };
   }, [fingerprint]);
 
   if (!checked || checkedFingerprint !== fingerprint) {
@@ -218,20 +225,15 @@ export function FirstRunGate({ session, children }: { session: AuthSession; chil
       </div>
     );
   }
-  // The paywall sits in front of the flow, once per account; everything else is unchanged.
-  return (
-    <FirstRunPaywallLayer key={fingerprint ?? "anonymous"} fingerprint={fingerprint} flowOpen={open && Boolean(record)}>
-      {open && record ? (
-        <FirstRunOnboarding
-          key={fingerprint ?? "anonymous"}
-          fingerprint={fingerprint}
-          record={record}
-          onRecord={setRecord}
-          onClose={(target) => { if (target) setLeavingTo(target); else setOpen(false); }}
-        />
-      ) : children}
-    </FirstRunPaywallLayer>
-  );
+  return open && record ? (
+    <FirstRunChat
+      key={fingerprint ?? "anonymous"}
+      fingerprint={fingerprint}
+      record={record}
+      onRecord={setRecord}
+      onClose={(target) => { if (target) setLeavingTo(target); else setOpen(false); }}
+    />
+  ) : <>{children}</>;
 }
 
 type Copy = ReturnType<typeof makeCopy>;

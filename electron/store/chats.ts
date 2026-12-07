@@ -914,6 +914,7 @@ export function removeChat(id: string): void {
   // swept once at app start (recoverInterruptedLeadRooms), not on every delete: this build makes no new orphans, and the sweep reads
   // seven tables against the whole chat list each time.
   removeChatTree(id);
+  dropInternalSessionOf(id);
 }
 
 /** Removes one chat with everything that goes with it (and, for a room, its member sessions). True when the chat existed. */
@@ -2056,8 +2057,14 @@ export function getLastChatMessage(chatId: string): ChatHistoryEntry | null {
     : null;
 }
 
+/** Forgetting a conversation's rows: the model-side rolling summary, window frame and index of it go too (internal-session.ts, blueprint T3.8). */
+function dropInternalSessionOf(chatId: string): void {
+  try { (require("../runtime/internal-session") as typeof import("../runtime/internal-session")).dropInternalSession(chatId); } catch { /* the summary digest check refuses a stale summary anyway */ } // eslint-disable-line @typescript-eslint/no-require-imports
+}
+
 export function clearChatMessages(chatId: string): void {
   const result = getDb().prepare("DELETE FROM chat_messages WHERE chat_id = ?").run(chatId);
+  dropInternalSessionOf(chatId);
   if (result.changes > 0) emitDesktopStoreChange({ entity: "chat", id: chatId });
 }
 
@@ -2067,6 +2074,7 @@ export function clearChatMessages(chatId: string): void {
  * 이어가는 거짓 성공이 되므로 같은 SQLite transaction으로 처리한다.
  */
 export function clearChatContext(chatId: string): void {
+  dropInternalSessionOf(chatId);
   const db = getDb();
   const clear = db.transaction((targetChatId: string) => {
     // The mark is part of the clear: a conversation whose journal other conversations share would otherwise take the newest

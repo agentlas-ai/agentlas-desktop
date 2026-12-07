@@ -21,6 +21,7 @@ import { nativeStableTurnContextEpoch } from "./continuity";
 import { newestPartialSnapshot } from "./partial-snapshot";
 import { parseMemoryEvents, stripAllMemoryEventBlocks } from "../memory/events";
 import { decideGeneration, runtimeContextWindow, runtimeContextWindowProvenance } from "./session-generation";
+import { evaluateThreadRotation, flushBeforeRotation, internalSessionEnabledForChat, internalSessionStatusLine, planInternalSession, recordThreadObservation } from "./internal-session";
 import { stripGoalWaitDisplayText } from "../long-run/wait-emitter";
 import { stripGoalCompleteMarker, stripStormbreakerContinueMarker } from "../hephaestus/loop-engineering";
 import { stripStaffGuidance } from "../one/owner-prompt";
@@ -964,6 +965,34 @@ export function withAgentContext(runner: Runner, provider: Omit<AgentContextProv
       packet?digest(packet.systemPrompt):NATIVE_CONTEXT_RESUME_KINDS.has(provider.kind)?digest(req.systemPrompt):"",
       policy??null,...(derivedMemoryKey?["derived-memory.v1",derivedMemoryKey]:[])])};
     const bindingKey=agentContextProviderKey(adapter);
+    // Internal session (internal-session.ts, ): between turns - never inside a tool group - a native thread that is
+    // LARGE and whose cache is cold (idle past the provider's cache lifetime, model/effort changed, or the last request mostly
+    // uncached), or that passed the quality ceiling or a native compaction, gives way to a fresh thread seeded from summary + recent
+    // window. A warm cache keeps the thread. The visible chat is untouched; a failed flush keeps the old thread.
+    const internalSessionKey = (generation: number): string => `${req.chatId ?? ""}|${bindingKey}|g${generation}`;
+    if (nativeSessionKey && req.chatId && req.sessionRows && internalSessionEnabledForChat(req.chatId)) {
+      try {
+        const generationNow = store.bindingGeneration(value.identity, adapter);
+        if (generationNow !== null) {
+          const decision = evaluateThreadRotation({ key: internalSessionKey(generationNow), kind: provider.kind,
+            windowTokens: runtimeContextWindow(provider.kind, req.model), model: req.model ?? null, effort: req.effort ?? null });
+          if (decision.rotate) {
+            const flushed = flushBeforeRotation(req.chatId, req.sessionRows);
+            if (!flushed.ok) events.onStatus?.(internalSessionStatusLine(provider.kind, "rotation_aborted", `reason=${flushed.reason}`));
+            else {
+              store.invalidateProvider(value.identity, adapter, generationNow);
+              events.onStatus?.(internalSessionStatusLine(provider.kind, "rotated", `reason=${decision.reason}${decision.reason === "session_cache_cold" ? ` cold=${decision.cold}` : ""}${flushed.extractOnly ? " summary=extract" : ""}`));
+              const chatId = req.chatId, reason = decision.reason;
+              void import("./handoff-facts").then(async ({ collectHostFacts, recordGenerationSwitch }) => {
+                const facts = await collectHostFacts({ chatId, agentId: req.agentId ?? null, runtime: provider.kind, kind: "host-replay",
+                  fromGeneration: generationNow, toGeneration: "next", reason, deliveredHistory: req.sessionRows ? [...req.sessionRows] : [] });
+                recordGenerationSwitch({ chatId, runtime: provider.kind, previousSessionId: `${provider.kind}:${chatId}:g${generationNow}`, reason, facts });
+              }).catch(() => { /* evidence only */ });
+            }
+          }
+        }
+      } catch { /* a concurrent delivery owns the binding: the thread stays, the next turn decides again */ }
+    }
     // A journal refusal here (a busy or unresolved delivery, a replayed turn, a colliding event) precedes every provider send.
     const delivery=(()=>{try{return prepareAgentContextTurn(capability,{turnId,provider:adapter,signal:req.signal,events:contextEvents(req,turnId,bindingKey,[...(req.turnContextStable??[]),...(packet?.stableBlocks??[]),
       ...(nativeSessionKey && req.systemPrompt?.trim() ? [instructionsAckKey(req.systemPrompt)] : [])])});}
@@ -1112,7 +1141,11 @@ export function withAgentContext(runner: Runner, provider: Omit<AgentContextProv
         const coldParts = [...(channelLine ? [coldBootstrapPart("agent-context.channel", ["task", "owner-input"], channelLine, -1)] : []),
           ...(bootstrapReplay?.block ? [coldBootstrapPart("agent-context.checkpoint-replay", ["checkpoint", "goal-revision"], bootstrapReplay.block)] : []), ...originalParts];
         const packet = Object.freeze({
-        history: Object.freeze((bootstrapReplay?.history ?? materializeAgentContextHistory(full, turnId)).map(row => Object.freeze({ ...row,
+        history: Object.freeze(((): readonly ChatHistoryEntry[] => {
+          const seeded = req.sessionRows && req.chatId && internalSessionEnabledForChat(req.chatId)
+            ? planInternalSession({ chatId: req.chatId, rows: req.sessionRows, frame: "renew" }).history : [];
+          return seeded.length > 0 ? seeded : bootstrapReplay?.history ?? materializeAgentContextHistory(full, turnId);
+        })().map(row => Object.freeze({ ...row,
           ...(row.imageDataUrls ? { imageDataUrls: Object.freeze([...row.imageDataUrls]) as unknown as string[] } : {}) }))),
         images: Object.freeze([...materializeAttachments(full.entries, turnId), ...originalImages].map(value => Object.freeze({ ...value }))),
         currentPrompt: originalPrompt, turnContext: renderRunnerTurnContext(coldParts), throughSeq: delivery.throughSeq,
@@ -1123,7 +1156,13 @@ export function withAgentContext(runner: Runner, provider: Omit<AgentContextProv
       const foreignEntries=replayableSnapshot({ entries: delivery.entries }).entries.filter(entry=>entry.producerBinding!==delivery.bindingKey);
       // The prior ceiling is a UTF-8 byte budget, shared by current input
       // and retained observations. Keep whole rows; never fabricate cut JSON.
-      const history=resume?[]:checkpointReplay?.history ?? rawHistory;
+      // Internal session on: a fresh native thread (and every stateless request) is built from the visible rows by the bounded plan
+      // (summary + own words + recent window), never from the whole journal. A new native thread opens a new window frame; stateless
+      // requests keep the frozen frame so their prefix only grows at the end (provider/KV caches keep hitting).
+      const sessionPlan = !resume && req.sessionRows && req.chatId && internalSessionEnabledForChat(req.chatId)
+        ? planInternalSession({ chatId: req.chatId, rows: req.sessionRows, frame: native ? "renew" : "keep" }) : null;
+      if (sessionPlan?.degraded) events.onStatus?.(internalSessionStatusLine(provider.kind, "degraded", `gap_rows=${sessionPlan.gapRows} summary=${sessionPlan.summarySource ?? "none"}`));
+      const history=resume?[]:sessionPlan && sessionPlan.history.length>0?sessionPlan.history:checkpointReplay?.history ?? rawHistory;
       const delta=resume?materializeAgentContextHistory({entries:foreignEntries},turnId).map(row=>`${row.role}: ${row.text}`).join("\n\n"):"";
       const olderImages=materializeAttachments(resume?foreignEntries:snapshot.entries,turnId);
       const known=new Set<string>();
@@ -1239,6 +1278,9 @@ export function withAgentContext(runner: Runner, provider: Omit<AgentContextProv
       if (acknowledged === true) await saveCheckpoint(true, { turnId, outcome: "completed", providerAcknowledged: true });
       // A native session whose last request reached 80% of the model's own window gives way to a new generation for the
       // NEXT turn, seeded from this journal (session-generation.ts, owner 2026-10-13). Background only: nothing on screen.
+      if (nativeKind && acknowledged === true && req.chatId && req.sessionRows)
+        recordThreadObservation(internalSessionKey(delivery.generation), { lastInput: result.contextInputTokens ?? null,
+          lastCached: result.contextCachedInputTokens ?? null, model: req.model ?? null, effort: req.effort ?? null });
       if (stateful && acknowledged === true) {
         // The runtime's own window when it reports one (ACP usage_update size, Claude result.modelUsage contextWindow, Codex
         // tokenUsage modelContextWindow), else what that runtime reported for this model earlier (observed), else the catalog's.

@@ -12,7 +12,7 @@ import { readCodexModelDiscovery } from "./codex-models";
 import { discoverySignInRequired, summarizeDiscovery, unsupportedDiscovery, type DiscoveryOutcome } from "../../shared/model-discovery";
 import { POOL_AUTOPICK_ROLES, RUNTIME_ROLES, type RuntimeRole } from "../../shared/runtime-roles";
 import { reportDiscoveryLoudly , storedResolvedAliases } from "./model-discovery-store";
-import { cliConfiguredDefaultModel } from "./cli-default-model";
+import { cliConfiguredCodexEffort, cliConfiguredDefaultModel } from "./cli-default-model";
 import { registerProbeModels } from "./model-catalog";
 import { LOCAL_RUNTIME_UNKNOWN_WINDOW } from "./session-generation";
 import { ACP_AGENTS, forgetSignedOutAcpModelProbes, probeAcpModelsCached } from "./acp";
@@ -738,6 +738,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     });
   }
   if (cx) {
+    const codexConfiguredEffort = cliConfiguredCodexEffort();
     const codexModels =
       codexDiscoveredModels.length > 0
         ? codexDiscoveredModels
@@ -752,6 +753,9 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
       model: cliModelOf("codex", active, codexModels, "openai"),
       availableModels: codexModels,
       modelDiscovery: discoveryOf("codex", codexModelDiscovery.discovery),
+      // The person's own Codex effort (config.toml) is the runtime's default, not the model catalog's lowest-cost level:
+      // otherwise a turn with no effort picked ran at "low" where their Codex runs at xhigh (cli-default-model.ts).
+      ...(codexConfiguredEffort ? { effort: codexConfiguredEffort } : {}),
       ...allocationAdvertisement({
         catalogKind: "codex",
         live: codexDiscoveredModels,

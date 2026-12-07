@@ -33,6 +33,9 @@ import styles from "./NewChatStart.module.css";
  * moment it is made; with no pick the chips show what the run takes (the orchestrator pool's pick), so nothing is claimed that is not so.
  */
 
+/** The project drop-down's height limit; keep in step with .projectMenu in NewChatStart.module.css. */
+const PROJECT_MENU_PX = 320;
+
 const folderName = (grant: FsPathGrant): string => grant.path.split(/[\\/]/).filter(Boolean).pop() || grant.path;
 
 export function NewChatStart({ projectId: wanted, onStarted }: {
@@ -59,6 +62,17 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
   // A model / effort the person picked on this screen (null = the run takes the pool's pick, which the chips show). Pinned to the chat when it is made.
   const [pickedRuntime, setPickedRuntime] = useState<RuntimeSelection | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const [projectMenuUp, setProjectMenuUp] = useState(false);
+  // The project menu opens downward unless the start screen (which scrolls and clips) has no room for it there and more room above.
+  const toggleProjectMenu = (button: HTMLElement) => {
+    if (menu === "project") { setMenu(null); return; }
+    const box = button.getBoundingClientRect();
+    const host = root.current?.getBoundingClientRect();
+    const below = (host ? host.bottom : window.innerHeight) - box.bottom;
+    const above = box.top - (host ? host.top : 0);
+    setProjectMenuUp(below < PROJECT_MENU_PX + 12 && above > below);
+    setMenu("project");
+  };
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const attempt = useRef(0);
 
@@ -200,30 +214,39 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
         <div className={styles.row}>
           <div className={styles.drops} data-start-menu-area="true">
             <div className={styles.dropWrap}>
-              <button type="button" className={styles.drop} aria-haspopup="menu" aria-expanded={menu === "project"} data-start-project="true" disabled={busy} onClick={() => setMenu(menu === "project" ? null : "project")}>
+              <button type="button" className={styles.drop} aria-haspopup="menu" aria-expanded={menu === "project"} data-start-project="true" disabled={busy} onClick={(event) => toggleProjectMenu(event.currentTarget)}>
                 <IconFolder size={14} /><span className={styles.dropText}>{projectName}</span><IconChevronDown size={13} />
               </button>
               {menu === "project" ? (
-                <div className={styles.menu} role="menu" aria-label={copy.projectLabel}>
-                  {projects === "failed" ? <p className={styles.note} role="alert">{copy.projectsFailed}</p> : null}
-                  {projectList.map((project) => (
-                    <button key={project.id} type="button" role="menuitemradio" aria-checked={project.id === projectId} className={styles.item} data-project-id={project.id}
-                      onClick={() => { pickedHere.current = true; setMakeEmpty(false); setProjectId(project.id); setMenu(null); }}>
-                      <IconFolder size={15} /><span className={styles.itemText}>{project.name}</span>{project.id === projectId ? <IconCheck size={14} /> : null}
+                // New project / Empty project / No project stay fixed on top; only the project list under them scrolls, and the whole
+                // menu is at most PROJECT_MENU_PX tall (it used to grow with every project and ran under the window edge). It opens upward when the
+                // start screen has no room for it below the button.
+                <div className={`${styles.menu} ${styles.projectMenu} ${projectMenuUp ? styles.menuUp : ""}`} role="menu" aria-label={copy.projectLabel} data-start-project-menu={projectMenuUp ? "up" : "down"}>
+                  <div className={styles.menuFixed}>
+                    <button type="button" role="menuitem" className={styles.item} data-start-add-environment="true" onClick={() => { setMenu(null); setEnv({ grant: null, busy: false, error: null }); }}>
+                      <IconPlus size={15} /><span className={styles.itemText}>{copy.newProject}</span>
                     </button>
-                  ))}
-                  {projectList.length ? <div className={styles.rule} role="separator" /> : null}
-                  <button type="button" role="menuitemradio" aria-checked={projectId === null && !makeEmpty} className={styles.item} data-start-no-project="true"
-                    onClick={() => { pickedHere.current = true; setMakeEmpty(false); setProjectId(null); setMenu(null); }}>
-                    <IconCode size={15} /><span className={styles.itemText}>{copy.noProject}</span>{projectId === null && !makeEmpty ? <IconCheck size={14} /> : null}
-                  </button>
-                  <button type="button" role="menuitemradio" aria-checked={projectId === null && makeEmpty} className={styles.item} data-start-empty="true"
-                    onClick={() => { pickedHere.current = true; setMakeEmpty(true); setProjectId(null); setMenu(null); }}>
-                    <IconFolder size={15} /><span className={styles.itemText}>{copy.emptyProject}</span>{projectId === null && makeEmpty ? <IconCheck size={14} /> : null}
-                  </button>
-                  <button type="button" role="menuitem" className={styles.item} data-start-add-environment="true" onClick={() => { setMenu(null); setEnv({ grant: null, busy: false, error: null }); }}>
-                    <IconFolder size={15} /><span className={styles.itemText}>{copy.addEnvironment}</span>
-                  </button>
+                    <button type="button" role="menuitemradio" aria-checked={projectId === null && makeEmpty} className={styles.item} data-start-empty="true"
+                      onClick={() => { pickedHere.current = true; setMakeEmpty(true); setProjectId(null); setMenu(null); }}>
+                      <IconFolder size={15} /><span className={styles.itemText}>{copy.emptyProject}</span>{projectId === null && makeEmpty ? <IconCheck size={14} /> : null}
+                    </button>
+                    <button type="button" role="menuitemradio" aria-checked={projectId === null && !makeEmpty} className={styles.item} data-start-no-project="true"
+                      onClick={() => { pickedHere.current = true; setMakeEmpty(false); setProjectId(null); setMenu(null); }}>
+                      <IconCode size={15} /><span className={styles.itemText}>{copy.noProject}</span>{projectId === null && !makeEmpty ? <IconCheck size={14} /> : null}
+                    </button>
+                  </div>
+                  {projectList.length || projects === "failed" ? <div className={styles.rule} role="separator" /> : null}
+                  {projectList.length || projects === "failed" ? (
+                    <div className={styles.menuScroll} data-start-project-list="true">
+                      {projects === "failed" ? <p className={styles.note} role="alert">{copy.projectsFailed}</p> : null}
+                      {projectList.map((project) => (
+                        <button key={project.id} type="button" role="menuitemradio" aria-checked={project.id === projectId} className={styles.item} data-project-id={project.id}
+                          onClick={() => { pickedHere.current = true; setMakeEmpty(false); setProjectId(project.id); setMenu(null); }}>
+                          <IconFolder size={15} /><span className={styles.itemText}>{project.name}</span>{project.id === projectId ? <IconCheck size={14} /> : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

@@ -1996,7 +1996,7 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
     // A run of a Goal (its final carries the Goal's result binding) rings when the Goal stops, not at every run's end. Any other
     // final of the conversation is newer than a held one and rings as it always did.
     const heldGoalId = heldGoalOfFinal(chatId, event);
-    if (heldGoalId) { goalHold.hold(heldGoalId, runId, chatId, asksOwner); return; }
+    if (heldGoalId) { goalHold.hold(heldGoalId, runId, chatId, asksOwner, threadNoticeWords(chatId, event)); return; }
     // A final that is only a step (the owner already queued a message or a steer for this conversation) does not ring: the run that follows ends with the result that does. Machine state only; any doubt rings.
     try { if (!resultIsLast({ queuedOwnerSend: hasQueuedOwnerChatSend(getDb(), chatId), queuedOwnerSteer: hasQueuedOwnerSteer(chatId) })) return; } catch { /* the result rings */ }
     goalHold.supersede(chatId);
@@ -3696,12 +3696,12 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
               return asJsonValue({closed:true},request.method);
             }
             if(request.method==='chat.file.open'){
-              const params=guardedParams(request,['chatId','messageId','ordinal','name','transferId','parentChatId','dispatchId','runId']);
+              const params=guardedParams(request,['chatId','messageId','ordinal','name','transferId','parentChatId','dispatchId','runId','relative']);
               const hasDispatch=['parentChatId','dispatchId','runId'].some(key=>params[key]!==undefined);
               const dispatch=hasDispatch?{parentChatId:requiredIdentifier(params,'parentChatId'),dispatchId:requiredIdentifier(params,'dispatchId'),runId:requiredIdentifier(params,'runId')}:undefined;
               const ordinal=optionalInteger(params,'ordinal',0,10000);
               if(ordinal===undefined)throw new TypeError('ordinal is required');
-              return asJsonValue(transfers.openFile(principal,requiredIdentifier(params,'chatId'),requiredIdentifier(params,'messageId'),ordinal,requiredBoundedString(params,'name',256),requiredIdentifier(params,'transferId',/^[0-9a-f]{64}$/),dispatch),request.method);
+              return asJsonValue(transfers.openFile(principal,requiredIdentifier(params,'chatId'),requiredIdentifier(params,'messageId'),ordinal,requiredBoundedString(params,'name',256),requiredIdentifier(params,'transferId',/^[0-9a-f]{64}$/),dispatch,params.relative===undefined?undefined:requiredBoundedString(params,'relative',1024)),request.method);
             }
             const params=guardedParams(request,request.method==='chat.file.chunk'?['transferId','offset']:['transferId']);
             const id=requiredIdentifier(params,'transferId',/^[0-9a-f]{64}$/);

@@ -9,6 +9,10 @@ import { agentFace } from "@shared/agent-face";
 import { agentFaceLookSrc } from "@/lib/agent-default-look";
 import { AgentAppearanceImage } from "./agent-workspace/AgentAppearancePicker";
 
+/** At or under this size a default face is zoomed onto its character (see `zoomLook`). */
+const LOOK_ZOOM_MAX_PX = 48;
+const LOOK_ZOOM: CSSProperties = { transform: "scale(1.5)", transformOrigin: "50% 59%" };
+
 export function AgentAvatar({
   name,
   seedName,
@@ -33,6 +37,10 @@ export function AgentAvatar({
   useEffect(() => { setFailedSrc(null); }, [lookSrc]);
   const showLook = !!lookSrc && failedSrc !== lookSrc;
   const initial = (name?.trim()?.[0] ?? "?").toUpperCase();
+  // A default face is a painted 512px scene with the character in the middle. Shrunk to a list size it read as noise (
+  // "can't tell what the picture is"), so at list sizes the picture is zoomed onto the character: 1.5x about a point a little below the
+  // centre (the crop's centre lands 3% under the picture's centre; origin = (1.5 x 0.53 - 0.5) / 0.5 = 59%). Large sizes keep the whole scene.
+  const zoomLook = size <= LOOK_ZOOM_MAX_PX;
   const style: CSSProperties = {
     width: size,
     height: size,
@@ -46,11 +54,13 @@ export function AgentAvatar({
     fontWeight: 600,
     fontSize: Math.max(11, Math.floor(size * 0.42)),
     flexShrink: 0,
+    overflow: showLook && !appearance ? "hidden" : undefined,
   };
   return (
     <span style={style}>
       {appearance ? <AgentAppearanceImage value={appearance} size={size} fill />
-        : showLook ? <img src={lookSrc} alt="" width={size} height={size} draggable={false} style={{ display: "block", width: size, height: size, borderRadius: "50%", objectFit: "cover" }} onError={() => setFailedSrc(lookSrc)} />
+        : showLook ? <img src={lookSrc} alt="" width={size} height={size} draggable={false} data-face-look={zoomLook ? "zoom" : "full"}
+            style={{ display: "block", width: size, height: size, borderRadius: "50%", objectFit: "cover", ...(zoomLook ? LOOK_ZOOM : null) }} onError={() => setFailedSrc(lookSrc)} />
         : initial}
     </span>
   );

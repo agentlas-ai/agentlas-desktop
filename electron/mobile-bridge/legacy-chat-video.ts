@@ -16,6 +16,8 @@ import { CHAT_FILE_MIME, chatFileSourceText, chatFileTokenAt, isChatFileNetworkP
 // TTL (an open video transfer): at the limit the transfer closes (closeOwned) and its later chunk requests are refused; the phone has to open a new transfer.
 const MAX_BYTES = CHAT_VIDEO_MAX_BYTES, MAX_MESSAGE_BYTES = 4 * 1024 * 1024, TTL = 10 * 60_000;
 const CHAT_VIDEO_CHUNK_BYTES = 1024 * 1024;
+/** A picture a document names relative to itself: a phone draws it inline, so a larger one is refused (the phone shows its one failure line). */
+const CHAT_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
 type ChatVideoPrincipal = { deviceId:string; connectionId:string };
 const MIME: Record<string,string> = {".mp4":"video/mp4", ".mov":"video/quicktime", ".m4v":"video/x-m4v", ".webm":"video/webm", ".ogv":"video/ogg"};
 const sha = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
@@ -179,7 +181,9 @@ export class LegacyChatVideoTransfers {
    * source text the history projection used), bound to the file name the phone's link carried. Opened only when the desktop's own
    * chat-assets judgement admits it. Nothing is listed first; the transfer starts here.
    */
-  openFile(principal:ChatVideoPrincipal,chatId:string,messageId:string,ordinal:number,name:string,id:string,dispatch?:LegacyDispatchScope):{transferId:string;expiresAt:number;name:string;size:number;mediaType:string} {
+  openFile(principal:ChatVideoPrincipal,chatId:string,messageId:string,ordinal:number,name:string,id:string,dispatch?:LegacyDispatchScope,relative?:string):{transferId:string;expiresAt:number;name:string;size:number;mediaType:string} {
+    // A picture a document names by a path RELATIVE to itself (`![x](assets/a.png)` inside an opened .md): the document is still the message's n-th token (so the phone cannot name a file the answer did not), and the picture is resolved next to it. No name-only fallback: it would send the document again.
+    if(relative!==undefined)return this.openFileByToken(principal,chatId,messageId,ordinal,name,id,dispatch,relative);
     // The message's own path token first (the existing behaviour, untouched). Only when the message gives no such file (no token at that ordinal, a token of another name, or a named file that is not there) the phone's `name` is looked for as a
     // DIRECT child of this Work chat's own output folder (ownOutputFile): the answer of a Work often says only "파일: a.md".
     try { return this.openFileByToken(principal,chatId,messageId,ordinal,name,id,dispatch); }
@@ -234,7 +238,7 @@ export class LegacyChatVideoTransfers {
       throw error}
     return {transferId:id,expiresAt:candidate.expires,name:path.basename(filename),size:Number(stat.size),mediaType:mime};
   }
-  private openFileByToken(principal:ChatVideoPrincipal,chatId:string,messageId:string,ordinal:number,name:string,id:string,dispatch?:LegacyDispatchScope):{transferId:string;expiresAt:number;name:string;size:number;mediaType:string} {
+  private openFileByToken(principal:ChatVideoPrincipal,chatId:string,messageId:string,ordinal:number,name:string,id:string,dispatch?:LegacyDispatchScope,relative?:string):{transferId:string;expiresAt:number;name:string;size:number;mediaType:string} {
     this.assertCurrent(principal);this.fence.assertOpen(principal,id);if(this.disposed)throw Error('legacy_video_unavailable');
     if(this.transfers.has(id) || this.transfers.size>=4 || [...this.transfers.values()].some(t=>t.candidate.principal.deviceId===principal.deviceId))throw new ChatFileRefusal('chat_file_busy');
     const assertChat=this.captureChat?.(chatId) ?? (()=>{});assertChat();
@@ -249,8 +253,15 @@ export class LegacyChatVideoTransfers {
     let requested=token.path;
     if(requested==='~'||requested.startsWith('~/'))requested=path.join(os.homedir(),requested.slice(1));
     if(!path.isAbsolute(requested) || /[\u0000-\u001f]/.test(requested))throw new ChatFileRefusal('chat_file_not_openable');
+    if(relative!==undefined){
+      // Next to the document (or absolute), never outside the folders the desktop admits for this chat (authorizePath below and the root check decide; "../" that leaves them is refused there). Only a picture, and a bounded one.
+      if(typeof relative!=='string' || !relative || [...relative].length>1024 || /[\u0000-\u001f\u007f-\u009f]/.test(relative) || /^[A-Za-z][A-Za-z0-9+.-]+:/.test(relative) || relative.startsWith('\\'))throw new ChatFileRefusal('chat_file_not_openable');
+      // An absolute path (or ~/) is judged by the same folder checks below, exactly as a path the answer itself names.
+      const target=relative==='~'||relative.startsWith('~/')?path.join(os.homedir(),relative.slice(1)):relative;
+      requested=path.resolve(path.dirname(path.resolve(requested)),target);
+    }
     const mime=CHAT_FILE_MIME[path.extname(requested).toLowerCase()];
-    if(!mime)throw new ChatFileRefusal('chat_file_type_unsupported');
+    if(!mime || (relative!==undefined && !mime.startsWith('image/')))throw new ChatFileRefusal('chat_file_type_unsupported');
     // The desktop's own judgement comes first and decides existence too: nothing is stat-ed outside what it admits. "Gone" is told from
     // "not admitted" by the machine marker on the error (FsAccessDeniedError.reason, or ENOENT), never by its sentence.
     let filename:string;
@@ -265,7 +276,7 @@ export class LegacyChatVideoTransfers {
     try{stat=fs.lstatSync(filename,{bigint:true})}catch{throw new ChatFileRefusal('chat_file_missing')}
     // An empty file opens; a hard-linked one (another name may reach outside the folders) does not.
     if(!stat.isFile() || stat.isSymbolicLink() || stat.nlink!==1n || fs.realpathSync.native(filename)!==filename)throw new ChatFileRefusal('chat_file_not_openable');
-    if(stat.size>BigInt(MAX_BYTES))throw new ChatFileRefusal('chat_file_too_large');
+    if(stat.size>BigInt(relative!==undefined ? CHAT_IMAGE_MAX_BYTES : MAX_BYTES))throw new ChatFileRefusal('chat_file_too_large');
     const candidate:Candidate={principal:{...principal},listId:id,chatId,messageId,...(dispatch?{dispatch:{...dispatch}}:{}),messageHash:sha(source),fileSource:true,workspaceInput:row.workspaceInput,root:{...root},filename,relative:rel,mime,identity:identity(stat),expires:this.now()+TTL,assertChat};
     try{this.start(principal,candidate,id)}catch(error){
       if(error instanceof Error && error.message==='legacy_video_changed')throw new ChatFileRefusal('chat_file_changed');

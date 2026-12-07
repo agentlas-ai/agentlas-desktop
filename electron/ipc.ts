@@ -102,6 +102,7 @@ import { tryAcquireRuntimeMaintenance } from "./runtime/run-slots";
 import { clearModelCache, listRuntimeModels } from "./runtime/providers";
 import { readCustomBaseUrl } from "./runtime/custom-base-url";
 import { fireRunAlert, getRunAlerts, setRunAlerts, windowWatched } from "./run-alerts";
+import { adviseCliRepair } from "./runtime/cli-repair-advisor";
 import { installCli, openCliLogin, updateCli, type InstallableCli, type ManageableCli } from "./runtime/install-cli";
 import { forgetRuntimeSignIn } from "./runtime/runtime-cooldown";
 import { defaultRuntimeConnector, probeAllRuntimeAuth, probeRuntimeAuthCached, setRuntimeConnectEmitter } from "./runtime/runtime-connect";
@@ -557,7 +558,7 @@ import {
 } from "./store/tasks";
 import { setOneSelfAvatarImage } from "./one/avatar";
 import { mutateOneTaskArchive, searchOneHistory } from "./one/search";
-import { importExternalCliSession, listExternalCliSessions } from "./external-cli-sessions";
+import { discoverExternalCliFolders, importExternalCliFolders, importExternalCliSession, listExternalCliSessions } from "./external-cli-sessions";
 import {
   resolveOneRequestIntent,
 } from "./one/judged-request-intent";
@@ -3166,6 +3167,11 @@ export function registerIpcHandlers(): void {
     (await import("./agents/hephaestus-sync")).importHeldLocalAgent(typeof ref === "string" ? ref : ""));
   // Agentlas 2.0 Dashboard cards / Agents "rooms" tab / pending trace cleanup after an agent is removed (renderer-only reads).
   registerAgentSurfaceIpc(ipcMain, getDb);
+  ipcMain.handle("agents:legacyStructures", async () => (await import("./agents/legacy-structures")).listLegacyStructures());
+  ipcMain.handle("agents:convertLegacyStructure", async (_e, id: unknown, type: unknown) =>
+    (await import("./agents/legacy-structures")).convertLegacyStructure(typeof id === "string" ? id : "", type === "team" ? "team" : type === "firm" ? "firm" : ("" as never)));
+  ipcMain.handle("agents:deleteLegacyStructure", async (_e, id: unknown, type: unknown) =>
+    (await import("./agents/legacy-structures")).deleteLegacyStructure(typeof id === "string" ? id : "", type === "team" ? "team" : type === "firm" ? "firm" : ("" as never)));
   registerAppControlDomainIpc(ipcMain, "agents:exact-bindings", () => listInstalledAgentHubBindings());
   registerAppControlDomainIpc(ipcMain, "agents:borrowed-ontology-graph", (profileId: string) =>
     getBorrowedAgentOntologyGraph(profileId));
@@ -3284,6 +3290,8 @@ export function registerIpcHandlers(): void {
     return seed;
   });
   registerAppControlDomainIpc(ipcMain, "runtime:installCli", (kind: InstallableCli) => installCli(kind));
+  // First-run chat repair helper: one read-only, no-tools model call (Agentlas Light's free allowance first, then a signed-in CLI).
+  registerAppControlDomainIpc(ipcMain, "runtime:adviseCliRepair", (input: unknown) => adviseCliRepair(input));
   ipcMain.handle("runtime:openCliLogin", async (_e, kind: ManageableCli) => {
     // 로그인 터미널을 여는 시점에 감지/사용량 캐시를 즉시 무효화 — 로그인 완료가
     // watchRecovery 폴링(및 그 이후 일반 폴링)에 재시작 없이 바로 반영되게 한다.
@@ -5071,6 +5079,11 @@ export function registerIpcHandlers(): void {
     }));
   registerAppControlDomainIpc(ipcMain, "externalCliSessions:importToProject", (input: unknown) =>
     importExternalCliSession(input as Parameters<typeof importExternalCliSession>[0]));
+  registerAppControlDomainIpc(ipcMain, "externalCliSessions:discoverFolders", () => discoverExternalCliFolders());
+  registerAppControlDomainIpc(ipcMain, "externalCliSessions:importFolders", (input: unknown) =>
+    importExternalCliFolders(input as Parameters<typeof importExternalCliFolders>[0], {
+      onProjectCreated: (project) => { if (project.folderPath) void seedProjectMapInBackground(project.folderPath, project.name); },
+    }));
   registerAppControlDomainIpc(ipcMain, "tasks:createProject", (input: { projectId: string; title?: string }): CanonicalTaskWorkTarget => {
     if (!input || typeof input.projectId !== "string" || !input.projectId.trim()) {
       throw new TypeError("Project is required");

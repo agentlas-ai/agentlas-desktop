@@ -281,11 +281,13 @@ export async function prepareRotationHandoff(input: {
   kind?: HandoffKind; fromGeneration?: number | string | null; toGeneration?: number | string | null;
   health?: ThreadHealth | null; reportedInputTokens?: number | null; agentId?: string | null; goalId?: string | null;
   toolchain?: HostFactsInput["toolchain"]; sources?: HostFactsSources;
+  /** A history already bounded by internal-session.ts (summary + own words + recent window): used as is instead of the last-12-messages bound. */
+  preBounded?: ChatHistoryEntry[];
 }): Promise<{ history: ChatHistoryEntry[]; facts: HostFacts }> {
   const facts = await collectHostFacts({ chatId: input.chatId, agentId: input.agentId, runtime: input.runtime, kind: input.kind ?? "host-replay",
     fromGeneration: input.fromGeneration ?? input.previousThreadId, toGeneration: input.toGeneration ?? "next", reason: input.reason,
     deliveredHistory: input.history, goalId: input.goalId, toolchain: input.toolchain, sources: input.sources });
   recordGenerationSwitch({ chatId: input.chatId, runtime: input.runtime, previousSessionId: input.previousThreadId, reason: input.reason,
     facts, health: input.health, reportedInputTokens: input.reportedInputTokens });
-  return { history: historyWithHostFacts(boundHandoffHistory(input.history), renderHostFacts(facts)), facts };
+  return { history: historyWithHostFacts(input.preBounded ?? boundHandoffHistory(input.history), renderHostFacts(facts)), facts };
 }

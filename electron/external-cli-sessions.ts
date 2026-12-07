@@ -4,6 +4,12 @@ import os from "node:os";
 import path from "node:path";
 
 import type {
+  ExternalCliFolderDiscovery,
+  ExternalCliFolderImportInput,
+  ExternalCliFolderImportResult,
+  ExternalCliFolderImportRow,
+  ExternalCliFolderSummary,
+  Project,
   ExternalCliSessionImportInput,
   ExternalCliSessionSummary,
   CanonicalTaskWorkTarget,
@@ -11,7 +17,7 @@ import type {
 } from "../shared/types";
 import { createChat, createProjectWorkChat, getChat, setChatRuntimeSelection, setChatWorkingFolder } from "./store/chats";
 import { ensureCanonicalTaskForChat, getCanonicalTaskForChat } from "./store/tasks";
-import { getProject } from "./store/projects";
+import { createProject, getProject, listProjects } from "./store/projects";
 import { getDb } from "./store/db";
 import { readJsonLines } from "./runtime/json-lines";
 import { emitDesktopStoreChange } from "./store/change-bus";
@@ -381,4 +387,145 @@ export async function importExternalCliSession(
   const task = getCanonicalTaskForChat(chat.id);
   if (!stored || !task) throw new Error("Imported session could not be opened as project work");
   return { taskId: task.id, chatId: stored.id, title: stored.title };
+}
+
+
+// ── First-run onboarding: folders ────────────────────────────────────────────────────────────────────────────────────
+// The onboarding chat needs "which folders did I use Claude Code / Codex in", but list() is per project and hides raw
+// paths. These two functions give the renderer folder summaries keyed by an opaque hash; the path never leaves Main,
+// and import only runs for keys the person approved (Main re-derives the path from its own scan).
+
+const MAX_FOLDERS_LISTED = 100;
+const DEFAULT_SESSIONS_PER_FOLDER = 20;
+
+function folderKeyOf(resolvedPath: string): string {
+  return `folder:${createHash("sha256").update(resolvedPath).digest("hex")}`;
+}
+
+interface FolderBucket {
+  folderKey: string;
+  resolved: string;
+  label: string;
+  sessions: ExternalCliSessionSummary[];
+  providers: Set<Provider>;
+}
+
+function isDirectory(target: string): boolean {
+  try {
+    return fs.statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Home itself, the filesystem root and a drive root are never offered as a project. */
+function isTooBroad(resolved: string, homeDir: string): boolean {
+  const parsed = path.parse(resolved);
+  return resolved === parsed.root || resolved === resolvedLocalPath(homeDir);
+}
+
+async function scanFolderBuckets(homeDir: string): Promise<Map<string, FolderBucket>> {
+  const parsed = await mapLimited(sourceFiles(homeDir), 6, async (source) => {
+    try {
+      return await parseSession(source, false);
+    } catch {
+      return null;
+    }
+  });
+  const buckets = new Map<string, FolderBucket>();
+  for (const row of parsed) {
+    if (!row || !row.cwd) continue;
+    const resolved = resolvedLocalPath(row.cwd);
+    const key = folderKeyOf(resolved);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { folderKey: key, resolved, label: path.basename(resolved) || resolved, sessions: [], providers: new Set() };
+      buckets.set(key, bucket);
+    }
+    bucket.sessions.push(row.summary);
+    bucket.providers.add(row.summary.provider);
+  }
+  for (const bucket of buckets.values()) {
+    bucket.sessions.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+  }
+  return buckets;
+}
+
+function projectForFolder(resolved: string): Project | null {
+  return listProjects().find((project) => project.folderPath && resolvedLocalPath(project.folderPath) === resolved) ?? null;
+}
+
+export async function discoverExternalCliFolders(options?: { homeDir?: string }): Promise<ExternalCliFolderDiscovery> {
+  const homeDir = options?.homeDir ?? os.homedir();
+  const buckets = await scanFolderBuckets(homeDir);
+  const rows: ExternalCliFolderSummary[] = [];
+  let totalSessions = 0;
+  for (const bucket of buckets.values()) {
+    if (isTooBroad(bucket.resolved, homeDir)) continue;
+    totalSessions += bucket.sessions.length;
+    rows.push({
+      folderKey: bucket.folderKey,
+      label: bucket.label,
+      sessionCount: bucket.sessions.length,
+      lastUsedAt: bucket.sessions[0]?.updatedAt ?? new Date(0).toISOString(),
+      providers: [...bucket.providers].sort(),
+      exists: isDirectory(bucket.resolved),
+      alreadyProject: projectForFolder(bucket.resolved) !== null,
+    });
+  }
+  rows.sort((left, right) => Date.parse(right.lastUsedAt) - Date.parse(left.lastUsedAt));
+  return { folders: rows.slice(0, MAX_FOLDERS_LISTED), totalFolders: rows.length, totalSessions };
+}
+
+export async function importExternalCliFolders(
+  input: ExternalCliFolderImportInput,
+  options?: { homeDir?: string; onProjectCreated?: (project: Project) => void },
+): Promise<ExternalCliFolderImportResult> {
+  const keys = Array.isArray(input?.folderKeys)
+    ? [...new Set(input.folderKeys.filter((key): key is string => typeof key === "string" && /^folder:[a-f0-9]{64}$/.test(key)))].slice(0, MAX_FOLDERS_LISTED)
+    : [];
+  if (keys.length === 0) throw new TypeError("At least one folder is required");
+  const perFolder = Math.min(Math.max(Math.floor(Number(input?.maxSessionsPerFolder)) || DEFAULT_SESSIONS_PER_FOLDER, 1), 30);
+  const homeDir = options?.homeDir ?? os.homedir();
+  const buckets = await scanFolderBuckets(homeDir);
+  const out: ExternalCliFolderImportRow[] = [];
+  for (const key of keys) {
+    const bucket = buckets.get(key);
+    const row: ExternalCliFolderImportRow = { folderKey: key, label: bucket?.label ?? "", projectId: null, createdProject: false, imported: 0, skipped: 0, failed: 0, reason: null };
+    out.push(row);
+    if (!bucket) { row.reason = "unknown_folder"; continue; }
+    if (isTooBroad(bucket.resolved, homeDir)) { row.reason = "too_broad"; continue; }
+    if (!fs.existsSync(bucket.resolved)) { row.reason = "missing_folder"; continue; }
+    if (!isDirectory(bucket.resolved)) { row.reason = "not_directory"; continue; }
+    let project = projectForFolder(bucket.resolved);
+    if (!project) {
+      try {
+        project = createProject({ name: bucket.label, sourceType: "local", folderPath: bucket.resolved });
+        row.createdProject = true;
+        options?.onProjectCreated?.(project);
+      } catch {
+        row.reason = "project_failed";
+        continue;
+      }
+    }
+    row.projectId = project.id;
+    for (const session of bucket.sessions.slice(0, perFolder)) {
+      // Running onboarding twice must not copy the same conversation twice: import sets the chat's title and
+      // updated_at from the session summary, so the same pair in this project means it is already here.
+      const present = getDb()
+        .prepare("SELECT 1 AS hit FROM chats WHERE project_id = ? AND title = ? AND updated_at = ? LIMIT 1")
+        .get(project.id, session.title, session.updatedAt) as { hit?: number } | undefined;
+      if (present) { row.skipped += 1; continue; }
+      try {
+        await importExternalCliSession({ sourceKey: session.sourceKey, projectId: project.id, originSurface: "work" }, { homeDir });
+        row.imported += 1;
+      } catch (error) {
+        if (process.env.AGENTLAS_DEBUG_ONBOARDING) console.error("[onboarding-import]", error);
+        row.failed += 1;
+      }
+    }
+    if (bucket.sessions.length === 0) row.reason = "no_sessions";
+    else if (row.failed > 0) row.reason = "some_sessions_failed";
+  }
+  return { folders: out };
 }

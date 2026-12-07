@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { ProjectSidebar } from "./ProjectSidebar";
 import { ProjectSettingsHost } from "./ProjectSettingsHost";
+import { LegacyStructuresHost } from "./LegacyStructuresHost";
 import { MenuBridge } from "./MenuBridge";
 import { ipc } from "@/lib/ipc";
 import { SideNav } from "./SideNav";
@@ -26,7 +27,7 @@ import { BuildDoneToast } from "./BuildDoneToast";
 import { BrowserActionApprovalSheet } from "./BrowserActionApprovalSheet";
 import { AskUserSheet } from "./AskUserSheet";
 import { ToolApprovalSheet } from "./ToolApprovalSheet";
-import { WorkFirstRunOnboarding } from "./WorkFirstRunOnboarding";
+import { OnboardingChat } from "./onboarding/OnboardingChat";
 import { announceHubBookmarkChange } from "@/lib/hub-bookmark-events";
 import { useDismissibleLayer } from "@/lib/use-dismissible-layer";
 import {
@@ -265,10 +266,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
         <div hidden={telegramOpen} style={{display:telegramOpen ? "none" : "contents"}}><ProjectSettingsHost onVisibilityChange={setProjectSettingsOpen} /></div>
         <TelegramDialogHost />
+        <LegacyStructuresHost />
       </main>
       <PageTour pathname={pathname} autoOpenSuspended={pageTourAutoOpenSuspended} />
       {pathname.startsWith("/dashboard") && (
-        <WorkFirstRunOnboarding onVisibilityChange={setWorkFirstRunVisible} />
+        <OnboardingChat onVisibilityChange={setWorkFirstRunVisible} />
       )}
       <AttentionCoveredSwitcherDot pathname={pathname} locale={locale === "ko" ? "ko" : "en"} />
       <BuildDoneToast />

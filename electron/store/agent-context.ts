@@ -354,6 +354,11 @@ export function createAgentContextStore(getDb: () => Database.Database) {
   }
   /** A host-validated reconciliation changes adapter generation, never replays
    * a tool. Pending/uncertain data remains retained for inspection. */
+  /** The current generation of this conversation's binding for a provider, or null when it has none yet (internal-session.ts reads it before a turn). */
+  function bindingGeneration(identity: AgentContextIdentity, provider: AgentContextProvider): number | null {
+    const row=getDb().prepare("SELECT generation FROM agent_context_bindings WHERE context_key=? AND binding_key=?").get(agentContextKey(identity),agentContextProviderKey(provider)) as {generation:number}|undefined;
+    return row?.generation ?? null;
+  }
   function invalidateProvider(identity: AgentContextIdentity, provider: AgentContextProvider, expectedGeneration: number): void {
     const db=getDb(),key=agentContextKey(identity),binding=agentContextProviderKey(provider);
     db.transaction(()=>{
@@ -385,5 +390,5 @@ export function createAgentContextStore(getDb: () => Database.Database) {
     }
     return max;
   }
-  return {adoptPriorHead,adoptPriorHeadReport,read,readRange,readSource,readHead,acknowledgedStableBlockHashes,append,beginDelivery,readPendingDelivery,readOpenPendingDelivery,openDeliveryTurnId,hasEvent,chatTookTurn,acknowledgeDelivery,markDeliveryUncertain,invalidateProvider,maxTurnOrdinal};
+  return {adoptPriorHead,adoptPriorHeadReport,read,readRange,readSource,readHead,acknowledgedStableBlockHashes,append,beginDelivery,readPendingDelivery,readOpenPendingDelivery,openDeliveryTurnId,hasEvent,chatTookTurn,acknowledgeDelivery,markDeliveryUncertain,invalidateProvider,bindingGeneration,maxTurnOrdinal};
 }

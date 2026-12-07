@@ -462,6 +462,9 @@ const api: AgentlasIpc = {
     roomStats: () => ipcRenderer.invoke("agents:room-stats"),
     rooms: (agentId: string) => ipcRenderer.invoke("agents:rooms", agentId),
     forgetPending: () => ipcRenderer.invoke("agents:forget-pending"),
+    legacyStructures: () => ipcRenderer.invoke("agents:legacyStructures"),
+    convertLegacyStructure: (id: string, type: "firm" | "team") => ipcRenderer.invoke("agents:convertLegacyStructure", id, type),
+    deleteLegacyStructure: (id: string, type: "firm" | "team") => ipcRenderer.invoke("agents:deleteLegacyStructure", id, type),
     borrowedOntologyGraph: (profileId: string) =>
       ipcRenderer.invoke("agents:borrowed-ontology-graph", profileId),
     setBookmark: (agentId: string, bookmarked: boolean) =>
@@ -519,6 +522,8 @@ const api: AgentlasIpc = {
       ipcRenderer.invoke("runtime:setActive", selection),
     installCli: (kind: "claude-code" | "codex" | "kimi" | "grok") =>
       ipcRenderer.invoke("runtime:installCli", kind),
+    adviseCliRepair: (input: { stage: "install" | "login"; cli: string; os: "darwin" | "win32" | "linux" | "unknown"; reasonCode?: string | null; message?: string | null; log: string[]; locale: "ko" | "en"; attempted?: string[] }) =>
+      ipcRenderer.invoke("runtime:adviseCliRepair", input),
     openCliLogin: (kind: "claude-code" | "codex" | "antigravity" | "kimi" | "grok") =>
       ipcRenderer.invoke("runtime:openCliLogin", kind),
     updateCli: (kind: "claude-code" | "codex" | "antigravity" | "kimi" | "grok") =>
@@ -1009,6 +1014,8 @@ const api: AgentlasIpc = {
   externalCliSessions: {
     list: (input) => ipcRenderer.invoke("externalCliSessions:list", input),
     importToProject: (input) => ipcRenderer.invoke("externalCliSessions:importToProject", input),
+    discoverFolders: () => ipcRenderer.invoke("externalCliSessions:discoverFolders"),
+    importFolders: (input) => ipcRenderer.invoke("externalCliSessions:importFolders", input),
   },
   tasks: {
     createProject: (input) => ipcRenderer.invoke("tasks:createProject", input),

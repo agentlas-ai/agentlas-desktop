@@ -29,12 +29,14 @@ export interface ThreadHealth {
   compactions: number;
   /** 가장 최근 턴의 마지막 모델 호출 입력 토큰(캐시 읽기 포함). */
   lastInputTokens: number | null;
+  /** The cached part of lastInputTokens (internal-session.ts reads it for cache-aware rotation); null when the runtime did not report it. */
+  lastCachedInputTokens?: number | null;
   maxInputTokens: number | null;
   observedAt: string;
 }
 
 /** Why a thread gave way (session-generation.ts; owner 2026-10-13: 80% of the model window, no fixed thresholds). */
-export type RotationReason = "context_ratio" | "resume_failed" | "context_overflow";
+export type RotationReason = "context_ratio" | "resume_failed" | "context_overflow" | "session_ceiling" | "session_cache_cold" | "session_compaction";
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 
@@ -91,13 +93,13 @@ export function readThreadHealth(threadId: string): ThreadHealth | null {
     const v = JSON.parse(raw) as Partial<ThreadHealth>;
     if (v.threadId !== threadId) return null;
     return { threadId, turns: Number(v.turns) || 0, compactions: Number(v.compactions) || 0,
-      lastInputTokens: num(v.lastInputTokens), maxInputTokens: num(v.maxInputTokens),
+      lastInputTokens: num(v.lastInputTokens), lastCachedInputTokens: num(v.lastCachedInputTokens), maxInputTokens: num(v.maxInputTokens),
       observedAt: typeof v.observedAt === "string" ? v.observedAt : "" };
   } catch { return null; }
 }
 
 /** 완료된 턴 하나를 스레드 건강 기록에 더한다. 실패해도 턴에는 영향이 없다. */
-export function recordThreadTurn(threadId: string, obs: { lastInputTokens: number | null; compactions: number }): void {
+export function recordThreadTurn(threadId: string, obs: { lastInputTokens: number | null; lastCachedInputTokens?: number | null; compactions: number }): void {
   try {
     const prev = readThreadHealth(threadId);
     const last = num(obs.lastInputTokens);
@@ -106,6 +108,7 @@ export function recordThreadTurn(threadId: string, obs: { lastInputTokens: numbe
       turns: (prev?.turns ?? 0) + 1,
       compactions: (prev?.compactions ?? 0) + Math.max(0, Math.floor(obs.compactions)),
       lastInputTokens: last ?? prev?.lastInputTokens ?? null,
+      lastCachedInputTokens: last !== null ? num(obs.lastCachedInputTokens) : prev?.lastCachedInputTokens ?? null,
       maxInputTokens: Math.max(prev?.maxInputTokens ?? 0, last ?? 0) || null,
       observedAt: new Date().toISOString(),
     };

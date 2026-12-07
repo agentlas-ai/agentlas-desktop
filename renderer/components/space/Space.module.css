@@ -115,3 +115,5 @@
 
 /* ---- the New chat start screen drawn over a full Space. It covers the WHOLE pane (head included, one head), the covered pane stays mounted and inert underneath. ---- */
 .cover { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--paper, #fcfcfb); }
+/* The pane under a New chat cover stays mounted but is not drawn, so its own composer and buttons never paint over the start screen. */
+.pane > [data-covered="true"] { visibility: hidden; isolation: isolate; z-index: 0; }
