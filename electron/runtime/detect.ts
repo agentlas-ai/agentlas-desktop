@@ -12,7 +12,7 @@ import { readCodexModelDiscovery } from "./codex-models";
 import { discoverySignInRequired, summarizeDiscovery, unsupportedDiscovery, type DiscoveryOutcome } from "../../shared/model-discovery";
 import { POOL_AUTOPICK_ROLES, RUNTIME_ROLES, type RuntimeRole } from "../../shared/runtime-roles";
 import { reportDiscoveryLoudly , storedResolvedAliases } from "./model-discovery-store";
-import { cliConfiguredCodexEffort, cliConfiguredDefaultModel } from "./cli-default-model";
+import { cliConfiguredClaudeEffort, cliConfiguredCodexEffort, cliConfiguredDefaultModel } from "./cli-default-model";
 import { registerProbeModels } from "./model-catalog";
 import { LOCAL_RUNTIME_UNKNOWN_WINDOW } from "./session-generation";
 import { ACP_AGENTS, forgetSignedOutAcpModelProbes, probeAcpModelsCached } from "./acp";
@@ -733,7 +733,8 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
         },
       }),
       // 작업량 — 현재 선택값 + 이 CLI가 지원하는 레벨(--help 파싱으로 자동 동기화).
-      effort: getStoredEffort(),
+      // A pick stored in the app wins; otherwise the person's own Claude Code setting, never the CLI's lower default.
+      effort: getStoredEffort() ?? cliConfiguredClaudeEffort() ?? null,
       efforts: claudeEfforts,
     });
   }

@@ -103,9 +103,31 @@ export function storeEndOf(db: Database.Database): (commandId: string) => Plural
         const answer = supervisorExactResult(db, job.chat_id, notice?.run_id ?? job.run_id) ?? supervisorExactResult(db, job.chat_id, job.run_id);
         if (found.length > 0) files = withChatFileLinks(found, outputDir, answer);
       } catch { /* a folder that cannot be read is no files, never a failed end */ }
-      return { state: "done", started: true, text, ...(files ? { files } : {}) };
+      const moved = storeRuntimeMoveLine(db, job.run_id);
+      return { state: "done", started: true, text: moved ? (text ? `${moved}\n\n${text}` : moved) : text, ...(files ? { files } : {}) };
     } catch { return null; }
   };
+}
+/**
+ * The line that says this Work's run moved to another AI (the run's own "runtime-fallback-attempt" notice, written by mcp/client.ts
+ * when the chosen runtime refused for its limit, a sign-in or no answer), in the run's own locale. null = the run never moved or the
+ * notice cannot be read. Read from typed notice details, never from the notice's prose.
+ */
+export function storeRuntimeMoveLine(db: Database.Database, runId: string): string | null {
+  try {
+    const row = db.prepare(`SELECT payload_json FROM run_events WHERE run_id=? AND kind='mcp_notice' AND json_extract(payload_json,'$.noticeCode')='runtime-fallback-attempt' ORDER BY seq DESC LIMIT 1`).get(runId) as { payload_json: string } | undefined;
+    if (!row) return null;
+    const details = JSON.parse(String((JSON.parse(row.payload_json) as { noticeDetails?: unknown }).noticeDetails ?? "{}")) as { from?: { kind?: unknown }; to?: { kind?: unknown }; reason?: unknown; providerCode?: unknown };
+    const from = typeof details.from?.kind === "string" ? details.from.kind : "", to = typeof details.to?.kind === "string" ? details.to.kind : "";
+    if (!from || !to) return null;
+    const started = db.prepare(`SELECT payload_json FROM run_events WHERE run_id=? AND kind='invoke_started' LIMIT 1`).get(runId) as { payload_json: string } | undefined;
+    let locale: "ko" | "en" = "en";
+    try { if ((JSON.parse(started?.payload_json ?? "{}") as { locale?: unknown }).locale === "ko") locale = "ko"; } catch { /* the default */ }
+    const { runtimeDisplayName } = req<typeof import("../runtime/selection")>("../runtime/selection");
+    const { runtimeHandoffResultLine } = req<typeof import("../../shared/runtime-fallback-notice")>("../../shared/runtime-fallback-notice");
+    return runtimeHandoffResultLine({ from: runtimeDisplayName(from), to: runtimeDisplayName(to), locale,
+      cause: { kind: typeof details.reason === "string" ? details.reason : null, providerCode: typeof details.providerCode === "string" ? details.providerCode : null } });
+  } catch { return null; }
 }
 /** The supervisor's reply to left words (a `reply` request of the message command): pending until it is completed, then its exact result text. null = no such request. */
 export function storeReplyOf(db: Database.Database): NonNullable<PluralWorkPorts["replyOf"]> {
@@ -143,10 +165,13 @@ export function storeDirectBlockedOf(db: Database.Database): NonNullable<PluralW
 export function storeProgressOf(db: Database.Database): (commandId: string) => string | null {
   return (commandId) => {
     try {
-      const job = db.prepare("SELECT chat_id FROM one_supervisor_work_jobs WHERE command_id=?").get(commandId) as { chat_id: string } | undefined;
+      const job = db.prepare("SELECT chat_id, run_id FROM one_supervisor_work_jobs WHERE command_id=?").get(commandId) as { chat_id: string; run_id: string } | undefined;
       if (!job) return null;
       const m = db.prepare("SELECT text FROM chat_messages WHERE chat_id=? AND role='assistant' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(job.chat_id) as { text: string } | undefined;
-      return m?.text ? m.text.slice(0, 20_000) : null;
+      // the move to another AI is said while the Work still goes, before that AI wrote anything
+      const moved = storeRuntimeMoveLine(db, job.run_id);
+      const words = m?.text ? (moved ? `${moved}\n\n${m.text}` : m.text) : moved;
+      return words ? words.slice(0, 20_000) : null;
     } catch { return null; }
   };
 }

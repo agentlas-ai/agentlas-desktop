@@ -42,7 +42,7 @@ import { ensureMcpProxyApprovalServer } from "../mcp-tools/proxy-server";
 import { mcpProxyControlInfoPath } from "../mcp-tools/proxy-channel";
 import { ensureSandboxNpmCacheDir, ensureSandboxRunTmpDir, sandboxNpmCacheDir, sandboxTmpEnvConfigArgs, sandboxTmpRoot, sandboxTmpScope } from "./sandbox-tool-cache";
 import { memoryDeathCause } from "./child-death";
-import { cumulativeSurfaceGateText, ensureChildCloseAfterExit, startCliHeartbeat, startCliSilenceGuard, runtimeSilentTimeoutFailure, cliSilenceWindowMs, cliToolSilenceWindowMs, type CliSilenceGuard, childExitReason, RUNTIME_SILENT_TIMEOUT_CODE, runtimeProtocolUnrecognizedFailure, wrapSystemPrompt, workforceObservedHostAuthorityEnforcement, RuntimeTurnUnsettledError, unsettledTurnError, markRefusedBeforeDispatch, preDispatchRefusal, spawnStartFailureRefusal } from "./runner";
+import { cumulativeSurfaceGateText, ensureChildCloseAfterExit, startCliHeartbeat, startCliSilenceGuard, runtimeSilentTimeoutFailure, cliSilenceWindowMs, cliToolSilenceWindowMs, type CliSilenceGuard, childExitReason, RUNTIME_SILENT_TIMEOUT_CODE, runtimeProtocolUnrecognizedFailure, wrapSystemPrompt, workforceObservedHostAuthorityEnforcement, RuntimeTurnUnsettledError, unsettledTurnError, markRefusedBeforeDispatch, preDispatchRefusal, spawnStartFailureRefusal, markProviderUsageRefusalBeforeModel } from "./runner";
 import { decideTurnSettlement, normalEndToolEvidence, settleNormalEnd, trackReportedToolCalls } from "../../shared/turn-settlement";
 import { detectRuntimeRefusal } from "./runtime-refusal";
 import { abortReasonError } from "./abort-reason";
@@ -3059,6 +3059,10 @@ async function runCodexResidentTurn(input: {
           },
         };
       }
+      // The account's usage window refused the turn before the model did anything (a typed codexErrorInfo limit, no text, no tool,
+      // no token either way): the request may go to the person's next connected runtime (runner.ts markProviderUsageRefusalBeforeModel).
+      if (failure && failure.source === "marker" && !text && startedTools.size === 0 && !req.signal?.aborted
+        && (!usage.observed || (usage.observed.inputTokens === 0 && usage.observed.outputTokens === 0))) markProviderUsageRefusalBeforeModel(failure);
       return {
         result: {
           text,

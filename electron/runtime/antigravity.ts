@@ -45,7 +45,7 @@ import type { RuntimeToolKind } from "../../shared/runtime-tool-kind";
 import { WORK_PROJECT_RESIDENCY_BUSY_CODE } from "./project-residency";
 import { normalEndToolEvidence, READ_ANSWER_ONLY_EMPTY_CODE, settleNormalEnd } from "../../shared/turn-settlement";
 import { detectRuntimeRefusal } from "./runtime-refusal";
-import { cumulativeSurfaceGateText, childExitReason, ensureChildCloseAfterExit, startCliHeartbeat, startCliSilenceGuard, runtimeSilentTimeoutFailure, cliToolSilenceWindowMs, wrapSystemPrompt, markRefusedBeforeDispatch, preDispatchRefusal, runnerRefusedBeforeDispatch } from "./runner";
+import { cumulativeSurfaceGateText, childExitReason, ensureChildCloseAfterExit, startCliHeartbeat, startCliSilenceGuard, runtimeSilentTimeoutFailure, cliToolSilenceWindowMs, wrapSystemPrompt, markRefusedBeforeDispatch, preDispatchRefusal, runnerRefusedBeforeDispatch, markProviderUsageRefusalBeforeModel } from "./runner";
 import { announceToolDenied, toolApprovalSessionKey } from "./tool-approval";
 import { SHELL_GATE_CONTROL_ENV, SHELL_GATE_HANDLE_ENV, openShellDeleteGate, shellDeleteGateHandle } from "./shell-delete-gate";
 import { installAgyDeleteGatePlugin } from "./antigravity-delete-gate";
@@ -3552,18 +3552,23 @@ async function runPreparedAntigravityAttempt(
          * 실패 표식으로 돌려주되, 재시도 종류는 별도 provider code가 있을 때만 구체화한다.
          */
         const resultFailure = antigravityResultFailure(agyState)!;
+        const typedFailure: RunnerFailure = {
+          kind: resultFailure.kind,
+          message: resultFailure.message,
+          runtime: "antigravity",
+          source: "marker",
+          ...(agyState.resultErrorCode ? { providerCode: antigravityProviderCode(agyState.resultErrorCode) } : {}),
+          ...(agyState.resultRetryAfterHint ? { retryAfterHint: agyState.resultRetryAfterHint } : {}),
+          ...(typeof code === "number" ? { exitCode: code } : {}),
+        };
+        // The allowance refused the run before agy did anything (no reported tool, no token either way: an empty
+        // response and only result.error): the request may go to the person's next connected runtime (runner.ts markProviderUsageRefusalBeforeModel).
+        if (reportedAgyTools.size === 0 && !agyState.text && !(agyState.deniedTools?.length) && !runReq.signal?.aborted
+          && (!agyState.usagePairObserved || (agyState.inputTokens === 0 && agyState.outputTokens === 0))) markProviderUsageRefusalBeforeModel(typedFailure);
         resolve({
           text: "",
           ownerControlTerminal: "uncertain",
-          failure: {
-            kind: resultFailure.kind,
-            message: resultFailure.message,
-            runtime: "antigravity",
-            source: "marker",
-            ...(agyState.resultErrorCode ? { providerCode: antigravityProviderCode(agyState.resultErrorCode) } : {}),
-            ...(agyState.resultRetryAfterHint ? { retryAfterHint: agyState.resultRetryAfterHint } : {}),
-            ...(typeof code === "number" ? { exitCode: code } : {}),
-          },
+          failure: typedFailure,
           ...(resultSeen && agyState.usagePairObserved
             ? { observedUsage: { inputTokens: agyState.inputTokens, outputTokens: agyState.outputTokens } }
             : {}),

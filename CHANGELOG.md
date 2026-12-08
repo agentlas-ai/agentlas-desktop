@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.23 — 2026-12-08
+
+- AI limits: when the AI you picked refuses a request on its usage limit before doing anything (Claude Code, Codex, Antigravity, ACP agents), the request moves to your next connected AI instead of failing. Work handed over from your phone does the same, and the phone shows which AI took over and why.
+- Claude Code: with no effort picked in the app, runs use the effortLevel from your own Claude Code settings instead of the CLI's default.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.22 — 2026-12-08
 
 - Chats: every conversation stays one visible conversation while the model works on a bounded session. A long thread is kept while its prompt cache is warm; after a real cache expiry a large thread continues on a fresh session seeded with a rolling summary, the recent turns and recalled history, so facts from early turns stay answerable.

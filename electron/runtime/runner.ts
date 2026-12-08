@@ -1099,6 +1099,18 @@ export function childExitReason(code: number | null | undefined, stderr: string 
 
 /** Terminal HTTP status is machine evidence; prose/network errors do not grant replay. */
 const runtimeHttpRefusals = new WeakMap<RunnerFailure, number>();
+
+/**
+ * The provider refused the request on the person's usage window before any model ran, proved by the runner from typed stream
+ * events only (Claude Code CLI 2.1.337: rate_limit_event status "rejected", then only a "<synthetic>"
+ * assistant message with zero output tokens, no stream delta, no tool, then an is_error result with HTTP 429 and zero input).
+ * Such a turn did no model work: the request may run on the next runtime of the person's pool, as a closed HTTP refusal may.
+ * Identity-keyed like runtimeHttpRefusals: only the runner that observed the stream can mark it; a copied or parsed failure is not.
+ */
+const providerUsageRefusals = new WeakSet<RunnerFailure>();
+export function markProviderUsageRefusalBeforeModel(failure: RunnerFailure): void {
+  if (failure.source === "marker" && (failure.kind === "quota" || failure.kind === "rate_limit")) providerUsageRefusals.add(failure);
+}
 export function runtimeHttpFailure(status: number, runtime: string, provider: string, retryAfter?: string | null): RunnerFailure | null {
   observeRuntimeRetryAfter(status, retryAfter);
   // 429 is request throttling, not an exhausted plan: "rate_limit" (a plan verdict arrives as its own typed code).
@@ -1123,6 +1135,9 @@ export function httpRetryAfterHint(value: string | null | undefined, now = Date.
 export function runtimeFailureIsClosedHttpRefusal(failure: RunnerFailure | null | undefined, evidence: {
   text: string; nativeActivity: boolean; aborted: boolean; observedUsage?: RunnerResult["observedUsage"];
 }): boolean {
+  // A CLI that relays the provider's usage-window refusal acknowledges the turn and prints the refusal as a synthetic message, so the
+  // generic evidence above (no activity, no text) can never hold for it; the runner's own proof of that refusal stands in (below).
+  if (failure && evidence.aborted === false && providerUsageRefusals.has(failure)) return true;
   if (!failure || evidence.nativeActivity !== false || evidence.aborted !== false || evidence.text !== "") return false;
   const status = runtimeHttpRefusals.get(failure);
   const kind = status === 401 ? "auth" : status === 403 ? "refused" : status === 429 ? "rate_limit" : null;

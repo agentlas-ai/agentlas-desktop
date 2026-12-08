@@ -49,7 +49,7 @@ import {
 } from "./acp-protocol";
 import type { Runner, RunnerEvents, RunnerRequest, RunnerResult } from "./runner";
 import { acpUsageRefusalKind } from "./usage-refusal";
-import { ensureChildCloseAfterExit, startCliHeartbeat, startCliSilenceGuard, runtimeSilentTimeoutFailure, cliToolSilenceWindowMs, type CliSilenceGuard, wrapSystemPrompt, RuntimeTurnUnsettledError, unsettledTurnError, runnerFailureFromError, markRefusedBeforeDispatch, preDispatchRefusal, runnerRefusedBeforeDispatch, type RunnerFailure } from "./runner";
+import { ensureChildCloseAfterExit, startCliHeartbeat, startCliSilenceGuard, runtimeSilentTimeoutFailure, cliToolSilenceWindowMs, type CliSilenceGuard, wrapSystemPrompt, RuntimeTurnUnsettledError, unsettledTurnError, runnerFailureFromError, markRefusedBeforeDispatch, preDispatchRefusal, runnerRefusedBeforeDispatch, markProviderUsageRefusalBeforeModel, type RunnerFailure } from "./runner";
 import { memoryDeathCause } from "./child-death";
 import { agentRunCwd, detachedSpawnOpts, killCliTree, spawnCli, trackRunChild, waitForCliTreeTermination } from "./exec";
 import { pickLocale, tStatus } from "./status-i18n";
@@ -1914,7 +1914,9 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
         && !client.workObserved && !client.text.trim() && client.turnToolCalls === 0 && !agentRequestObserved
         ? acpUsageRefusalKind(acpRpcErrorText(err)) : null;
       if (usageRefusal) {
-        return { text: "", failure: { kind: usageRefusal, message: acpRpcErrorText(err).slice(0, 2000), runtime: spec.id, source: "marker" } };
+        const failure: RunnerFailure = { kind: usageRefusal, message: acpRpcErrorText(err).slice(0, 2000), runtime: spec.id, source: "marker" };
+        markProviderUsageRefusalBeforeModel(failure);
+        return { text: "", failure };
       }
       // Preserve the effect ledger in finally; missing text is never no-effect proof.
       if (!effectTerminal && (promptDispatchAttempted || client.turnActivityObserved || agentRequestObserved)) {

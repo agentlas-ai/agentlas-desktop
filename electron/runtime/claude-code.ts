@@ -42,6 +42,7 @@ import {
   childExitReason,
   markRefusedBeforeDispatch,
   spawnStartFailureRefusal,
+  markProviderUsageRefusalBeforeModel,
 } from "./runner";
 import { memoryDeathCause } from "./child-death";
 import { containsMcpStartupTransportFatal } from "./mcp-startup-fatal";
@@ -2273,6 +2274,10 @@ const runClaudeTurn = async (
     let resultFactsEmitted = 0;
     /** 스트림 표식이 말한 실패 — 있으면 종료코드와 무관하게 이 턴은 답이 아니다. */
     let runnerFailure: import("./runner").RunnerFailure | null = null;
+    /** The CLI relayed the usage window's own refusal (rate_limit_event "rejected"); see usageRefusedBeforeModel. */
+    let usageWindowRejected = false;
+    /** A stream delta or a non-synthetic assistant message: the model ran (the CLI's refusal notice is a "<synthetic>" message). */
+    let modelWorkSeen = false;
     /** Stream events of a shape this adapter understands (assistant/user content, stream_event, typed result, ...). Zero + exit 0 = runtime_protocol_unrecognized. */
     let recognizedEventCount = 0;
     let lastEmit = 0;
@@ -2762,6 +2767,7 @@ const runClaudeTurn = async (
        */
       const fromSubAgent = ev.parent_tool_use_id != null || ev.isSidechain === true;
       if (ev.type === "stream_event") {
+        modelWorkSeen = true;
         if (fromSubAgent) return;
         const se = ev.event;
         if (se?.type === "message_start") {
@@ -2815,6 +2821,7 @@ const runClaudeTurn = async (
         runnerFailure = claudeFailureFromEvent(ev, finalText, runnerFailure, runReq.locale);
       }
       if (ev.type === "assistant" && ev.message?.content) {
+        if ((ev.message as { model?: unknown }).model !== "<synthetic>") modelWorkSeen = true;
         turnModel.observe(ev);
         if (!fromSubAgent) {
           const u = (ev.message as { usage?: { input_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown } }).usage;
@@ -2929,6 +2936,7 @@ const runClaudeTurn = async (
         }
       } else if (ev.type === "rate_limit_event") {
         // ★한도 거절은 표식이다 — 예전에는 케이스가 없어 조용히 버려졌다(분류는 순수 함수 한 곳).
+        if (ev.rate_limit_info?.status === "rejected") usageWindowRejected = true;
         runnerFailure = claudeFailureFromEvent(ev, finalText, runnerFailure, runReq.locale);
       } else if (ev.type === "result") {
         sawResult = true;
@@ -3039,6 +3047,16 @@ const runClaudeTurn = async (
     const turnDeliveryFact = (): "accepted" | "not-accepted" | undefined => {
       if (turnAcknowledged || sawResult) return "accepted";
       return session && (lifecycleObserved || session.capabilities?.has("msg_lifecycle_v1")) || oneShotJson && lifecycleObserved ? "not-accepted" : undefined;
+    };
+    /**
+     * The usage window refused this turn before any model ran (runner.ts markProviderUsageRefusalBeforeModel): the typed limit
+     * marker, no delta or real assistant message, no tool, no token either way. Then the request goes to the person's next connected
+     * runtime instead of ending as an unknown effect.
+     */
+    const markUsageRefusalBeforeModel = (): void => {
+      if (!runnerFailure || !usageWindowRejected || modelWorkSeen || toolEvidence.count() !== 0 || req.signal?.aborted) return;
+      if (observedUsage && (observedUsage.inputTokens !== 0 || observedUsage.outputTokens !== 0)) return;
+      markProviderUsageRefusalBeforeModel(runnerFailure);
     };
     const appliedEffort = effortArgs.length === 2 ? effortArgs[1]! : null;
     const detachTurn = () => {
@@ -3282,6 +3300,7 @@ const runClaudeTurn = async (
         // with an empty text; one with neither text nor a tool call is the typed "empty" failure.
         const normalEnd = terminalSucceeded && !runnerFailure && !structuredRuntimeError
           ? settleNormalEnd({ text: display, toolCalls: toolEvidence.count() }) : null;
+        markUsageRefusalBeforeModel();
         const emptyFailure: RunnerFailure | undefined = normalEnd?.outcome === "empty"
           ? { kind: "empty", message: (stderr || session?.stderrTail || "").slice(-500) || "claude returned no message", runtime: KIND, source: "marker" }
           : undefined;
@@ -3321,6 +3340,7 @@ const runClaudeTurn = async (
         // error sentence or retrying the same signed-out account.
         if (runnerFailure) {
           const observedModel = turnModel.observedModel;
+          markUsageRefusalBeforeModel();
           resolve({
             text: (combined() || finalText || runnerFailure.message).trim(),
             ownerControlTerminal: "uncertain",

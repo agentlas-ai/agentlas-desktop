@@ -80,3 +80,20 @@ export function cliConfiguredCodexEffort(codexHome = process.env.CODEX_HOME || p
   return level && /^[a-z]{2,16}$/.test(level) ? level : undefined;
 }
 
+/*
+ * The effort the person set for Claude Code in their own ~/.claude/settings.json (`effortLevel`), the level `claude` in a terminal
+ * runs at. Product runs use an isolated settings mirror, so without this a turn with no effort picked in Agentlas went out at the
+ * CLI's own default (medium) while the person's Claude Code runs at their setting (sibling of the Codex case above; measured on the
+ * 10x3 comparison: every product call carried output_config.effort "medium" against the person's "high").
+ * The value only becomes the runtime's default; selection.ts effortForSelectedModel still checks it against the model's levels.
+ */
+export function cliConfiguredClaudeEffort(home = os.homedir()): string | undefined {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8")) as { effortLevel?: unknown };
+    const level = typeof parsed.effortLevel === "string" ? parsed.effortLevel.trim().toLowerCase() : "";
+    return /^[a-z]{2,16}$/.test(level) ? level : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
