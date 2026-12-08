@@ -98,6 +98,13 @@ export function storeEndOf(db: Database.Database): (commandId: string) => Plural
         const { personalOneRoot } = req<typeof import("./personal-workspace")>("./personal-workspace");
         const { listWorkOutputFiles, withChatFileLinks } = req<typeof import("./plural-output-files")>("./plural-output-files");
         const outputDir = path.join(personalOneRoot(job.one_id), "output", job.chat_id);
+        // files the run made where the person asked (their Desktop ...) and named in its answer join its own folder first
+        try {
+          const { adoptNamedNewFiles } = req<typeof import("./plural-output-files")>("./plural-output-files");
+          const span = db.prepare("SELECT MIN(ts) AS a, MAX(ts) AS b FROM run_events WHERE run_id=?").get(notice?.run_id ?? job.run_id) as { a: string | null; b: string | null } | undefined;
+          const from = Date.parse(span?.a ?? ""), to = Date.parse(span?.b ?? "");
+          if (Number.isFinite(from) && Number.isFinite(to)) adoptNamedNewFiles(outputDir, text, { from, to });
+        } catch { /* the Work's own folder still travels */ }
         const found = listWorkOutputFiles(outputDir, job.chat_id);
         // the host's own answer message that names a file by its path makes it openable by the phone (chat.file.v1): messageId + ordinal, else neither
         const answer = supervisorExactResult(db, job.chat_id, notice?.run_id ?? job.run_id) ?? supervisorExactResult(db, job.chat_id, job.run_id);

@@ -46,6 +46,42 @@ export function listWorkOutputFiles(outputDir: string, chatId: string): PluralFi
 }
 
 /**
+ * Files a Work made OUTSIDE its output folder where the person asked for them (the top level of their Desktop, Documents or Downloads) and that its
+ * answer names: copied into the output folder so the phone can open them like the Work's own files (a Work told "on my desktop" writes to ~/Desktop).
+ * Only a file BORN inside the run's window (`birthtimeMs`, a filesystem fact) whose exact name appears in the answer is taken: the folder's entries are
+ * matched against the text, the text is never parsed for paths. The original stays where it is; a copy already present is kept (idempotent).
+ * Bounded: three folders, SCAN_ENTRIES entries each, at most PLURAL_FILES_MAX copies, the same size cap. Returns how many were copied now.
+ */
+// basis: set value (정한 값): a write that lands just before the run's first event or just after its last
+export function adoptNamedNewFiles(outputDir: string, answerText: string, window: { from: number; to: number }, home: string = os.homedir(), SLACK_MS = 60_000): number {
+  if (!answerText || !Number.isFinite(window.from) || !Number.isFinite(window.to) || window.to < window.from) return 0;
+  let copied = 0, taken = 0;
+  for (const folder of ["Desktop", "Documents", "Downloads"]) {
+    const dir = path.join(home, folder);
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }).slice(0, SCAN_ENTRIES); } catch { continue; }
+    for (const e of entries) {
+      if (taken >= PLURAL_FILES_MAX) return copied;
+      if (!e.isFile() || e.name.startsWith(".") || !NAME_OK(e.name) || !answerText.includes(e.name)) continue;
+      const full = path.join(dir, e.name);
+      let st: fs.Stats;
+      try { st = fs.lstatSync(full); } catch { continue; }
+      if (!st.isFile() || st.size <= 0 || st.size > PLURAL_FILE_MAX_BYTES) continue;
+      if (st.birthtimeMs < window.from - SLACK_MS || st.birthtimeMs > window.to + SLACK_MS) continue;
+      taken += 1;
+      const target = path.join(outputDir, e.name);
+      try {
+        if (fs.existsSync(target)) continue;
+        fs.mkdirSync(outputDir, { recursive: true });
+        fs.copyFileSync(full, target, fs.constants.COPYFILE_EXCL);
+        copied += 1;
+      } catch { /* a copy that cannot be made leaves that file out, never a failed end */ }
+    }
+  }
+  return copied;
+}
+
+/**
  * Adds `messageId` + `ordinal` to the files the Work's ANSWER names by an absolute path (or `~/`): chat.file.open {chatId, messageId, ordinal, name} re-reads that stored message and takes the ordinal-th path token of it
  * (the same tokenizer as the history projection), then admits the path under the chat's asset roots. ORDINAL BASE: 0 (the first path token of the message is ordinal 0), exactly as chatFileTokenAt / the history links number them.
  * A file the answer does not name by such a path gets the same messageId and an ordinal past the last token (the host then opens it by name from the Work chat's own output folder). `answer` = the Work's final assistant message ({ id, text }); null = none known.

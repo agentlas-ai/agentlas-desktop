@@ -1,7 +1,8 @@
 # Changelog
 
-## 2.0.24 — 2026-12-08
+## 2.0.25 — 2026-12-08
 
+- Phone hand-offs: files a Work made on your Desktop, Documents or Downloads during the run and named in its answer now come to the phone with the result, so you can open them there (the originals stay where they are).
 - Phone hand-offs: when a Work you sent from the phone moves to another connected AI, the phone now shows which AI took over and why (the move made by the personal agent's own runtime choice was not shown before).
 - Goals: a usage-limit refusal that comes after a Goal's retries are used up also moves to the next connected AI instead of ending as unknown.
 - Engine: the app ships Agentlas OS 1.2.102.
