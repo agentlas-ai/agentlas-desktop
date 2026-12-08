@@ -115,9 +115,11 @@ export function storeEndOf(db: Database.Database): (commandId: string) => Plural
  */
 export function storeRuntimeMoveLine(db: Database.Database, runId: string): string | null {
   try {
-    const row = db.prepare(`SELECT payload_json FROM run_events WHERE run_id=? AND kind='mcp_notice' AND json_extract(payload_json,'$.noticeCode')='runtime-fallback-attempt' ORDER BY seq DESC LIMIT 1`).get(runId) as { payload_json: string } | undefined;
+    // Both moves: the pool's (runtime-fallback-attempt) and a One run's controller (runtime-fallback, the code a hand-off Work emits).
+    // A repeated notice is stored as a summary row without details (store/run-events.ts), so only a row that carries them is read.
+    const row = db.prepare(`SELECT payload_json FROM run_events WHERE run_id=? AND kind='mcp_notice' AND json_extract(payload_json,'$.noticeCode') IN ('runtime-fallback','runtime-fallback-attempt') AND json_extract(payload_json,'$.noticeDetails') IS NOT NULL ORDER BY seq DESC LIMIT 1`).get(runId) as { payload_json: string } | undefined;
     if (!row) return null;
-    const details = JSON.parse(String((JSON.parse(row.payload_json) as { noticeDetails?: unknown }).noticeDetails ?? "{}")) as { from?: { kind?: unknown }; to?: { kind?: unknown }; reason?: unknown; providerCode?: unknown };
+    const details = JSON.parse(String((JSON.parse(row.payload_json) as { noticeDetails?: unknown }).noticeDetails ?? "{}")) as { from?: { kind?: unknown }; to?: { kind?: unknown }; reason?: unknown; cooldown?: unknown; providerCode?: unknown };
     const from = typeof details.from?.kind === "string" ? details.from.kind : "", to = typeof details.to?.kind === "string" ? details.to.kind : "";
     if (!from || !to) return null;
     const started = db.prepare(`SELECT payload_json FROM run_events WHERE run_id=? AND kind='invoke_started' LIMIT 1`).get(runId) as { payload_json: string } | undefined;
@@ -126,7 +128,9 @@ export function storeRuntimeMoveLine(db: Database.Database, runId: string): stri
     const { runtimeDisplayName } = req<typeof import("../runtime/selection")>("../runtime/selection");
     const { runtimeHandoffResultLine } = req<typeof import("../../shared/runtime-fallback-notice")>("../../shared/runtime-fallback-notice");
     return runtimeHandoffResultLine({ from: runtimeDisplayName(from), to: runtimeDisplayName(to), locale,
-      cause: { kind: typeof details.reason === "string" ? details.reason : null, providerCode: typeof details.providerCode === "string" ? details.providerCode : null } });
+      // A move chosen before the run (the runtime was already cooling down) names the cooldown's kind as its cause.
+      cause: { kind: details.reason === "unavailable-before-run" && typeof details.cooldown === "string" ? details.cooldown : typeof details.reason === "string" ? details.reason : null,
+        providerCode: typeof details.providerCode === "string" ? details.providerCode : null } });
   } catch { return null; }
 }
 /** The supervisor's reply to left words (a `reply` request of the message command): pending until it is completed, then its exact result text. null = no such request. */

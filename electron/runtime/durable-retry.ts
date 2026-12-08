@@ -5,6 +5,7 @@ import { createRuntimeRetryStore, type RetryGoal, type RetryResource } from "../
 import { runtimeAccountFingerprint } from "./runtime-account";
 import { currentRunPriority } from "./run-priority";
 import type { Runner, RunnerRequest, RunnerResult } from "./runner";
+import { carryProviderUsageRefusal } from "./runner";
 import { runnerRefusedBeforeDispatch, runnerResultRefusedBeforeDispatch } from "./runner-pre-dispatch";
 import { parseRetryHint } from "./runtime-cooldown";
 import type { RuntimeStatus } from "../../shared/types";
@@ -233,7 +234,7 @@ export function withDurableRuntimeRetry(runner: Runner, selected: Selection,
     req.signal?.throwIfAborted();
     if (result.failure && bound && store.budgetExhausted(target,bound)) {
       if (runId) store.closeRunBudget(runId);
-      result.failure = { ...result.failure, retryBudgetExhausted: true };
+      result.failure = carryProviderUsageRefusal(result.failure, { ...result.failure, retryBudgetExhausted: true });
     }
     return result;
   };

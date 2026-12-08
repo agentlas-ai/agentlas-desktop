@@ -1111,6 +1111,11 @@ const providerUsageRefusals = new WeakSet<RunnerFailure>();
 export function markProviderUsageRefusalBeforeModel(failure: RunnerFailure): void {
   if (failure.source === "marker" && (failure.kind === "quota" || failure.kind === "rate_limit")) providerUsageRefusals.add(failure);
 }
+/** A wrapper that replaces a failure with an annotated copy keeps the runner's proof on the copy (it is the same refusal). */
+export function carryProviderUsageRefusal(from: RunnerFailure, to: RunnerFailure): RunnerFailure {
+  if (providerUsageRefusals.has(from)) providerUsageRefusals.add(to);
+  return to;
+}
 export function runtimeHttpFailure(status: number, runtime: string, provider: string, retryAfter?: string | null): RunnerFailure | null {
   observeRuntimeRetryAfter(status, retryAfter);
   // 429 is request throttling, not an exhausted plan: "rate_limit" (a plan verdict arrives as its own typed code).

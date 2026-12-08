@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.24 — 2026-12-08
+
+- Phone hand-offs: when a Work you sent from the phone moves to another connected AI, the phone now shows which AI took over and why (the move made by the personal agent's own runtime choice was not shown before).
+- Goals: a usage-limit refusal that comes after a Goal's retries are used up also moves to the next connected AI instead of ending as unknown.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.23 — 2026-12-08
 
 - AI limits: when the AI you picked refuses a request on its usage limit before doing anything (Claude Code, Codex, Antigravity, ACP agents), the request moves to your next connected AI instead of failing. Work handed over from your phone does the same, and the phone shows which AI took over and why.
