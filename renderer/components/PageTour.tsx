@@ -280,7 +280,7 @@ function tourConfigForPath(pathname: string): TourConfig | null {
         {
           target: "dashboard.hub",
           titleKo: "에이전트 허브 탐색",
-          bodyKo: "검증된 Hub 에이전트를 찾아 북마크합니다. 연결이 끊기면 가짜 목록을 채우지 않고 끊긴 상태 그대로 보여줍니다.",
+          bodyKo: "검증된 허브 에이전트를 찾아 북마크합니다. 연결이 끊기면 가짜 목록을 채우지 않고 끊긴 상태 그대로 보여줍니다.",
           titleEn: "Explore the Agent Hub",
           bodyEn: "Find verified Hub agents and bookmark them. If Hub drops, you see that - never a fake fallback list.",
         },
@@ -346,7 +346,7 @@ function tourConfigForPath(pathname: string): TourConfig | null {
           titleKo: "빌드 진행 지도",
           bodyKo: "분류·인터뷰·패키지 생성·검증·배포까지 단계별로 보여줍니다. 지금 어디까지 왔고 어디서 걸렸는지 한눈에 잡힙니다.",
           titleEn: "Build progress map",
-          bodyEn: "Classify, interview, package, verify, deliver — step by step. See how far it's come and where it's stuck.",
+          bodyEn: "Classify, interview, package, verify, deliver. Step by step. See how far it's come and where it's stuck.",
         },
         {
           target: "build.interview",
@@ -404,14 +404,14 @@ function tourConfigForPath(pathname: string): TourConfig | null {
         {
           target: "hub.status",
           titleKo: "진짜 연결인지 확인",
-          bodyKo: "지금 보는 게 실시간 Hub 데이터인지 여기서 먼저 확인하세요. 끊겼는데 된 척하거나 가짜 목록으로 채우지 않습니다.",
+          bodyKo: "지금 보는 게 실시간 허브 데이터인지 여기서 먼저 확인하세요. 끊겼는데 된 척하거나 가짜 목록으로 채우지 않습니다.",
           titleEn: "Is this live?",
           bodyEn: "Check here that you're seeing real, live Hub data. It never fakes a connection or fills in placeholder agents.",
         },
         {
           target: "hub.search",
           titleKo: "필요한 일꾼 찾기",
-          bodyKo: "공개 Hub의 에이전트·팀·플러그인을 검색합니다. 맡기려는 일을 키워드로 넣으면 후보가 좁혀집니다.",
+          bodyKo: "공개 허브의 에이전트·팀·플러그인을 검색합니다. 맡기려는 일을 키워드로 넣으면 후보가 좁혀집니다.",
           titleEn: "Find a worker",
           bodyEn: "Search public Hub agents, teams, and plugins. Type the job you need done to narrow it down.",
         },
@@ -420,7 +420,7 @@ function tourConfigForPath(pathname: string): TourConfig | null {
           titleKo: "설치하거나 바로 호출",
           bodyKo: "카드에서 바로 설치하거나 호출하세요. 연결이 끊기면 진짜 에이전트를 받을 때까지 결과를 비워 둡니다.",
           titleEn: "Install or call",
-          bodyEn: "Install or call straight from a card. If Hub is down, results stay empty until real agents load — no fakes.",
+          bodyEn: "Install or call straight from a card. If Hub is down, results stay empty until real agents load. No fakes.",
         },
       ],
     };

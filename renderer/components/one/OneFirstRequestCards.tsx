@@ -6,16 +6,16 @@ import { IconCircleDollar, IconMegaphone, IconPlus, IconShoppingBag, IconWand } 
 import styles from "./OneFirstRequestCards.module.css";
 
 /*
- * 새 세션 추천 작업 (docs/2026-09-25-onboarding-redesign/PLAN.md §5, 오너 2026-09-26).
+ * 새 세션 추천 작업 (docs/-onboarding-redesign/PLAN.md §5, the product rule).
  *
  * 추천은 **작성창 바로 위**에 선다 — Codex 가 입력창 위에 제안을 세우듯, 사람이 지금
  * 쓰려는 자리에서 고르게 한다(예전에는 빈 대화 본문 한가운데에 있어 새 세션에서
- * 찾을 수 없었다). 모양은 오너가 준 시안(Aside "Suggested tasks")을 기존 토큰으로 옮겼다:
+ * 찾을 수 없었다). 모양은 사용자가 준 시안(Aside "Suggested tasks")을 기존 토큰으로 옮겼다:
  * 위는 토큰 색 그라데이션 위의 반투명 타일+흰 기호, 아래는 제목 한 줄·설명 두 줄·
  * "이 프롬프트 사용" 알약 단추.
  *
  * 카드는 **보내지 않는다**. 누르면 프롬프트를 지금 입력창에 채우고, 사람이 고쳐서 보낸다.
- * One 의 세 장은 PLAN 표의 영어 프롬프트(오너 결정 2026-09-25)이고, 좌석 에이전트의 카드는
+ * One 의 세 장은 PLAN 표의 영어 프롬프트이고, 좌석 에이전트의 카드는
  * 그 에이전트 패키지가 선언한 defaultPrompts 에서만 온다(하드코딩 없음, 없으면 블록도 없다).
  *
  * 홈·새 One 세션·단톡방·좌석 세션이 **같은 선택 함수**를 쓴다(`oneFirstRequestCardsEntry`).
@@ -158,7 +158,7 @@ export function OneFirstRequestCards({
                   type="button"
                   className={styles.use}
                   title={card.prompt}
-                  aria-label={ko ? `${card.title} — 이 프롬프트 사용` : `${card.title} — Use this prompt`}
+                  aria-label={ko ? `${card.title} — 이 프롬프트 사용` : `${card.title}: Use this prompt`}
                   aria-expanded={hasDraft ? asking === card.id : undefined}
                   onClick={() => {
                     if (hasDraft) { setAsking((current) => (current === card.id ? null : card.id)); return; }

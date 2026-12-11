@@ -7,6 +7,7 @@ import { statSync } from "node:fs";
 import type { McpInvocationRequest } from "../../shared/types";
 import type { InstructionSnapshot } from "../../shared/runtime-instructions";
 import { KNOWN_LONG_RUN_SURFACE_SQL } from "../../shared/long-run";
+import { roomDrivenRunSql } from "./room-driven-runs";
 import { automaticGoalResumeRequest } from "../invocation/automatic-goal";
 import { exactLegacyGoalLifecycleRuntimeSelection, prepareLegacyGoalLifecycle } from "../invocation/legacy-goal-lifecycle";
 import { appendChatMessage, getChat, getChatWorkingFolder } from "../store/chats";
@@ -67,6 +68,7 @@ export function scheduleUnverifiedOngoingGoalCycles(): CheckpointStartupResult[]
     const rows = getDb().prepare(`SELECT id FROM long_runs WHERE id > ? AND status='blocked'
       AND blocked_reason IN ('verification_unavailable','goal_wait_registration_failed')
       AND ${KNOWN_LONG_RUN_SURFACE_SQL}
+      AND ${roomDrivenRunSql()}
       AND execution_location='desktop-local' ORDER BY id LIMIT 100`).all(afterId) as Array<{ id: string }>;
     if (!rows.length) break;
     for (const { id } of rows) {
@@ -126,6 +128,7 @@ function* startupCheckpointCandidates(): Generator<NonNullable<ReturnType<typeof
   while (true) {
     const ids = getDb().prepare(`SELECT id FROM long_runs WHERE id > ?
       AND execution_location='desktop-local' AND host_owner_kind='desktop' AND ${KNOWN_LONG_RUN_SURFACE_SQL}
+      AND ${roomDrivenRunSql()}
       AND ((status='paused' AND pause_reason IN ('app_closed','crash_recovery'))
         OR (status='blocked' AND blocked_reason='checkpoint_continuation_failed'))
       ORDER BY id LIMIT 500`)
@@ -156,7 +159,7 @@ function startupReplayRefusal(reason: string): never {
  * (InvocationService promptBoundUserCursor), else, for a run recorded before that field, the same rule applied to its
  * bound prompt row, else invoke_started's admission-time cursor. The admission-time cursor is read before the run writes
  * the owner's own prompt, so an owner-started producer always looked older than its own prompt and every restart refused
- * the resume as newer_user_direction (Yotube run_d627367a, 2026-10-14 00:25Z and 05:32Z).
+ * the resume as newer_user_direction (Yotube run_d627367a, 00:25Z and 05:32Z).
  */
 export function producerUserCursor(invocationRunId: string, chatId: string, startCursor: unknown): number | undefined {
   const start = typeof startCursor === "number" && Number.isSafeInteger(startCursor) ? startCursor : null;
@@ -366,6 +369,7 @@ export async function resumeLegacyOngoingBlockedGoals(dispatcher: CheckpointStar
     try { assertDesktopLongRunAdmissionOpen(); } catch { break; }
     const ids = getDb().prepare(`SELECT id FROM long_runs WHERE id > ? AND status = 'blocked'
       AND surface = 'one' AND execution_location = 'desktop-local'
+      AND ${roomDrivenRunSql()}
       AND blocked_reason = 'goal_wait_ongoing_authority_required' ORDER BY id LIMIT 100`)
       .all(afterId) as Array<{ id: string }>;
     if (!ids.length) break;
@@ -529,7 +533,7 @@ export async function resumeSettledGoalCheckpoints(dispatcher: CheckpointStartup
   const appInstanceId = desktopAppInstanceId();
   const results: CheckpointStartupResult[] = [];
   // Include clean-shutdown pauses: they were already paused before boot and
-  // therefore are absent from recoverInterruptedDesktopLongRunsAtStartup().
+  // therefore are absent from recoverInterruptedDesktopLongRunsAtStartup.
   for (const candidate of startupCheckpointCandidates()) {
     if (goalProviderRetryNotBefore(candidate.id) !== null) {
       const scheduled = scheduleStartupContinuation(candidate.id, "provider_retry_not_due");
@@ -702,7 +706,7 @@ export async function resumeSettledGoalCheckpoints(dispatcher: CheckpointStartup
       })();
       /*
        * 재시작 자동 재개는 그 실행의 런타임을 정확히 복원한다(설계). 그 사이 사람이 대화의 모델을 바꿔 두었다면
-       * 조용히 옛 모델로 이어가면 안 된다 — 무엇으로 이어가고 지금 선택은 무엇이며 바꾸려면 어떻게 하는지 한 줄(2026-09-14).
+       * 조용히 옛 모델로 이어가면 안 된다 — 무엇으로 이어가고 지금 선택은 무엇이며 바꾸려면 어떻게 하는지 한 줄.
        */
       const chosen = getChat(chat.id)?.runtimeSelection ?? null;
       if (chosen && (chosen.kind !== selection.kind || (chosen.model ?? null) !== (selection.model ?? null))) {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { LOCAL_ENDPOINT_UNREACHABLE_CODE } from "../../shared/run-failure-notice";
 import type { Runner } from "../runtime/runner";
 import { localServerUnreachableMessage, makeLocalOpenAiRunner } from "../runtime/local-openai";
 import { isLocalEngineExited } from "./engine-exit";
@@ -15,7 +16,7 @@ export function createManagedLocalModelRunner(manager: LocalModelHubOwnerPort): 
     // 비전 프로젝터(mmproj)가 붙어 로드된 모델만 도구 스크린샷을 본다. 텍스트 GGUF 는 텍스트 전용.
     acceptsImageResults,
     // Tool agents need determinism more than variety; llama-server's default 0.8 made the same task
-    // succeed or fail run to run (isolated app measurement 2026-09-13).
+    // succeed or fail run to run (isolated app measurement).
     temperature: 0.2,
     contextWindowFn: async () => {
       const receipt = (await manager.snapshot()).resident;
@@ -68,7 +69,7 @@ export function createManagedLocalModelRunner(manager: LocalModelHubOwnerPort): 
     } catch (error) {
       // The engine exited under this run and the hub ended the run with that as the reason. Say what the other order of the
       // same race already says (the connection error: the server cannot be reached), in the owner's language, not "Aborted".
-      if (isLocalEngineExited(error)) throw new Error(localServerUnreachableMessage(request.locale, error.endpoint));
+      if (isLocalEngineExited(error)) throw Object.assign(new Error(localServerUnreachableMessage(request.locale, error.endpoint)), { code: LOCAL_ENDPOINT_UNREACHABLE_CODE });
       throw error;
     }
   };

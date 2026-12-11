@@ -193,7 +193,7 @@ export function BuildLaunch({ ko, screen, request, hasBuild, onRequest, onResume
   const pages = Math.max(1, Math.ceil(featured.length / 4));
   const fan = featured.slice(0, 5);
   const visibleSlide = Math.min(heroSlide, pages - 1);
-  const sourceLabel = (source: GallerySource) => source === "local" ? (ko ? "내 데스크탑" : "On this computer") : source === "cloud" ? (ko ? "내 Cloud" : "My Cloud") : "Hub";
+  const sourceLabel = (source: GallerySource) => source === "local" ? (ko ? "내 데스크탑" : "On this computer") : source === "cloud" ? (ko ? "내 클라우드" : "My Cloud") : (ko ? "허브" : "Hub");
   const displayName = (item: GalleryItem) => ko ? item.name : item.nameEn || item.name;
   const displayDescription = (item: GalleryItem) => (ko ? item.description : item.descriptionEn || item.description) || (ko ? "에이전트 상세 정보를 확인하세요." : "Open this agent to see its details.");
   const normalizedQuery = galleryQuery.trim().toLocaleLowerCase();
@@ -225,10 +225,10 @@ export function BuildLaunch({ ko, screen, request, hasBuild, onRequest, onResume
   const catalogLoading = localStatus === "loading" || cloudStatus === "loading" || hubStatus === "loading";
   const sourceIssue = (source: GallerySource): { text: string; retry: boolean } | null => {
     if (source === "cloud") {
-      if (cloudStatus === "signed-out") return { text: ko ? "내 Cloud를 보려면 Agentlas에 로그인하세요." : "Sign in to see My Cloud.", retry: false };
-      if (cloudStatus === "error") return { text: ko ? "내 Cloud 목록을 불러오지 못했어요." : "Could not load My Cloud.", retry: true };
+      if (cloudStatus === "signed-out") return { text: ko ? "내 클라우드를 보려면 Agentlas에 로그인하세요." : "Sign in to see My Cloud.", retry: false };
+      if (cloudStatus === "error") return { text: ko ? "내 클라우드 목록을 불러오지 못했어요." : "Could not load My Cloud.", retry: true };
     }
-    if (source === "hub" && hubStatus === "error") return { text: ko ? "Hub 목록을 불러오지 못했어요." : "Could not load the Hub.", retry: true };
+    if (source === "hub" && hubStatus === "error") return { text: ko ? "허브 목록을 불러오지 못했어요." : "Could not load the Hub.", retry: true };
     return null;
   };
   const issues = (gallerySource === "all" ? [sourceIssue("cloud"), sourceIssue("hub")] : [sourceIssue(gallerySource)]).filter((issue): issue is { text: string; retry: boolean } => issue !== null);
@@ -237,7 +237,7 @@ export function BuildLaunch({ ko, screen, request, hasBuild, onRequest, onResume
   const showStrip = issues.length > 0 && (gallerySource === "all" || options.length > 0);
   const retryButton = <button type="button" className={styles.noticeAction} onClick={() => setRefreshNumber(value => value + 1)}>{ko ? "다시 불러오기" : "Refresh"}</button>;
   const emptyListText = catalogLoading ? (ko ? "불러오는 중…" : "Loading…")
-    : gallerySource === "cloud" && cloudStatus === "ready" && cloud.length === 0 ? (ko ? "내 Cloud가 비어 있거나 연결할 수 없어요." : "My Cloud may be empty or unavailable.")
+    : gallerySource === "cloud" && cloudStatus === "ready" && cloud.length === 0 ? (ko ? "내 클라우드가 비어 있거나 연결할 수 없어요." : "My Cloud may be empty or unavailable.")
     : (ko ? "표시할 에이전트가 없습니다." : "No agents to show.");
   const facts = (item: GalleryItem): { label: string; value: string }[] => {
     const rows: { label: string; value: string }[] = [{ label: ko ? "출처" : "Source", value: sourceLabel(item.source) + (item.saved ? (ko ? " · 저장한 에이전트" : " · Saved agent") : "") }];
@@ -276,7 +276,7 @@ export function BuildLaunch({ ko, screen, request, hasBuild, onRequest, onResume
       </header>
       <p className={styles.homeLead}>{ko ? "내 일을 맡길 에이전트를 만들고 관리하세요" : "Create and manage agents for your work"}</p>
       <section className={styles.hero} aria-labelledby="build-hero-title">
-        <div className={styles.heroText}><h2 id="build-hero-title">{ko ? <>내 에이전트와<br />Hub에서 시작하기</> : <>Start with your agents<br />and the Hub</>}</h2><p>{ko ? "내 데스크탑과 Cloud, Hub에서 실제 에이전트를 살펴보세요." : "Explore real agents on this computer, in your Cloud, and in the Hub."}</p><button className={styles.primary} onClick={() => navigate("/marketplace")}>{ko ? "에이전트 둘러보기" : "Explore agents"}</button></div>
+        <div className={styles.heroText}><h2 id="build-hero-title">{ko ? <>내 에이전트와<br />허브에서 시작하기</> : <>Start with your agents<br />and the Hub</>}</h2><p>{ko ? "내 데스크탑, 클라우드, 허브에서 실제 에이전트를 살펴보세요." : "Explore real agents on this computer, in your Cloud, and in the Hub."}</p><button className={styles.primary} onClick={() => navigate("/marketplace")}>{ko ? "에이전트 둘러보기" : "Explore agents"}</button></div>
         {featured.length ? <div className={styles.heroCards}>{featured.slice(visibleSlide * 4, visibleSlide * 4 + 4).map(item => <button key={item.key} onClick={() => openGallery(item.key)}><span className={styles.heroCardTop}><AgentAvatar name={displayName(item)} seedName={item.name} agentId={item.agentId} size={35} /><small className={styles.sourceTag}>{sourceLabel(item.source)}</small></span><strong>{displayName(item)}</strong><span className={styles.heroCardText}>{displayDescription(item)}</span></button>)}</div> : <p className={styles.heroEmpty}>{catalogLoading ? (ko ? "에이전트를 불러오는 중…" : "Loading agents…") : (ko ? "에이전트 목록을 확인해 주세요." : "Check your agent catalog.")}</p>}
         {pages > 1 && <div className={styles.heroPages} aria-label={ko ? "추천 에이전트 페이지" : "Featured agent pages"}>{Array.from({ length: pages }, (_, index) => <button key={index} aria-label={ko ? `추천 ${index + 1} 보기` : `Show featured page ${index + 1}`} aria-pressed={visibleSlide === index} onClick={() => setHeroSlide(index)} />)}</div>}
       </section>
@@ -309,8 +309,8 @@ export function BuildLaunch({ ko, screen, request, hasBuild, onRequest, onResume
         <div className={styles.examples} role="group" aria-label={ko ? "시킬 일 예시" : "Examples of what to ask"}>{examples.map(example => <button key={example.title} type="button" onClick={() => { onRequest(example.prompt); composerInput.current?.focus(); }}><span className={styles.exampleIcon} aria-hidden="true">{example.icon}</span><strong>{example.title}</strong><span>{example.body}</span></button>)}</div>
       </div>
       <div className={styles.fanZone}>
-        <button type="button" className={styles.templateLabel} onClick={() => openGallery()}>{ko ? "내 에이전트와 Hub 둘러보기" : "Explore my agents and the Hub"}</button>
-        {fan.length > 0 && <div className={styles.templateFan} role="group" aria-label={ko ? "내 에이전트와 Hub의 에이전트" : "Agents from your computer, Cloud and Hub"}>{fan.map((item, index) => {
+        <button type="button" className={styles.templateLabel} onClick={() => openGallery()}>{ko ? "내 에이전트와 허브 둘러보기" : "Explore my agents and the Hub"}</button>
+        {fan.length > 0 && <div className={styles.templateFan} role="group" aria-label={ko ? "내 에이전트와 허브의 에이전트" : "Agents from your computer, Cloud and Hub"}>{fan.map((item, index) => {
           const offset = index - (fan.length - 1) / 2;
           return <button key={item.key} type="button" data-outer={Math.abs(offset) > 1.75 ? "true" : undefined} style={{ "--fan-offset": offset } as CSSProperties} onClick={() => openGallery(item.key)}><AgentAvatar name={displayName(item)} seedName={item.name} agentId={item.agentId} size={44} /><strong>{displayName(item)}</strong><small className={styles.sourceTag}>{sourceLabel(item.source)}</small><span>{displayDescription(item)}</span></button>;
         })}</div>}
@@ -341,7 +341,7 @@ export function BuildLaunch({ ko, screen, request, hasBuild, onRequest, onResume
             <dl className={styles.facts}>{facts(active).map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
           </div>
           <footer className={styles.galleryFooter}><button className={styles.primary} onClick={() => openItem(active)}>{ko ? "상세 보기" : "View details"}</button></footer>
-        </> : <div className={styles.galleryBody}><h2 id="build-gallery-title">{ko ? "내 에이전트와 Hub" : "My agents and Hub"}</h2><p className={styles.galleryLead}>{catalogLoading ? (ko ? "실제 에이전트 목록을 불러오고 있습니다." : "Loading your real agent catalog.") : (ko ? "검색을 바꾸거나 출처를 바꿔 보세요." : "Try another search or source.")}</p></div>}
+        </> : <div className={styles.galleryBody}><h2 id="build-gallery-title">{ko ? "내 에이전트와 허브" : "My agents and Hub"}</h2><p className={styles.galleryLead}>{catalogLoading ? (ko ? "실제 에이전트 목록을 불러오고 있습니다." : "Loading your real agent catalog.") : (ko ? "검색을 바꾸거나 출처를 바꿔 보세요." : "Try another search or source.")}</p></div>}
         </section>
       </div>
     </dialog>
@@ -443,7 +443,7 @@ export function BuildResources({ ko, canAttach, canConfigure = canAttach, onAtta
         <aside>{rows.length ? rows.map(item => <button type="button" key={item.id} aria-pressed={active?.id === item.id} onClick={() => select(item.id)}>{item.name}</button>) : <p>{query.trim() ? (ko ? "검색 결과가 없습니다." : "No matching entries.") : (ko ? "현재 카탈로그에 항목이 없습니다." : "The current catalog is empty.")}</p>}</aside>
         <article>{active && <><h3>{active.name}</h3><p>{active.description}</p>{catalog === "apps" ? <p>{installed === null ? (ko ? "설정 상태를 확인하지 못했어요." : "Configuration status is unavailable.") : installed.has(active.id) ? (ko ? "이 데스크탑에 구성됨 · 이번 빌드 사용은 별도 검토" : "Configured on this computer · build access requires review") : (ko ? "이 데스크탑에 구성되지 않음" : "Not configured on this computer")}</p> : <><button type="button" disabled={reading} onClick={() => void readSkill()}>{ko ? "스킬 원문 읽기" : "Read skill source"}</button>{reading && <p role="status">{ko ? "읽는 중…" : "Reading…"}</p>}{readFailed && <p role="alert">{ko ? "원문을 불러오지 못했어요." : "Could not read this skill."}</p>}{skillText !== null && <pre>{skillText}</pre>}</>}</>}</article>
       </div>}
-      <footer>{onStop && <button type="button" onClick={() => { setCatalog(null); onStop(); }}>{ko ? "제작 중지" : "Stop build"}</button>}{catalog === "apps" ? <Link href="/library/mcps">{ko ? "연결 관리 열기" : "Open connection settings"}</Link> : <button type="button" disabled={!canAttach} onClick={() => { setCatalog(null); onAttachFolder(); }}>{ko ? "실제 스킬 폴더 첨부" : "Attach a real skill folder"}</button>}<Link href="/marketplace">{ko ? "Hub에서 앱·스킬 찾기" : "Find apps and skills in Hub"}</Link><span>{ko ? "설치·저장은 각 화면에서 확인 후 진행해요." : "Confirm installation and saves in their respective screens."}</span></footer>
+      <footer>{onStop && <button type="button" onClick={() => { setCatalog(null); onStop(); }}>{ko ? "제작 중지" : "Stop build"}</button>}{catalog === "apps" ? <Link href="/library/mcps">{ko ? "연결 관리 열기" : "Open connection settings"}</Link> : <button type="button" disabled={!canAttach} onClick={() => { setCatalog(null); onAttachFolder(); }}>{ko ? "실제 스킬 폴더 첨부" : "Attach a real skill folder"}</button>}<Link href="/marketplace">{ko ? "허브에서 앱·스킬 찾기" : "Find apps and skills in Hub"}</Link><span>{ko ? "설치·저장은 각 화면에서 확인 후 진행해요." : "Confirm installation and saves in their respective screens."}</span></footer>
     </dialog>
   </section>;
 }

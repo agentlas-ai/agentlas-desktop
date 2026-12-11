@@ -1,4 +1,5 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, shell, Tray } from "electron";
+import { codedIpcError } from "./development-effect-policy";
 import { trayIcon } from "./tray-icon";
 import { openRendererLink } from "./renderer-link-open";
 import type { IpcMainInvokeEvent, Rectangle } from "electron";
@@ -147,7 +148,7 @@ function ensureTray(): void {
 /**
  * How long Ctrl/Cmd+Shift+Space belongs to Agentlas. A global shortcut is taken from every other app.
  * On Windows that chord is VS Code's parameter hints and an Office/IME chord, and it stayed taken for the
- * life of the process once any One window had opened (Windows audit 2026-10-24, ui.md #8). Windows
+ * life of the process once any One window had opened (Windows a review-24, ui.md #8). Windows
  * therefore holds it only while a One window exists; the tray (tray-icon.ts) is the reopen handle.
  * macOS and Linux keep the process-long shortcut.
  */
@@ -175,10 +176,10 @@ export function oneWindowHasMenuBar(platform: NodeJS.Platform): boolean {
   return platform === "darwin";
 }
 /**
- * Menu.setApplicationMenu on Windows/Linux calls setMenu on every open window, so the removeMenu() at creation was
+ * Menu.setApplicationMenu on Windows/Linux calls setMenu on every open window, so the removeMenu at creation was
  * undone as soon as Main rebuilt the app menu (the renderer reports its locale after the One window opened): a
  * `--one` launch on Windows showed "Agentlas Edit View Window Help" whose commands target the hidden main window
- * (Windows 11 VM, 2026-10-24). Main calls this after every application-menu change.
+ * (Windows 11 VM,). Main calls this after every application-menu change.
  */
 export function enforceOneWindowMenuPolicy(platform: NodeJS.Platform = process.platform): void {
   if (oneWindowHasMenuBar(platform)) return;
@@ -265,7 +266,15 @@ export async function openOneWindow(input: { taskId?: string; focus?: boolean } 
 export function oneWindowShellActive(): boolean { return installed && (!!tray || shortcut.registered || process.platform === "darwin"); }
 export function registerOneWindowIpc(): void {
   const register = (channel: string, action: (window: BrowserWindow, input: unknown) => unknown) =>
-    ipcMain.handle(channel, (event, input) => action(assertOneWindowSender(event), input));
+    ipcMain.handle(channel, (event, input) => {
+      // Registered on Electron's own ipcMain, outside developmentIpcBoundary: a throw still reaches the window as one typed Error.
+      try {
+        const result = action(assertOneWindowSender(event), input);
+        return result && typeof (result as PromiseLike<unknown>).then === "function"
+          ? Promise.resolve(result).catch((error: unknown) => { throw codedIpcError(channel, error); })
+          : result;
+      } catch (error) { throw codedIpcError(channel, error); }
+    });
   const snapshot = (window: BrowserWindow) => getOneWindowState(oneWindowRole(window) ?? "main");
   const objectInput = (input: unknown, keys: string[]): Record<string, unknown> => {
     if (input === undefined) return {};

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { trustedDataAncestor } from './trusted-ancestor';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -32,6 +33,7 @@ const builtinDrafts: Array<FinanceAnalystDraft & { id: FinanceAnalyst['id'] }> =
 ];
 function builtins(): FinanceAnalyst[] { return builtinDrafts.map(({ id, ...draft }) => ({ ...draft, id, revision: hash(skillBytes(draft)), origin: 'builtin' })); }
 async function checkDirectory(directory: string): Promise<boolean> {
+  if (trustedDataAncestor(directory)) { try { return (await fs.stat(directory)).isDirectory(); } catch { return false; } }
   const parent = path.dirname(directory);
   if (parent !== directory && !await checkDirectory(parent)) return false;
   try { const stat = await fs.lstat(directory); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('finance_analyst_path_invalid'); return true; }

@@ -1,4 +1,5 @@
 import { schemaFallbackPromptPart, observationSystemWithSchema } from "../../shared/runtime-capabilities";
+import { LOCAL_ENDPOINT_UNREACHABLE_CODE } from "../../shared/run-failure-notice";
 // Ollama 로컬 LLM — 감지 + 실호출.
 // 사용자 머신에서 도는 오픈 모델(gemma / deepseek / llama 등)을 호출한다.
 // API 키 불필요, 클라우드 미경유 — 완전 로컬. (PRD §3.1 BYOC의 로컬 변형)
@@ -127,7 +128,8 @@ const runOllamaCall = async (
       estimatedOutputReserve: req.maxOutputTokens ?? 8_192,
       ollamaContext: true,
       keepAlive: process.env.OLLAMA_KEEP_ALIVE?.trim() || "10m",
-      unreachableMessage: tStatus(req.locale, "errOllamaUnreachable", { host }),
+      unreachableMessage: tStatus(req.locale, "errOllamaUnreachable"),
+      unreachableCode: LOCAL_ENDPOINT_UNREACHABLE_CODE,
     },
     messages,
   );

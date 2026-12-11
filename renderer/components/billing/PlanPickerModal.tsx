@@ -1,14 +1,14 @@
 "use client";
 
 /*
- * "플랜 선택" / "Choose a plan" — the one paywall (owner 2026-09-29).
+ * "플랜 선택" / "Choose a plan" — the one paywall.
  *
  *   - Cards come from GET /api/billing/catalog in catalog order; no price is written here.
  *   - The modal never asks whether checkout is open before it shows. Only "Upgrade"
  *     asks /api/billing/config (billing.checkoutReadiness) and, when open, starts the
  *     web checkout. Closed/failed stays inline on that card; the modal stays open.
  *   - A catalog failure shows retry + web, never an empty modal.
- *   - The current plan (billing.getCredits().plan) gets an outlined card and a
+ *   - The current plan (billing.getCredits.plan) gets an outlined card and a
  *     disabled "Current plan" button.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -52,7 +52,7 @@ function makeCopy(ko: boolean) {
     soon: "곧 출시",
     everything: (name: string) => `${name}의 모든 기능`,
     usage: (free: boolean) => (free ? "기본 AI 사용량" : "더 많은 AI 사용량"),
-    cloud: (n: string) => `Cloud 에이전트 ${n}개 보관`,
+    cloud: (n: string) => `클라우드 에이전트 ${n}개 보관`,
     mail: (addresses: string, recipients: string) => `에이전트 전용 메일 주소 ${addresses}개 · 월 ${recipients}명 발송`,
     byo: "내 AI 구독 연결 · 로컬 실행",
     loading: "요금제를 불러오는 중…",
@@ -103,9 +103,9 @@ function makeCopy(ko: boolean) {
     verifying: "Checking payment…",
     confirmed: (name: string) => `You're on ${name} now.`,
     stillSame: "Your plan has not changed yet. If you finished checkout, check again in a moment.",
-    closed: "Checkout can't open right now — please try again shortly.",
+    closed: "Checkout can't open right now. Please try again shortly.",
     notOffered: "This plan is not on sale right now.",
-    failed: "Couldn't check checkout — check your connection and try again.",
+    failed: "Couldn't check checkout: check your connection and try again.",
     taglines: {
       free: "Get started",
       pro: "For everyday use",

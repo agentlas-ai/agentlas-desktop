@@ -35,22 +35,6 @@ export const INSTALLED_APPS: AgentlasAppDefinition[] = [
     artifacts: ["Source highlights", "Citation draft", "Editable document"],
     slashCommands: ["/document-studio", "/docstudio", "/문서스튜디오"],
   },
-  {
-    id: "startup-founder-studio",
-    slug: "startup-founder-studio",
-    name: "스타트업 창업자 스튜디오",
-    nameEn: "Startup Founder Studio",
-    tagline: "창업 아이디어 → 아이디어·시장·사업설계·PRD·제품·웹·IR 단계로 이어지는 운영 보드. 각 단계는 Agentlas Hub의 전문 HQ를 호출합니다.",
-    taglineEn: "One founder idea → a staged operating board (idea, market, business, PRD, product, web, IR), each calling a specialist Agentlas Hub HQ.",
-    kind: "ai-native",
-    // 네이티브 구동 — 브라우저 GUI 대신 앱 안의 스텝 보드에서 7단계를 엔진(network)으로 돌린다.
-    route: "/startup-founder-studio",
-    accent: "var(--accent)",
-    engines: ["Hephaestus Network", "Business Model Generator", "Market Research Engine", "Pitch Deck Compiler"],
-    vaultKeys: ["CRUNCHBASE_API_KEY", "LINKEDIN_API_KEY"],
-    artifacts: ["Business Model Canvas", "Competitor Analysis", "Pitch Deck (PDF)"],
-    slashCommands: ["/hep-network startup", "/startup"],
-  },
 ];
 
 export function appDisplayName(app: AgentlasAppDefinition, locale: "ko" | "en"): string {

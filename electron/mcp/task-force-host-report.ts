@@ -23,6 +23,7 @@ const REASON: Partial<Record<RunFailureNoticeCause, { ko: string; en: string }>>
   unavailable: { ko: "모델 서비스 사용 불가", en: "the model service is unavailable" },
   provider_unavailable: { ko: "모델 공급자가 요청을 받을 수 없음", en: "the provider could not take the request" },
   provider_connection: { ko: "모델 공급자에 연결하지 못함", en: "the provider could not be reached" },
+  local_server_unreachable: { ko: "로컬 모델 서버가 꺼져 있음", en: "the local model server is not running" },
   runtime_unavailable: { ko: "모델을 지금 쓸 수 없음", en: "the model is not available right now" },
   subscription_credits_off: { ko: "구독 한도 도달", en: "the subscription limit is reached" },
   capacity: { ko: "입력이 모델 한도를 넘음", en: "the input is larger than the model's limit" },

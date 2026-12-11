@@ -15,6 +15,8 @@ const nextConfig = {
   distDir: process.env.AGENTLAS_NEXT_DIST_DIR || ".next",
   output: isStaticRendererBuild ? "export" : undefined,
   images: { unoptimized: true },
+  // The dev-only round "N" indicator floats over the sidebar footer and the composer in every dev screenshot; it never ships.
+  devIndicators: false,
   trailingSlash: false,
   assetPrefix: isStaticRendererBuild ? "./" : undefined,
   // Vega's browser SVG renderer does not need the optional native `canvas`
@@ -25,7 +27,7 @@ const nextConfig = {
     if (!dev && !isServer) {
       // Include the locally shipped canvas registry in the card's chunk,
       // avoiding a registry-specific async request. Its bytes are parsed with
-      // that chunk, but its module executes only on import().
+      // that chunk, but its module executes only on import.
       config.module.rules.push({
         test: /[\\/]renderer[\\/]components[\\/]finance[\\/]FinancePresentCard\.tsx$/,
         parser: { dynamicImportMode: "eager" },

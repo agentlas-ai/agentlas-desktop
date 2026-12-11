@@ -102,7 +102,7 @@ export function CloudSaveChoiceDialog({
           <h2 id="build-cloud-choice-title">{ko ? "다른 기기에서도 사용할까요?" : "Use it on your other devices?"}</h2>
           <p id="build-cloud-choice-description">
             {ko
-              ? "Cloud에 올리면 같은 계정의 다른 Desktop에서 복원할 수 있어요."
+              ? "클라우드에 올리면 같은 계정의 다른 Desktop에서 복원할 수 있어요."
               : "Cloud lets your other signed-in Desktops restore this package."}
           </p>
         </div>
@@ -125,7 +125,7 @@ export function CloudSaveChoiceDialog({
               {busy ? <IconRefresh size={18} /> : <IconFileUp size={18} />}
             </span>
             <span>
-              <strong>{ko ? "Cloud에 올리기" : "Upload to Cloud"}</strong>
+              <strong>{ko ? "클라우드에 올리기" : "Upload to Cloud"}</strong>
               <small>{ko ? "내 계정에 비공개 보관" : "Private to my account"}</small>
             </span>
           </button>
@@ -160,7 +160,7 @@ export function CloudSaveChoiceDialog({
 
         <details className="build-cloud-choice-details"><summary><IconLock size={12} />{ko ? "내 계정에 비공개 · 사용 안내" : "Private to your account · usage details"}</summary><p id="build-cloud-choice-boundary" className="build-cloud-choice-boundary">
           {ko
-            ? "Agent Cloud 비공개 · Hub 공개 아님 · 호스팅 LLM 아님. 다른 Desktop에서 복원·설치한 뒤, 그 Desktop에 연결된 Mobile이 호출해요."
+            ? "클라우드 비공개 · 허브 공개 아님 · 호스팅 LLM 아님. 다른 Desktop에서 복원·설치한 뒤, 그 Desktop에 연결된 Mobile이 호출해요."
             : "Private Agent Cloud · not public Hub · not a hosted LLM. After another Desktop restores and installs it, Mobile calls it through that paired Desktop."}
         </p></details>
       </section>

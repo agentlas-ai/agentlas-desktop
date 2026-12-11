@@ -35,7 +35,7 @@ function friendlyPublishFailure(raw: unknown, ko: boolean): string {
   }
   if (lower.includes("routing_card_required") || lower.includes("routing card")) {
     return ko
-      ? "Hub 공개에 필요한 라우팅 카드가 없습니다. 패키지 정보를 보강한 뒤 다시 시도하세요."
+      ? "허브 공개에 필요한 라우팅 카드가 없습니다. 패키지 정보를 보강한 뒤 다시 시도하세요."
       : "Hub publishing needs a routing card. Add the package metadata, then retry.";
   }
   if (lower.includes("unsafe_path") || lower.includes("unsafe path")) {
@@ -64,7 +64,7 @@ function friendlyPublishFailure(raw: unknown, ko: boolean): string {
     || /\b503\b/.test(lower)
   ) {
     return ko
-      ? "Agentlas Cloud가 저장을 끝내지 못했습니다. 로컬 파일은 그대로이며 잠시 후 다시 시도하세요."
+      ? "Agentlas 클라우드가 저장을 끝내지 못했습니다. 로컬 파일은 그대로이며 잠시 후 다시 시도하세요."
       : "Agentlas Cloud could not finish saving. Your local files are unchanged; try again shortly.";
   }
   return ko
@@ -86,7 +86,7 @@ export function BuildDoneToast() {
     if (prevPhase.current !== "done" && s.phase === "done" && s.result) {
       const name = s.result.workspace.split(/[\\/]/).pop() || "package";
       // 빌드 화면을 보고 있으면 화면 자체가 결과를 보여주므로 팝업은 생략.
-      // ★저절로 뜨는 토스트 대신 전환기의 파란 점(오너 2026-09-29 "시트 띄우지말고 …").
+      // ★저절로 뜨는 토스트 대신 전환기의 파란 점.
       //   빌드 화면 밖에서 끝났으면 점으로 알리고, 결과·업로드는 빌드 화면에서 한다.
       if (!pathname.startsWith("/build")) markBuildDoneUnseen(name);
       try {
@@ -142,7 +142,7 @@ export function BuildDoneToast() {
       <div className="build-done-toast-name" title={workspace}>{name}</div>
       <div className="build-done-toast-actions">
         <button type="button" disabled={busy} onClick={() => void upload("private-link")}>
-          <IconFileUp size={12} /> {ko ? "Cloud · 비공개 저장" : "Cloud · Private save"}
+          <IconFileUp size={12} /> {ko ? "클라우드 · 비공개 저장" : "Cloud · Private save"}
         </button>
         <button type="button" disabled={busy} onClick={() => void upload("marketplace")}>
           <IconStore size={12} /> {ko ? "허브 업로드" : "Upload to Hub"}

@@ -4,7 +4,7 @@ import { EMPTY_AFTER_UNUSABLE_TOOLS_CODE, EMPTY_NO_TOOL_RAN_CODES, READ_ANSWER_O
 
 /**
  * What the transcript says when a run ended without a reply, built from the run's typed failure only (F51, Finance 1008
- * validation 2026-10-21). Pure, with no Electron, Node or renderer imports, so Main, the daemon and a re-vendored terminal
+ * validation). Pure, with no Electron, Node or renderer imports, so Main, the daemon and a re-vendored terminal
  * core write the same sentence.
  *
  * Before this, every run that ended without a reply left one generic line ("The run failed before it could finish a
@@ -34,9 +34,9 @@ import { EMPTY_AFTER_UNUSABLE_TOOLS_CODE, EMPTY_NO_TOOL_RAN_CODES, READ_ANSWER_O
  *  - empty: only as the `cause` behind an unfinished turn (a turn that ended with no text and no tool call; every runner types
  *    it). Named as the model's empty answer; the runner's own words are quoted only when it gave no code of its own.
  *  - empty_no_tool: an `empty` cause whose host-owned code (EMPTY_NO_TOOL_RAN_CODES) says a host loop ended the turn with no
- *    text before dispatching any tool: nothing ran, so the notice says so instead of "may already have acted" (2026-10-28).
+ *    text before dispatching any tool: nothing ran, so the notice says so instead of "may already have acted".
  *  - tools_unusable: an `empty` cause whose host-owned code (EMPTY_CAUSE_CODE_CLASSES) says the turn ended with no reply text
- *    after tool calls that all failed or came back empty (H2, 2026-10-21). The code is the whole reason; nothing is quoted.
+ *    after tool calls that all failed or came back empty (H2,). The code is the whole reason; nothing is quoted.
  *  - capacity / unavailable: a host-owned machine code that names its class (HOST_FAILURE_CODE_CLASSES), read from the
  *    failure's code or, when the event carries no typed failure (the serving 503 is kind `exit`), from the terminal code.
  *    The code is the whole reason, so nothing is quoted. Any other host-owned code still returns null.
@@ -48,7 +48,7 @@ import { EMPTY_AFTER_UNUSABLE_TOOLS_CODE, EMPTY_NO_TOOL_RAN_CODES, READ_ANSWER_O
  */
 
 export type RunFailureNoticeLocale = "ko" | "en";
-export type RunFailureNoticeCause = "quota" | "rate_limit" | "auth" | "refused" | "empty" | "empty_no_tool" | "tools_unusable" | "unavailable" | "provider_unavailable" | "capacity" | "subscription_credits_off" | "tool_missing" | "tool_failed" | "tools_unprepared" | "runtime_unavailable" | "runtime_changed" | "goal_changed" | "store_busy" | "project_busy" | "provider_connection" | "browser_host_unavailable" | "session_reopen" | "working_folder" | "memory_exhausted" | "unsettled";
+export type RunFailureNoticeCause = "quota" | "rate_limit" | "auth" | "refused" | "empty" | "empty_no_tool" | "tools_unusable" | "unavailable" | "provider_unavailable" | "capacity" | "subscription_credits_off" | "tool_missing" | "tool_failed" | "tools_unprepared" | "runtime_unavailable" | "runtime_changed" | "goal_changed" | "store_busy" | "project_busy" | "provider_connection" | "local_server_unreachable" | "protocol_unrecognized" | "browser_host_unavailable" | "session_reopen" | "working_folder" | "memory_exhausted" | "unsettled";
 
 /** The terminal code of a dispatched turn that ended without a terminal receipt (runtime/runner.ts RUNTIME_TURN_UNSETTLED_CODE). */
 export const RUN_FAILURE_UNSETTLED_CODE = "runtime_turn_unsettled";
@@ -82,18 +82,21 @@ export const PROVIDER_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "STOP_REASON_CONTENT_FILTER",
 ]);
 
-type HostFailureClass = "capacity" | "unavailable" | "provider_unavailable" | "subscription_credits_off" | "tool_missing" | "tool_failed" | "tools_unprepared" | "runtime_unavailable" | "runtime_changed" | "goal_changed" | "store_busy" | "project_busy" | "provider_connection" | "browser_host_unavailable" | "session_reopen" | "working_folder" | "memory_exhausted";
+type HostFailureClass = "capacity" | "unavailable" | "provider_unavailable" | "subscription_credits_off" | "tool_missing" | "tool_failed" | "tools_unprepared" | "runtime_unavailable" | "runtime_changed" | "goal_changed" | "store_busy" | "project_busy" | "provider_connection" | "local_server_unreachable" | "protocol_unrecognized" | "browser_host_unavailable" | "session_reopen" | "working_folder" | "memory_exhausted";
 
 /**
  * Codes whose notice names something only the owner can do (sign in to the Agentlas Browser). A Goal continuation the host
  * started (promptOrigin "system") is otherwise quiet on failure; ending with one of these it still tells the owner the cause
- * and the next action, once while that notice is the chat's latest message (invocation/service.ts; YouTube review 2026-10-28).
+ * and the next action, once while that notice is the chat's latest message (invocation/service.ts; YouTube review).
  */
 export const OWNER_ACTION_FAILURE_CODES: ReadonlySet<string> = new Set(["agentlas-browser-host-unavailable"]);
 
+/** A request to the model server on this computer never connected (the server is off or not listening). Told by this code, never by the address. */
+export const LOCAL_ENDPOINT_UNREACHABLE_CODE = "local_endpoint_unreachable";
+
 /**
  * Host-owned machine codes that name a class of their own, with the sentence that class gets (F51 follow-up, Finance 1008
- * validation 2026-10-21). A closed table of codes, never of words: `capacity` is the input that does not fit the model's
+ * validation). A closed table of codes, never of words: `capacity` is the input that does not fit the model's
  * context window (the local pre-send check of BYOK / local models / Agentlas serving, the serving endpoint's 413, codex's
  * contextWindowExceeded: all `refused` with a host-owned code), `unavailable` is the Agentlas serving endpoint's own 503
  * (its failure carries kind `exit`, which the event does not carry, so the terminal code is the fact).
@@ -107,15 +110,15 @@ export const HOST_FAILURE_CODE_CLASSES: ReadonlyMap<string, HostFailureClass> = 
   // cause behind an unfinished one (runtime/runner.ts unsettledTurnCauseFailure).
   ...PROVIDER_UNAVAILABLE_CODES.map((code) => [code, "provider_unavailable"] as const),
   // The host refused the run before dispatch: the subscription limit is reached and the owner's automatic credit use is off
-  // (runtime/selection.ts withRuntimeAuthProbe, claude-code and codex). Finance validation 2026-10-28: a codex run refused
+  // (runtime/selection.ts withRuntimeAuthProbe, claude-code and codex). Finance validation: a codex run refused
   // for exactly this read "The run failed …" with no reason while the banner said the limit was only near.
   ["subscription_credits_disabled", "subscription_credits_off"],
   // Host-owned codes a run already ended with, each with a host-written reason that the transcript line used to replace with
-  // "The run failed …" (audit 2026-10-28, production ledger + client.ts/service.ts throw sites; the table in docs
-  // 2026-10-28-common-defects-goal-stop). App-side codes (shared/run-failure-cause.ts) are deliberately not here.
+  // "The run failed …" (a review-28, production ledger + client.ts/service.ts throw sites; the table in docs
+  //-common-defects-goal-stop). App-side codes (shared/run-failure-cause.ts) are deliberately not here.
   ["image_tool_unavailable", "tool_missing"], ["image_generation_failed", "tool_failed"],
   // The run's tool table could not be built (a gate or host inside the app, not ready): nothing was dispatched. A Goal whose scope
-  // changed while the table was built is the Goal's state, not a tool connection (r3 sweep 2026-10-30).
+  // changed while the table was built is the Goal's state, not a tool connection (r3 sweep).
   ["mcp-runtime-config-unavailable", "tools_unprepared"], ["mcp-goal-tool-scope-changed", "goal_changed"],
   ["one-runtime-unavailable", "runtime_unavailable"], ["no-runtime", "runtime_unavailable"],
   ["one-team-runtime-selection-changed", "runtime_changed"], ["one-team-runtime-changed", "runtime_changed"],
@@ -131,14 +134,18 @@ export const HOST_FAILURE_CODE_CLASSES: ReadonlyMap<string, HostFailureClass> = 
   ["work_project_residency_busy", "project_busy"], ["codex_http_connection_failed", "provider_connection"],
   // Desktop repair 11 (N6): a socket-level failure of the request (no route, no DNS answer, a timed-out or reset connection; shared/turn-settlement.ts networkFailureCode) is a connection failure, not the provider's refusal.
   ["network_unreachable", "provider_connection"],
+  // The local model server (LM Studio, Ollama, another OpenAI-compatible server on this computer) is not running: never told as an internet problem.
+  [LOCAL_ENDPOINT_UNREACHABLE_CODE, "local_server_unreachable"],
+  // A model program that ended normally but printed nothing this app understands (runtime/runner.ts RUNTIME_PROTOCOL_UNRECOGNIZED_CODE): usually an update that changed its output.
+  ["runtime_protocol_unrecognized", "protocol_unrecognized"],
   // Kimi's journal: the last step began and never ended (acp.ts, kind exit). Carried as the cause behind the unfinished turn like
   // the codex connection failure above, so the owner table below reads it instead of a bare runtime_turn_unsettled.
   ["kimi_turn_failed", "provider_unavailable"],
   // mcp/client.ts: the run is bound to the Agentlas Browser (the owner's toolMode / assignment / mention, or an active Goal
-  // that has been working in it) and its signed-in host is not ready: refused before the model (2026-10-28).
+  // that has been working in it) and its signed-in host is not ready: refused before the model.
   ["agentlas-browser-host-unavailable", "browser_host_unavailable"],
   // The runner could not reopen the conversation's stored CLI session before any turn started (codex.ts / acp.ts
-  // resume_failed, always pre-dispatch). It read "The run failed ..." (YouTube room 2026-10-28, a Codex thread/resume that
+  // resume_failed, always pre-dispatch). It read "The run failed..." (YouTube room, a Codex thread/resume that
   // timed out at 120 s). A timeout or a gone session already continues fresh inside the runner (unattended-session-turns.ts
   // rules 4-5); what still reaches here is a refusal that may clear on its own.
   ["resume_failed", "session_reopen"],
@@ -296,6 +303,10 @@ const KO: Record<RunFailureNoticeCause, Copy> = {
     action: "다시 보내기 전에 요청의 현재 상태를 확인해 주세요." },
   provider_connection: { lead: ["모델 공급자에 연결하지 못해(인증·네트워크) 답변을 완료하지 못했습니다.", "모델 공급자에 연결하지 못해(인증·네트워크) 답변을 완료하지 못한 것으로 보입니다."],
     action: "설정에서 해당 모델의 로그인을 확인한 뒤 다시 보내거나 다른 모델을 골라 보세요." },
+  local_server_unreachable: { lead: ["내 컴퓨터의 로컬 모델 서버(LM Studio 또는 Ollama)가 켜져 있지 않아 답변을 시작하지 못했습니다.", "내 컴퓨터의 로컬 모델 서버(LM Studio 또는 Ollama)가 켜져 있지 않아 답변을 시작하지 못한 것으로 보입니다."],
+    action: "LM Studio(또는 Ollama) 앱을 켠 뒤 다시 보내 주세요." },
+  protocol_unrecognized: { lead: ["모델 프로그램이 앱이 이해하지 못하는 형식으로 끝나 답변을 완료하지 못했습니다.", "모델 프로그램이 앱이 이해하지 못하는 형식으로 끝나 답변을 완료하지 못한 것으로 보입니다."],
+    action: "해당 프로그램이 최근 업데이트됐다면 앱도 업데이트한 뒤 다시 보내거나, 다른 모델을 골라 보세요." },
   session_reopen: { lead: ["이 대화의 이전 실행 세션을 다시 열지 못해 답변을 시작하지 못했습니다.", "이 대화의 이전 실행 세션을 다시 열지 못해 답변을 시작하지 못한 것으로 보입니다."],
     action: "같은 요청을 다시 보내 주세요. 계속 실패하면 이 방의 모델을 다른 실행기로 바꿔 보내 주세요." },
   working_folder: { lead: ["이 대화의 작업 폴더를 쓸 수 없어(없거나, 폴더가 아니거나, 열 수 없습니다) 실행을 시작하지 못했습니다.", "이 대화의 작업 폴더를 쓸 수 없어(없거나, 폴더가 아니거나, 열 수 없는 것으로 보입니다) 실행을 시작하지 못했습니다."],
@@ -349,6 +360,10 @@ const EN: Record<RunFailureNoticeCause, Copy> = {
     action: "Check the request's current status before sending it again." },
   provider_connection: { lead: ["The model provider could not be reached (sign-in or network), so the reply could not be completed.", "The model provider appears not to have been reached (sign-in or network), so the reply could not be completed."],
     action: "Check that model's sign-in in Settings and send it again, or choose another model." },
+  local_server_unreachable: { lead: ["The local model server on this computer (LM Studio or Ollama) is not running, so the reply could not be started.", "The local model server on this computer (LM Studio or Ollama) appears not to be running, so the reply could not be started."],
+    action: "Open LM Studio (or Ollama) and send it again." },
+  protocol_unrecognized: { lead: ["The model program ended in a format this app does not understand, so the reply could not be completed.", "The model program appears to have ended in a format this app does not understand, so the reply could not be completed."],
+    action: "If that program was updated recently, update this app too and send it again, or choose another model." },
   session_reopen: { lead: ["This conversation's previous run session could not be reopened, so the reply was not started.", "This conversation's previous run session appears not to have reopened, so the reply was not started."],
     action: "Send it again. If it keeps failing, switch this room to a model on another runtime and send it." },
   working_folder: { lead: ["This chat's working folder cannot be used (it is missing, is not a folder, or cannot be opened), so the run could not start.", "This chat's working folder appears not to be usable (it is missing, is not a folder, or cannot be opened), so the run could not start."],

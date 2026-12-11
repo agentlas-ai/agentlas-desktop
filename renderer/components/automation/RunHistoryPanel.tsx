@@ -310,13 +310,13 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
   // 요구뿐이고, 기록은 사라지지 않는다.
   // 사용자가 화면에서 실제로 읽을 수 있는 마지막 미완료 실행 — "확인 필요"의 근거.
   // "확인 필요"는 자동화의 현재 상태여야 한다. 이전에는 이력 어디에든 실패가 하나라도
-  // 있으면 find()가 그것을 집어 배지를 영구히 켰고, 그 뒤 몇 번을 성공해도 꺼지지
-  // 않았다(오너 보고 2026-08-03: 세 번 연속 완주한 자동화가 09:35 부분완료 때문에
+  // 있으면 find가 그것을 집어 배지를 영구히 켰고, 그 뒤 몇 번을 성공해도 꺼지지
+  // 않았다(사용자 보고: 세 번 연속 완주한 자동화가 09:35 부분완료 때문에
   // 계속 "확인 필요"로 표시됨). 마지막 성공 이후에 일어난 실패만 현재 상태다.
   const blockingRun = useMemo(
     () => runs.find((run) => {
       // 사용자가 이미 닫은 요구는 다시 올리지 않는다 — 기록은 아래 목록에 그대로 있다.
-      // (오너 보고 2026-08-06: 옛 핀 시절 실행의 "클로드 재로그인" 카드가 해소 수단
+      // (사용자 보고: 옛 핀 시절 실행의 "클로드 재로그인" 카드가 해소 수단
       // 없이 눌러앉았다. 그 뒤 성공 실행이 없으면 lastOkAt 규칙만으로는 영원히 남는다.)
       // 규칙은 shared/automation-attention.ts 한 벌이 소유한다 — 모바일 투영도
       // 같은 함수를 부른다. 손으로 두 벌 쓰던 시절엔 두 화면의 답이 달랐다.
@@ -335,7 +335,7 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
   //   예전에는 노드 실패가 하나라도 있으면 이 패널이 통째로 꺼졌는데, 환경 오류(브라우저 안 뜸·
   //   로그인 풀림)는 **항상** 노드 실패를 만들므로 — 정확히 수리 버튼이 필요한 순간에만
   //   [로그인 창 열기]·[실행 환경 복구]가 절대 나타나지 않았다.
-  //   (승인 게이트는 오너 이사회 결정 2026-08-10 으로 폐지 — APPROVAL_* 는 더 이상 나오지 않는다.
+  //   (승인 게이트는 사용자 이사회 결정 으로 폐지 — APPROVAL_* 는 더 이상 나오지 않는다.
   //    EVAL_STUCK·NODE_INPUT_MISSING 은 승인이 아니라 진짜 입력/판정 요구라 남는다.)
   const DECISION_CODES = new Set(["EVAL_STUCK", "NODE_INPUT_MISSING"]);
   const failureCodes = Object.values(latest?.nodeFailures ?? {}).map((f) => f?.code).filter(Boolean);
@@ -387,7 +387,7 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
   const fixOptionIds = new Set((fixPlan?.options ?? []).map((option) => option.actionId));
   const hasRetryOption = fixOptionIds.has("retry_run");
   const hasSessionOption = fixOptionIds.has("ask_in_session");
-  /* 승인 게이트 폐지(오너 이사회 결정 2026-08-10) — 이 패널은 더 이상 승인을 묻지도,
+  /* 승인 게이트 폐지 — 이 패널은 더 이상 승인을 묻지도,
      승인 대기를 감지하지도 않는다. 재실행을 막는 것은 부작용 미확정(reconciliation)뿐이다. */
   const rerunBlocked = Boolean(reconciliation);
   const rawReason = useMemo(
@@ -950,7 +950,7 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
             <p className="automation-fix-result">
               {ko
                 ? "아래에서 실제 실행 여부를 확정하기 전에는 다시 실행할 수 없어요 — 같은 동작이 두 번 일어나는 걸 막기 위해서예요."
-                : "A rerun is held until you confirm below what actually ran — this prevents the same action from happening twice."}
+                : "A rerun is held until you confirm below what actually ran. This prevents the same action from happening twice."}
             </p>
           ) : null}
           {fixMessage ? <p className="automation-fix-result" role="status">{fixMessage}</p> : null}
@@ -978,7 +978,7 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
           <p>
             {ko
               ? "앱이 꺼지거나 응답이 끊겨서, 아래 단계가 끝났는지 확정하지 못했어요. 실제 결과(예: 올라간 글, 저장된 파일)를 먼저 확인한 뒤 골라 주세요. 잘못 고르면 같은 동작이 한 번 더 일어날 수 있어요."
-              : "The app closed or the response was lost, so we could not confirm whether the step below finished. Check the real result first — a posted message, a saved file — then choose. A wrong choice can repeat the action."}
+              : "The app closed or the response was lost, so we could not confirm whether the step below finished. Check the real result first. A posted message, a saved file: then choose. A wrong choice can repeat the action."}
           </p>
           {visibleReconciliation.simulation ? (
             <div className="automation-reconcile-event-note">
@@ -1030,7 +1030,7 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
                       onClick={() => chooseNodeResolution(node.nodeId, "retry")}
                       disabled={reconciling}
                     >
-                      {ko ? "실행되지 않음 — 재시도" : "Did not run — retry"}
+                      {ko ? "실행되지 않음 — 재시도" : "Did not run: retry"}
                       <small>{ko ? "증거를 정리하고 다시 실행" : "Clear active evidence and retry"}</small>
                     </button>
                   </div>
@@ -1090,10 +1090,10 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
               ) : null}
               <div className="automation-event-attention-actions">
                 <button type="button" disabled={eventActionId !== null} onClick={() => void reconcileEvent(attention, "completed")}>
-                  {ko ? "이미 완료됨 — 재실행 안 함" : "Already completed — do not rerun"}
+                  {ko ? "이미 완료됨 — 재실행 안 함" : "Already completed: do not rerun"}
                 </button>
                 <button type="button" disabled={eventActionId !== null} onClick={() => void reconcileEvent(attention, "retry")}>
-                  {ko ? "실행 안 됨 — 다시 시도" : "Did not run — retry"}
+                  {ko ? "실행 안 됨 — 다시 시도" : "Did not run: retry"}
                 </button>
               </div>
             </article>
@@ -1429,7 +1429,7 @@ function plainRun(run: AutomationRunRecord, ko: boolean): { title: string; body:
         title: ko ? "끝까지 돌았어요(결과는 확인 못 함)" : "It ran through (result not judged)",
         body: ko
           ? "자동화는 끝까지 돌았어요. 결과가 쓸 만한지는 이번엔 확인하지 못했어요 — 실패라는 뜻은 아닙니다."
-          : "It ran to the end. Whether the result is good could not be judged this time — that is not a failure.",
+          : "It ran to the end. Whether the result is good could not be judged this time. That is not a failure.",
       };
     }
     return {
@@ -1444,7 +1444,7 @@ function plainRun(run: AutomationRunRecord, ko: boolean): { title: string; body:
    * ★기록된 사유가 **이미 사람 말이면 그것을 쓴다.**
    *
    * 평이한 설명은 영어 기술 문장을 덮으려고 만든 것인데, 덮는 김에 고칠 방법까지 덮었다.
-   * 실측(2026-08-06): 진짜 사유는 "macOS 손쉬운 사용 권한이 꺼져 있어 … 시스템 설정에서
+   * 실측: 진짜 사유는 "macOS 손쉬운 사용 권한이 꺼져 있어 … 시스템 설정에서
    * 켜세요"였는데 화면에는 "사람이 정해야 하는 부분이 있어 멈췄어요"만 떴다. 그 화면이
    * 권하는 [대화에서 이어서 해결]로는 OS 권한을 절대 못 켠다 — 아는 쪽은 제품인데
    * 모르는 쪽이 사람이 됐다. 판별은 모양이 아니라 **한글이 섞여 있고 길이가 사람 문장인가**로 한다.

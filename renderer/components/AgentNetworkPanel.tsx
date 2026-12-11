@@ -792,10 +792,10 @@ function OrchestrationTree({
           {hasRoster
             ? ko
               ? "메시지를 보내면 오케스트레이터가 작업을 분해해 병렬 서브에이전트로 위임합니다. 각 에이전트의 진행이 여기 트리로 실시간 표시됩니다."
-              : "Send a message — the orchestrator decomposes the task and delegates to parallel sub-agents. Each agent's progress shows here as a live tree."
+              : "Send a message: the orchestrator decomposes the task and delegates to parallel sub-agents. Each agent's progress shows here as a live tree."
             : ko
               ? "이 에이전트가 단독으로 작업합니다. 단계와 도구 사용이 여기에 실시간으로 표시됩니다."
-              : "This agent works solo — its steps and tools appear here as it runs."}
+              : "This agent works solo: its steps and tools appear here as it runs."}
         </div>
       ) : hasRoster && roster ? (
         <div style={orchTreeStyle}>

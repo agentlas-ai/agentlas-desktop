@@ -29,7 +29,9 @@ import {
   runnerRefusedBeforeDispatch as preDispatchRunnerRefused,
   runnerResultRefusedBeforeDispatch as preDispatchRunnerResultRefused,
 } from "./runner-pre-dispatch";
-import { EMPTY_NO_TOOL_RAN_CODES, innermostTypedCode, isTypedCode, networkFailureCode } from "../../shared/turn-settlement";
+import { EMPTY_NO_TOOL_RAN_CODES, innermostTypedCode, isTypedCode, networkFailureCode, NETWORK_UNREACHABLE_CODE } from "../../shared/turn-settlement";
+import { HOST_EXCEPTION_OWNER_LINE, isHostExceptionClass } from "../../shared/owner-failure-class";
+import { fetchTransportLost } from "./transport-lost";
 import { HOST_FAILURE_CODE_CLASSES } from "../../shared/run-failure-notice";
 
 /** Main-only delivery boundary; never serialized into a provider request. */
@@ -88,7 +90,7 @@ export interface RunnerRequest {
    *
    * ★왜 필요한가. 판정·화면생성·진화제안은 답 안에서 구조를 **파싱**해 왔고, 자유
    * 서술이라 형식이 깨지면 조용히 사라졌다 — 로컬 모델에서 "완료라는데 결과물이
-   * 없음"의 정체가 이것이다(실측 2026-08-08 붕괴 기록). 제약 디코딩은 모델이 문법상
+   * 없음"의 정체가 이것이다(실측 붕괴 기록). 제약 디코딩은 모델이 문법상
    * 틀린 토큰을 뱉을 수 없게 만들므로, 형식 붕괴는 능력 문제가 아니라 배선 문제가 된다.
    *
    * 지원하지 않는 런타임에서는 **조용히 무시하지 않는다** — 러너가 지시문 폴백을
@@ -146,7 +148,7 @@ export interface RunnerRequest {
   /** Main-authored: nobody can answer a question in this run. Set by the same decision that adds
    * UNATTENDED_NO_ASK_DIRECTIVE and withholds ask_form (mcp/client.ts), never from renderer/model input.
    * The team orchestrators (borrowed-task-force, firm-orchestrator, swarm-run) set it on every worker turn too:
-   * a worker's questions belong to its orchestrator (owner 2026-10-16), and withholdTurnAskForRun takes ask_form away.
+   * a worker's questions belong to its orchestrator, and withholdTurnAskForRun takes ask_form away.
    * wrapSystemPrompt then omits the system `ask:` module, so no channel offers an ask the run cannot use. */
   unattendedNoAsk?: true;
   /** Main-authored: the presentation decider (ui-presentation/decider.ts) chose how this message is shown. The system `ui:` line is then
@@ -165,7 +167,7 @@ export interface RunnerRequest {
   /**
    * turnContext 안에서 세션 동안 바뀌지 않는 블록들(기억 이벤트 규약·목표 계약·대기 규약·프로젝트 지침 등).
    * 세션 지원 러너는 resume 턴에서 최근에 이미 보낸 같은 블록을 생략한다 — 대화 기록에 이미 있어 모델이 알고 있고,
-   * 매 턴 다시 실으면 세션이 길어질수록 같은 규약 사본이 기록에 쌓인다(2026-09-14 실측: 턴당 3~4KB).
+   * 매 턴 다시 실으면 세션이 길어질수록 같은 규약 사본이 기록에 쌓인다( 실측: 턴당 3~4KB).
    */
   turnContextStable?: readonly string[];
   /**
@@ -197,13 +199,13 @@ export interface RunnerRequest {
   /**
    * Main-authored: this run's tool authority is a single-use, per-run grant (a fresh token and config file per
    * invocation, revoked when the turn settles). Such a process can never serve the next turn, so it is never pooled.
-   * Measured 2026-09-20: a loop with per-run grants left one resident CLI (~0.5 GB with its MCP child) per turn, each holding a dead token.
+   * Measured: a loop with per-run grants left one resident CLI (~0.5 GB with its MCP child) per turn, each holding a dead token.
    * Continuity is unaffected: it comes from --resume / history, not from residency.
    */
   ephemeralToolGrant?: true;
   /**
    * Main-authored: this run has no next turn (a throwaway chat id, e.g. the post-turn memory review). Pooling it parks a
-   * CLI nobody can lease again until the 12h idle reap. Measured 2026-09-20: a reviewed loop left one resident claude
+   * CLI nobody can lease again until the 12h idle reap. Measured: a reviewed loop left one resident claude
    * (~0.2 GB plus its plugin MCP children) per reviewed turn -- 6 after 40 minutes.
    */
   singleUse?: true;
@@ -222,7 +224,7 @@ export interface RunnerRequest {
   toolBrokerPluginDir?: string;
   /** Codex CLI `exec`에 붙이는 MCP config override args (`-c mcp_servers...`). */
   mcpCodexConfigArgs?: string[];
-  /** Agentlas-resolved environment: agent .env first, then global multimodal fallback/vault. */
+  /** Agentlas-resolved environment: agent.env first, then global multimodal fallback/vault. */
   env?: NodeJS.ProcessEnv;
   /**
    * Main-authored boundary for browser-originated Agent App requests. CLI
@@ -236,7 +238,7 @@ export interface RunnerRequest {
    * untrustedNoTools 하나로는 두 가지가 구분되지 않아, 세션 영속을 이유로 Agent App 을
    * 거절하던 런타임(grok)이 판정까지 함께 막았다. 그 결과 그 런타임만 쓰는 사용자는 제품의
    * 모든 검증이 죽는다 — 자동화가 산출물을 정확히 만들어도 채점에서 EVAL_UNAVAILABLE 로
-   * 떨어져 실행 전체가 error 가 된다(agy 에서 실측, 2026-08-19).
+   * 떨어져 실행 전체가 error 가 된다(agy 에서 실측,).
    *
    * 판정은 브라우저 입력을 대신 실행하는 것이 아니라 분류 한 번이라, 세션 기록이 남는
    * 런타임에도 허용된다. 도구 경계는 여전히 인자로 강제한다.
@@ -293,7 +295,7 @@ export interface RunnerRequest {
    * Main-issued read-only effect observation (claude-code): one look, not a conversation turn. The
    * runner replaces the system prompt instead of appending to the user's CLI setup, loads no user or
    * project settings/plugins, keeps only the read built-ins, and does not persist a session.
-   * Measured 2026-09-24: 150-500k input tokens per look with the full One/Work context.
+   * Measured: 150-500k input tokens per look with the full One/Work context.
    */
   minimalObservation?: boolean;
   /** Firm/resolved-org node identity used only to map runtime lifecycle events back to the UI tree. */
@@ -532,7 +534,7 @@ export function workforceZeroToolsEnforcement(
 }
 
 /**
- * Runtime-owned receipt for a host-authority row (policy `host`, 2026-09-05): the run
+ * Runtime-owned receipt for a host-authority row (policy `host`,): the run
  * executed under the host's own permission mode and capability grants, not a sandbox.
  * Evidence is honest about that — nothing was made ephemeral or ignored.
  */
@@ -765,7 +767,7 @@ export interface RunnerEvents {
 /**
  * ★런타임 실패의 종류 — 표식(marker) 기반. 텍스트 모양으로 성공을 판정하지 않기 위한 계약.
  *
- * 배경(2026-08-06 실측): claude CLI가 한도 소진을 스트림 표식(rate_limit_event →
+ * 배경( 실측): claude CLI가 한도 소진을 스트림 표식(rate_limit_event →
  * is_error:true/429)으로 정확히 말했는데, 이 결과 계약에 실패 칸이 없어서 거절문
  * ("You've hit your weekly limit")이 text에 실려 정상 답 행세를 했다 — 판정 폴백이
  * 안 걸리고, 노드 산출물·챗 답변이 됐다. throw 아니면 텍스트, 두 상태뿐이었던 것이 뿌리다.
@@ -890,7 +892,7 @@ export class RuntimeTurnUnsettledError extends Error {
   /**
    * `providerReason`: the provider's own final error for this turn when it sent one (e.g. "Selected model is at
    * capacity"). The owner saw only "no terminal receipt" while the real cause was a provider capacity refusal
-   * (Yotube room, 2026-10-13 12:58Z), so the provider's words lead the message.
+   * (Yotube room, 12:58Z), so the provider's words lead the message.
    */
   constructor(readonly runtimeKind: string, locale?: string, sessionId?: string | null, providerReason?: string | null,
     turnDelivery?: Exclude<RuntimeTurnDelivery, "not-dispatched">, noToolRan = false) {
@@ -988,7 +990,7 @@ const SPAWN_RESOURCE_BUSY_ERRNOS: ReadonlySet<string> = new Set(["EMFILE", "ENFI
 
 /**
  * A runner child that was never created: Node reports a failed spawn (ENOENT, EACCES, EMFILE, a deleted working folder...)
- * as an `error` event of a child with no pid, or throws it from `spawn()` itself (child null). Nothing of the turn reached
+ * as an `error` event of a child with no pid, or throws it from `spawn` itself (child null). Nothing of the turn reached
  * the CLI, so it is a refusal before dispatch, never RuntimeTurnUnsettledError ("the request may have acted"): the
  * send queue starts the message again, a borrowed worker session stays, and the cause is a code, not prose. Null when the
  * error is not a failed spawn (a live process's own error), so the caller keeps its previous handling.
@@ -1075,7 +1077,7 @@ export function unsettledTurnError(input: {
   const causeDelivery = cause && typeof cause === "object" ? (cause as { turnDelivery?: unknown }).turnDelivery : undefined;
   const delivery = input.turnDelivery ?? (causeDelivery === "accepted" || causeDelivery === "not-accepted" ? causeDelivery : undefined);
   const sessionId = input.sessionId ?? (cause && typeof cause === "object" ? (cause as { sessionId?: unknown }).sessionId : undefined);
-  const reason = input.providerReason ?? (failure && failure.providerCode !== RUNTIME_TURN_UNSETTLED_CODE ? failure.message : null);
+  const reason = input.providerReason ?? (failure && failure.providerCode !== RUNTIME_TURN_UNSETTLED_CODE && failure.providerCode !== RUNTIME_PROTOCOL_UNRECOGNIZED_CODE ? failure.message : null);
   const noToolRan = failure?.kind === "empty" && typeof failure.providerCode === "string" && EMPTY_NO_TOOL_RAN_CODES.has(failure.providerCode);
   const error = new RuntimeTurnUnsettledError(input.runtimeKind, input.locale, typeof sessionId === "string" ? sessionId : null, reason,
     delivery === "accepted" || delivery === "not-accepted" ? delivery : undefined, noToolRan);
@@ -1170,7 +1172,27 @@ export class RuntimeNoProgressError extends Error {
  * the same ordered role pool as marker-based quota failures. Strict/unattended
  * callers still decide whether this typed failure is recoverable.
  */
+/**
+ * The one place a thrown error becomes the failure every orchestrator reports (and the run notice quotes). The engine's own words never
+ * reach the person: a lost connection (undici's "fetch failed" / "terminated" and the socket codes behind them), a fetch abort ("This
+ * operation was aborted"), the app's own exception (a TypeError... ) and the ACP transport's closed / timed-out sentences are told by
+ * their TYPE, with one plain line and the typed code the notice words in the person's language (shared/run-failure-notice.ts).
+ */
 export function runnerFailureFromError(error: unknown, runtime: string): RunnerFailure {
+  const failure = classifyRunnerFailure(error, runtime);
+  const name = error && typeof error === "object" ? (error as { name?: unknown }).name : undefined;
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+  if (name === "AbortError" || code === "ABORT_ERR") return { ...failure, message: "The run was stopped." };
+  if (name === "AcpTransportClosedError") return { ...failure, message: "The model program closed before it finished." };
+  if (name === "AcpTimeoutError") return { ...failure, message: "The model program did not answer in time." };
+  if (failure.kind === "exit" && (fetchTransportLost(error) || failure.providerCode === NETWORK_UNREACHABLE_CODE)) {
+    return { ...failure, message: "The connection to the model service was lost.", source: "exit", providerCode: failure.providerCode ?? NETWORK_UNREACHABLE_CODE };
+  }
+  if (isHostExceptionClass(error)) return { ...failure, message: HOST_EXCEPTION_OWNER_LINE };
+  return failure;
+}
+
+function classifyRunnerFailure(error: unknown, runtime: string): RunnerFailure {
   const message = (error instanceof Error ? error.message : String(error)).trim() || "runtime execution failed";
   if (error instanceof RuntimeTurnUnsettledError || error instanceof RuntimeNoProgressError) {
     return { kind: "refused", message, runtime: error.runtimeKind, source: "marker", providerCode: error.code };
@@ -1247,7 +1269,7 @@ export function runnerOutcome(res: RunnerResult):
  * 맡기지 않는다). 어떤 런타임이든 생각/도구 구간에서 수 분 침묵할 수 있고, 그 침묵은
  * 무활동 워치독(480s)에게 사망과 구별되지 않는다.
  *
- * 실측(2026-08-06): 이 신호를 agy에만 달았더니, 같은 그래프의 다음 노드가 공식
+ * 실측: 이 신호를 agy에만 달았더니, 같은 그래프의 다음 노드가 공식
  * Antigravity로 해석되어 8분 침묵 → 스톨 워치독이 정당하게 끊었다. 특례는 특례가
  * 안 붙은 형제를 지뢰로 남긴다 — 그래서 이 헬퍼는 러너 공통이다.
  *
@@ -1324,7 +1346,7 @@ export interface CliSilenceGuard {
 
 /**
  * ★호스트 소유 침묵 한도 — 채팅·Goal 방 CLI 실행에는 무활동 워치독이 없어(automation 전용),
- * 살아 있지만 완전히 조용한 자식이 실행 전체를 무기한 붙들었다(Yotube Goal 방 61분, 2026-10-11).
+ * 살아 있지만 완전히 조용한 자식이 실행 전체를 무기한 붙들었다(Yotube Goal 방 61분,).
  * 하트비트는 호스트가 내는 신호라 자식 침묵을 가리지 못한다 — 이 가드는 **자식이 낸** 것만 센다.
  *
  * 정산 경로는 늘 하나다: 가드는 자식 트리만 죽이고(`kill`), 러너의 close 핸들러가 `tripped`를
@@ -1396,7 +1418,7 @@ export const RUNTIME_PROTOCOL_UNRECOGNIZED_CODE = "runtime_protocol_unrecognized
  * recognized events and never reaches this. Carries the CLI's stderr (cleaned, first lines) when it printed any.
  */
 export function runtimeProtocolUnrecognizedFailure(runtime: string, stderr?: string | null): RunnerFailure {
-  // childExitReason() only speaks for non-zero exits; the stderr cleaning/trimming is what we want here.
+  // childExitReason only speaks for non-zero exits; the stderr cleaning/trimming is what we want here.
   const reason = childExitReason(1, stderr);
   return {
     kind: "unsupported",
@@ -1554,12 +1576,12 @@ export function withNativeBrowserGuidance(runner: Runner, runtimeKind?: string):
 /** 에이전트가 사용자에게 옵션 질문을 emit할 수 있는 프로토콜 — renderer/lib/ask-question.ts의 파서와 짝.
  *  로케일 무관, 영어로 — 모델은 항상 영어 docstring을 잘 따른다.
  *  토큰을 아끼기 위해 짧게.
- *  Build keeps the choice-only form (ASK_LINE_CHOICE, the r2 text): the 2026-10-21 card-form ask line was measured on the ordinary
+ *  Build keeps the choice-only form (ASK_LINE_CHOICE, the r2 text): the card-form ask line was measured on the ordinary
  *  prompt only, and a Build prompt carries its own interview question contract. */
 const ASK_PROTOCOL = ASK_LINE_CHOICE;
 
 /** 무인 실행(스케줄 자동화·백그라운드 생성) 최종 지침. 같은 실행의 시스템 `ask:` 모듈은 렌더하지 않는다
- *  (RunnerRequest.unattendedNoAsk) — 2026-10-15 실측: 개발자 채널의 ask 줄이 남아 있으면 Codex가 이 사용자 채널
+ *  (RunnerRequest.unattendedNoAsk) — 실측: 개발자 채널의 ask 줄이 남아 있으면 Codex가 이 사용자 채널
  *  경계보다 그 줄을 따라 질문 fence를 냈다(old/new 2/2 FAIL). 쓸 수 없는 질문 수단은 아예 주지 않는다.
  *  Main이 executionContext로만 붙인다(렌더러/모델 입력에서 파생 금지).
  *  automation-result.ts의 분류기가 이 계약(<<agentlas-ask>> 금지, "NEEDS-INPUT:" 접두)을 짝으로 감지해,
@@ -1569,7 +1591,7 @@ export const UNATTENDED_NO_ASK_DIRECTIVE = "unattended (final): nobody can answe
 /**
  * 사람이 보고 있는 Work 실행에서 **묻는 방법**을 알려 준다.
  *
- * 배경(2026-09-04 실측): Work 에는 질문 시트 UI 가 있고 렌더러는 `<<agentlas-ask>>` 를
+ * 배경( 실측): Work 에는 질문 시트 UI 가 있고 렌더러는 `<<agentlas-ask>>` 를
  * 읽어 그 시트를 그린다. 그런데 **그 형식을 알려 주는 곳이 태스크포스 합성 프롬프트뿐**이었다.
  * 내장 `ask_user` 도구는 로컬 런타임(local-tool-loop·byok)에만 실리고 CLI 런타임
  * (claude-code·codex)에는 없다. 그래서 기본 경로인 CLI 실행은 구조화해서 물을 수단이
@@ -1583,14 +1605,14 @@ export const MOBILE_DURABLE_ASK_DIRECTIVE = "ask (mobile, final): ask_user and a
 const BUILD_PROMPT_SENTINEL = "<!-- agentlas-build-system-prompt/v1 -->";
 // Budget for the Build system prompt.
 //
-// Raised 2026-08-16 from 48,000. Owner rule: Desktop Build ships the canonical
+// Raised from 48,000. Owner rule: Desktop Build ships the canonical
 // /hep-build procedure, the interview gate, AGENTS.md and the active builder
 // VERBATIM — that bundle alone is ~73k characters. The old ceiling made the
 // canonical literally unshippable: `wrapBuildSystemPrompt` threw, the rejection
 // was never caught, and the build sat at "Starting the AI engine" forever with
 // no error shown (measured: 74,807 > 47,232, silent death).
 //
-// Raised again 2026-08-17, from 120,000. That number was mine and it was
+// Raised again, from 120,000. That number was mine and it was
 // arbitrary: it happened to clear the bundle of the day by ~45k, and once the
 // canonical bodies were merged from every runtime's copy the margin fell to
 // ~16k. At that point the ceiling had quietly turned back into a ration — the
@@ -1649,7 +1671,7 @@ export const SURFACE_INTENT_MARKER = "<<surface-intent>>";
 
 
 /**
- * 서피스 게이트 입력 — **대화 누적**으로 판정한다(2026-08-18 캐시 수리, 러너 공통 규칙).
+ * 서피스 게이트 입력 — **대화 누적**으로 판정한다( 캐시 수리, 러너 공통 규칙).
  *
  * system을 매 호출 재전송하는 러너(BYOK·Ollama·LM Studio·MLX·로컬 OpenAI 호환)와
  * 히스토리를 프롬프트에 매번 재렌더하는 CLI 러너(Antigravity·Cursor)에서, 이 게이트를
@@ -1714,7 +1736,7 @@ export function wrapSystemPrompt(
     return composeDeclaredPrompt([...restoreTracedPrompt(agentSystemPrompt, systemPromptComposition), ...(supplements ?? [])], "\n\n");
   }
   // Every line is a registered PromptModule (prompt-modules.ts): `key: value` one-liners, typed tools for anything
-  // a tool can do, name lists for catalogs (owner 2026-10-13). Profiles keep their boundaries; only the bytes shrink.
+  // a tool can do, name lists for catalogs. Profiles keep their boundaries; only the bytes shrink.
   // Every runtime calls this function internally. A Main-authored Build prompt already passed the restricted Build
   // wrapper, so it is not wrapped again with unrelated chat/surface/connection lines.
   if (!untrustedNoTools && !restrictedReadBoundary && systemPromptComposition?.kind !== "main-host" && agentSystemPrompt.startsWith(BUILD_PROMPT_SENTINEL)) {
@@ -1761,13 +1783,13 @@ export function wrapSystemPrompt(
     return composePrompt({ ...base, agentPrompt, profile: "restricted" }).text;
   }
   if (hostJudgmentProfile === "host-judgment") return composePrompt({ ...base, profile: "host-judgment" }).text;
-  // Agentlas plugins first, outside equivalents only as the fallback (shared/capability-priority.ts, owner 2026-09-24).
+  // Agentlas plugins first, outside equivalents only as the fallback (shared/capability-priority.ts, the product rule).
   let preferredProviders: string[] = [];
   try { preferredProviders = preferredProviderPairs(installedAgentlasCapabilityProviders()); } catch { preferredProviders = []; }
   let plugins: PluginCatalog | null = null;
   const runMenu = currentRunToolMenu();
   try { plugins = installedPluginCatalog(userPrompt, runMenu); } catch { plugins = null; }
-  // Installed connectors as a list (owner 2026-10-13); the store is read lazily so a context without it lists none.
+  // Installed connectors as a list; the store is read lazily so a context without it lists none.
   let connectors: string[] = [];
   try {
     const registry = require("../mcp-tools/registry") as typeof import("../mcp-tools/registry");

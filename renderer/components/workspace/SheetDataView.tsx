@@ -118,7 +118,7 @@ export function SheetDataView({
         </Select>
       </label>}
       <input className={styles.filter} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-        placeholder={ko ? "필터 — 모든 열에서 찾기" : "Filter — search all columns"} aria-label={ko ? "행 필터" : "Filter rows"} data-sheet-filter="true" />
+        placeholder={ko ? "필터 — 모든 열에서 찾기" : "Filter: search all columns"} aria-label={ko ? "행 필터" : "Filter rows"} data-sheet-filter="true" />
       <span className={styles.count} data-sheet-count={rows.length}>
         {query ? (ko ? `${body.length}행 중 ${rows.length}행` : `${rows.length} of ${body.length} rows`) : (ko ? `${body.length}행` : `${body.length} rows`)}
       </span>

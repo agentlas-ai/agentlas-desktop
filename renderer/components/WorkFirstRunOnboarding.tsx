@@ -20,7 +20,7 @@ import {
 import styles from "./WorkFirstRunOnboarding.module.css";
 
 /*
- * ★ 2026-09-24 개편 (오너 지시: Aside 온보딩 벤치마킹).
+ * ★ 개편.
  *   예전 7단계 투어는 결제로 이어지는 단계가 하나도 없었고, 모델 선택지에 Agentlas 자체 모델이
  *   빠져 있었으며, "익스퍼트"를 고르면 모델 연결을 통째로 건너뛰었다(setStep(5)).
  *   이제 첫 질문은 "어떤 AI로 일할까요?" 하나다. Agentlas 가 맨 위에 추천으로 오고, 구독을 가진
@@ -155,7 +155,7 @@ export function WorkFirstRunOnboarding({ onVisibilityChange }: { onVisibilityCha
     checking: "연결 상태 확인 중…", installing: "준비하는 중… 처음 한 번만 1~2분 걸려요", loggingIn: "열린 창에서 로그인해 주세요", signingIn: "브라우저에서 로그인해 주세요", connected: "연결됐어요", continue: "연결하지 않고 계속",
     planTitle: "Agentlas로 시작하기", planSub: "무료로 시작하고, AI 사용량이 더 필요할 때 올리세요.",
     free: "Free", freeFor: "매일 쓰는 작업에", perForever: "/ 영원히",
-    freeLines: ["내 AI 구독·키 연결 무제한", "기본 AI 사용량", "Agent Hub 에이전트 무료 사용·공유", "비공개 클라우드 에이전트 20개", "Work 프로젝트당 에이전트·팀 3개"],
+    freeLines: ["내 AI 구독·키 연결 무제한", "기본 AI 사용량", "에이전트 허브 에이전트 무료 사용·공유", "비공개 클라우드 에이전트 20개", "Work 프로젝트당 에이전트·팀 3개"],
     freeCta: "무료로 시작", freeNote: "무료로 시작하고 언제든 올릴 수 있어요.",
     pro: "Pro", proFor: "길고 복잡한 작업에", perMonth: "/ 월",
     proLines: ["Free의 모든 것", "더 많은 AI 사용량", "비공개 클라우드 에이전트 100개", "Work 프로젝트당 에이전트·팀 10개"],
@@ -175,7 +175,7 @@ export function WorkFirstRunOnboarding({ onVisibilityChange }: { onVisibilityCha
     s1: "Choose your AI", s1sub: "Use the Agentlas model right away, or connect a subscription you already have.",
     recommended: "Recommended", showMore: "Show more options", showLess: "Show fewer", connectCta: "Connect", cancel: "Cancel",
     choices: {
-      agentlas: ["Agentlas", "Just your Agentlas account — free monthly AI usage included"],
+      agentlas: ["Agentlas", "Just your Agentlas account: free monthly AI usage included"],
       "claude-code": ["Claude", "Reuse your Claude Pro or Max subscription"],
       codex: ["ChatGPT", "Reuse your ChatGPT Plus or Pro subscription"],
       antigravity: ["Gemini", "Connect Antigravity with your Google account"],
@@ -202,7 +202,7 @@ export function WorkFirstRunOnboarding({ onVisibilityChange }: { onVisibilityCha
     wow: "WoW", wowFor: "For the largest workspaces",
     wowLines: ["More AI usage than Max", "2,500 private Cloud agents", "32 agents or teams per Work project"],
     s2: "Here is how work happens in Agentlas.", s2sub: "The right specialists assemble as a team, and the work ends only after it is checked.",
-    build: "Workspace", buildSub: "Create a project, describe the result, and a team forms.", automation: "Automation", automationSub: "Delegate repeatable work in natural language.", hub: "Agent Hub", hubSub: "Bring in agents others made — free.",
+    build: "Workspace", buildSub: "Create a project, describe the result, and a team forms.", automation: "Automation", automationSub: "Delegate repeatable work in natural language.", hub: "Agent Hub", hubSub: "Bring in agents others made. Free.",
     mobile: "Continue on your phone", mobileSub: "Install Agentlas from the App Store or Play Store, then scan the QR code in Settings → Connect new device.",
     s8: "What do you use every day?", s8sub: "Every agent shares what you pick. You can add more later in Settings.",
     s8search: "Find a service by name", s8loading: "Loading…", s8empty: "Nothing to show yet.", s8none: "No service matches that name.",
@@ -222,11 +222,11 @@ export function WorkFirstRunOnboarding({ onVisibilityChange }: { onVisibilityCha
   /**
    * "나중에 보기" — 닫되 **완료로 표시하지 않는다**.
    *
-   * ★왜 (QA 실측 2026-09-08): × 를 누르면 닫히지 않고 7단계로 넘어갔다
-   *   (`step < 7 ? setStep(7) : finish()`). 닫기라고 쓰여 있는 것이 닫지 않으면
+   * ★왜 (QA 실측): × 를 누르면 닫히지 않고 7단계로 넘어갔다
+   *   (`step < 7 ? setStep(7) : finish`). 닫기라고 쓰여 있는 것이 닫지 않으면
    *   사람은 자기가 잘못 눌렀다고 생각하고 다시 누른다.
    *
-   * finish() 와 다른 점: finish 는 "다 봤다"고 기록해 다시 안 뜬다. × 의 라벨은
+   * finish 와 다른 점: finish 는 "다 봤다"고 기록해 다시 안 뜬다. × 의 라벨은
    * "나중에 보기"이므로 다시 볼 수 있어야 한다. 진행 단계(PHASE_KEY)는 남겨
    * 다음에 열 때 보던 자리에서 이어진다.
    */
@@ -235,8 +235,8 @@ export function WorkFirstRunOnboarding({ onVisibilityChange }: { onVisibilityCha
   }, []);
 
   /*
-   * ★전체 화면 안내는 Escape 로도 닫혀야 한다 (실측 2026-09-08).
-   *   × 는 고쳤지만 키보드로 나가는 길은 여전히 없었다. dismiss() 와 같은 뜻이다 —
+   * ★전체 화면 안내는 Escape 로도 닫혀야 한다 (실측).
+   *   × 는 고쳤지만 키보드로 나가는 길은 여전히 없었다. dismiss 와 같은 뜻이다 —
    *   닫되 완료로 표시하지 않으므로 나중에 다시 볼 수 있다.
    */
   useEffect(() => {
@@ -662,7 +662,7 @@ export function WorkFirstRunOnboarding({ onVisibilityChange }: { onVisibilityCha
           {/*
             * 이 줄은 **실제 좌측 내비게이션을 그린 그림**이다. 진짜 내비게이션은 번역되는데
             * 여기 사본만 영어로 박혀 있어서, 한국어 사용자는 첫 화면에서 자기가 보게 될
-            * 것과 다른 메뉴를 배운다(한국어 화면 훑기 2026-09-08).
+            * 것과 다른 메뉴를 배운다(한국어 화면 훑기).
             * One·Work 는 제품 이름이라 두 언어에서 같다.
             */}
           {([

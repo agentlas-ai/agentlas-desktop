@@ -80,7 +80,7 @@ export function DescribeAutomation({
   /** One keeps the completed draft in its interview instead of ejecting to the canvas. */
   openAfterCreate?: boolean;
   onOpenAutomation?: (automationId: string) => void;
-  /** Chat-authored `@graph ...` command, already visible as the user bubble. */
+  /** Chat-authored `@graph...` command, already visible as the user bubble. */
   initialRequest?: string;
   autoStart?: boolean;
   presentation?: "standalone" | "chat";
@@ -100,7 +100,7 @@ export function DescribeAutomation({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ reason: string; nextAction: string } | null>(persisted?.problem ?? null);
   /**
-   * 짓다 막혔을 때 **이어갈 길**. 문장 한 줄로 끝내지 않는다 — 오너 2026-08-20:
+   * 짓다 막혔을 때 **이어갈 길**. 문장 한 줄로 끝내지 않는다 — the product rule:
    * "50% 정도 완성하다 실패를 했을 때도 이어갈 수 있어야지, 대안을 제시한다거나."
    */
   const [recovery, setRecovery] = useState<RecoveryState | null>(persisted?.recovery ?? null);
@@ -274,7 +274,7 @@ export function DescribeAutomation({
         /*
          * ★확인이 스스로 고친 단계가 있으면 **그 코드로 저장한다.** 안 그러면 고쳐 놓고
          *   안 되는 원본을 저장하게 되고, 사용자는 왜 여전히 안 되는지 알 수 없다
-         *   (실측 2026-08-20: 첫 배선이 정확히 그랬다 — 고친 코드가 그냥 버려졌다).
+         *   (실측: 첫 배선이 정확히 그랬다 — 고친 코드가 그냥 버려졌다).
          */
         if (pre.repaired && pre.repaired.length > 0) {
           const fixes = new Map(pre.repaired.map((r) => [r.nodeId, r.code]));
@@ -335,7 +335,7 @@ export function DescribeAutomation({
       if (requestId && !requestCurrent(requestId)) return;
       if (!res.ok) { setProblem({ reason: res.reason, nextAction: res.nextAction }); return; }
       // ★저장됐다고 먼저 말하고, 화면을 지우지 않은 채 캔버스로 이동한다.
-      //   저장 직후 reset()으로 카드를 지우면 — 특히 이동이 느릴 때 — 사람 눈에는
+      //   저장 직후 reset으로 카드를 지우면 — 특히 이동이 느릴 때 — 사람 눈에는
       //   "아무 일도 안 일어남"으로 보이고, 버튼을 다시 누른다(실측: 사본 8개).
       setSaved(true);
       setSavedId(res.id);
@@ -382,7 +382,7 @@ export function DescribeAutomation({
       }
       if (res.saveNow) { setRecovery(null); setApplying(null); finishRequest(requestId); await create(true, graph); return; }
       /*
-       * ★한 칩이 안 통했다고 **나머지 칩을 지우지 않는다.** 실측 2026-08-20: 재작성이
+       * ★한 칩이 안 통했다고 **나머지 칩을 지우지 않는다.** 실측: 재작성이
        *   실패하자 칩이 전부 사라지고 "대화에서 같이 봐 주세요"만 남았다 — 그 순간
        *   "지금 상태로 저장(꺼둠)"도 함께 사라져, 만든 것을 지킬 길이 없어졌다.
        *   막다른 길을 만들지 않는다: 안 통한 칩만 빼고 나머지는 남긴다.
@@ -587,7 +587,7 @@ export function DescribeAutomation({
               <li key={node.id} style={{ fontSize: 12, color: "var(--ink)" }}>
                 {node.label}
                 {node.config?.effect === "mutation" ? (
-                  /* ★승인 게이트 폐지(오너 이사회 결정 2026-08-10) — 커널은 실행 중에
+                  /* ★승인 게이트 폐지 — 커널은 실행 중에
                      멈춰 묻지 않는다. 옛 approval 선언이 남아 있어도 멈춰 묻는다고 말하면
                      거짓이므로, 바깥으로 나가는 단계는 전부 같은 사실 하나만 알린다:
                      이 단계는 묻지 않고 바깥으로 나간다. 이 화면이 사람이 그 사실을 보는
@@ -603,7 +603,7 @@ export function DescribeAutomation({
                 {typeof node.config?.role === "string" && node.config.role ? (
                   <span style={{ color: "var(--muted-deep)" }}>
                     {node.config?.ref
-                      ? ` · ${node.config.targetType === "hub" ? "Hub" : ko ? "설치본" : "installed"}: ${String(node.config.ref)}`
+                      ? ` · ${node.config.targetType === "hub" ? "허브" : ko ? "설치본" : "installed"}: ${String(node.config.ref)}`
                       : (ko ? ` · 일꾼 미정 (${node.config.role})` : ` · unstaffed (${node.config.role})`)}
                   </span>
                 ) : null}

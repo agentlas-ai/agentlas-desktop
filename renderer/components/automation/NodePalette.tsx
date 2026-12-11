@@ -88,10 +88,10 @@ export function NodePalette({ onAdd, onClose }: { onAdd: (seed: PaletteNodeSeed)
 
   const agentSeeds = useMemo(
     () => [
-      ...firms.map((f) => ({ label: `${pickLocalized(f, locale).name} — CEO`, ref: f.id, targetType: "firm" as const, targetVersion: undefined })),
+      ...firms.map((f) => ({ label: `${pickLocalized(f, locale).name} (CEO)`, ref: f.id, targetType: "firm" as const, targetVersion: undefined })),
       ...agents.map((a) => ({ label: pickLocalized(a, locale).name, ref: a.id, targetType: "agent" as const, targetVersion: undefined })),
       ...hubAgents.filter((a) => a.callable === true && Boolean(a.packageHash)).map((a) => ({
-        label: `${pickLocalized(a, locale).name} — Hub`,
+        label: `${pickLocalized(a, locale).name} (Hub)`,
         ref: a.slug,
         targetType: "hub" as const,
         targetVersion: a.packageHash,

@@ -8,8 +8,8 @@ import type { MarketplaceListing } from "@/lib/types";
 type Phase = { phase: "idle" } | { phase: "installing" } | { phase: "done"; message: string } | { phase: "error"; message: string };
 
 /**
- * Hub 메뉴의 "내 Cloud" 탭 — 내 Agent Cloud 에 저장한 에이전트를 이 Mac 에 내려받는다.
- * 내려받은 사본은 로컬 에이전트라서 조직도 '에이전트 추가'에 그대로 나타난다(오너 결정 2026-10-19).
+ * Hub 메뉴의 "내 클라우드" 탭 — 내 Agent Cloud 에 저장한 에이전트를 이 Mac 에 내려받는다.
+ * 내려받은 사본은 로컬 에이전트라서 조직도 '에이전트 추가'에 그대로 나타난다.
  * 목록은 로그인한 계정의 것이고, 로그인은 앱이 이미 가진 흐름(onSignIn)으로만 한다.
  */
 export function CloudAgentsPanel({
@@ -86,7 +86,7 @@ export function CloudAgentsPanel({
       <div className="hub-signin-notice" role="status" data-testid="cloud-agents-signin">
         <span>
           <strong style={{ color: "var(--rd-ink)", fontWeight: 600 }}>{ko ? "Agentlas 로그인이 필요합니다." : "Sign in to Agentlas."}</strong>
-          <span style={{ marginLeft: 8 }}>{ko ? "로그인하면 내 Agent Cloud 에 저장한 에이전트가 여기 나타납니다." : "Once signed in, the agents saved in your Agent Cloud appear here."}</span>
+          <span style={{ marginLeft: 8 }}>{ko ? "로그인하면 내 클라우드 에 저장한 에이전트가 여기 나타납니다." : "Once signed in, the agents saved in your Agent Cloud appear here."}</span>
         </span>
         <button type="button" className="btn sm" onClick={() => void onSignIn().then((ok) => { if (ok) void load(); })}>
           {ko ? "로그인" : "Sign in"}
@@ -106,18 +106,18 @@ export function CloudAgentsPanel({
           className="portal-input"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={ko ? "내 Cloud 에이전트 검색..." : "Search my Cloud agents..."}
-          aria-label={ko ? "내 Cloud 에이전트 검색" : "Search my Cloud agents"}
+          placeholder={ko ? "내 클라우드 에이전트 검색..." : "Search my Cloud agents..."}
+          aria-label={ko ? "내 클라우드 에이전트 검색" : "Search my Cloud agents"}
         />
       </div>
       {loadFailed && (
         <div className="hub-searching-notice" role="alert">
-          <span>{ko ? "Agent Cloud 목록을 불러오지 못했습니다. 비어 있는 것이 아니라 읽지 못한 것입니다 — 잠시 뒤 다시 열어 주세요." : "The Agent Cloud list could not be loaded. It is not empty — the read failed. Try again in a moment."}</span>
+          <span>{ko ? "클라우드 목록을 불러오지 못했습니다. 비어 있는 것이 아니라 읽지 못한 것입니다 — 잠시 뒤 다시 열어 주세요." : "The Agent Cloud list could not be loaded. It is not empty. The read failed. Try again in a moment."}</span>
           <button type="button" className="btn sm" onClick={() => void load()}>{ko ? "다시 시도" : "Retry"}</button>
         </div>
       )}
       {rows === null || (signedIn === null && rows.length === 0) ? (
-        <div className="card portal-empty-panel" style={{ padding: 18 }}>{ko ? "Agent Cloud 불러오는 중…" : "Loading your Agent Cloud…"}</div>
+        <div className="card portal-empty-panel" style={{ padding: 18 }}>{ko ? "클라우드 불러오는 중…" : "Loading your Agent Cloud…"}</div>
       ) : visible.length > 0 ? (
         <div className="market-card-grid">
           {visible.map((listing) => {
@@ -128,7 +128,7 @@ export function CloudAgentsPanel({
               <div key={listing.slug} className="card portal-entity-card hub-entity-card" data-entity-kind="cloud-agent">
                 <div className="hub-card-head">
                   <div className="hub-card-main">
-                    <div className="hub-card-kicker">{ko ? "내 Agent Cloud" : "MY AGENT CLOUD"}</div>
+                    <div className="hub-card-kicker">{ko ? "내 클라우드" : "MY AGENT CLOUD"}</div>
                     <div className="portal-card-title hub-card-title">{loc.name}</div>
                     <div className="hub-card-author">{listing.slug}</div>
                   </div>
@@ -156,7 +156,7 @@ export function CloudAgentsPanel({
       ) : (
         <div className="card portal-empty-panel" style={{ padding: 18 }}>
           <div style={{ fontFamily: "var(--rd-f-display)", fontSize: 20, fontWeight: 400 }}>
-            {needle ? (ko ? "일치하는 에이전트가 없습니다" : "No agent matches") : (ko ? "Agent Cloud 에 저장한 에이전트가 없습니다" : "No agents are saved in your Agent Cloud")}
+            {needle ? (ko ? "일치하는 에이전트가 없습니다" : "No agent matches") : (ko ? "클라우드 에 저장한 에이전트가 없습니다" : "No agents are saved in your Agent Cloud")}
           </div>
         </div>
       )}

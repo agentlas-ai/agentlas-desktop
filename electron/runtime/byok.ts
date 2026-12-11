@@ -312,7 +312,7 @@ function prepareContext(
 }
 
 /*
- * ★2026-09-23 — 모르는 모델(사용자 지정·OpenRouter·새 id)의 용량을 16k 로 두고, UTF-8 바이트를
+ * ★ — 모르는 모델(사용자 지정·OpenRouter·새 id)의 용량을 16k 로 두고, UTF-8 바이트를
  *   토큰으로 세고(1바이트=1토큰), 출력 예약 8192 를 빼니 ~17.5KB 시스템 프롬프트만으로 넘쳤다.
  *   요청을 한 번도 보내지 않고 model_context_capacity_exceeded 로 거절했다. 용량을 모른다는 건
  *   넘친다는 증거가 아니다. 모르면 카탈로그 기본값(UNKNOWN_CONTEXT_WINDOW)으로 이전 대화만
@@ -608,7 +608,7 @@ async function runAnthropicMessagesInner(
   let lastEmit = 0;
   /** Consecutive replies cut by the output cap (continued on the same conversation, never a failed turn). */
   let outputCuts = 0;
-  // 계측(2026-08-18): 이 러너는 cache_control을 보내면서도 응답 usage를 한 번도 읽지
+  // 계측: 이 러너는 cache_control을 보내면서도 응답 usage를 한 번도 읽지
   // 않았다 — 캐시가 먹는지 제품 안에서 확인할 방법이 없어 회귀가 보이지 않았다.
   // message_start가 입력/캐시 계열을, message_delta가 누적 출력을 싣는다.
   let inputTokens = 0;
@@ -1156,7 +1156,8 @@ async function runOpenAiCompletionWithMainToolLoop(
       estimatedOutputReserve: req.maxOutputTokens ?? Math.min(8_192, Math.floor(capacity.window / 4)),
       // A cloud provider refuses an oversized request explicitly; an unknown window is not a reason to refuse first.
       ...(capacity.known ? {} : { unknownCapacityProviderEnforced: true as const }),
-      unreachableMessage: `${providerLabel} API unreachable`,
+      unreachableMessage: req.locale === "ko" ? `${providerLabel} API에 연결하지 못했어요. 인터넷 연결을 확인한 뒤 다시 보내 주세요.` : `Could not reach the ${providerLabel} API. Check the internet connection and send again.`,
+      unreachableCode: "network_unreachable",
       ...(beforeProviderCall ? { beforeProviderCall } : {}),
     },
     openAiMessages(recent, system, req),
@@ -1776,7 +1777,7 @@ export const runGoogleByok: Runner = async (
 };
 
 
-/** Owner status lines of the transport retries (owner UI text, not model input). */
+/** Owner status lines of the transport retries. */
 function serverResendStatus(locale: string | undefined, attempt: number, limit: number): string {
   return locale === "ko" ? `모델 서버가 바빠 잠시 뒤 같은 요청을 다시 보냅니다(${attempt}/${limit})…`
     : `The model server is busy; sending the same request again shortly (${attempt}/${limit})…`;

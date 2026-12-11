@@ -56,7 +56,7 @@ import { Select } from "@/components/Select";
 type TargetType = "agent" | "firm" | "hub";
 
 // ★키에 ACP 좌석(acpAgentId)이 없으면 ACP 엔진 둘이 같은 칸이 되고, 저장되는 핀에서 좌석이
-//   빠져 매 실행 pinned_runtime_contract_invalid 로 죽었다(2026-09-23). 공용 신원 키를 쓴다.
+//   빠져 매 실행 pinned_runtime_contract_invalid 로 죽었다. 공용 신원 키를 쓴다.
 function automationRuntimeKey(runtime: Pick<RuntimeStatus, "kind" | "backend" | "source" | "acpAgentId">): string {
   return runtimeIdentityKey(runtime);
 }
@@ -94,7 +94,7 @@ function automationEffortsFor(
   if (perModel && perModel.length > 0) {
     return perModel.map((id) => ({ id, label: effortLabel(id) }));
   }
-  /* ★엔진이 준 영어 라벨을 그대로 올리던 자리 (실측 2026-09-08). */
+  /* ★엔진이 준 영어 라벨을 그대로 올리던 자리 (실측). */
   return effortOptions(runtime?.efforts);
 }
 
@@ -158,7 +158,7 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
   const [loaded, setLoaded] = useState(!editId);
   // The row as stored when the form opened. An edit sends only what differs from it (lib/automation-edit-patch).
   const [storedRow, setStoredRow] = useState<Automation | null>(null);
-  /* ★읽기 실패를 "고를 것이 없음" 으로 그리지 않기 위한 표식 (실측 2026-09-08). */
+  /* ★읽기 실패를 "고를 것이 없음" 으로 그리지 않기 위한 표식 (실측). */
   const [loadFailed, setLoadFailed] = useState(false);
   const reviewUntouchedRef = useRef(true);
   const executionAiRef = useRef<HTMLDivElement>(null);
@@ -253,7 +253,7 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
     void (async () => {
       /*
        * ★못 읽으면 대상·회사·프로젝트 고르는 목록이 전부 비고 화면은 "선택하세요" 만
-       *   남았다 (읽기 실패 실측 2026-09-08). 고를 것이 없는 것과 못 읽은 것은 다르다 —
+       *   남았다 (읽기 실패 실측). 고를 것이 없는 것과 못 읽은 것은 다르다 —
        *   앞의 경우 사용자는 만들 수 없다고 결론 내리고 떠난다.
        */
       let rows;
@@ -413,7 +413,7 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
       : undefined;
     if (targetDirty && targetType === "hub" && !selectedHubVersion) {
       setError(locale === "ko"
-        ? "정확한 Hub 패키지 버전을 확인할 수 없어 자동화를 저장하지 않았습니다. Hub 목록을 새로고침한 뒤 다시 선택하세요."
+        ? "정확한 허브 패키지 버전을 확인할 수 없어 자동화를 저장하지 않았습니다. 허브 목록을 새로고침한 뒤 다시 선택하세요."
         : "The exact Hub package version is unavailable. Refresh Hub and select the agent again.");
       return;
     }
@@ -661,7 +661,7 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
           <p role="alert" style={{ margin: "0 0 12px", padding: "9px 11px", borderRadius: 9, background: "var(--fill-1)", color: "var(--ink)", fontSize: 12, lineHeight: 1.6 }}>
             {locale === "ko"
               ? "에이전트·회사·프로젝트 목록을 불러오지 못했습니다. 없는 것이 아니라 읽지 못한 것입니다 — 잠시 뒤 다시 열어 보세요."
-              : "The agent, company, and project lists could not be loaded. They are not missing — the read failed. Try again in a moment."}
+              : "The agent, company, and project lists could not be loaded. They are not missing. The read failed. Try again in a moment."}
           </p>
         )}
 
@@ -824,10 +824,10 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
           )}
           {targetType === "hub" && (
             hubAgents.length === 0 ? (
-              <Empty>{locale === "ko" ? "Hub 에이전트를 불러오지 못했습니다." : "No Hub agents are available."}</Empty>
+              <Empty>{locale === "ko" ? "허브 에이전트를 불러오지 못했습니다." : "No Hub agents are available."}</Empty>
             ) : (
               <Select value={targetId} onChange={(e) => setTargetId(e.target.value)} style={inputStyle}>
-                <option value="" disabled>{locale === "ko" ? "Hub 에이전트를 선택하세요" : "Choose a Hub agent"}</option>
+                <option value="" disabled>{locale === "ko" ? "허브 에이전트를 선택하세요" : "Choose a Hub agent"}</option>
                 {hubAgents.map((a) => (
                   <option key={a.slug} value={a.slug}>
                     {pickLocalized(a, locale).name} — Hub
@@ -962,19 +962,19 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
           </div>
         </Field>
 
-        <Field label={locale === "ko" ? "Hub 사용" : "Hub usage"}>
+        <Field label={locale === "ko" ? "허브 사용" : "Hub usage"}>
           <div style={choiceGridStyle}>
             <ChoiceBtn
               active={hubMode === "hub-allowed"}
               onClick={() => setHubMode("hub-allowed")}
               label={locale === "ko" ? "로컬 우선" : "Local first"}
-              detail={locale === "ko" ? "부족하면 Hub 후보 연결" : "Use Hub when local falls short"}
+              detail={locale === "ko" ? "부족하면 허브 후보 연결" : "Use Hub when local falls short"}
             />
             <ChoiceBtn
               active={hubMode === "hub-first"}
               onClick={() => setHubMode("hub-first")}
-              label={locale === "ko" ? "Hub 우선" : "Hub first"}
-              detail={locale === "ko" ? "Hub 전문가부터 찾음" : "Resolve Hub specialists first"}
+              label={locale === "ko" ? "허브 우선" : "Hub first"}
+              detail={locale === "ko" ? "허브 전문가부터 찾음" : "Resolve Hub specialists first"}
             />
             <ChoiceBtn
               active={hubMode === "local-only"}

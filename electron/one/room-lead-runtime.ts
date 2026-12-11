@@ -10,10 +10,11 @@ import type { RoomDb } from "./room-discussion-store";
 import { createRoomDiscussionStore } from "./room-discussion-store";
 import type { McpInvocationRequest } from "../../shared/types";
 import { markOwnerSpoke } from "../invocation/owner-spoke";
+import { createRoomGoalService, isRoomDrivenGoalChat, type RoomGoalDeps, type RoomGoalService } from "./room-goal";
 import { BUSY_OTHER_HOST_FAILURE, createLeadRouter, planLeadResume, type LeadMember, type LeadPermission, type LeadRouter, type LeadRouterPorts, type TurnResult } from "./room-lead-router";
 
 /*
- * Production wiring of the lead router and the one function every owner-input route calls.
+ * Production wiring of the lead router (Agentlas 2.0 an earlier change) and the one function every owner-input route calls.
  * Lazy requires keep the module cheap to load from the invocation service. A turn is an ordinary invocation of the member's own
  * (member, room) child session; its answer is read back from that session and posted to the room.
  */
@@ -30,7 +31,7 @@ export interface OwnerRoomMessage {
   permissions?: unknown; onePermissionMode?: unknown; images?: unknown; fileGroupId?: unknown;
   /** The composer's pick for this line: the turn's agent list as orchestration targets (renderer lib/composer-agent-pick.ts). */
   taskForceTargets?: unknown;
-  /** The composer's id for this send. */
+  /** The composer's id for this send (R3-I1). */
   clientIntentId?: unknown;
 }
 
@@ -75,7 +76,7 @@ function productionPorts(): LeadRouterPorts {
       // The run's own closed words ride with the failure so the room line can say why (the same reading work/session-dispatch.ts uses): the code behind an unfinished turn, else its own, else the receipt's.
       const rec = envelope.receipt as { errorCode?: string; runtimeFailure?: { providerCode?: string; cause?: { providerCode?: string } } };
       const word = [rec.runtimeFailure?.cause?.providerCode, rec.runtimeFailure?.providerCode, rec.errorCode].find((value): value is string => typeof value === "string" && /^[A-Za-z0-9_.-]{1,96}$/.test(value));
-      // The member's chat is held by a turn of the OTHER process (the background service): nothing ran, and it ends by itself (defect 17).
+      // The member's chat is held by a turn of the OTHER process (the background service): nothing ran, and it ends by itself (a review defect 17).
       const heldByOtherHost = (envelope.receipt as { errorCode?: string }).errorCode === "invocation_chat_busy_other_host";
       resolve({
         status: status === "completed" || status === "succeeded" || status === "success" ? "completed" : status === "cancelled" ? "cancelled" : "failed", text: null,
@@ -154,6 +155,8 @@ function productionPorts(): LeadRouterPorts {
     stopEpoch: (roomChatId) => chats().getChatStopEpoch(roomChatId),
     emit: (roomChatId) => (require("../store/change-bus") as typeof import("../store/change-bus")).emitDesktopStoreChange({ entity: "chat", id: roomChatId }), // eslint-disable-line @typescript-eslint/no-require-imports
     locale,
+    // The owner's own line may be a big job: the room Goal's intake decides before the first turn starts (one/room-goal.ts).
+    goalIntake: (input) => roomGoals().intake(input),
     async runTurn({ roomChatId, member, prompt, permission, runId, extra, ownerSpoke, chainId, earlierAttempt }) {
       listen();
       // The room's own session scope is what keeps a member's turn out of the agent's other conversations. If it cannot be bound the turn
@@ -226,7 +229,7 @@ function productionPorts(): LeadRouterPorts {
           // A turn of a request another conversation opened carries that chain (a Stop of the chain reaches it, harness/peer-chain.ts).
           ...(chainId ? { peerChain: { id: chainId, from: roomChatId } } : {}),
         } as never as McpInvocationRequest;
-        // The member's first turn of a request answers the line the owner wrote in the room: the owner spoke (#3). A turn another member started with an `@` does not.
+        // The member's first turn of a request answers the line the owner wrote in the room: the owner spoke (a review #3). A turn another member started with an `@` does not.
         // A turn of a request a message from another conversation opened, and a turn run again after a restart, is never the owner's word: no marker is set for them.
         if (ownerSpoke === true) markOwnerSpoke(request, { answersOwnerMessage: true });
         const startRequest = earlierAttempt ? withEarlierAttempt(request as never) : request;
@@ -247,6 +250,36 @@ function leadRouter(): LeadRouter {
   if (!router) router = createLeadRouter(ports ?? productionPorts());
   return router;
 }
+let goalService: RoomGoalService | null = null;
+let goalOverrides: Partial<RoomGoalDeps> = {};
+/** The room Goal service of this process, built on the router's own ports (posts, roster, Stop and the run slots are the router's). */
+export function roomGoals(): RoomGoalService {
+  if (!goalService) {
+    const p = ports ?? productionPorts();
+    goalService = createRoomGoalService({
+      roster: (chatId) => p.roster(chatId), openHold: (chatId) => leadRouter().openGoalHold(chatId),
+      systemLine: (chatId, text) => p.appendSystemLine(chatId, text),
+      memberPost: (chatId, member, text) => { p.appendMemberPost(chatId, member, text, null); p.emit(chatId); },
+      locale: () => p.locale(),
+      appInstanceId: () => { try { return (require("../long-run/app-runtime-coordinator") as typeof import("../long-run/app-runtime-coordinator")).desktopAppInstanceId(); } catch { return undefined; } }, // eslint-disable-line @typescript-eslint/no-require-imports
+      ...goalOverrides,
+    });
+  }
+  return goalService;
+}
+/** Test seam: the room Goal service is built with these replaced (the intake judgment, the waits); null puts the product's back. */
+export function installRoomGoalDeps(overrides: Partial<RoomGoalDeps> | null): RoomGoalService | null { goalOverrides = overrides ?? {}; goalService = null; return overrides ? roomGoals() : null; }
+/** The owner's Resume of a room's Goal (the goal chip, the phone): "dispatched" when its driver runs now. */
+export function resumeRoomGoalAsOwner(chatId: string): "dispatched" | "not_stopped" | "no_run" {
+  const outcome = roomGoals().resume(chatId, "owner");
+  return outcome === "started" || outcome === "already_running" ? "dispatched" : outcome === "no_goal" ? "no_run" : "not_stopped";
+}
+export { isRoomDrivenGoalChat };
+
+/** The product's own ports with some replaced (a gate's roster and fake turn runner over the real store). */
+export function productionLeadPorts(overrides: Partial<LeadRouterPorts> = {}): LeadRouterPorts { return { ...productionPorts(), ...overrides }; }
+/** Test seam (scripts/*-test.ts): the process-wide router is built on these ports from now on; null puts the product's back. */
+export function installLeadRouterPorts(next: LeadRouterPorts | null): LeadRouter | null { ports = next; router = null; goalService = null; return next ? leadRouter() : null; }
 
 /**
  * Whether this chat is a group room run under the lead model. A marked room is one. A group room made BEFORE the lead model has no
@@ -304,8 +337,10 @@ export function routeLeadRoomOwnerMessage(req: OwnerRoomMessage | null | undefin
   const text = typeof req.userPrompt === "string" ? req.userPrompt : "";
   const hasFiles = (Array.isArray(req.images) && req.images.length > 0) || (typeof req.fileGroupId === "string" && req.fileGroupId.length > 0);
   // An empty message with nothing attached used to be "taken" under a new run id that nothing ever ran, and a caller waiting for that run waited for ever
-  // (desktop 3, B-11). It is a refusal with a code now; the composer and the phone never send one, so no screen changes.
+  // (a review desktop 3, B-11). It is a refusal with a code now; the composer and the phone never send one, so no screen changes.
   if (!text.trim() && !hasFiles) throw Object.assign(new Error("A message needs words or an attachment."), { code: "room_message_empty" });
+  // The room chat runs no turn, so no run of it ever records what the owner ran it with: the owner's own line leaves its permission here (roomOwnerPermission).
+  if (origin === "owner") rememberRoomOwnerPermission(req.chatId, permissionOf(req));
   const result = leadRouter().post({
     chatId: req.chatId, text, origin, permission: permissionOf(req), pickedAgentIds: pickedAgentIdsOf(req),
     // The turns that answer this line are system-origin by design; whether the owner WROTE the line is the entry's fact: the composer says so (`ownerTyped`), every
@@ -314,10 +349,27 @@ export function routeLeadRoomOwnerMessage(req: OwnerRoomMessage | null | undefin
     ...(usableRunId(req.runId) ? { runId: usableRunId(req.runId)! } : {}), images: req.images, ...(typeof req.fileGroupId === "string" ? { fileGroupId: req.fileGroupId } : {}), ...(typeof req.clientIntentId === "string" ? { clientIntentId: req.clientIntentId } : {}),
   });
   if (result.handled) return { runId: result.runId };
-  // Desktop repair 6 (area 4, a room whose members are all locked): nobody can answer and the old way let the ROOM CHAT's own agent (not a member) take the message. A lock ends by an owner action (a renewed
+  // Desktop repair 6 (a review area 4, a room whose members are all locked): nobody can answer and the old way let the ROOM CHAT's own agent (not a member) take the message. A lock ends by an owner action (a renewed
   // lease, a replaced member), so this is not "read only" (that is for a room nobody can ever answer): the owner gets a coded refusal that ends the moment one member is unlocked.
   if (roomHasOnlyLockedMembers(req.chatId)) throw Object.assign(new Error("Every member of this room is locked right now, so nobody can answer. Unlock or replace a member to keep going."), { code: ROOM_MEMBERS_LOCKED_CODE });
   return null;
+}
+
+const ROOM_PERM_KEY = "room-lead-perm:";
+function rememberRoomOwnerPermission(chatId: string, permission: LeadPermission): void {
+  try { getDb().prepare("INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)").run(ROOM_PERM_KEY + chatId, permission); } catch { /* the line itself is saved; only the memory of its permission is lost */ }
+}
+/**
+ * What the owner last ran this group room with (its own lines). A room's chat has no run of its own, so `latestOwnerReceipt` of the room chat was always empty and every
+ * reader that falls back to "the owner's last permission" - an answer to a member's question card from the phone, a message another conversation sends into the room, an
+ * owner steer whose turn went away - read "read" (E2E: after the person answered a member's question the composer said "읽기 전용 · 이번 실행").
+ * invocation/service.ts latestOwnerReceipt asks this for a lead room. Null when the owner never wrote to the room.
+ */
+export function roomOwnerPermission(chatId: string): LeadPermission | null {
+  try {
+    const row = getDb().prepare("SELECT value FROM meta WHERE key = ?").get(ROOM_PERM_KEY + chatId) as { value: string } | undefined;
+    return row?.value === "read" || row?.value === "write" || row?.value === "full" ? row.value : null;
+  } catch { return null; }
 }
 
 /** The machine code of a message to a group room whose live members are all locked. */
@@ -355,6 +407,17 @@ export function routeLeadRoomPeerMessage(input: { chatId: string; body: string; 
   if (!isLeadRoomChat(input.chatId)) return null;
   const result = leadRouter().postPeer(input);
   return result.handled ? { runId: result.runId } : null;
+}
+
+/**
+ * A member writes into its room while its turn runs (message_send inside a member's hidden session, harness/deliver-runtime.ts). `memberChatId` is the member's
+ * own (member, room) child session: the room and the member are read from it, never from the call. Null when that chat is no member session of a lead room.
+ */
+export function postLeadRoomMemberLine(input: { memberChatId: string; text: string; to?: string; permission?: LeadPermission }): ReturnType<LeadRouter["postFromMember"]> | null {
+  let row: { parentId: string | null; agentId: string | null } | undefined;
+  try { row = getDb().prepare("SELECT parent_chat_id AS parentId, agent_id AS agentId FROM chats WHERE id = ? AND kind = 'division'").get(input.memberChatId) as typeof row; } catch { row = undefined; }
+  if (!row?.parentId || !row.agentId || !isLeadRoomChat(row.parentId)) return null;
+  return leadRouter().postFromMember({ chatId: row.parentId, memberAgentId: row.agentId, text: input.text, ...(input.to ? { to: input.to } : {}), ...(input.permission ? { permission: input.permission } : {}) });
 }
 
 /** What `recoverInterruptedLeadRooms` reads and writes (a gate injects its own). */
@@ -456,6 +519,8 @@ export function recoverInterruptedLeadRooms(deps?: LeadRecoveryDeps, onlyChatId?
     // Chains of messages between conversations that nobody touched for a week (harness/peer-chain.ts).
     try { (require("../harness/peer-chain") as typeof import("../harness/peer-chain")).sweepPeerChains(getDb()); } catch { /* the next start sweeps */ } // eslint-disable-line @typescript-eslint/no-require-imports
   }
+  // A Goal of a room that the closing of the app cut off goes on where it was (its own record, not the request's open row: one/room-goal.ts recover).
+  if (!deps && !onlyChatId) { try { roomGoals().recover(); } catch { /* the next start tries again */ } }
   try {
     const d = deps ?? productionRecoveryDeps();
     const db = d.db;
@@ -546,7 +611,7 @@ export function stopLeadRoomsOfAgent(agentId: string): number {
 /**
  * Lets go of the idle CLI sessions a room's members hold. A member's resident session is registered under its OWN child session id
  * (the hidden division chat of the (member, room) pair), not under the room's id, so releasing by the room id found nothing and a deleted
- * room's CLI and tool servers stayed until the idle trim (item 2). With `agentId` only that member's session is released (a
+ * room's CLI and tool servers stayed until the idle trim (a review item 2). With `agentId` only that member's session is released (a
  * member who left, an agent that was deleted). A session that is running a turn is kept (its entry is released by the idle trim once the
  * turn is over); the room's own Stop ends the turn. Never throws; returns the number of resident sessions released.
  */
@@ -570,7 +635,21 @@ export function releaseRoomMemberResidency(roomChatId: string, agentId?: string)
  * that ANOTHER live process holds (the background service answering a phone message) is busy here too: its open-request row names
  * that process, so the window shows "working" between that chain's turns and not only while one of its runs is registered.
  */
-export function leadRoomWaiting(chatId: string): { busy: boolean; held: Array<{ agentId: string; kind: "turn" | "retry"; retryAt?: number }> } {
+export function leadRoomWaiting(chatId: string): { busy: boolean; held: Array<{ agentId: string; kind: "turn" | "retry"; retryAt?: number }>; working: string[]; goal: ReturnType<RoomGoalService["view"]> } {
+  const base = leadRoomWaitingFromRouter(chatId);
+  // From the records, not from what this window has seen: a reload, a restart or another process shows the same row. The Goal's run (long_runs + its tasks + the process
+  // that drives it) says the room is busy between two rounds; the members' own live turns and the tasks marked "doing" say who works (E2E: the row vanished after a reload while a member ran).
+  let goal: ReturnType<RoomGoalService["view"]> = null;
+  try { goal = roomGoals().view(chatId); } catch { goal = null; }
+  const working = new Set<string>(goal?.active ? goal.working : []);
+  try {
+    const live = new Set(activeChatIds());
+    const rows = getDb().prepare("SELECT id, agent_id AS agentId FROM chats WHERE parent_chat_id = ? AND kind = 'division' AND archived_at IS NULL").all(chatId) as Array<{ id: string; agentId: string | null }>;
+    for (const row of rows) if (row.agentId && live.has(row.id)) working.add(row.agentId);
+  } catch { /* the Goal's own list stands */ }
+  return { ...base, busy: base.busy || Boolean(goal?.active) || working.size > 0, working: [...working], goal };
+}
+function leadRoomWaitingFromRouter(chatId: string): { busy: boolean; held: Array<{ agentId: string; kind: "turn" | "retry"; retryAt?: number }> } {
   try {
     const local = router ? { busy: router.isBusy(chatId), held: router.waitingOf(chatId) } : { busy: false, held: [] };
     if (local.busy) return local;
@@ -579,7 +658,7 @@ export function leadRoomWaiting(chatId: string): { busy: boolean; held: Array<{ 
     if (open?.stop) return local;
     if (open?.pid && leadRequestHolderAlive({ pid: open.pid, pstart: open.pstart })) return { ...local, busy: true };
     // The process that took the request is gone (the background service died, or the app of an older start): nothing will ever answer it, and the
-    // recovery used to run once at the app's start only. It runs now for this one room - continued once, or one honest line (desktop 3, B-7).
+    // recovery used to run once at the app's start only. It runs now for this one room - continued once, or one honest line (a review desktop 3, B-7).
     if (open && !recoveringRooms.has(chatId)) {
       recoveringRooms.add(chatId);
       try { recoverInterruptedLeadRooms(undefined, chatId); } catch { /* the room stays as it was; the next look tries again */ } finally { recoveringRooms.delete(chatId); }
@@ -643,7 +722,7 @@ export interface RoomConversationStop {
 
 /**
  * THE Stop of a group room, whichever button asked for it (the composer's `chat.stop`, the room status line's "Stop", the phone's, the app-control Stop).
- * the two buttons used to do half each - `chat.stop` raised the Stop counter and cancelled the room chat's own run (a lead room has none), and the
+ * L4 D63: the two buttons used to do half each - `chat.stop` raised the Stop counter and cancelled the room chat's own run (a lead room has none), and the
  * status line's Stop cancelled the router's request but never wrote the Stop - so a member's answer could still be written after the person pressed Stop.
  * Order: (1) the Stop is written (counter, time, the sends that had not started), so nothing that races with the next steps can write after it;
  * (2) the router's request ends everywhere it is held; (3) every live run of a member session of this room is cancelled by what is registered, even one

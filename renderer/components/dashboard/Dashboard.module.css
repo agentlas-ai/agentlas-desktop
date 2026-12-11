@@ -478,3 +478,21 @@
   .crow { grid-template-columns: 8px 20px minmax(72px, 104px) minmax(0, 1fr) auto; }
 }
 @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* A card's name gets the card's width: two lines before it is cut; the time sits in the top-right corner out of the text's way. */
+.wip { align-items: flex-start; padding-right: 52px; }
+.wipTitle { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: keep-all; overflow-wrap: anywhere; }
+.wipTime { position: absolute; top: 14px; right: 14px; margin-top: 0; }
+.agentTag { color: var(--agent-tag-orange, #e8590c); font-weight: 650; }
+:global(:root[data-theme="dark"]) .agentTag { color: var(--agent-tag-orange, #ff8a3d); }
+
+/* Model lines: the model name gets the room (the runtime is already shown by its icon), the effort select is narrower. */
+.mline { grid-template-columns: minmax(0, 1fr) 96px; }
+.mline[data-handle="true"] { grid-template-columns: 16px minmax(0, 1fr) 96px; }
+.mline[data-handle="true"][data-with-switch="true"] { grid-template-columns: 16px minmax(0, 1fr) 96px auto; }
+.mline :global(.dashboard-runtime-model-picker-value small) { display: none; }
+/* A connection's state wraps to a second line instead of being cut mid-word ("계정 사…", "96% 남음 · 6…"). */
+.cstate { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; word-break: keep-all; }
+/* One name column as wide as the longest runtime name, so every state starts on the same line. */
+.crow { grid-template-columns: 8px 20px 108px minmax(0, 1fr) auto; }
+.num { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }

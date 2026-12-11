@@ -32,7 +32,6 @@ export const APP_SCREEN_PAGES: readonly string[] = [
   "/prompts",
   "/settings",
   "/site",
-  "/startup-founder-studio",
   "/surface-preview",
   "/workspace",
   "/workspace/rules",

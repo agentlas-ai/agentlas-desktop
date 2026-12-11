@@ -1,7 +1,7 @@
 "use client";
 
 /*
- * 칩 하나 = 연결할 것 하나 (오너 2026-09-29).
+ * 칩 하나 = 연결할 것 하나.
  *   - 이미 설치 + 로그인이 **살아 있는 확인**으로 확인되면 초록 "설치됨 ✓" + 가린 계정 + 지연.
  *   - 아니면 작은 [연결] 버튼 → 단계 팝업: 확인 중 → 설치 중(로그 꼬리) → 로그인(브라우저) → 확인 중 → 완료.
  *     완료되면 팝업은 알아서 닫히고 칩이 초록으로 바뀐다. 실패는 사유 코드·다시 시도·로그.
@@ -141,7 +141,7 @@ export function ConnectChip({
   secondaryActions?: Array<{ label: string; onClick: () => void }>;
 }) {
   return (
-    <article className={styles.chip} data-state={ready ? "ready" : undefined} role="listitem" aria-label={`${name} — ${badge}`}>
+    <article className={styles.chip} data-state={ready ? "ready" : undefined} role="listitem" aria-label={`${name}: ${badge}`}>
       <div className={styles.top}>
         {icon ?? <img src={logo} alt="" />}
         <div className={styles.names}>
@@ -155,7 +155,7 @@ export function ConnectChip({
           {facts?.filter(Boolean).map((line) => <span key={line} title={line}>{line}</span>)}
         </div>
         {action && (
-          <button type="button" className={styles.small} data-variant={action.variant} disabled={busy} onClick={action.onClick} aria-label={`${name} — ${action.label}`}>
+          <button type="button" className={styles.small} data-variant={action.variant} disabled={busy} onClick={action.onClick} aria-label={`${name}: ${action.label}`}>
             {action.label}
           </button>
         )}

@@ -135,6 +135,8 @@ const TerminalMark = () => <svg width="16" height="16" viewBox="0 0 16 16" fill=
 const KindIcon = ({ kind, group, names, agentIds = [] }: { kind: "room" | "work"; group: boolean; names: string[]; agentIds?: string[] }) => {
   if (kind === "work") return <TerminalMark />;
   if (names.length === 0) return group ? <IconUsers size={14} /> : <IconChat size={14} />;
+  // A group room is marked by the same orange tag as its sidebar row; the overlapped faces were unreadable at 24px.
+  if (group) return <span className={styles.agentTag}>[Agent]</span>;
   return <span className={styles.paneFaces} data-faces={group ? "group" : "solo"}>{names.map((name, index) => <AgentAvatar key={`${name}:${index}`} name={name} agentId={agentIds[index] || undefined} size={24} />)}</span>;
 };
 

@@ -138,9 +138,9 @@ export function HubBorrowRoom() {
       bookmarkGenerationRef.current += 1;
       setBookmarked((prev) => new Set(prev).add(hubBookmarkIdentityKey(bookmark)));
       announceHubBookmarkChange({ action: "added", bookmark });
-      setMessage(ko ? "Hub 북마크에 추가했어요." : "Added to Hub bookmarks.");
+      setMessage(ko ? "허브 북마크에 추가했어요." : "Added to Hub bookmarks.");
     } catch {
-      setMessage(ko ? "북마크하지 못했어요. Hub 연결 상태를 확인한 뒤 다시 시도해 주세요." : "Could not bookmark it. Check the Hub connection, then try again.");
+      setMessage(ko ? "북마크하지 못했어요. 허브 연결 상태를 확인한 뒤 다시 시도해 주세요." : "Could not bookmark it. Check the Hub connection, then try again.");
     } finally {
       setBusy(null);
     }
@@ -171,7 +171,7 @@ export function HubBorrowRoom() {
           placeholder={
             ko
               ? "검증된 에이전트 검색 — 하려는 작업을 문장으로 입력 (예: API 백엔드 만들어줘)"
-              : "Search verified agents — describe the outcome you need"
+              : "Search verified agents: describe the outcome you need"
           }
         />
       </label>
@@ -209,7 +209,7 @@ export function HubBorrowRoom() {
                       className="hub-card-blocked"
                       role="img"
                       aria-label={hubSecurityGradeLabel(r, locale)}
-                      title={`${hubSecurityGradeLabel(r, locale)} — ${hubSecurityGradeExplanation(locale)}`}
+                      title={`${hubSecurityGradeLabel(r, locale)}: ${hubSecurityGradeExplanation(locale)}`}
                     >
                       <IconAlertTriangle size={13} />
                     </span>
@@ -227,7 +227,7 @@ export function HubBorrowRoom() {
                 </div>
                 <div className="hub-borrow-card-facts" aria-label={ko ? "검증 정보" : "Verification facts"} title={allFacts.join(" · ") || undefined}>
                   <span data-callable={callable ? "true" : "false"}>
-                    {callable ? (ko ? "Hub 호출 가능" : "Hub callable") : (ko ? "설치 전용" : "Install only")}
+                    {callable ? (ko ? "허브 호출 가능" : "Hub callable") : (ko ? "설치 전용" : "Install only")}
                   </span>
                   {verifiedWord ? <span>{verifiedWord}</span> : null}
                 </div>
@@ -242,7 +242,7 @@ export function HubBorrowRoom() {
                       disabled={busy === listingIdentity}
                       className="titlebar-nodrag hub-borrow-card-add"
                       data-dashboard-action="true"
-                      title={ko ? "Hub 북마크에 추가" : "Add to Hub bookmarks"}
+                      title={ko ? "허브 북마크에 추가" : "Add to Hub bookmarks"}
                     >
                       {busy === listingIdentity ? (ko ? "북마크 중…" : "Bookmarking…") : ko ? "북마크" : "Bookmark"}
                     </button>

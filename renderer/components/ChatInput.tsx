@@ -254,7 +254,7 @@ const HEP_TOGGLES: Array<{
     id: "recommend",
     labelKo: "세션 팀 자동 보강",
     labelEn: "Dynamic session team",
-    titleKo: "현재 세션 팀을 먼저 쓰고, 역량이 부족할 때만 Agent Hub·Cloud에서 보강",
+    titleKo: "현재 세션 팀을 먼저 쓰고, 역량이 부족할 때만 에이전트 허브·클라우드에서 보강",
     titleEn: "Use the current session team first, then recruit from Agent Hub or Cloud only for a capability gap",
   },
   {
@@ -414,7 +414,7 @@ function ChatInputComponent({
   /** Replace the stopped Goal contract with a user-authored revision. */
   onEditGoal?: (objective: string) => Promise<boolean>;
   /** "none": the screen shows its one Goal surface elsewhere (Work puts it above the conversation; owner
-   * 2026-10-04 "골 하나만 해라 아래 챗창에 붙은 골을 지워"). The goal toggle stays in the composer. */
+   * "골 하나만 해라 아래 챗창에 붙은 골을 지워"). The goal toggle stays in the composer. */
   goalBarPlacement?: "composer" | "none";
   /** 스웜(swarmMode) 현재 상태 + 토글. */
   swarmMode?: boolean;
@@ -651,7 +651,7 @@ function ChatInputComponent({
   // own Stop blocks sending while the run settles.
   const submitDisabled = nothingToSend || disabled || (Boolean(submitBlockedReason) && !navigationOnly) || (busy && stopRequested);
   /*
-   * ★보내기가 회색인데 **왜인지 알 길이 없었다** (마우스 실측 2026-09-08).
+   * ★보내기가 회색인데 **왜인지 알 길이 없었다** (마우스 실측).
    *   "아무것도 안 썼다" 는 보면 알지만, 나머지 세 사유는 화면에 아무 말도 없다:
    *   작성창이 잠긴 상태, 중지 요청 중, 이미 보낼 지시가 대기 중.
    *   회색 단추는 그 자체로 막다른 길이라 사유를 붙인다.
@@ -874,10 +874,10 @@ function ChatInputComponent({
     else { hepOnceRef.current = heldHepRef.current; heldHepRef.current = null; }
     const text = withAttachmentContext(input.trim());
     /*
-     * 앱 슬래시 명령(/site, /document-studio, /startup …).
+     * 앱 슬래시 명령(/site, /document-studio …).
      *
      * 명령 목록과 파서는 처음부터 다 있었는데 부르는 곳이 없어서, 치면 그냥
-     * 평범한 문장으로 모델에 갔다(감사 2026-08-25: parseAppSlashRoute 호출부
+     * 평범한 문장으로 모델에 갔다(a review-25: parseAppSlashRoute 호출부
      * 0건, ChatInput 이 넘겨받은 apps 를 한 번도 읽지 않음). 명령을 치면 그 앱을
      * 여는 요청으로 바꿔 보낸다.
      */
@@ -890,7 +890,7 @@ function ChatInputComponent({
         onSend(buildAppRoutePrompt(appRoute, locale === "en" ? "en" : "ko"), currentSendOptions());
       } else {
         // 명령만 쳤으면 그 앱을 연다. 이 길이 없어서 창업 스튜디오 화면(511줄)은
-        // 도달하는 문이 아예 없었다(감사 2026-08-25).
+        // 도달하는 문이 아예 없었다(a review-25).
         router.push(appRoute.app.route);
       }
       return;
@@ -1647,7 +1647,6 @@ function ChatInputComponent({
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, padding: 0 }}>
             {pastedTexts.map((p, i) => (
               <span key={`t${i}`} title={p.text.slice(0, 300)} style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: 240, padding: "4px 9px", borderRadius: 999, border: "1px solid var(--paper-edge, var(--paper-edge-strong))", background: "var(--paper-2, var(--paper-2))", fontSize: 12 }}>
-                <span aria-hidden="true">📝</span>
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
                 <button type="button" aria-label={locale === "ko" ? "텍스트 제거" : "Remove text"} onClick={() => setPastedTexts((a) => a.filter((_, j) => j !== i))} style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, lineHeight: 1, opacity: 0.6 }}>×</button>
               </span>
@@ -1712,7 +1711,7 @@ function ChatInputComponent({
               }
               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
                 // 여기까지 왔다는 것은 목록에 후보가 있다는 뜻이고(위 가드),
-                // selectedAutocompleteOption() 은 아무것도 안 골랐어도 첫 후보로 떨어진다.
+                // selectedAutocompleteOption 은 아무것도 안 골랐어도 첫 후보로 떨어진다.
                 // 그래서 Enter 는 늘 무언가를 고른다 — 삼켜지는 경우는 없다.
                 e.preventDefault();
                 const opt = selectedAutocompleteOption();
@@ -2079,7 +2078,7 @@ function ChatInputComponent({
                     aria-haspopup="menu"
                     aria-expanded={hepOpen}
                     aria-label={locale === "ko" ? "HEP로 실행" : "Run with HEP"}
-                    title={locale === "ko" ? "HEP로 실행 — 이번 메시지만" : "Run with HEP — this message only"}
+                    title={locale === "ko" ? "HEP로 실행 — 이번 메시지만" : "Run with HEP: this message only"}
                     disabled={submitDisabled || busy}
                     onClick={() => setHepOpen((v) => !v)}
                   >
@@ -2170,9 +2169,9 @@ export function ComposerGoalBar({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   /*
-   * ★멈춘 목표에 "이제 시작합니다" 라고 말하고 있었다 (오너 실데이터 실측 2026-09-08).
+   * ★멈춘 목표에 "이제 시작합니다" 라고 말하고 있었다.
    *
-   *   오너의 최신 목표는 `blocked` 상태로 서 있었다(막힌 이유: verification_inconclusive).
+   *   사용자의 최신 목표는 `blocked` 상태로 서 있었다(막힌 이유: verification_inconclusive).
    *   그런데 이 막대는 `paused` 만 알고 `blocked` 는 몰라서, 아래 기본 문구로 떨어졌다:
    *   **"다음 요청으로 목표와 성공 기준을 확정합니다"** — 이미 굴러가다 막힌 목표에게
    *   아직 시작도 안 한 것처럼 말한 것이다. "안 닫힌다, 진행도 안 된다" 가 이 모습이다.
@@ -2184,7 +2183,7 @@ export function ComposerGoalBar({
    *   tooltip instead of taking over the input bar.
    */
   const observed = !goalStatusStale;
-  // Owner 2026-09-28 ("명시적 멈춤이 멈춤"): a pause the app took itself (app_closed, crash_recovery,
+  // Owner ("명시적 멈춤이 멈춤"): a pause the app took itself (app_closed, crash_recovery,
   // runtime_unavailable, agent_paused) continues on its own and reads like running; only an explicit stop or an
   // owner-needed stop (approval, budget) shows the stopped copy.
   const paused = observed && runStatus === "paused" && goalDisplayState({ status: runStatus, pauseReason, blockedReason }) !== "running";
@@ -2200,23 +2199,23 @@ export function ComposerGoalBar({
     if (reason === "goal_owner_answer_required") return locale === "ko" ? "질문에 대한 답변 대기" : "Waiting for your answer to the question";
     if (reason === "app_closed") return locale === "ko" ? "앱이 종료되어 멈춤" : "Stopped when the app closed";
     if (reason === "crash_recovery") return locale === "ko" ? "이전 실행 중단을 감지해 멈춤" : "Stopped after recovering an interrupted run";
-    if (reason === "budget" || reason.startsWith("budget_")) return locale === "ko" ? "정해 둔 예산·횟수를 다 써서 멈춤 — 새 목표로 이어가 주세요" : "Stopped after using the set budget — continue as a new goal";
-    // 원장이 실제로 적는 정지 사유(2026-09-14 실측: 셋 다 "작업이 멈췄습니다"로만 보였다).
-    if (reason === "stall_window_exhausted") return locale === "ko" ? "같은 결과가 세 번 반복돼 멈춤 — 무엇이 막혔는지 알려 주면 이어갑니다" : "Stopped after the same result three times — tell me what is blocking and I will continue";
-    if (reason === "goal_wait_deadline") return locale === "ko" ? "기다리던 조건이 기한 안에 오지 않아 멈춤 — 다시 보내면 이어갑니다" : "Stopped because the awaited condition did not arrive in time — send again to continue";
+    if (reason === "budget" || reason.startsWith("budget_")) return locale === "ko" ? "정해 둔 예산·횟수를 다 써서 멈춤 — 새 목표로 이어가 주세요" : "Stopped after using the set budget. Continue as a new goal";
+    // 원장이 실제로 적는 정지 사유( 실측: 셋 다 "작업이 멈췄습니다"로만 보였다).
+    if (reason === "stall_window_exhausted") return locale === "ko" ? "같은 결과가 세 번 반복돼 멈춤 — 무엇이 막혔는지 알려 주면 이어갑니다" : "Stopped after the same result three times. Tell me what is blocking and I will continue";
+    if (reason === "goal_wait_deadline") return locale === "ko" ? "기다리던 조건이 기한 안에 오지 않아 멈춤 — 다시 보내면 이어갑니다" : "Stopped because the awaited condition did not arrive in time. Send again to continue";
     if (reason === "goal_wait_ongoing_authority_required") return locale === "ko"
       ? "이 Goal의 다음 판단 주기는 확인 대기 중입니다 · 별도 예약 실행 상태는 자동화에서 확인하세요"
       : "This Goal's next decision cycle awaits confirmation · check Automations for separately scheduled runs";
     if (reason === "goal_wait_claimed_dispatch_uncertain") return locale === "ko"
       ? "이전 호출의 전달·실행 결과가 불확실합니다 — 자동 재실행을 막고 기록을 보존했습니다"
-      : "The previous dispatch outcome is uncertain — automatic replay stopped and history preserved";
+      : "The previous dispatch outcome is uncertain. Automatic replay stopped and history preserved";
     if (reason === "goal_wait_claimed_binding_changed") return locale === "ko"
       ? "Goal 연결이 바뀌었습니다 — 자동 재실행을 막고 기록을 보존했습니다"
-      : "The Goal binding changed — automatic replay stopped and history preserved";
+      : "The Goal binding changed: automatic replay stopped and history preserved";
     if (reason === "goal_resume_effect_boundary_uncertain") return locale === "ko"
       ? "이전 호출의 효과 경계를 확인할 수 없습니다 — 자동 재실행을 막고 기록을 보존했습니다"
-      : "The previous effect boundary could not be verified — automatic replay stopped and history preserved";
-    if (reason.startsWith("goal_wait_")) return locale === "ko" ? "기다리던 실행·파일을 더 지켜볼 수 없어 멈춤 — 다시 보내면 이어갑니다" : "Stopped because the awaited run or file could no longer be watched — send again to continue";
+      : "The previous effect boundary could not be verified. Automatic replay stopped and history preserved";
+    if (reason.startsWith("goal_wait_")) return locale === "ko" ? "기다리던 실행·파일을 더 지켜볼 수 없어 멈춤 — 다시 보내면 이어갑니다" : "Stopped because the awaited run or file could no longer be watched. Send again to continue";
     if (reason === "runtime_unavailable") return locale === "ko" ? "실행할 엔진이 없어 멈춤" : "Stopped because no runtime was available";
     if (reason === "approval_required") return locale === "ko" ? "승인이 필요해 멈춤" : "Stopped waiting for approval";
     if (reason === "user") return locale === "ko" ? "직접 멈춤" : "Stopped by you";
@@ -2228,7 +2227,7 @@ export function ComposerGoalBar({
     if (reason === "verification_failed") {
       return locale === "ko"
         ? "성공 기준을 충족하지 못해 멈춤 — 검증 결과를 확인해 주세요"
-        : "Stopped because acceptance criteria were not met — review the verification result";
+        : "Stopped because acceptance criteria were not met. Review the verification result";
     }
     const verificationReasons: Record<string, [string, string]> = {
       "verification_repair_stalled": ["수정 후에도 같은 기준을 통과하지 못해 멈춤", "Stopped after repeated repairs did not satisfy the same criteria"],
@@ -2259,7 +2258,7 @@ export function ComposerGoalBar({
   const criteriaTitle = (criteria ?? []).join("\n");
   const editable = observed && Boolean(onEdit && label && ["paused", "blocked", "queued", "waiting_user", "draft"].includes(runStatus ?? ""));
   /*
-   * Owner 2026-10-17 ("칩과 목표 디자인 너무 이상해"): the Goal sat as a tall box of icons, codes and status lines above
+   * Owner ("칩과 목표 디자인 너무 이상해"): the Goal sat as a tall box of icons, codes and status lines above
    * the composer. Like the plan/todo strip of Claude Code and Codex it is now one quiet row — objective, a status dot,
    * the criteria count — and opens for the criteria, plan, next check and automation links. Only a stop reason stays
    * visible while folded, because it asks the owner to act.
@@ -2853,7 +2852,7 @@ function buildAutocompleteOptions(
     const loc = pickLocalized(bookmark.listing, locale);
     out.push({
       key: `hub-${bookmark.slug}`,
-      group: locale === "en" ? "Hub bookmarks" : "Hub 북마크",
+      group: locale === "en" ? "Hub bookmarks" : "허브 북마크",
       kind: "hub",
       title: loc.name,
       subtitle: loc.tagline,
@@ -3987,7 +3986,7 @@ function AgentPickerPopup({
                     color: "var(--muted-deep)",
                   }}
                 >
-                  {locale === "en" ? "Hub bookmarks" : "Hub 북마크"}
+                  {locale === "en" ? "Hub bookmarks" : "허브 북마크"}
                 </div>
                 {filteredHubBookmarks.map((bookmark) => {
                   const loc = pickLocalized(bookmark.listing, locale);

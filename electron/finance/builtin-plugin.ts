@@ -5,6 +5,7 @@ import Module from 'node:module';
 import { z } from 'zod';
 import { lockFinanceDirectory, type FinanceScope } from './store';
 import { userDataPath } from '../runtime-paths';
+import { trustedDataAncestor } from './trusted-ancestor';
 import { bundledPluginRelease, installedPluginsRoot, materializePluginRelease, verifiedInstalledPluginRelease, verifiedPinnedPluginRelease, type VerifiedInstalledPluginRelease } from '../plugins/materialize';
 import { sameFileIdentity } from "../../shared/file-identity";
 
@@ -31,6 +32,7 @@ const errorCode = (error: unknown): string => error instanceof Error && /^financ
 
 /** Check every ancestor, including existing junctions, without creating directories. */
 function directoryExists(directory: string): boolean {
+  if (trustedDataAncestor(directory)) { try { return fs.statSync(directory).isDirectory(); } catch { return false; } }
   const parent = path.dirname(directory);
   if (parent !== directory && !directoryExists(parent)) return false;
   try { const stat = fs.lstatSync(directory); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('finance_plugin_path_invalid'); return true; }

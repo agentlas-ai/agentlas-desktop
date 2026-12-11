@@ -138,7 +138,7 @@ button.row:hover, .row[data-highlight="true"] { background: var(--tl-hover, var(
 .seeAll:hover { background: var(--tl-hover, var(--paper-3)); }
 
 /* bordered cards (Claude: 1px line, radius 10, 14px padding, 48 tile, +/✓ 28px) */
-.cardGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.cardGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
 .itemCard { position: relative; min-width: 0; min-height: 92px; display: flex; align-items: flex-start; gap: 12px; padding: 14px 54px 14px 14px; border: 1px solid var(--tl-card-line, var(--paper-edge)); border-radius: 10px; background: var(--tl-page, var(--paper)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent); color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
 .itemCard:hover { border-color: color-mix(in srgb, var(--ink) 18%, var(--tl-card-line, var(--paper-edge))); box-shadow: 0 2px 6px color-mix(in srgb, var(--ink) 6%, transparent); }
 .itemText { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 1px; }
@@ -153,7 +153,7 @@ button.row:hover, .row[data-highlight="true"] { background: var(--tl-hover, var(
 }
 
 /* two-column rows (ChatGPT: 68px pitch, 36 tile, 14/13px, 45px column gap) */
-.rowGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 26px; row-gap: 0; margin: 0 -10px; }
+.rowGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); column-gap: 26px; row-gap: 0; margin: 0 -10px; }
 .listRow { min-width: 0; min-height: 68px; display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; color: var(--ink); cursor: pointer; }
 .listRow:hover { background: var(--tl-hover, var(--paper-3)); }
 .listRowAction { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 4px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; }

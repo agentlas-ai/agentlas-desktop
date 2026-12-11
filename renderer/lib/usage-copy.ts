@@ -52,7 +52,7 @@ export function usageExtraLine(usage: HubUsage, ko: boolean): string | null {
     : null;
 }
 
-/** The window this percent belongs to, in words: "This week · resets Monday 9:00 AM" / "This month · ..." / "Trial · until ...". */
+/** The window this percent belongs to, in words: "This week · resets Monday 9:00 AM" / "This month ·..." / "Trial · until...". */
 export function usagePeriodLine(usage: Pick<HubUsage, "kind" | "windowEnd">, ko: boolean): string {
   const when = formatUsageReset(usage, ko);
   if (usage.kind === "trial") return ko ? `체험 중${when ? ` · ${when}까지` : ""}` : `Trial${when ? ` · until ${when}` : ""}`;
@@ -62,7 +62,7 @@ export function usagePeriodLine(usage: Pick<HubUsage, "kind" | "windowEnd">, ko:
 
 /** Public Hub calls and sharing are free, so they are not part of this number - the one question the old "Public Hub" line was about. */
 export function usageHubFootnote(ko: boolean): string {
-  return ko ? "공개 Hub 호출·공유는 사용량에 들어가지 않아요." : "Public Hub calls and sharing are not counted.";
+  return ko ? "공개 허브 호출·공유는 사용량에 들어가지 않아요." : "Public Hub calls and sharing are not counted.";
 }
 
 /** Reset tickets: what one is, what it does, how to get one. Pure so the popup and the tests read the same words. */
@@ -130,7 +130,7 @@ export function inviteClaimText(code: string, ko: boolean): string {
 
 // ── the one usage meter's words and numbers ────────────────────────────────────────────────────────────────────────
 // Every place that shows AI usage draws it with components/usage/UsageMeter.tsx, and every sentence about it comes from here: the percent USED (decision,
-// never a credit count), the "no percent known" words, the "this one is used up" suffix, the "tries again around ..." line. A screen that wants usage words
+// never a credit count), the "no percent known" words, the "this one is used up" suffix, the "tries again around..." line. A screen that wants usage words
 // asks this file; it does not write its own.
 
 /** The percent from which the meter turns amber / red. One pair of numbers for the sidebar, the dashboard row and the banner. */

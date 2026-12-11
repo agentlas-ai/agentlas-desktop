@@ -1628,8 +1628,6 @@ const api: AgentlasIpc = {
       return () => ipcRenderer.removeListener("hephaestus:builderOwnerChanged", listener);
     },
     cancelBuild: (runId: string) => ipcRenderer.invoke("hephaestus:cancelBuild", runId),
-    startStudio: (input) => ipcRenderer.invoke("hephaestus:startStudio", input),
-    stopStudio: () => ipcRenderer.invoke("hephaestus:stopStudio"),
   },
 };
 
@@ -1936,7 +1934,7 @@ contextBridge.exposeInMainWorld("agentlasEvents", {
   },
 });
 
-// 자동 업데이트 상태 broadcast — updater.ts의 broadcast()에서 webContents.send("updater:state", state)
+// 자동 업데이트 상태 broadcast — updater.ts의 broadcast에서 webContents.send("updater:state", state)
 contextBridge.exposeInMainWorld("agentlasUpdater", {
   onState: (handler: (state: UpdaterState) => void) => {
     const wrapped = (_e: Electron.IpcRendererEvent, state: UpdaterState) => handler(state);

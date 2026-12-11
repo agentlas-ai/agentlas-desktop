@@ -256,9 +256,9 @@ export interface StreamMessage {
   id: string;
   role: "user" | "agent" | "system";
   text: string;
-  /** The id the composer made for this person's send (Main stores it on the row): one send is one bubble under it. */
+  /** The id the composer made for this person's send (Main stores it on the row): one send is one bubble under it (R3 rule 1). */
   clientIntentId?: string;
-  /** Main's state of a send that is not (yet) delivered: the line under the bubble says waiting / not sent / not confirmed. */
+  /** Main's state of a send that is not (yet) delivered: the line under the bubble says waiting / not sent / not confirmed (R3 rule 1). */
   ownerInputState?: "accepted" | "waiting" | "starting" | "delivered" | "held" | "uncertain" | "withdrawn";
   /** Main-issued invocation identity for this assistant turn, when available. */
   runId?: string;
@@ -315,7 +315,7 @@ export interface StreamMessage {
    * ★호스트가 이 턴에 대해 한 말. **본문(text)과 분리된 칸이다.**
    *
    * 예전에는 자동화 등록 요약도, 서피스 정리 실패 사과도 전부 `text`에 이어붙거나
-   * 대입돼서 모델이 그렇게 말한 것처럼 읽혔다(2026-08-08 실측). 고지는 자기 행으로
+   * 대입돼서 모델이 그렇게 말한 것처럼 읽혔다( 실측). 고지는 자기 행으로
    * 심각도와 함께 뜨고, 기계 원문은 접혀 있다.
    */
   notices?: ChatNotice[];
@@ -453,7 +453,7 @@ export function ChatStream({
   const scrollingToBottomRef = useRef(false);
   /*
    * 방금 보낸 내 말풍선을 화면 위쪽에 고정한다. 바닥을 따라가던 예전 규칙은 답이 오는 동안 작업 블록이
-   * 자라는 순간 내 메시지를 위로 밀어내 "보내자마자 사라졌다" 로 보였다(오너 2026-09-14, One·Work
+   * 자라는 순간 내 메시지를 위로 밀어내 "보내자마자 사라졌다" 로 보였다(the product rule, One·Work
    * 공통). 고정은 그 답이 끝나거나 사람이 직접 스크롤하면 풀린다.
    */
   const pinnedUserMessageRef = useRef<string | null>(null);
@@ -1127,7 +1127,7 @@ function EmptyChatState({
   const sections = useMemo(() => {
     if (!directory) return [];
     // ★목록 하나가 비어 있다고 작업 화면 전체가 죽으면 안 된다.
-    // 실측(2026-08-08, 실렌더 검증): 로스터가 null 인 상태에서
+    // 실측(, 실렌더 검증): 로스터가 null 인 상태에서
     // `directory.agents.filter` 가 던져 ErrorBoundary 가 채팅을 통째로 대체했다
     // ("One이 화면을 바로잡고 있습니다"). 부분 실패는 그 부분만 비운다.
     const agents = Array.isArray(directory.agents) ? directory.agents : [];
@@ -1174,7 +1174,7 @@ function EmptyChatState({
                 >
                   <ul className="agentlas-chat-empty-list">
                     {section.items.map((item) => (
-                      <li key={item.id} className="agentlas-chat-empty-item" title={`${item.token} — ${item.label}`}>
+                      <li key={item.id} className="agentlas-chat-empty-item" title={`${item.token}: ${item.label}`}>
                         <strong>{item.token}</strong>
                         <span>{item.label}</span>
                       </li>
@@ -1301,17 +1301,18 @@ const Bubble = memo(function Bubble({
       return null;
     }
     return (
-      <div data-chat-user-message="true" style={{ alignSelf: "flex-end", maxWidth: "75%" }}>
-        {/* media-carousel pictures and videos as one swipeable strip, other files as cards (components/media). */}
+      <div data-chat-user-message="true" style={{ alignSelf: "flex-end", width: "fit-content", maxWidth: "75%", marginLeft: "auto" }}>
+        {/* media-carousel: pictures and videos as one swipeable strip, other files as cards (components/media). */}
         <MessageAttachments files={message.chatFiles} imageUrls={message.imageDataUrls} locale={locale === "ko" ? "ko" : "en"} onOpenFile={onOpenChatFile} />
         {message.text && (
           <div
             style={{
               background: "var(--fill-2)",
               color: "var(--ink)",
-              padding: "10px 14px",
-              borderRadius: "var(--radius-md)",
-              fontSize: 14,
+              padding: "9px 15px",
+              borderRadius: 18,
+              fontSize: 14.5,
+              lineHeight: 1.6,
               whiteSpace: "pre-wrap",
               overflowWrap: "anywhere",
             }}
@@ -1319,7 +1320,7 @@ const Bubble = memo(function Bubble({
             {displayMessageReply(message.text, locale)}
           </div>
         )}
-        {/* Main's state of a send that is not delivered yet: one line under the bubble, never guessed from the words. */}
+        {/* Main's state of a send that is not delivered yet (R3 rule 1): one line under the bubble, never guessed from the words. */}
         {(message.ownerInputState === "waiting" || message.ownerInputState === "starting" || message.ownerInputState === "held" || message.ownerInputState === "uncertain") && (
           <p role="status" data-owner-input-state={message.ownerInputState} style={{ margin: "3px 2px 0", textAlign: "right", color: "var(--muted-deep)", fontSize: 11.5 }}>
             {tFor(locale === "ko" ? "ko" : "en", message.ownerInputState === "held" ? "room.send.held" : message.ownerInputState === "uncertain" ? "room.send.uncertain" : "room.send.waiting")}
@@ -1329,11 +1330,11 @@ const Bubble = memo(function Bubble({
     );
   }
   if (message.role === "system") {
-    // A host receipt: the one receipt card, drawn from the row's closed value - never the row's text.
+    // A host receipt (R1-E): the one receipt card, drawn from the row's closed value - never the row's text.
     if (isReceiptRowId(message.id)) return <ReceiptRowCard row={message} chatId={artifactChatId} />;
     if (normalizeChatHostNotice(message.role, message.hostNotice)) {
       const notice = <HostContinuationNotice text={message.text} locale={locale === "ko" ? "ko" : "en"} notice={message.hostNotice} chatId={artifactChatId} />;
-      // 자동화 보고 = 원장이 센 행동 요약 + 로고, 원문은 펼침 안에(오너 2026-09-28, One 과 같은 표면).
+      // 자동화 보고 = 원장이 센 행동 요약 + 로고, 원문은 펼침 안에.
       return message.hostNotice?.purpose === "automation-report"
         ? <AutomationReportSummary runId={message.hostNotice.runId} text={message.text} locale={locale === "ko" ? "ko" : "en"} fallback={notice} />
         : notice;
@@ -1355,7 +1356,7 @@ const Bubble = memo(function Bubble({
     }
     if (isInternalSystemNote(message.text)) return null;
     // A message another conversation of the project sent here is stored as a system row (the model's input): the person reads one plain line
-    // naming the sender, like the One window and the split pane do (shared/peer-envelope-marker.ts).
+    // naming the sender, like the One window and the split pane do (shared/peer-envelope-marker.ts; L4 D75).
     const peerArrivals = parsePeerArrivals(message.text);
     if (peerArrivals) return <p role="status" data-peer-arrival="true" style={{ margin: 0, color: "var(--muted-deep)", fontSize: 12.5 }}>{peerArrivalLine(peerArrivals, locale === "ko")}</p>;
     const isError = message.text.trim().startsWith("⚠️");
@@ -1375,7 +1376,7 @@ const Bubble = memo(function Bubble({
           overflowWrap: "anywhere",
         }}
       >
-        {message.text}
+        {isError ? message.text.trim().replace(/^⚠️\s*/u, "") : message.text}
       </div>
     );
   }
@@ -1538,7 +1539,6 @@ const Bubble = memo(function Bubble({
                 boxShadow: "var(--neu-raised)",
               }}
             >
-              <span aria-hidden style={{ fontSize: 14 }}>🎨</span>
               {locale === "ko" ? "멀티모달 설정으로 가기" : "Open multimodal settings"}
             </button>
           </div>
@@ -1905,7 +1905,7 @@ function buildToolGroups(
 }
 
 /** A Finance turn that ended in its own result card (finance.present): the answer is what the model wrote after its last tool call.
- * Sentences written while it was still looking things up ("Checking whether…") are not the answer. */
+ *  Sentences written while it was still looking things up ("Checking whether…") are not the answer. */
 export function financePresentAnswerText(text: string, steps: readonly StreamStep[] | undefined): string {
   const tools = (steps ?? []).filter((step) => step.tool);
   if (!tools.some((step) => /"finance\.present"/.test(step.args ?? ""))) return text;
@@ -2321,7 +2321,7 @@ function runStatusPhrase(
 ): string {
   if (!thinking) return "";
   /*
-   * ★모델이 남긴 추론 요약이 있으면 그것을 보여준다(2026-09-04, One 과 같은 규칙).
+   * ★모델이 남긴 추론 요약이 있으면 그것을 보여준다(, One 과 같은 규칙).
    *
    * 예전에는 경과 시간으로 도는 상투구("생각 중…")만 보여주고 추론 텍스트는 통째로
    * 버렸다. 같은 순간 One 은 모델이 쓴 한 줄("Planning applypatch creation")을 그대로
@@ -2410,12 +2410,12 @@ function projectAssistantProse(text: string, streaming: boolean): string {
   // Local filesystem layout is implementation detail. Preserve useful link
   // labels and filenames without revealing account names or absolute paths.
   //
-  // ★단, 마크다운 이미지 참조(![alt](/abs/path.png))는 통째로 보존한다(2026-08-18
+  // ★단, 마크다운 이미지 참조(![alt](/abs/path.png))는 통째로 보존한다(
   // 캡처 정본 사고): 이 치환이 ![screen](/Users/…/x.png) 을 "!screen" 으로 바꿔
   // 채팅의 캡처가 항상 깨졌다. 이미지 src는 텍스트로 노출되는 경로가 아니라
   // <img> 로만 쓰이므로, 경로 축약은 이미지 밖 텍스트에만 적용한다.
   //
-  // ★디렉터리 이름의 공백(macOS `Application Support`)을 지나야 한다(프로덕션 1.2.0 실측 2026-09-13):
+  // ★디렉터리 이름의 공백(macOS `Application Support`)을 지나야 한다(프로덕션 1.2.0 실측):
   // 낱말 경계에서 끊으면 "/Users/x/Library/Application" 까지만 축약돼 "Application Support/…/a.pdf" 가
   // 남았다. Work 가 새 프로젝트에 쓰는 기본 폴더가 바로 그 자리라 모든 새 사용자의 답변에 보였다.
   // 규칙: 슬래시로 끝나는 디렉터리 조각에만 한 칸 공백을 허용하고, 마지막 파일 이름 조각에는 허용하지 않는다.
@@ -3021,7 +3021,7 @@ const ChatOutlineRail = memo(function ChatOutlineRail({
 /**
  * 실행 폴더 — 도구 행의 경로를 상대경로로 줄이는 데만 쓴다.
  *
- * ★실렌더 검증(2026-08-08)에서 잡힌 것: `stripCwdPrefix` 는 게이트에서 단독으로
+ * ★실렌더 검증에서 잡힌 것: `stripCwdPrefix` 는 게이트에서 단독으로
  * 통과했는데, 정작 렌더러가 cwd 를 안 넘겨서 화면에는 절대경로가 그대로 나왔다.
  * 순수 함수 테스트만으로는 "호출부가 인자를 안 준다"를 못 잡는다.
  */

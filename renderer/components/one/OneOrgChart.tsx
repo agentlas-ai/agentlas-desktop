@@ -142,7 +142,7 @@ export function OneOrgChart({
   /** 새 세션 — null 이면 One, 아니면 그 좌석 에이전트와 빈 대화를 새로 연다. */
   onNewSession?: (member: OneOrgMember | null) => void;
   onEditOne?: () => void;
-  /** 이름·캐릭터는 '에이전트 만들기'와 같은 창에서 고친다(오너 지적 2026-08-23). */
+  /** 이름·캐릭터는 '에이전트 만들기'와 같은 창에서 고친다. */
   onEditIdentity?: (member: OneOrgMember) => void;
   /**
    * 통합 편집 창이 요청한 부속 화면(도구 설정·담당 교체).
@@ -181,12 +181,12 @@ export function OneOrgChart({
   const [editName, setEditName] = useState("");
   const [editorMember, setEditorMember] = useState<OneOrgMember | null>(null);
   /*
-   * 앉힐 때는 이름도 캐릭터도 묻지 않는다(오너 지적 2026-08-25:
+   * 앉힐 때는 이름도 캐릭터도 묻지 않는다(사용자 지적:
    * "이미 2번째 사진에서 에이전트 캐릭터 이름 다 설정하는데 왜 또 하냐고").
    *
    * 데려오는 에이전트는 원본 패키지가 이미 이름과 얼굴을 갖고 있다. 그래서 좌석
    * 배치는 **원본 그대로 앉히는 것**이 기본이고, 바꾸고 싶으면 앉힌 뒤 조직도 행의
-   * 편집(= 만들기와 같은 창)에서 바꾼다. 2026-08-23 에 여기에 캐릭터 고르기를 넣은
+   * 편집(= 만들기와 같은 창)에서 바꾼다. 에 여기에 캐릭터 고르기를 넣은
    * 이유였던 "앉히면 얼굴을 못 고른다"는 그 편집 경로로 이미 해결돼 있다.
    */
   const [editStyle, setEditStyle] = useState<OneOrgCollaborationStyle>("default");
@@ -244,10 +244,10 @@ export function OneOrgChart({
     }
     /*
      * 이 진입점만 예전 조직원 설정 시트를 그대로 열고 있었다. 그래서 같은
-     * 사람을 고치는 창이 두 개로 보였다(오너 지적 2026-08-24: 사진 두 장).
+     * 사람을 고치는 창이 두 개로 보였다.
      * 통합 창이 있으면 언제나 그쪽이다.
      *
-     * 단 **"담당 교체"는 예외다**(2026-08-25 실측). 그 요청은 "교체 화면을 열어 달라"는
+     * 단 **"담당 교체"는 예외다**( 실측). 그 요청은 "교체 화면을 열어 달라"는
      * 명시적 요청인데, 여기서 통합 편집 창으로 되돌리면 통합 창이 닫혔다가 똑같은 창이
      * 다시 열린다 — 누르면 아무 일도 안 일어나고 이유도 안 알려주는 죽은 버튼이었다.
      * (OneShell 이 onEditIdentity 를 항상 넘기므로 교체 시트는 도달 불가였다.)
@@ -259,7 +259,7 @@ export function OneOrgChart({
     setReplaceId("");
     setHandover(false);
   }, [sheetRequest, state?.members]);
-  // 역할 버튼은 안정 id 로 거른다 — 전에는 화면 글자("Engineering")를 한국어 키 표에서 찾아, 영어 화면에서 추가 목록이 늘 비었다(2026-09-14).
+  // 역할 버튼은 안정 id 로 거른다 — 전에는 화면 글자("Engineering")를 한국어 키 표에서 찾아, 영어 화면에서 추가 목록이 늘 비었다.
   const ghostRoles: Array<{ id: "engineering" | "marketing" | "research"; label: string }> = [
     { id: "engineering", label: locale === "ko" ? "개발" : "Engineering" },
     { id: "marketing", label: locale === "ko" ? "마케팅" : "Marketing" },
@@ -282,10 +282,10 @@ export function OneOrgChart({
   const candidates = installedAgents.filter((agent) => {
     if (usedIds.has(agent.id)) return false;
     // 좌석에는 이 Mac에 등록된 에이전트만 앉힌다. Hub·Cloud 에서 내려받은 사본은 로컬 에이전트다 —
-    // 소스 지시문이 없는 호출 전용 Hub 항목만 뺀다(오너 결정 2026-10-19).
+    // 소스 지시문이 없는 호출 전용 Hub 항목만 뺀다.
     if (isCallOnlyHubAgent(agent)) return false;
     // 팀 패키지의 내부 역할(Orchestrator·Memory Curator 등)은 앉힐 수 있는 사람이 아니다.
-    // 팀은 팀으로 앉힌다 — 실측 2026-08-23: 팀 4개가 구성원 25명으로 풀려 목록을 뒤덮었다.
+    // 팀은 팀으로 앉힌다 — 실측: 팀 4개가 구성원 25명으로 풀려 목록을 뒤덮었다.
     if (agent.parentTeamId) return false;
     if (!roleFilter) return true;
     const haystack = `${agent.name} ${agent.nameEn} ${agent.tagline} ${agent.taglineEn} ${agent.slug}`.toLocaleLowerCase();
@@ -314,7 +314,7 @@ export function OneOrgChart({
     team: "팀", single: "단일", add: "이 에이전트 추가", cancel: "취소 / 뒤로",
     localNote: "이 Mac에 설치된 에이전트입니다. 조직에 상주 직원으로 추가됩니다.",
     browseMore: "더 많은 에이전트 보러가기",
-    browseMoreNote: "여기에는 이 Mac에 등록된 에이전트만 보입니다. 공개 에이전트나 내 Agent Cloud 에이전트는 Hub 메뉴에서 내려받으면 여기 나타납니다.",
+    browseMoreNote: "여기에는 이 Mac에 등록된 에이전트만 보입니다. 공개 에이전트나 내 클라우드 에이전트는 허브 메뉴에서 내려받으면 여기 나타납니다.",
   } : {
     myAgents: "My agents", installed: "Local agent", choose: "Choose an agent", search: "Search agents",
     matchingRole: (role: string) => `Agents matching ${role}`, noMatch: "No installed agent matches this role.", showAll: "View all agents",
@@ -463,7 +463,7 @@ export function OneOrgChart({
           {/* 사람에게 보이는 호칭은 첫 설정/프로필에서 정한 이름. "One" 은 역할 이름으로만 남는다. */}
           <strong>{onePersonaName}</strong>
           {/*
-            * ★이 줄은 **어떤 창 크기에서도 늘 잘렸다** (실측 2026-09-08):
+            * ★이 줄은 **어떤 창 크기에서도 늘 잘렸다** (실측):
             *   1440px 창에서도 100px 자리에 128px 를 요구했고, 1024px 에서는 72px 자리였다.
             *   즉 아무도 이 문장을 끝까지 본 적이 없다. 레일 폭은 이 문장 때문에 넓힐 수
             *   없으니 문장을 자리에 맞춘다 — 번역은 뜻만이 아니라 들어갈 폭까지 맞아야 한다.
@@ -519,15 +519,15 @@ export function OneOrgChart({
             {member.statusKind === "failed" && member.unreadCount === 0 && (
               /*
                 * ★이 점의 툴팁은 "대화를 열어 상세 확인" 이라고 말하는데 **누를 수 없었다**
-                *   (실측 2026-09-08). 부모는 실패한 실행의 대화를 여는 onFailure 를 내려보내고
+                *   (실측). 부모는 실패한 실행의 대화를 여는 onFailure 를 내려보내고
                 *   있었고 그 핸들러도 완성돼 있었는데, 이 조직도가 그 prop 을 한 번도 안 썼다.
                 *   말한 대로 하게 만든다 — 점을 누르면 그 실패한 대화가 열린다.
                 */
               <button
                 type="button"
                 className={styles.failureDot}
-                aria-label={locale === "ko" ? "실행 실패 — 대화를 열어 상세 확인" : "Run failed — open the conversation for details"}
-                title={locale === "ko" ? "실행 실패 — 대화를 열어 상세 확인" : "Run failed — open the conversation for details"}
+                aria-label={locale === "ko" ? "실행 실패 — 대화를 열어 상세 확인" : "Run failed: open the conversation for details"}
+                title={locale === "ko" ? "실행 실패 — 대화를 열어 상세 확인" : "Run failed: open the conversation for details"}
                 onClick={(event) => { event.stopPropagation(); onFailure?.(member); }}
               />
             )}
@@ -560,7 +560,7 @@ export function OneOrgChart({
                 onClick={(event) => {
                   event.stopPropagation();
                   /*
-                   * 편집은 **만들 때와 같은 창**으로 바로 연다(오너 지시 2026-08-23).
+                   * 편집은 **만들 때와 같은 창**으로 바로 연다.
                    * 예전에는 여기서 조직원 설정 시트를 먼저 띄우고, 그 안의 버튼을 한 번 더
                    * 눌러야 만들기 창이 나왔다 — 같은 일을 두 화면으로 배우게 만드는 구조였다.
                    * 통합 창이 없는 화면(구형 임베드)에서만 예전 시트로 되돌아간다.
@@ -620,7 +620,7 @@ export function OneOrgChart({
                   type="button"
                   className={styles.secondaryAction}
                   onClick={() => { const target = editorMember; setEditorMember(null); if (target) onEditIdentity(target); }}
-                >{locale === "ko" ? `이름·캐릭터 바꾸기 — ${editName || editorMember.displayName}` : `Change name & character — ${editName || editorMember.displayName}`}</button>
+                >{locale === "ko" ? `이름·캐릭터 바꾸기 — ${editName || editorMember.displayName}` : `Change name & character: ${editName || editorMember.displayName}`}</button>
               : <label className={styles.editorField}>{editorCopy.orgName}<input value={editName} onChange={(event) => setEditName(event.target.value)} maxLength={80} /></label>}
             <div className={styles.editorReadOnly}><span>{editorCopy.original}</span><strong>{editorInstalled?.localDisplayName || editorInstalled?.name || editorMember.agentSlug}</strong><small>{(ko ? editorInstalled?.tagline : editorInstalled?.taglineEn) || editorInstalled?.tagline || editorInstalled?.taglineEn || editorCopy.originalFallback}</small></div>
           </section>

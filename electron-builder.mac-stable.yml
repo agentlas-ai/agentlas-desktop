@@ -241,22 +241,6 @@ extraResources:
       - "**/*"
       - "!**/__pycache__/**"
       - "!**/*.pyc"
-  # Startup Founder Studio 패키지(런처 + web/dist). base 설정과 동기화 유지.
-  # Desktop runtime allowlist; validated again by studio-runtime-contract.cjs.
-  - from: studio-pack
-    to: studio-pack
-    filter:
-      - "scripts/open-studio-gui.py"
-      - "clean-studio-data.json"
-      - "templates/startup-brief.md"
-      - "templates/founder-execution-packet.md"
-      - "web/dist/index.html"
-      - "web/dist/favicon.svg"
-      - "web/dist/manifest.webmanifest"
-      - "web/dist/assets/*.js"
-      - "web/dist/assets/*.css"
-  - from: build-resources/studio-runtime-manifest.json
-    to: studio-pack/manifest.json
 
 mac:
   category: public.app-category.productivity

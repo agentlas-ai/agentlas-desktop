@@ -35,7 +35,7 @@ import { groupKeyOf, moveBefore, moveToTop, pruneListState, sortRowsForGroup, to
 import styles from "./HomeTree.module.css";
 
 /*
- * Home's left tree (Agentlas 2.0 F-D3): projects → Agent Chats / Work Sessions, then No Project (workspace-v3-two). A project row
+ * Home's left tree (Agentlas 2.0 an earlier change, F-D3): projects → Agent Chats / Work Sessions, then No Project (workspace-v3-two). A project row
  * is folder + name, "+" (a new chat in that project), settings, fold. AGENT CHATS rows are the One Session list's own rows
  * (ConversationListButton + OneSessionTree - overlapped faces, members behind the arrow) but name only: no date, no preview; a Work
  * session is a dot and its title, no runner name. The right-click menu is Open / Open in a new pane / Move to top / Pin / Rename / Delete.
@@ -47,7 +47,7 @@ import styles from "./HomeTree.module.css";
  * at most every 2 s.
  */
 const GROUP_PAGE = 12;
-/** A read that has not answered by now is a failed read: one that never answers must not hold every later read behind it (F-D3). */
+/** A read that has not answered by now is a failed read: one that never answers must not hold every later read behind it (a review F-D3). */
 const READ_TIMEOUT_MS = 20_000;
 const PATCH_DELAY_MS = 120;
 const FULL_MIN_GAP_MS = 2_000;
@@ -298,7 +298,8 @@ function GroupList({ label, rows, kind, ctx }: { label: string; rows: HomeTreeRo
   };
   return (
     <div role="group" aria-label={label}>
-      <div className={`project-sidebar-label ${styles.subLabel}`}><span>{label}</span></div>
+      {/* The agent-chat rows carry their own marks ([Agent], faces): no "Agent chats" heading line above them. */}
+      {kind === "work" ? <div className={`project-sidebar-label ${styles.subLabel}`}><span>{label}</span></div> : null}
       {kind === "agent" ? (
         <div className={styles.agentRows} data-sidebar-rows="one">
           <OneSessionTree rows={treeRows} taskforces={NO_TASKFORCES} runningChatIds={ctx.running} activeChatId={ctx.activeId} activeMemberAgentId={null} locale={locale}
@@ -489,7 +490,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
     onRoomOpenChange, onOpenMember, onRemove,
   };
 
-  // Many projects start closed (§3.3); the project on screen and any the person opened or closed keep their state.
+  // Many projects start closed (design C §3.3); the project on screen and any the person opened or closed keep their state.
   const collapsedByDefault = (key: string) => projects.length > COLLAPSE_BY_DEFAULT_ABOVE && key !== currentProject && key !== NONE_KEY;
   const isCollapsedKey = (key: string) => (typeof collapsed?.[key] === "boolean" ? collapsed[key] : collapsedByDefault(key));
   const toggleCollapsed = (key: string) => setCollapsed((current) => ({ ...(current && typeof current === "object" ? current : {}), [key]: !isCollapsedKey(key) }));
@@ -521,7 +522,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
       return (
         <div className="project-sidebar-project" key={key} data-home-project="none" data-unassigned-work="true">
           <div className="project-sidebar-project-row">
-            <button type="button" className="project-sidebar-project-link" onClick={() => toggleCollapsed(key)} aria-expanded={!isCollapsed}>
+            <button type="button" className="project-sidebar-project-link" onClick={() => toggleCollapsed(key)} aria-expanded={!isCollapsed} title={name}>
               <IconInbox size={15} /><span>{name}</span>
             </button>
             {fold}
@@ -534,16 +535,18 @@ export function HomeTree({ locale }: { locale: Locale }) {
       <div className="project-sidebar-project" key={key} data-home-project={projectId}>
         <div className="project-sidebar-project-row" data-folded={isCollapsed ? "true" : undefined}>
           {/* A project has no page of its own: its row folds the chats under it, or - with none yet - starts the first one in it. */}
-          <button type="button" className="project-sidebar-project-link" data-home-project-link={projectId} aria-expanded={count > 0 ? !isCollapsed : undefined}
+          <button type="button" className="project-sidebar-project-link" data-home-project-link={projectId} title={name} aria-expanded={count > 0 ? !isCollapsed : undefined}
             onClick={() => { if (count > 0) toggleCollapsed(key); else requestNewChat({ projectId, projectName: name }); }}>
             <IconFolder size={15} /><span>{name}</span>
           </button>
+          <span className={styles.rowActions}>
           <button type="button" className={`project-sidebar-collapse ${styles.rowPlus}`} data-home-new={name} onClick={() => requestNewChat({ projectId, projectName: name })}
             aria-label={copy.newChatIn(name)} title={copy.newChatTitle}><IconPlus size={14} /></button>
           <button type="button" className={`project-sidebar-collapse ${styles.rowPlus}`} data-home-new-agent-chat={name} onClick={() => setAgentChatFor({ projectId, projectName: name })}
             aria-label={copy.newAgentChatIn(name)} title={copy.newAgentChatTitle}><IconUsers size={14} /></button>
           <button type="button" className="project-sidebar-collapse" onClick={() => openProjectSettings({ mode: "edit", projectId })}
             aria-label={copy.projectSettingsFor(name)} title={copy.projectSettings}><IconSettings size={14} /></button>
+          </span>
           {fold}
         </div>
         {!isCollapsed ? lists : null}

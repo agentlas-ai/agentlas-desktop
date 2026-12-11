@@ -202,7 +202,7 @@ function MarketplacePage() {
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 12;
   const [category, setCategory] = useState<HubCategory>("all");
-  // "공개 Hub" 와 "내 Cloud" 는 같은 메뉴의 두 탭이다(오너 결정 2026-10-19). ?tab=cloud 로 바로 들어올 수 있다.
+  // "공개 허브" 와 "내 클라우드" 는 같은 메뉴의 두 탭이다. ?tab=cloud 로 바로 들어올 수 있다.
   const [source, setSource] = useState<"hub" | "cloud">(() => searchParams.get("tab") === "cloud" ? "cloud" : "hub");
   useEffect(() => {
     setSource(searchParams.get("tab") === "cloud" ? "cloud" : "hub");
@@ -232,7 +232,7 @@ function MarketplacePage() {
   // Hub 검색은 10초 이상 걸린다. 그 동안 이전 질의 결과를 그대로 두면 사용자는
   // 그것을 새 질의의 답으로 읽는다. 무엇을 기다리는 중인지 화면에 남긴다.
   const [searchingFor, setSearchingFor] = useState<string | null>(null);
-  /* ★읽기 실패를 "허브가 비었다" 로 그리지 않기 위한 표식 (실측 2026-09-08). */
+  /* ★읽기 실패를 "허브가 비었다" 로 그리지 않기 위한 표식 (실측). */
   const [searchFailed, setSearchFailed] = useState(false);
   const hepSeqRef = useRef(0);
   // IPC 검색 자체는 AbortSignal을 받지 않으므로, AbortController로 이전 요청을 폐기하고
@@ -362,7 +362,7 @@ function MarketplacePage() {
           setSearchingFor(null);
           /*
            * ★첫 조회가 실패하면 기존 목록이 아예 없어 화면이 **빈 허브**로 보였다
-           *   (읽기 실패 실측 2026-09-08: 낱말 40개가 소리 없이 사라짐).
+           *   (읽기 실패 실측: 낱말 40개가 소리 없이 사라짐).
            *   "여기에 아무것도 없다" 와 "지금 못 읽었다" 는 완전히 다른 사실이다.
            */
           setSearchFailed(true);
@@ -476,7 +476,7 @@ function MarketplacePage() {
     ko,
   );
   /*
-   * 플러그인은 이 시장에 나오지 않는다 (2026-08-19).
+   * 플러그인은 이 시장에 나오지 않는다.
    *
    * 고용(에이전트·팀·그래프)과 배관(MCP 도구)은 사용자가 서로 다른 순간에, 서로 다른
    * 이유로 찾는다. 한 격자에 섞어 두니 도구를 붙이려는 사람이 인재 시장을 헤매고,
@@ -511,12 +511,12 @@ function MarketplacePage() {
 
   const pagedListings = activeListings.slice(pageStart, pageEnd);
   const sourceLabel = !sourceStatus
-    ? ko ? "Hub 확인 중" : "Checking Hub"
+    ? ko ? "허브 확인 중" : "Checking Hub"
     : hubLive
-      ? ko ? "Hub 실시간" : "Hub live"
+      ? ko ? "허브 연결됨" : "Hub live"
       : hubPartial
-        ? ko ? "Hub 부분 연결" : "Hub partial"
-      : ko ? "Hub 연결 안 됨" : "Hub unavailable";
+        ? ko ? "허브 부분 연결" : "Hub partial"
+      : ko ? "허브 연결 안 됨" : "Hub unavailable";
   const accountLabel = signedIn
     ? ko ? "계정 로그인됨" : "Account signed in"
     : ko ? "로그인 필요" : "Signed out";
@@ -528,7 +528,7 @@ function MarketplacePage() {
           <div className="hub-web-main">
               <div className="hub-web-topbar" data-tour-id="hub.status">
               <div className="hub-web-topbar-heading">
-                <div className="hub-web-topbar-title">Agent Hub</div>
+                <div className="hub-web-topbar-title">{ko ? "에이전트 허브" : "Agent Hub"}</div>
                 <div className="hub-web-topbar-subtitle">
                   {ko ? "프로젝트에 필요한 AI 동료·팀·플러그인을 찾아 팀에 합류시키세요." : "Find agents, teams, and plugins for your project and add them to your team."}
                 </div>
@@ -555,8 +555,8 @@ function MarketplacePage() {
               <div className="hub-page-root">
           <div className="hub-market-filters hub-source-tabs" role="tablist" aria-label={ko ? "에이전트 출처" : "Agent source"} data-testid="hub-source-tabs">
             {(([
-              ["hub", ko ? "공개 Hub" : "Public Hub"],
-              ["cloud", ko ? "내 Cloud" : "My Cloud"],
+              ["hub", ko ? "공개 허브" : "Public Hub"],
+              ["cloud", ko ? "내 클라우드" : "My Cloud"],
             ] satisfies Array<["hub" | "cloud", string]>)).map(([value, label]) => (
               <button
                 key={value}
@@ -623,7 +623,7 @@ function MarketplacePage() {
                   }
                 }}
                 placeholder={ko ? "할 일을 설명하거나 에이전트·팀·플러그인 검색..." : "Describe the job or search agents, teams, and plugins..."}
-                aria-label={ko ? "Agent Hub 검색" : "Search Agent Hub"}
+                aria-label={ko ? "에이전트 허브 검색" : "Search Agent Hub"}
                 role="combobox"
                 aria-autocomplete="list"
                 aria-expanded={searchFocused && normalizedQuery.length > 0}
@@ -634,7 +634,7 @@ function MarketplacePage() {
               <div
                 id="desktop-hub-search-suggestions"
                 role="listbox"
-                aria-label={ko ? "Hub 자동완성" : "Hub suggestions"}
+                aria-label={ko ? "허브 자동완성" : "Hub suggestions"}
                 style={{
                   position: "absolute",
                   top: "calc(100% - 8px)",
@@ -716,9 +716,9 @@ function MarketplacePage() {
                 <span>
                   {hubAvailable
                     ? hubPartial
-                      ? ko ? "Hub 일부만 연결됨 · 표시 가능한 Hub 항목만 보여줍니다" : "Hub partially connected · showing available Hub items"
+                      ? ko ? "허브 일부만 연결됨 · 표시 가능한 허브 항목만 보여줍니다" : "Hub partially connected · showing available Hub items"
                       : ko ? "허브 실시간 연결됨" : "Hub live source"
-                    : ko ? "Hub 연결 안 됨 · 표시할 Hub 항목 없음" : "Hub unavailable · no Hub items shown"}
+                    : ko ? "허브 연결 안 됨 · 표시할 허브 항목 없음" : "Hub unavailable · no Hub items shown"}
                 </span>
                 {sourceStatus.lastError && (
                   <span style={{ color: "var(--rd-accent-2-text)", overflowWrap: "anywhere" }}>
@@ -759,11 +759,11 @@ function MarketplacePage() {
             <div className="hub-signin-notice" role="status" style={{ borderColor: "var(--rd-warn)", background: "color-mix(in oklch, var(--rd-warn) 10%, var(--rd-surface))" }}>
               <span>
                 <strong style={{ color: "var(--rd-ink)", fontWeight: 650 }}>
-                  {ko ? "실제 Hub에 연결되지 않았습니다." : "Live Hub is not connected."}
+                  {ko ? "실제 허브에 연결되지 않았습니다." : "Live Hub is not connected."}
                 </strong>
                 <span style={{ marginLeft: 8 }}>
                   {ko
-                    ? "Hub 연결이 복구되면 공개 Hub 에이전트만 다시 표시됩니다."
+                    ? "허브 연결이 복구되면 공개 허브 에이전트만 다시 표시됩니다."
                     : "When the live Hub connection recovers, only public Hub items will appear."}
                 </span>
                 {sourceStatus.baseUrl && (
@@ -799,7 +799,7 @@ function MarketplacePage() {
                   <span>
                     {ko
                       ? "허브 목록을 불러오지 못했습니다. 비어 있는 것이 아니라 읽지 못한 것입니다 — 잠시 뒤 다시 검색해 주세요."
-                      : "The Hub list could not be loaded. It is not empty — the read failed. Search again in a moment."}
+                      : "The Hub list could not be loaded. It is not empty. The read failed. Search again in a moment."}
                   </span>
                 </div>
               )}
@@ -843,15 +843,15 @@ function MarketplacePage() {
                 <div className="card portal-empty-panel" style={{ padding: 18 }}>
                   <div style={{ fontFamily: "var(--rd-f-display)", fontSize: 20, fontWeight: 400 }}>
                     {!sourceStatus
-                      ? ko ? "Hub 불러오는 중…" : "Loading the Hub…"
-                      : ko ? "표시할 Hub 항목이 없습니다" : "No Hub items to show"}
+                      ? ko ? "허브 불러오는 중…" : "Loading the Hub…"
+                      : ko ? "표시할 허브 항목이 없습니다" : "No Hub items to show"}
                   </div>
                   <div style={{ fontSize: 13, color: "var(--rd-ink-3)", lineHeight: 1.55, marginTop: 6 }}>
                     {!sourceStatus
-                      ? ko ? "Hub 연결을 확인하는 중입니다…" : "Checking the Hub connection…"
+                      ? ko ? "허브 연결을 확인하는 중입니다…" : "Checking the Hub connection…"
                       : hubLive
-                        ? ko ? "검색 조건에 맞는 Hub 항목이 없습니다." : "No Hub items match this search."
-                        : ko ? "Hub 연결이 복구되기 전에는 표시할 항목이 없습니다." : "No items are shown while Hub is unavailable."}
+                        ? ko ? "검색 조건에 맞는 허브 항목이 없습니다." : "No Hub items match this search."
+                        : ko ? "허브 연결이 복구되기 전에는 표시할 항목이 없습니다." : "No items are shown while Hub is unavailable."}
                   </div>
                 </div>
               )}
@@ -865,8 +865,8 @@ function MarketplacePage() {
                   <RdTag dashed size="s">{ko ? "Hephaestus 검색" : "Hephaestus search"}</RdTag>
                   <span style={{ fontSize: 12, color: "var(--rd-ink-3)" }}>
                     {hepFallback.status === "loading"
-                      ? ko ? "Hub 검색 0건 · 엔진에서 후보를 찾는 중…" : "No Hub hits · searching the engine…"
-                      : ko ? "Hub 검색 0건 · 엔진 검색 후보" : "No Hub results · engine search candidates"}
+                      ? ko ? "허브 검색 0건 · 엔진에서 후보를 찾는 중…" : "No Hub hits · searching the engine…"
+                      : ko ? "허브 검색 0건 · 엔진 검색 후보" : "No Hub results · engine search candidates"}
                   </span>
                 </div>
                 {hepFallback.status === "done" && hepFallback.items.length === 0 && (
@@ -899,7 +899,7 @@ function MarketplacePage() {
                     <button
                       type="button"
                       className="btn sm"
-                      /* ★눌러도 아무 말이 없던 복사 (실측 2026-09-08) — 알림을 내는 쪽으로 통일한다. */
+                      /* ★눌러도 아무 말이 없던 복사 (실측) — 알림을 내는 쪽으로 통일한다. */
                       onClick={() => void copyHubCall(item.slug)}
                     >
                       {ko ? "명령 복사" : "Copy command"}
@@ -976,8 +976,8 @@ type HubPluginPreviewRow = {
   envKeys?: string[];
 };
 
-// 스킬 번들 절반 — 플러그인은 MCP 서버와 별개의 능력 패키지일 수 있다(오너 결정
-// 2026-08-20). 브리지가 preview/install 결과에 얹는 확장 필드로, preload 계약
+// 스킬 번들 절반 — 플러그인은 MCP 서버와 별개의 능력 패키지일 수 있다(제품 결정
+//). 브리지가 preview/install 결과에 얹는 확장 필드로, preload 계약
 // (shared/types.ts)이 프리즈된 동안 렌더러는 이 로컬 타입으로 캐스팅해 읽는다.
 type HubPluginPreviewSkill = { name: string; description?: string; fileCount: number };
 type HubPluginPreviewExtras = {
@@ -1125,7 +1125,7 @@ function AgentCard({
   const cardLabel = entityClassLabel(entityKind, locale);
   const verificationFacts = hubVerificationFacts(listing, locale);
   /*
-   * ★이 줄은 **늘** 잘리고 있었다 (실측 2026-09-08: 331px 자리에 영어 642px / 한국어 453px).
+   * ★이 줄은 **늘** 잘리고 있었다 (실측: 331px 자리에 영어 642px / 한국어 453px).
    *   "넘치면 말줄임 + 툴팁" 이 설계였는데, 넘치는 게 예외가 아니라 **언제나**여서
    *   화면에서는 뒷부분(최근 성공일·실패율)을 아무도 본 적이 없다.
    *   늘 잘리는 문장은 잘림이 아니라 잘못 쓴 문장이다 — 카드에는 짧은 형태를 쓰고,
@@ -1203,13 +1203,13 @@ function AgentCard({
           />
         ) : null}
         <div className="hub-card-main">
-          <div className="hub-card-kicker">
+          {builtIn || plugin ? <div className="hub-card-kicker">
             {builtIn
               ? (ko ? "Agentlas · 내장 도구" : "AGENTLAS · BUILT-IN")
               : plugin
               ? (ko ? "허브 플러그인" : "HUB PLUGIN")
-              : "Agentlas Hub"}
-          </div>
+              : null}
+          </div> : null}
           {/* 데스크탑 내장 도구는 허브에 공개 소개 페이지가 없다 — 눌러도 404가
               되는 제목을 링크처럼 보이게 두지 않는다. */}
           {builtIn ? (
@@ -1259,7 +1259,7 @@ function AgentCard({
             <RdTag
               dashed
               title={callable
-                ? (ko ? "이 Mac에 같은 이름의 로컬 에이전트가 있다는 뜻이며, 공개 Hub 에이전트의 호출 가능 여부와는 별개입니다." : "A same-name local agent exists on this Mac; its presence does not determine whether the public Hub agent can be called.")
+                ? (ko ? "이 Mac에 같은 이름의 로컬 에이전트가 있다는 뜻이며, 공개 허브 에이전트의 호출 가능 여부와는 별개입니다." : "A same-name local agent exists on this Mac; its presence does not determine whether the public Hub agent can be called.")
                 : undefined}
             >
               {callable
@@ -1269,7 +1269,7 @@ function AgentCard({
           ) : null}
           {/* "호출 불가"는 결함 배지다 — 애초에 호출이 없는 그래프에 붙이면
               멀쩡한 도면이 고장난 에이전트처럼 읽힌다. */}
-          {!callable && !graph ? <RdTag dashed>{ko ? "Hub 호출 불가" : "Hub call unavailable"}</RdTag> : null}
+          {!callable && !graph ? <RdTag dashed>{ko ? "허브 호출 불가" : "Hub call unavailable"}</RdTag> : null}
           {callable ? (
             <RdTag
               dashed
@@ -1359,10 +1359,10 @@ function AgentCard({
                     const successMessage = connected === 0 && already === 0 && skillsInstalled === 0 ? "" : skillsInstalled > 0 && !serverPart
                         ? (ko
                           ? `스킬 ${skillsInstalled}개 설치됨 — 모든 채널(데스크탑·터미널·OS)에서 바로 쓸 수 있습니다.`
-                          : `${skillsInstalled} skill${skillsInstalled === 1 ? "" : "s"} installed — available to every channel (desktop, terminal, OS).`)
+                          : `${skillsInstalled} skill${skillsInstalled === 1 ? "" : "s"} installed. Available to every channel (desktop, terminal, OS).`)
                         : ko
                           ? `연결됨 — 다음 대화부터 바로 쓸 수 있습니다${already ? " (이미 설치된 항목 포함)" : ""}${skillsInstalled ? ` (스킬 ${skillsInstalled}개 포함)` : ""}.`
-                          : `Connected — usable from your next conversation${already ? " (some were already installed)" : ""}${skillsInstalled ? ` (plus ${skillsInstalled} skill${skillsInstalled === 1 ? "" : "s"})` : ""}.`;
+                          : `Connected: usable from your next conversation${already ? " (some were already installed)" : ""}${skillsInstalled ? ` (plus ${skillsInstalled} skill${skillsInstalled === 1 ? "" : "s"})` : ""}.`;
                     setInstall({
                       phase: failed.length || pending.length ? "partial" : "done",
                       message: [successMessage,
@@ -1432,7 +1432,7 @@ function AgentCard({
                     phase: "done",
                     message: ko
                       ? `"${res.name}"을(를) 받았습니다. Agentlas Graph에 꺼진 상태로 들어왔으니 살펴본 뒤 켜 주세요.`
-                      : `Installed "${res.name}". It arrived switched off in Agentlas Graph — look it over, then turn it on.`,
+                      : `Installed "${res.name}". It arrived switched off in Agentlas Graph. Look it over, then turn it on.`,
                   });
                 })
                 .catch((error: unknown) => {
@@ -1469,7 +1469,7 @@ function AgentCard({
                         phase: "done",
                         message: ko
                           ? "연결됨 — 다음 대화부터 바로 쓸 수 있습니다."
-                          : "Connected — usable from your next conversation.",
+                          : "Connected: usable from your next conversation.",
                       });
                     })
                     .catch((error: unknown) => {
@@ -1585,7 +1585,7 @@ function AgentCard({
 
 /**
  * 보안 검사 결과는 카드에서 글자로 말하지 않는다 — "보안 검사 B · 경고 확인" 같은 줄은
- * 고르는 데 도움이 안 되고 자리만 먹었다(오너 지시 2026-09-13). 실제로 **차단된**(C)
+ * 고르는 데 도움이 안 되고 자리만 먹었다. 실제로 **차단된**(C)
  * 패키지만 경고 아이콘 하나로 표시하고, 등급 전문은 툴팁과 소개 페이지가 말한다.
  */
 function SecurityBlockedTag({ listing, locale }: { listing: MarketplaceListing; locale: Locale }) {
@@ -1596,7 +1596,7 @@ function SecurityBlockedTag({ listing, locale }: { listing: MarketplaceListing; 
       className="hub-card-blocked"
       role="img"
       aria-label={label}
-      title={`${label} — ${hubSecurityGradeExplanation(locale)}`}
+      title={`${label}: ${hubSecurityGradeExplanation(locale)}`}
     >
       <IconAlertTriangle size={13} />
     </span>

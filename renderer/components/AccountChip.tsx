@@ -255,6 +255,7 @@ export function AccountChip({ collapsed = false }: { collapsed?: boolean }) {
             bottom: "calc(100% + 6px)",
             left: 0,
             right: 0,
+            width: "auto",
             zIndex: 60,
             padding: 6,
             borderRadius: "var(--popup-radius)",
@@ -289,7 +290,7 @@ export function AccountChip({ collapsed = false }: { collapsed?: boolean }) {
               </span>
               <span style={{ display: "block", fontSize: 11, color: "var(--muted-deep)" }}>
                 {locale === "ko"
-                  ? `팀 AI 키 ${team.teamKeyProviders.length}개${team.hubBlocked ? " · Hub 공유 꺼짐" : ""} · 팀 관리 열기`
+                  ? `팀 AI 키 ${team.teamKeyProviders.length}개${team.hubBlocked ? " · 허브 공유 꺼짐" : ""} · 팀 관리 열기`
                   : `${team.teamKeyProviders.length} team AI key${team.teamKeyProviders.length === 1 ? "" : "s"}${team.hubBlocked ? " · Hub sharing off" : ""} · Manage team`}
               </span>
             </button>

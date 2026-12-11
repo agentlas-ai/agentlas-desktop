@@ -13,7 +13,11 @@ export interface HomeBridge {
   participants: (chatId: string) => Promise<HomeTreeParticipant[]>;
   search: (text: string) => Promise<HomeTreeRow[]>;
   /** Optional: a window older than this build has neither (the pane then shows no waiting list and no Stop). */
-  roomWaiting?: (chatId: string) => Promise<{ busy: boolean; held: Array<{ agentId: string; kind: "turn" | "retry"; retryAt?: number }> }>;
+  roomWaiting?: (chatId: string) => Promise<{ busy: boolean; held: Array<{ agentId: string; kind: "turn" | "retry"; retryAt?: number }>;
+    /** Members whose turn in this room runs now, from records (survives a reload). Absent from an older Main. */
+    working?: string[];
+    /** The room's Goal, when one runs: its task counts. Absent from an older Main. */
+    goal?: { active: boolean; status: string; phase?: string; tasks: { total: number; done: number; doing: number; failed: number }; working?: string[] } | null }>;
   stopRoom?: (chatId: string) => Promise<{ stopped: boolean }>;
   /** Optional: a window older than this build has neither (rows then draw from their titles; a member click opens nothing). */
   lines?: (ids: string[]) => Promise<HomeLine[]>;

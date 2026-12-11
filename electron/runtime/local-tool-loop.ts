@@ -20,7 +20,7 @@ import { beginBuiltinFileProof, beginNativeFileProof, mcpFileProofCandidate } fr
 // --mcp-config 파일만 넘긴다. 이 런타임들은 그런 CLI가 없으므로(순수 HTTP 채팅 API),
 // OpenAI Chat Completions의 tools/tool_calls 왕복을 여기서 직접 구현한다.
 //
-// mcpConfigPath는 buildMcpConfigFile()이 만든 { mcpServers: { [key]: {...} } } 형식의
+// mcpConfigPath는 buildMcpConfigFile이 만든 { mcpServers: { [key]: {...} } } 형식의
 // 파일이다(mcp-config.ts). Main이 작성할 때 봉인한 실제 transport를 사용한다.
 // key만으로 레지스트리 원본에 되돌아가면 실행별 브라우저·승인 경계를 잃는다.
 import { preparedMcpBindings, preparedMcpTransport, preparedMcpConsentResource, preparedMcpTargetTransport, type PreparedMcpBinding } from "../mcp-tools/prepared-transport";
@@ -225,7 +225,7 @@ export type ResolvedTool =
  * 사용자는 언제든 중지할 수 있고(req.signal), 각 왕복은 사용자가 보는 중에 일어난다.
  */
 const MAX_TOOL_LOOP_TURNS = 200;
-/** The repair nudge of the empty-answer turn and of the last turn of the bound (ledger part "repair nudge user message 'tools: done. Answer the user ...'"). */
+/** The repair nudge of the empty-answer turn and of the last turn of the bound (ledger part "repair nudge user message 'tools: done. Answer the user...'"). */
 export const TOOLS_DONE_ANSWER_NUDGE = "tools: done. Answer the user: what was done + result, brief prose. No tools, no JSON.";
 /** Shared host-loop progress consumes completed outcomes, never a request alone. */
 export function createToolLoopProgress(runtimeKind: string, req: RunnerRequest, target: RunnerEvents): {
@@ -270,8 +270,8 @@ export function createToolLoopUsage(events: RunnerEvents) {
 /**
  * ★로컬 런타임의 실패 표식 — CLI 러너와 같은 계약(RunnerResult.failure).
  *
- * 실측 사고(2026-08-08, ollama): 로컬 모델이 도구 왕복에서 무너진 뒤
- * "The system encountered a timeout error while processing a request. ..."
+ * 실측 사고(, ollama): 로컬 모델이 도구 왕복에서 무너진 뒤
+ * "The system encountered a timeout error while processing a request...."
  * 같은 기계 문장을 최종 답으로 뱉었고, 이 루프에는 실패 칸이 아예 없어서
  * 그 문장이 정상 답으로 저장됐다(chat_messages 실물 확인). CLI 러너들은
  * 2026-08-06에 이 계약으로 전환됐는데 로컬 4종(ollama/lmstudio/mlx/
@@ -318,7 +318,7 @@ export async function loadMainToolInventory(
   // 한다. 권한 칩보다 위의 도구는 목록에 **아예 없다** — "있는데 거절"이 아니라 "없다".
   const historyWorkTools=currentHistoryRuntimeFence()?(await import("../one/personal-integrations-runtime")).currentOneHistoryWorkTools():[];
   // ask_user touches no file: it asks the owner. The system `ask:` line names it on every attended run, so an attended run
-  // lists it with or without a working folder (2026-10-28: a Work chat with no project folder listed it
+  // lists it with or without a working folder (: a Work chat with no project folder listed it
   // nowhere; qwen3:1.7b called the named ask_user, Ollama dropped the unlisted call, the turn ended as an empty answer).
   // A browser-only run (Agentlas browser MCP only) and a history-work run keep their closed tool sets.
   const askUserListed = canAskUser && !browserOnly && !historyWorkTools.length;
@@ -350,7 +350,7 @@ export async function loadMainToolInventory(
     // A browser-only run connects exactly the servers Main sealed for it — the same
     // set claude-code/codex receive in their MCP config. Main owns that decision; a
     // second, stricter filter here left host-loop runtimes with the browser alone. Measured
-    // (parity QA 2026-09-25, a browser-mode automation asking for the Seoul time):
+    // (parity QA, a browser-mode automation asking for the Seoul time):
     // codex and claude called agentlas-time.get_current_time; serving had 28 browser
     // tools, answered "NEEDS-INPUT: get_current_time is not provided", three runs of
     // three. Builtin file/shell tools stay off in browser-only runs (above), as for claude.
@@ -475,7 +475,7 @@ export interface LocalToolApprovalContext {
   locale?: string;
   /** 내장 bash 도구가 취소를 따르도록 — 실행 중단이 도구까지 닿아야 한다. */
   signal?: AbortSignal;
-  /** Agentlas-resolved environment (saved tool keys, agent .env) — what a CLI runtime's shell already gets. */
+  /** Agentlas-resolved environment (saved tool keys, agent.env) — what a CLI runtime's shell already gets. */
   env?: NodeJS.ProcessEnv;
   /** Main-owned broker ledger hook. It records the exact approval decision. */
   onApprovalDecision?: (decision: RuntimeToolPermissionDecision) => void;
@@ -503,7 +503,7 @@ const mcpToolCallSessions = new WeakMap<Map<string, ResolvedTool>, import("../mc
 /**
  * Whether this run lists the synchronous ask_user tool. Nobody answers an unattended run, Mobile answers later, and a team
  * worker's questions belong to its orchestrator (RunnerRequest.unattendedNoAsk). A host purpose call (a judgment, a
- * structured-output step, an effect observation) is not the owner's turn: it never asks the owner either (2026-10-28: once
+ * structured-output step, an effect observation) is not the owner's turn: it never asks the owner either (: once
  * ask_user stopped depending on a working folder, the Work routing judgment would otherwise have listed it).
  */
 export function runCanAskOwnerSynchronously(req: Pick<RunnerRequest, "unattended" | "noSynchronousAsk" | "unattendedNoAsk"
@@ -521,7 +521,7 @@ export function mainToolSurface(eagerTools: OpenAiToolDef[], byName: Map<string,
   untrustedNoTools: boolean; minimalObservation: boolean;
 }): OpenAiToolDef[] {
   // Small local models (managed Local, Ollama, LM Studio, MLX) get their tools directly: behind agentlas_code they
-  // reached for it first and then flailed (gpt-oss on Ollama, 2026-10-11, measured in the captured requests).
+  // reached for it first and then flailed (gpt-oss on Ollama,, measured in the captured requests).
   const smallLocalModel = shape.runtimeKind === "agentlas-local" || shape.runtimeKind === "ollama" || shape.runtimeKind === "lmstudio" || shape.runtimeKind === "mlx";
   const indirectToolSurface = !shape.catalogMcpOnly && !shape.workforceRuntimeToolGrant && !shape.untrustedNoTools && !smallLocalModel
     && !shape.minimalObservation;
@@ -552,7 +552,7 @@ export async function prepareMainToolLoop(
 ): Promise<MainToolLoopContext> {
   // Under an owner-issued catalog grant (mcpGrantCatalogOnly) the server-side model sees that grant's catalog only (it
   // already bridges the Desktop tools it admits). An ordinary One/Work run gets the same builtins as every host-loop
-  // runtime — before 2026-09-24 serving in Work had no file/shell tools at all. BYOK adapters use this same Main loop.
+  // runtime — before serving in Work had no file/shell tools at all. BYOK adapters use this same Main loop.
   const catalogMcpOnly = Boolean(req.mcpConfigPath) && req.mcpGrantCatalogOnly === true;
   const inventoryLoad = req.untrustedNoTools
     ? { tools: [] as OpenAiToolDef[], byName: new Map<string, ResolvedTool>() }
@@ -573,7 +573,7 @@ export async function prepareMainToolLoop(
           runOffersWebTools(req, runtimeKind),
         );
       })();
-  // 2026-11-04: the inventory is built before the first request, so a throw from it (mcp_tool_inventory_duplicate_name, a
+  //: the inventory is built before the first request, so a throw from it (mcp_tool_inventory_duplicate_name, a
   // name collision) sent nothing: typed "not-dispatched", its message-as-code kept. Untyped,
   // mcp/client.ts read it as a dispatched turn with no receipt. A Stop keeps its own abort.
   const { signal: stopSignal } = req;
@@ -585,7 +585,7 @@ export async function prepareMainToolLoop(
   //   agentlas_code 만 5번 부르다 브라우저에 닿지 못하고 사용자에게 되물었다. 같은 모델에 도구를
   //   직접 주면 브라우저·파일·셸 4/4 정확(엔진 직결 실측).
   // A Main-issued effect observation looks only: read built-ins and Main's browser server, offered directly (no code
-  // mode or lazy menu). Every other server's schemas are context the look does not need (routed 2026-09-25).
+  // mode or lazy menu). Every other server's schemas are context the look does not need (routed).
   if (req.minimalObservation) {
     for (let index = eagerTools.length - 1; index >= 0; index -= 1) {
       const resolved = byName.get(eagerTools[index].function.name);
@@ -779,7 +779,7 @@ async function dispatchMainToolRaw(
   // Main; the outcome is settled here, an exception after dispatch counting as uncertain.
   const effectSlot: MainEffectSlot = {};
   try {
-    if(currentHistoryRuntimeFence()){const resolved=byName.get(call.toolName);const input={kind:resolved?.kind??"builtin" as const,serverId:resolved?.kind==="mcp"?resolved.server.id:null,catalogId:resolved?.kind==="mcp"?resolved.server.catalogId??null:null,toolName:resolved?.kind==="mcp"?resolved.serverToolName:resolved?.kind==="builtin"?resolved.builtinName:call.toolName,args:JSON.parse(call.arguments),schemaDigest:resolved?.kind==="mcp"?resolved.schemaDigest:null};result=await withCurrentHistoryTool(input,()=>dispatchMainToolRawUnchecked(byName, call, events, approval, broker, effectSlot));}
+    if(currentHistoryRuntimeFence()){const resolved=byName.get(call.toolName);const input={kind:resolved?.kind??"builtin" as const,serverId:resolved?.kind==="mcp"?resolved.server.id:null,catalogId:resolved?.kind==="mcp"?resolved.server.catalogId??null:null,toolName:resolved?.kind==="mcp"?resolved.serverToolName:resolved?.kind==="builtin"?resolved.builtinName:call.toolName,args:historyToolArgs(call.arguments),schemaDigest:resolved?.kind==="mcp"?resolved.schemaDigest:null};result=await withCurrentHistoryTool(input,()=>dispatchMainToolRawUnchecked(byName, call, events, approval, broker, effectSlot));}
     else result=await dispatchMainToolRawUnchecked(byName, call, events, approval, broker, effectSlot);
     result = { ...result, trust: result.trust ?? "tool-result" };
   } catch (error) {
@@ -874,6 +874,13 @@ function liftWorkReference(argumentsText: string | undefined): { reference: unkn
   } catch { return null; }
 }
 
+/** The history fence's record of a call's arguments: what the dispatcher will parse, or {} when the model sent an empty or
+ * broken argument string (the dispatcher then answers "invalid JSON arguments" and the model retries; the record never throws). */
+function historyToolArgs(text: string): Record<string, unknown> {
+  if (!text) return {};
+  try { const v: unknown = JSON.parse(text); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; } catch { return {}; }
+}
+
 async function dispatchMainToolRawUnchecked(
   byName: Map<string, ResolvedTool>, call: MainToolDispatchCall, events: RunnerEvents,
   approval: LocalToolApprovalContext, broker?: MainWorkforceBroker, effectSlot?: MainEffectSlot,
@@ -881,7 +888,7 @@ async function dispatchMainToolRawUnchecked(
   approval.signal?.throwIfAborted();
   // A Work run gives every tool, the host's own wrappers included, the optional _agentlas_work reference
   // (mainWorkToolSchema). The wrappers check their own fields, so the reference comes off first, and a menu call hands
-  // it to the prepared tool it resolves to, where the recovery below reads it (dev 2026-10-18 W5: every
+  // it to the prepared tool it resolves to, where the recovery below reads it (dev W5: every
   // agentlas_tools_call in a Haiku Work room was refused tool_menu_arguments_invalid ["_agentlas_work"]).
   let wrapperWork: { reference: unknown } | undefined;
   if (approval.canonicalWorkRecovery && (call.toolName === TOOL_RESULT_READ || call.toolName === CODE_MODE_TOOL || isToolMenuTool(call.toolName))) {
@@ -912,7 +919,7 @@ async function dispatchMainToolRawUnchecked(
     const menu = resolveToolMenu(byName, call.toolName, call.arguments);
     if (menu?.kind === "result") {
       // Menu listing/preparation is a host operation too; the effect reader needs start + result
-      // (live 2026-09-25, run 3834da2a: three agentlas_tools_* results alone kept the boundary pending).
+      // (live, run 3834da2a: three agentlas_tools_* results alone kept the boundary pending).
       (currentHistoryRuntimeFence()?.assertCurrent(), events.onTool?.(call.toolName, call.arguments, undefined, call.providerCallId ?? undefined, false, undefined, undefined, agentlasDispatchedOrigin(call.toolName)));
       (currentHistoryRuntimeFence()?.assertCurrent(), events.onTool?.(call.toolName, call.arguments, menu.content, call.providerCallId ?? undefined, false, undefined, undefined, agentlasDispatchedOrigin(call.toolName)));
       return { content: menu.content, visionMessage: null, isError: false };
@@ -1064,7 +1071,7 @@ async function dispatchMainToolRawUnchecked(
   // The effect-boundary reader requires start+result per operation (codex emits
   // item.started the same way). Without it every host-loop Goal turn (serving,
   // agentlas-local, BYOK) read "outcome-pending" and verification stayed inconclusive
-  // (isolated live run 2026-09-25, run_80dc1968: 12 inconclusive receipts).
+  // (isolated live run, run_80dc1968: 12 inconclusive receipts).
   let work:MainWorkPortAdmission|undefined;
   // Recovery only, never approval (above): an MCP call is a read here only if it is on the closed effect-free list
   // (mcp-tools/main-work-read-actions.ts), so its identical repeat after a timeout runs; every other MCP call stays an effect.
@@ -1282,7 +1289,7 @@ async function dispatchMainToolRawUnchecked(
     const images = result.isError ? [] : result.images;
     // ★도구가 돌려준 이미지는 모델만 보고 끝나면 안 된다 — 디스크에 정본을 남기고
     // 산출물 경로로 알려야 사용자의 결과 레일과 채팅에 실물로 뜬다.
-    // (2026-09-03 실측: 저장하는 곳이 없어 스크린샷 요청이 산출물 0건으로 끝났다.)
+    // ( 실측: 저장하는 곳이 없어 스크린샷 요청이 산출물 0건으로 끝났다.)
     // A harness call's image is a host capture already saved and named in its JSON (turn-tools/control-server.ts
     // harnessResultWithImages): the model sees it, and it is an observation, not a run output.
     const capturePaths = isDirectEntryTool(resolved) ? [] : images
@@ -1654,6 +1661,8 @@ export interface RunLocalOpenAiChatOptions {
   model: string;
   /** 연결 실패 시 메시지(로케일 이미 반영된 문자열) */
   unreachableMessage: string;
+  /** The machine code the unreachable failure carries (shared/run-failure-notice.ts words it): LOCAL_ENDPOINT_UNREACHABLE_CODE for a server on this computer, network_unreachable for a provider on the internet. */
+  unreachableCode?: string;
   /** Provider-owned authentication and compatibility headers for the same Chat Completions wire loop. */
   headers?: Record<string, string>;
   /** Exact provider Chat Completions endpoint when it is not `${host}/v1/chat/completions`. */
@@ -1736,7 +1745,8 @@ async function runLocalOpenAiChatInner(
     events.onStatus(tStatus(req.locale, "schemaInPromptOnly"));
   }
   const chatEndpoint = opts.chatEndpoint ?? `${host}/v1/chat/completions`;
-  const providerLabel = opts.providerLabel ?? host;
+  // Named by the program, never by its address: this label is quoted in the failure line the person reads.
+  const providerLabel = opts.providerLabel ?? ({ ollama: "Ollama", lmstudio: "LM Studio", mlx: "MLX" } as Record<string, string>)[runtimeKind] ?? "Local model server";
   // Typed dialect of this endpoint (openai-wire-family.ts): OpenAI's platform takes max_completion_tokens and
   // reasoning_effort; every compatible server keeps max_tokens and gets no effort field.
   const wireFamily = opts.responsesWire ? "openai-compatible" as const
@@ -1783,7 +1793,7 @@ async function runLocalOpenAiChatInner(
   if (opts.acceptsImageResults === false) {
     // 화면을 볼 수 없는 모델에게 컴퓨터 유즈를 주면 스크린샷 JSON 을 해석 못 해 같은 호출만 반복한다
 
-    // 브라우저 스크린샷도 같은 이유로 뺀다 — 3회 반복 실측(2026-09-13)에서 비전 없는 모델이
+    // 브라우저 스크린샷도 같은 이유로 뺀다 — 3회 반복 실측에서 비전 없는 모델이
     // browser_take_screenshot 을 8번 부르고 screen_capture_unavailable 로 실패했다.
     const isBlindTool = (name: string) => name === "read_image" || name.startsWith("mcp__cua-driver__") || /^mcp__agentlas-browser__browser_(?:take_)?screenshot$/.test(name);
     const blind = tools.filter((tool) => isBlindTool(tool.function.name));
@@ -1834,7 +1844,7 @@ async function runLocalOpenAiChatInner(
     transmittedHistoryCount = compacted.recent.length + 1;
     return compacted.droppedCount;
   };
-  // Host-side history trimming is background work: nothing about it is shown to the user (owner 2026-10-13).
+  // Host-side history trimming is background work: nothing about it is shown to the user.
   const reportHistoryCompaction = (_droppedCount: number): void => { historyCompactionReported = true; };
   // The conversation's "session" for a runtime with no provider session (stateless-generation.ts, native-harness NH10):
   // the handoff it installed, a new one at a settled boundary when a request's input reaches 80% of the window that admits
@@ -2085,7 +2095,7 @@ async function runLocalOpenAiChatInner(
              *
              * 판정·화면생성·진화제안은 답에서 구조를 파싱하는데, 자유 서술이면 작은
              * 모델은 형식을 깨뜨리고 그 결과가 조용히 사라졌다("완료라는데 결과물이
-             * 없음", 실측 2026-08-08). json_schema 응답 형식은 모델이 문법상 틀린
+             * 없음", 실측). json_schema 응답 형식은 모델이 문법상 틀린
              * 토큰을 뱉을 수 없게 만든다 — 남는 것은 판단력 문제뿐이고, 그건 배선으로
              * 고칠 수 없다는 것이 정직한 경계다.
              */
@@ -2111,7 +2121,7 @@ async function runLocalOpenAiChatInner(
     let ollamaPlan: { numCtx: number } | null = null;
     // Every Ollama request, the no-tools judgment boundary included: that boundary omits the tool surface, not the window.
     // Skipping it here sent judgments to the OpenAI route at the server default (4096 on a small-VRAM machine) and the
-    // server cut 6463-token prompts to 2050 without a word (Windows 1.3.88 test, 2026-10-23: 7 of 7 explicit-pin judgments).
+    // server cut 6463-token prompts to 2050 without a word (Windows 1.3.88 test,: 7 of 7 explicit-pin judgments).
     if (opts.ollamaContext) {
       // The first request of a run reads the server fresh: a model swapped since the last run must not reuse a cached window.
       const limits = await probeOllamaContextLimits(host, model, req.signal, undefined, { fresh: turn === 0 && contextRemeasures === 0 });
@@ -2297,20 +2307,22 @@ async function runLocalOpenAiChatInner(
       // The first request of the turn never reached the server (connection refused, no such host): nothing was sent, so this
       // is a typed pre-dispatch refusal, not an unsettled turn. A later request follows dispatched tool work and stays a throw.
       if (!req.signal?.aborted && turn === 0 && !sawAnyToolCall && fetchNeverConnected(err)) {
+        console.warn(`[local-tool-loop] model endpoint unreachable runtime=${opts.runtimeKind} host=${opts.host}`);
         return refusedBeforeDispatch({ kind: "unavailable", runtime: runtimeKind, source: "marker",
-          providerCode: "endpoint_unreachable", message: opts.unreachableMessage.slice(0, 400) });
+          providerCode: opts.unreachableCode ?? "endpoint_unreachable", message: opts.unreachableMessage.slice(0, 400) });
       }
       // 사용자가 멈춘 것을 "서버에 연결 못 함"이라고 말하면 거짓말이 된다 —
       // 취소는 취소로 올려보낸다. 다만 **원 에러를 그대로 던지면 안 된다**:
       // AbortController 의 DOMException 문구("This operation was aborted")가 그대로
-      // 화면에 흘러 한국어 UI에 영어 기계 문장이 박혔다(실측 2026-08-09 녹화).
+      // 화면에 흘러 한국어 UI에 영어 기계 문장이 박혔다(실측 녹화).
       // 그렇다고 "사용자가 중지했습니다"로 덮어도 안 된다 — 워치독·시간 초과가
       // 끊은 것까지 사람이 누른 것으로 만든다. 끊은 쪽이 실은 이유를 먼저 읽는다.
       if (req.signal?.aborted) throw abortReasonError(req);
       // The first request of the turn never left Main (turnFetch was not called): typed "not-dispatched" with the cause's own
       // code, the owner-facing sentence unchanged. Once the request was handed to the transport, delivery is unknown: plain throw.
-      if (!requestHandedToFetch && turn === 0 && !sawAnyToolCall) throw new PreDispatchRefusalError(refusalCode(err) ?? "endpoint_unreachable", opts.unreachableMessage, err, "local_request");
-      throw new Error(opts.unreachableMessage);
+      console.warn(`[local-tool-loop] model endpoint unreachable runtime=${opts.runtimeKind} host=${opts.host}`);
+      if (!requestHandedToFetch && turn === 0 && !sawAnyToolCall) throw new PreDispatchRefusalError(opts.unreachableCode ?? refusalCode(err) ?? "endpoint_unreachable", opts.unreachableMessage, err, "local_request");
+      throw Object.assign(new Error(opts.unreachableMessage), { code: opts.unreachableCode ?? "endpoint_unreachable" });
     }
     if (!resp.ok) {
       const terminal = httpFailureResult(resp);
@@ -2343,7 +2355,8 @@ async function runLocalOpenAiChatInner(
         } catch (err) {
           if (apiSilenceError(err)) throw err;
           if (req.signal?.aborted) throw abortReasonError(req);
-          throw new Error(opts.unreachableMessage);
+          console.warn(`[local-tool-loop] model endpoint unreachable runtime=${opts.runtimeKind} host=${opts.host}`);
+          throw Object.assign(new Error(opts.unreachableMessage), { code: opts.unreachableCode ?? "endpoint_unreachable" });
         }
         if (!resp.ok) {
           const terminal = httpFailureResult(resp);
@@ -2352,7 +2365,7 @@ async function runLocalOpenAiChatInner(
         }
       }
       if (!resp.ok) {
-        // The server could not parse the model's own tool-call text (gpt-oss on Ollama, measured 2026-10-11:
+        // The server could not parse the model's own tool-call text (gpt-oss on Ollama, measured:
         // HTTP 500 "error parsing tool call"). Nothing was executed, and sampling differs on the next
         // request, so repeat the identical request a bounded number of times before failing.
         if (resp.status >= 500 && /error parsing tool call/i.test(errText) && toolParseRetries < 2 && !ownerControlPending && !req.signal?.aborted) {
@@ -2472,8 +2485,8 @@ async function runLocalOpenAiChatInner(
     // A text answer cut at the cap is kept and continued below; only an empty / tool-call cut may first earn a larger budget.
     const cutTextAnswer = cutAtCap && result.text.trim() !== "" && result.toolCalls.length === 0 && !result.incompleteToolCalls;
     // A reply cut at the output cap carries no usable tool call. A reasoning model (qwen3 spent all 2000
-    // tokens thinking before its first call, measured 2026-10-11) used to surface here as "did not return
-    // a terminal receipt ... the request may have acted", which is false: nothing was dispatched. Give the
+    // tokens thinking before its first call, measured) used to surface here as "did not return
+    // a terminal receipt... the request may have acted", which is false: nothing was dispatched. Give the
     // model a larger budget once or twice when the caller did not pin one; otherwise say what happened.
     if (result.finishReason === "length" && result.terminalObserved && opts.contextWindow === undefined
       // Only a reply with nothing at all (a reasoning model spent the whole cap thinking) earns a larger budget; a cut

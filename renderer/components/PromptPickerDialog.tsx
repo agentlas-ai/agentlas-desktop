@@ -538,7 +538,7 @@ export function PromptPickerDialog({
                       {p.unlocked && (
                         <span
                           style={{ color: "var(--green-deep)", fontWeight: 700 }}
-                          title={ko ? "소장중 — 언제든 다시 열람" : "Unlocked — reopen anytime"}
+                          title={ko ? "소장중 — 언제든 다시 열람" : "Unlocked: reopen anytime"}
                         >
                           {ko ? "소장" : "Owned"}
                         </span>

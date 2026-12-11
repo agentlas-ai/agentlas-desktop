@@ -52,7 +52,7 @@ export function ToolLogo({ slug, catalogId, name, frame = "row", size, brandMap,
   } else if (glyph) {
     content = <svg width={mark} height={mark} viewBox="0 0 24 24" role="img" aria-label={glyph.title}><path d={glyph.path} fill={`#${glyph.hex}`} /></svg>; // colour-literal-allowed: official brand colour from simple-icons
   } else if (bundled?.monogram) {
-    content = <span className={styles.logoMono} style={{ width: mark, height: mark, background: bundled.brandColor ?? brandColor ?? "var(--ink)", fontSize: Math.round(mark * (bundled.monogram.length > 1 ? 0.42 : 0.56)) }}>{bundled.monogram}</span>;
+    content = <span className={styles.logoMono} style={{ width: mark, height: mark, background: bundled.brandColor ?? brandColor ?? "var(--ink)", fontSize: Math.round(mark * (bundled.monogram.length > 2 ? 0.34 : bundled.monogram.length > 1 ? 0.42 : 0.56)) }}>{bundled.monogram}</span>;
   } else {
     content = <svg width={Math.round(mark * 0.72)} height={Math.round(mark * 0.72)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5" /></svg>;
   }

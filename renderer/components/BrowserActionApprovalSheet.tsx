@@ -6,7 +6,7 @@ import { ComposerDecisionPortal } from "./ComposerDecisionPortal";
 // 기존 ChatQuestionSheet 대비 최소 UI: 한 줄 설명 + [한 번만] [항상 승인] [거부].
 //  - Full access는 Main 게이트에서 모든 브라우저 체크포인트를 통과시키므로 이 시트에 도달하지
 //    않는다. 대화를 "항상 허용"으로 둔 경우도 임의코드(unsafe-code)는 Main 이 묻지 않고 통과시킨다
-//    (오너 지시 2026-10-04). 그 밖의 gated 실행에서 도달하는 결제(payment)/임의코드는
+//. 그 밖의 gated 실행에서 도달하는 결제(payment)/임의코드는
 //    allowAlways=false라 사이트 단위 "항상 승인" 버튼은 뜨지 않는다. 버튼은 플래그로만 살아난다.
 //  - "거부"는 electron이 site+action 으로 기억 → 다음부터 시트 없이 차단(browser:revokePermission으로 해제).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -39,7 +39,7 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
   chatId?: string | null;
   onStandaloneHeightChange?: (height: number) => void;
   /**
-   * `chatId` is a room the personal agent oversees, drawn in the personal conversation (owner 2026-10-27). Its
+   * `chatId` is a room the personal agent oversees, drawn in the personal conversation. Its
    * requests match by that room alone, whatever surface they came from, and the card stays where it is drawn
    * instead of moving to the composer. The answer goes to the same request as in the room itself.
    */
@@ -89,17 +89,17 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
     }
     if (spaceRoute) return owner.context !== "build" && (owner.surface === "one" || owner.surface === "work") && owner.chatId !== null && mountedChats.has(owner.chatId);
     if (owner.context === "build" || owner.surface !== surface) return false;
-    // 대화가 없는 요청은 오너가 전환기 점 목록에서 열었을 때만(아래 orphansRevealed).
+    // 대화가 없는 요청은 사용자가 전환기 점 목록에서 열었을 때만(아래 orphansRevealed).
     return owner.chatId === null ? orphansRevealed : owner.chatId === currentChatId;
   });
   /*
-   * ★소유자 없는 요청이 아무 화면에나 뜨던 길을 닫았다 (오너 2026-09-29 "시트 띄우지말고 …").
-   *   화면 밖 요청은 전환기의 파란 점(lib/attention)이 세고, 갈 대화가 없는 요청은 오너가
+   * ★소유자 없는 요청이 아무 화면에나 뜨던 길을 닫았다.
+   *   화면 밖 요청은 전환기의 파란 점(lib/attention)이 세고, 갈 대화가 없는 요청은 사용자가
    *   그 점 목록의 "대화 밖 요청"을 눌렀을 때만 여기서 편다. 만료는 메인의 expiresAt 그대로다.
    */
   const ownerlessQueue = orphansRevealed ? queue.filter((request) => request.owner === null) : [];
   const visibleQueue = ownedQueue.length > 0 ? ownedQueue : ownerlessQueue;
-  // One card at a time (owner 2026-10-27): the rest wait behind "1/3 · Next" instead of stacking.
+  // One card at a time: the rest wait behind "1/3 · Next" instead of stacking.
   const ownDeck = useApprovalDeck(visibleQueue.map((request) => ({ id: request.requestId })));
   const req = (pinRequestId
     ? visibleQueue.find((request) => request.requestId === pinRequestId)
@@ -284,7 +284,7 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
   const unsafeCodeDetail = req.summary.replace(/^unsafe-code\s*:\s*/i, "").trim();
 
   /*
-   * 오너 2026-10-27: 도구 승인과 같은 문법 — 질문 한 줄, 실제 실행될 내용(코드 블록), 번호 선택지(components/ApprovalPrompt).
+   * the product rule: 도구 승인과 같은 문법 — 질문 한 줄, 실제 실행될 내용(코드 블록), 번호 선택지(components/ApprovalPrompt).
    * 선택지의 뜻과 보내는 값(once · always · deny)은 그대로다. "항상 허용"은 이 사이트의 같은 종류 작업만(electron/browser/connect.ts).
    */
   const remainingSeconds = Math.max(0, Math.ceil((req.expiresAt - now) / 1_000));
@@ -326,7 +326,7 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
         denyNote={req.owner?.chatId && req.owner.context !== "build" ? { draftKey: req.requestId } : null}
         footer={feedbackNode}
         deck={deck}
-        trailing={<span className="baa-timer" title={ko ? "남은 시간 — 지나면 실행되지 않습니다" : "Time left — the action is not run after it ends"}>{ko ? `${remainingSeconds}초` : `${remainingSeconds}s`}</span>}
+        trailing={<span className="baa-timer" title={ko ? "남은 시간 — 지나면 실행되지 않습니다" : "Time left: the action is not run after it ends"}>{ko ? `${remainingSeconds}초` : `${remainingSeconds}s`}</span>}
         className="baa-chip"
         testId="browser-action-approval"
         attrs={{ "data-browser-approval-id": req.requestId }}

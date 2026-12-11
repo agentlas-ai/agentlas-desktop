@@ -22,6 +22,7 @@ import {
   goalOwnerAnswerHold, goalOwnerAnswerPendingSince, releaseGoalOwnerAnswerHold, GOAL_OWNER_ANSWER_PENDING_CODE,
 } from "../store/long-runs";
 import { automaticGoalReplayBlockerCode, automaticGoalResumeRequest } from "../invocation/automatic-goal";
+import { roomDrivenRunSql } from "./room-driven-runs";
 import {
   assertDesktopLongRunAdmissionOpen, confirmDesktopLongRunResumeDispatched, desktopAppInstanceId,
   failDesktopLongRunResumeDispatch,
@@ -99,8 +100,8 @@ function errorCode(error: unknown, fallback: string): string {
 }
 
 /**
- * errorCode() collapses every exception without a machine code into one fallback, which is how an
- * 08:56 resume failure in the Youtube room (2026-10-10) left only `blocked_goal_resume_unavailable`
+ * errorCode collapses every exception without a machine code into one fallback, which is how an
+ * 08:56 resume failure in the Youtube room  left only `blocked_goal_resume_unavailable`
  * and no way to tell why. Keep the code, but log the real cause (redacted, bounded) to main.log.
  */
 function logSweepFailureCause(stage: string, runId: string, code: string, error: unknown): void {
@@ -131,7 +132,7 @@ function scheduleRetry(run: LongRunRecord, kind: "observe" | "resume", detail: s
 }
 
 /**
- * 같은 자동 루프가 진전 없이 반복되어 막힌 목표. 새 오너 입력만 이 장벽을 풀 수 있으므로,
+ * 같은 자동 루프가 진전 없이 반복되어 막힌 목표. 새 사용자 입력만 이 장벽을 풀 수 있으므로,
  * 자동 재시도를 예약해 같은 루프를 늘리지 않는다. 이전 턴의 불확실한 영수증은 이 경로로 오지 않는다.
  * 재시도를 예약하지 않고 대기 상태로 돌려 놓아(sweepOne 은 대기 중이고 예약이 없는 목표를 고르지 않는다) 기계 표식 하나만 남기고,
  * 안내는 같은 장벽에 대해 한 번만 낸다.
@@ -307,7 +308,7 @@ function resume(run: LongRunRecord, dispatcher: EffectObservationDispatcher, tri
     try {
       // IMMEDIATE: this reads before it writes. Deferred, a commit by the daemon (it writes about every second) between
       // the read and the write failed the upgrade at once with SQLITE_BUSY_SNAPSHOT ("database is locked"), which
-      // busy_timeout never waits on. After the 1.3.27 restart the Yotube room Goal failed every pass (2026-10-13 16:44Z).
+      // busy_timeout never waits on. After the 1.3.27 restart the Yotube room Goal failed every pass ( 16:44Z).
       prepared = getDb().transaction(() => {
         const latest = getLongRun(current.id);
         if (!latest || latest.version !== current.version || !["blocked", "paused", "queued", "running", "waiting_tool"].includes(latest.status)) {
@@ -329,7 +330,7 @@ function resume(run: LongRunRecord, dispatcher: EffectObservationDispatcher, tri
       const code = errorCode(error, "blocked_goal_resume_unavailable");
       // The owner's own turn (or another live holder) owns the run right now: losing to it is not a failure.
       // No retry slot, no notice, no log line; the next periodic pass looks again once that turn has settled.
-      // Measured 2026-10-12 group room 8f3e09ee: this was scheduled as a retry and announced as "could not start a model".
+      // Measured group room 8f3e09ee: this was scheduled as a retry and announced as "could not start a model".
       // The cause stays typed: sweepOne gives the dispatch slot back, nothing was started.
       if (code === RESUME_LOST_TO_LIVE_OWNER_CODE) return { runId: run.id, fromReason: run.blockedReason, action: "deferred", detail: RESUME_LOST_TO_LIVE_OWNER_CODE };
       if (code !== "blocked_goal_sweep_state_changed") logSweepFailureCause("resume-prepare", run.id, code, error);
@@ -375,7 +376,7 @@ function resume(run: LongRunRecord, dispatcher: EffectObservationDispatcher, tri
         const typedCode = error && typeof error === "object" && "code" in error ? error.code : null;
         const code = typeof typedCode === "string" && /^[a-z_]{1,64}$/.test(typedCode)
           ? `goal_obligation_${typedCode}` : errorCode(error, "goal_obligation_preparation_unavailable");
-        // This catch was silent: a preparation refused on every pass for hours left nothing in main.log (2026-10-30).
+        // This catch was silent: a preparation refused on every pass for hours left nothing in main.log.
         logSweepFailureCause("goal-obligation-preparation", run.id, code, error);
         try { failDesktopLongRunResumeDispatch(claimed.queuedId, code); } catch { /* Preserve the original current owner. */ }
         const now = getLongRun(run.id);
@@ -390,7 +391,7 @@ function resume(run: LongRunRecord, dispatcher: EffectObservationDispatcher, tri
     return { runId: run.id, fromReason: run.blockedReason, action: "deferred", detail: "goal_preflight_preparing" };
   }
   // No chat line for a resume: the resumed run draws its own work line, and the ledger event above is the record.
-  // (2026-10-12: the line landed as noise right after the owner's one-line instruction.)
+  // (: the line landed as noise right after the owner's one-line instruction.)
   try {
     dispatcher.start(prepared.request, undefined, undefined, undefined, "goal-continuation");
     sweepActiveChats?.add(chatId);
@@ -450,7 +451,7 @@ function receiptOnlyRetry(runId: string, retry: BlockedGoalRetry): boolean {
 /**
  * A Goal run whose chat the owner deleted. long_runs.root_chat_id is ON DELETE SET NULL, so the run outlives the
  * chat with nothing to resume into. The sweep used to read that as goal_chat_binding_missing and schedule a retry for
- * ever (index 60, next in 6 h, measured on the owner's DB 2026-10-05) while AGI filed 65 defect reports on it.
+ * ever (index 60, next in 6 h, measured on the owner's DB) while AGI filed 65 defect reports on it.
  * No chat holds the Goal any more, so the only honest end is closing it.
  */
 function goalOfDeletedChat(run: LongRunRecord): boolean {
@@ -739,7 +740,7 @@ function sweepOne(input: LongRunRecord, dispatcher: EffectObservationDispatcher,
     }
   }
 
-  // A Goal that asked the owner a question rests until the owner answers (owner 2026-10-20). Nothing here wakes it: no model
+  // A Goal that asked the owner a question rests until the owner answers. Nothing here wakes it: no model
   // start, no retry, no notice. The owner's answer reopens it; an answer given where a Goal cannot reopen ends the hold below.
   if (goalOwnerAnswerHold(run.id)) {
     const released = releaseAnsweredOwnerHold(run, dispatcher);
@@ -828,20 +829,20 @@ function sweepOne(input: LongRunRecord, dispatcher: EffectObservationDispatcher,
   if (acted.result) return acted.result;
   run = acted.run;
   if (run.rootChatId && chatHasLiveTurn(dispatcher, run.rootChatId)) return defer("chat_busy");
-  // 오너 요청이 줄 서 있으면 그 요청이 먼저다 — 옛 목표를 앞질러 재개하지 않는다.
+  // 사용자 요청이 줄 서 있으면 그 요청이 먼저다 — 옛 목표를 앞질러 재개하지 않는다.
   if (run.rootChatId && dispatcher.hasQueuedOwnerRequest?.(run.rootChatId)) return defer("owner_request_queued");
   if (liveLongRunAttemptCount(run.id) > 0) return defer("attempt_running");
-  // The host does not judge an earlier attempt's outside effects (owner 2026-10-12); the resumed turn checks for itself.
+  // The host does not judge an earlier attempt's outside effects; the resumed turn checks for itself.
 
   // 2. Effects are settled (or absent): continue the goal itself.
   const chat = run.rootChatId ? getChat(run.rootChatId) : null;
   if (!chat || chat.goalId !== run.goalId) return scheduleRetry(run, "resume", "goal_chat_binding_missing", trigger);
   // It used to be cancelled here (goal_authority_missing) the first time it stopped — including a real owner Goal
-  // paused by quitting mid-turn (reproduced 2026-09-25). An explicit Goal's grant was adopted above; one with no
+  // paused by quitting mid-turn (reproduced). An explicit Goal's grant was adopted above; one with no
   // recorded goal-mode turn (defined by IPC only) is kept as it is: the host never invents authority, and never
   // cancels an owner-defined Goal for lacking one — the owner's next message grants it.
   // Waiting for that grant is the owner's decision, not a retry: rest once, visibly, instead of a backoff loop that can
-  // never succeed (production 2026-10-24 X Marketing: eight retries in 15 h, each shown as running).
+  // never succeed (production X Marketing: eight retries in 15 h, each shown as running).
   // The row "no owner instruction is recorded" of the cause table: the owner's word or Resume is the grant, one card, no retry.
   const grantRow = decideGoalState({ ...NO_OTHER_FACTS, status: run.status, pauseReason: run.pauseReason ?? null, chatGone: false,
     ownerHold: false, grantMissing: !getChatGoalRevision(run.goalId) });
@@ -935,7 +936,7 @@ function sweepBlockedGoalsWithSnapshot(dispatcher: EffectObservationDispatcher, 
   const budget = { dispatches: 0 };
   // The per-sweep dispatch budget is first come, first served, so the order is the fairness rule. Id order always
   // put the same Goals first and starved the rest (a Work Goal sorted last behind four One Goals, measured on the
-  // owner's DB 2026-10-03). Longest-waiting first; the id breaks ties so the order stays deterministic.
+  // owner's DB). Longest-waiting first; the id breaks ties so the order stays deterministic.
   const candidates: Array<{ id: string; updatedAt: string; rootChatId?: string | null }> = [];
   // Rule R-c: a Goal that says "running" with no turn, no schedule and no registered wait has no owner (a next-step schedule that threw, a
   // permission-raise approval whose next turn was refused). It is a candidate whether or not the sweep ever recorded it; sweepOne and
@@ -948,6 +949,7 @@ function sweepBlockedGoalsWithSnapshot(dispatcher: EffectObservationDispatcher, 
     const rows = getDb().prepare(`SELECT id, updated_at AS updatedAt, status, root_chat_id AS rootChatId FROM long_runs WHERE id > ?
       AND (? IS NULL OR root_chat_id = ?) AND (? = 0 OR root_chat_id IS NULL)
       AND ${KNOWN_LONG_RUN_SURFACE_SQL} AND execution_location = 'desktop-local' AND host_owner_kind = 'desktop'
+      AND ${roomDrivenRunSql()}
       AND (status IN ('blocked','queued')
         OR (status = 'paused' AND pause_reason IN ('runtime_unavailable','app_closed','crash_recovery'))
         OR (status = 'waiting_tool' AND blocked_reason = ?)
@@ -1001,6 +1003,7 @@ export function resumeGoalsWaitingOnProject(dispatcher: EffectObservationDispatc
   const rows = getDb().prepare(`SELECT l.id FROM long_runs AS l JOIN chats AS c ON c.id = l.root_chat_id
     WHERE l.status IN ('blocked','queued') AND l.blocked_reason = ? AND c.project_id = ?
       AND l.${KNOWN_LONG_RUN_SURFACE_SQL} AND l.execution_location = 'desktop-local' AND l.host_owner_kind = 'desktop'
+      AND ${roomDrivenRunSql("l.root_chat_id")}
     ORDER BY l.updated_at LIMIT 10`).all(WORK_PROJECT_RESIDENCY_BUSY_CODE, projectId) as Array<{ id: string }>;
   const results: BlockedGoalSweepResult[] = [];
   const budget = { dispatches: BLOCKED_GOAL_SWEEP_MAX_DISPATCHES - 1 }; // one successor: the project admits one turn

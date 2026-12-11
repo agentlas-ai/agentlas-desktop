@@ -29,7 +29,7 @@ export function restorableProductRoute(pathAndQuery: unknown): string | null {
   if (WORK_CONVERSATION.test(route)) return route;
   if (WORK_PAGES.has(pathname)) return pathname;
   // Other Work screens (a detail page, a builder) open Work home; windows of their own are not product screens.
-  if (/^\/(?:automation|project|firm|build|browser|site|business|startup-founder-studio|apps|library|marketplace|workspace|chat)(?:\/|$)/.test(pathname)) {
+  if (/^\/(?:automation|project|firm|build|browser|site|business|apps|library|marketplace|workspace|chat)(?:\/|$)/.test(pathname)) {
     return MAIN_WINDOW_HOME_ROUTE;
   }
   return null;

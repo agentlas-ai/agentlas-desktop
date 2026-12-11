@@ -1,4 +1,5 @@
 import { schemaFallbackPromptPart, observationSystemWithSchema } from "../../shared/runtime-capabilities";
+import { LOCAL_ENDPOINT_UNREACHABLE_CODE } from "../../shared/run-failure-notice";
 import { trackTurnActivity } from "./turn-activity";
 // OpenAI 호환 로컬 서버(LM Studio / MLX 등) 공용 감지 + 실호출.
 // Ollama(runtime/ollama.ts)와 달리 이들은 "표준 OpenAI" 엔드포인트를 쓴다:
@@ -58,7 +59,11 @@ export async function probeOpenAiLocal(
 
 /** What the owner reads when the local server cannot be reached; the managed hub runner uses the same words when its engine exited under a run. */
 export function localServerUnreachableMessage(locale: unknown, host: string): string {
-  return locale === "ko" ? `로컬 서버에 연결할 수 없습니다: ${host}` : `Cannot reach local server: ${host}`;
+  // The address is for the log (local-tool-loop.ts), never for the person-facing line.
+  void host;
+  return locale === "ko"
+    ? "로컬 모델 서버(LM Studio 또는 Ollama)가 켜져 있지 않아요. 앱을 켠 뒤 다시 보내 주세요."
+    : "The local model server (LM Studio or Ollama) is not running. Open it and send again.";
 }
 
 /**
@@ -183,6 +188,7 @@ export function makeLocalOpenAiRunner(
         host,
         model,
         unreachableMessage: localServerUnreachableMessage(req.locale, host),
+        unreachableCode: LOCAL_ENDPOINT_UNREACHABLE_CODE,
         chatTemplateKwargs: options.chatTemplateKwargs,
         headers: options.headersFn?.(),
         contextWindow,

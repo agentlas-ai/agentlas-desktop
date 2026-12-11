@@ -180,7 +180,7 @@ export function buildHepCallArgs(
    * `assertPositional` 이 `-` 로 시작하는 값을 거부하는 것 자체는 옳다 — argparse 가
    * 그걸 플래그로 읽고 exit 2 로 죽기 때문이다. 문제는 **거부 대상이 사용자가 친
    * 문장**이었다는 것이다. 채팅에 `- 이거 요약해줘` 라고 쓰면 Hub/Cloud 에이전트
-   * 호출이 통째로 예외를 던졌다(2026-07-28 확인). 목록 항목을 하이픈으로 시작하는 것은
+   * 호출이 통째로 예외를 던졌다( 확인). 목록 항목을 하이픈으로 시작하는 것은
    * 흔한 글쓰기이지 잘못된 입력이 아니다.
    *
    * Core 는 이 목적의 경로를 이미 갖고 있다 — `call --context <text>`
@@ -228,7 +228,7 @@ export async function hepNetwork(
   query: string,
   opts: { project?: string; autoRun?: boolean; detach?: boolean; noOpen?: boolean } & HephaestusRunOptions = {},
 ): Promise<HephaestusResult> {
-  // 1) GUI 숏컷 먼저 시도(예: "창업 스튜디오" → agentlas-startup-founder-studio)
+  // 1) GUI 숏컷 먼저 시도(패키지된 GUI 숏컷)
   const gui = await localGui(query, { detach: opts.detach ?? true, noOpen: opts.noOpen, ...opts });
   // exit 4 == 숏컷 없음 → 라우팅 폴백. 그 외 성공/실패는 그대로 반환.
   if (gui.exitCode !== 4 && (gui.ok || gui.exitCode !== null)) {
@@ -326,13 +326,13 @@ export function contractScaffold(
  * contract complete: 패키지가 이미 선언한 사실만으로 채울 수 있는 산출물을 엔진이 채운다.
  *
  * 정본 `/hep-build` 5단계가 scaffold 직후 verify **전에** 반드시 돌리는 명령이다.
- * agent.md, .agentlas/work-brief.json, .agentlas/sitemap.json,
- * .agentlas/routing-benchmarks.jsonl, .agentlas/capability-eval-plan.json,
+ * agent.md,.agentlas/work-brief.json,.agentlas/sitemap.json,
+ *.agentlas/routing-benchmarks.jsonl,.agentlas/capability-eval-plan.json,
  * docs/builder-interview.md, docs/research-sources.md, contracts/output.example.json
  * 여덟 개를 라우팅 카드·로스터·스키마에서 파생시킨다. 사람이 쓴 본문은 덮지 않고
  * 없는 사실을 지어내지도 않는다.
  *
- * 데스크탑에는 이 단계가 없어서(2026-08-16 실측) 모델이 여덟 개를 손으로 다 쓰지
+ * 데스크탑에는 이 단계가 없어서( 실측) 모델이 여덟 개를 손으로 다 쓰지
  * 못하면 verify가 막았다 — 화면에 "패키지 무결성 검증을 통과하지 못해 설치와 등록을
  * 중지했습니다"로 나오던 그 상태다. 정본 주석의 측정값과 같은 증상:
  * "the published corpus was missing these eight artifacts almost universally,

@@ -173,7 +173,7 @@ export default function CloudAgentPublishPage() {
           message: note,
         }));
         // ★ A FILE THAT LEFT THE PACKAGE IS THE USER'S BUSINESS. Owner decision
-        //   2026-08-18. Auto-fix's last resort deletes a file it cannot repair,
+        // . Auto-fix's last resort deletes a file it cannot repair,
         //   and package trimming drops files to fit the ceiling. Both were
         //   invisible here: `res.remediation` had no reader, and the "excluded"
         //   stage label scrolled past in the live timeline and was gone. The
@@ -184,7 +184,7 @@ export default function CloudAgentPublishPage() {
             severity: "warning",
             message: ko
               ? `${action.file} 은(는) 패키지에서 빠졌습니다 — 설치한 사람은 이 파일을 받지 못합니다.`
-              : `${action.file} did not ship — whoever installs this will not get that file.`,
+              : `${action.file} did not ship. Whoever installs this will not get that file.`,
             file: action.file,
             remediation: ko
               ? "이 파일이 에이전트 역량에 필요하다면 용량을 줄이거나, 실행 시 다시 만드는 스크립트로 바꾼 뒤 다시 올리세요."
@@ -194,8 +194,8 @@ export default function CloudAgentPublishPage() {
           ok: true,
           title:
             visibility === "marketplace"
-              ? ko ? "Agentlas Hub에 공개 등록되었습니다" : "Published to Agentlas Hub"
-              : ko ? "내 Agent Cloud에 비공개 저장되었습니다" : "Saved privately in my Agent Cloud",
+              ? ko ? "Agentlas 허브에 공개 등록되었습니다" : "Published to Agentlas Hub"
+              : ko ? "내 Agent 클라우드에 비공개 저장되었습니다" : "Saved privately in my Agent Cloud",
           issues: [...droppedNotes, ...repairNotes, ...issues],
           visibility,
           link,
@@ -248,7 +248,7 @@ export default function CloudAgentPublishPage() {
             </h1>
             <p style={{ margin: "6px 0 0", color: "var(--muted-deep)", fontSize: 13, lineHeight: 1.55 }}>
               {ko
-                ? "기본은 내 Agent Cloud에 비공개 저장입니다. Hub 공개 발행은 별도 작업으로만 실행됩니다."
+                ? "기본은 내 Agent 클라우드에 비공개 저장입니다. 허브 공개 발행은 별도 작업으로만 실행됩니다."
                 : "Private storage in your Agent Cloud is the default. Public Hub publishing is always a separate action."}
             </p>
           </div>
@@ -308,17 +308,17 @@ export default function CloudAgentPublishPage() {
               style={{ marginTop: 2 }}
             />
             <span>{ko
-              ? "공개 업로드에서 소스 파일도 공개합니다. 선택하면 정리·검사된 공개용 사본의 읽을 수 있는 파일을 Agent Space에서 누구나 볼 수 있습니다. 원본 agentlas.json과 비공개 Agent Cloud의 공개 설정은 바뀌지 않습니다."
+              ? "공개 업로드에서 소스 파일도 공개합니다. 선택하면 정리·검사된 공개용 사본의 읽을 수 있는 파일을 Agent Space에서 누구나 볼 수 있습니다. 원본 agentlas.json과 비공개 Agent 클라우드의 공개 설정은 바뀌지 않습니다."
               : "Also share source files on public upload. Anyone can browse readable files from the cleaned, scanned public copy in Agent Space. The original agentlas.json and private Agent Cloud visibility stay unchanged."}</span>
           </label>
 
           <div style={actionGrid}>
             <CloudAction
-              title={ko ? "Agent Cloud 비공개 저장" : "Private Agent Cloud save"}
+              title={ko ? "클라우드 비공개 저장" : "Private Agent Cloud save"}
               description={ko
                 ? "소유자 계정에만 저장합니다. 공개 심사와 라우팅 카드 없이, 로컬에서 비밀값·경로·파일 해시를 확인합니다."
                 : "Stores only for the owner. No public review or routing card; secrets, paths, and file hashes are checked locally."}
-              buttonLabel={ko ? "내 Cloud에 비공개 저장" : "Save privately to my Cloud"}
+              buttonLabel={ko ? "내 클라우드에 비공개 저장" : "Save privately to my Cloud"}
               busyLabel={ko ? "안전 검사 후 저장 중..." : "Checking and saving..."}
               busy={running === "private-link"}
               disabled={Boolean(running) || (!rootGrant && !selectedRegistered)}
@@ -329,11 +329,11 @@ export default function CloudAgentPublishPage() {
               onClick={() => void upload("private-link")}
             />
             <CloudAction
-              title={ko ? "Agentlas Hub 공개 발행" : "Public Agentlas Hub publish"}
+              title={ko ? "Agentlas 허브 공개 발행" : "Public Agentlas Hub publish"}
               description={ko
                 ? "다른 사용자가 찾아 무료로 사용할 수 있게 공개합니다. 소스 공개를 허용한 패키지는 Agent Space의 Files 탭에서도 볼 수 있습니다."
                 : "Makes the agent discoverable and free to use. Packages that permit source sharing can also be browsed in Agent Space Files."}
-              buttonLabel={ko ? "Hub에 공개 발행" : "Publish publicly to Hub"}
+              buttonLabel={ko ? "허브에 공개 발행" : "Publish publicly to Hub"}
               busyLabel={ko ? "공개 검사 후 발행 중..." : "Reviewing and publishing..."}
               busy={running === "marketplace"}
               disabled={Boolean(running) || (!rootGrant && !selectedRegistered)}
@@ -372,8 +372,8 @@ export default function CloudAgentPublishPage() {
                 style={linkButton}
               >
                 {result.visibility === "marketplace"
-                  ? ko ? "Hub 페이지 열기" : "Open Hub page"
-                  : ko ? "Agent Cloud에서 보기" : "View in Agent Cloud"}
+                  ? ko ? "허브 페이지 열기" : "Open Hub page"
+                  : ko ? "Agent 클라우드에서 보기" : "View in Agent Cloud"}
                 <span style={{ color: "var(--muted-deep)", fontSize: 11, fontFamily: "var(--font-mono)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {result.link}
                 </span>
@@ -556,7 +556,7 @@ function UploadProgressPanel({
           <span className="forge-pulse" />
           <strong style={{ fontSize: 13.5, color: "var(--ink)" }}>
             {ko
-              ? isPublic ? "Hub에 공개 발행 중" : "Agent Cloud에 저장 중"
+              ? isPublic ? "허브에 공개 발행 중" : "Agent 클라우드에 저장 중"
               : isPublic ? "Publishing to Hub" : "Saving to Agent Cloud"}
           </strong>
         </div>
@@ -776,7 +776,7 @@ function topEntries(value: Record<string, number> | undefined, limit: number): A
  * ★ AN EXPLAINED FAILURE MUST NOT ALSO SHIP ITS RAW BODY.
  *   Every branch below writes a sentence for the person — and the card then
  *   printed `err.message` under it anyway, so the screen still ended in
- *   `Error invoking remote method 'cloudAgents:publishRegisteredPublic': ...`
+ *   `Error invoking remote method 'cloudAgents:publishRegisteredPublic':...`
  *   followed by a JSON conflict object. On Mobile that string is the whole
  *   explanation. `explained` marks the branches that already said everything
  *   worth saying; only the final unknown-failure branch leaves it off, because
@@ -810,8 +810,8 @@ function classifyUploadFailure(
     };
   }
 
-  // ★ 중복과 포크는 "수리"할 대상이 아니라 그대로 알려야 하는 거절이다 (오너 지시
-  //   2026-08-18). 이 셋 모두 generic 분기로 떨어져 HTTP 상태와 JSON 원문이
+  // ★ 중복과 포크는 "수리"할 대상이 아니라 그대로 알려야 하는 거절이다 (사용자 지시
+  //  ). 이 셋 모두 generic 분기로 떨어져 HTTP 상태와 JSON 원문이
   //   화면에 그대로 찍히고 있었다 — 사람이 읽을 문장은 한 줄도 없이.
   // 이름이 같다고 같은 작업물은 아니다 — 팀에게 받은 템플릿, 다른 노트북에서
   // 고친 두 번째 체크아웃, 옛 버전 재임포트가 전부 이름으로는 일치한다. 그래서
@@ -820,14 +820,14 @@ function classifyUploadFailure(
     const saved = /last saved (\d{4}-\d{2}-\d{2})/.exec(error ?? "")?.[1];
     return {
       explained: true,
-      title: ko ? "같은 이름이 이미 Cloud에 있습니다" : "Something with this name is already in your Cloud",
+      title: ko ? "같은 이름이 이미 클라우드에 있습니다" : "Something with this name is already in your Cloud",
       issue: {
         severity: "warning",
         message: ko
-          ? `Cloud에 같은 이름의 항목이 ${saved ? `${saved}에 저장된 채로 ` : ""}있는데, 이 데스크탑에는 그걸 이 폴더에서 올렸다는 기록이 없어요. 아무것도 올라가지 않았고 변경된 내용도 없어요.`
+          ? `클라우드에 같은 이름의 항목이 ${saved ? `${saved}에 저장된 채로 ` : ""}있는데, 이 데스크탑에는 그걸 이 폴더에서 올렸다는 기록이 없어요. 아무것도 올라가지 않았고 변경된 내용도 없어요.`
           : `A listing with this name is already in your Cloud${saved ? `, last saved ${saved}` : ""}, and this computer has no record of uploading it from this folder. Nothing was uploaded and nothing changed.`,
         remediation: ko
-          ? "이 폴더가 더 최신이면 아래에서 바꿔치기할 수 있습니다. 확실하지 않으면 Cloud 쪽을 먼저 확인하세요."
+          ? "이 폴더가 더 최신이면 아래에서 바꿔치기할 수 있습니다. 확실하지 않으면 클라우드 쪽을 먼저 확인하세요."
           : "If this folder is the newer version, replace it below. If you are not sure, check the Cloud copy first.",
       },
     };
@@ -839,7 +839,7 @@ function classifyUploadFailure(
       issue: {
         severity: "warning",
         message: ko
-          ? "아무것도 바뀌지 않았습니다. 다시 올려서 지금 Cloud에 무엇이 있는지 확인하세요."
+          ? "아무것도 바뀌지 않았습니다. 다시 올려서 지금 클라우드에 무엇이 있는지 확인하세요."
           : "Nothing changed. Upload again to see what is currently in your Cloud.",
       },
     };
@@ -851,7 +851,7 @@ function classifyUploadFailure(
       issue: {
         severity: "warning",
         message: ko
-          ? "같은 에이전트가 이미 내 Cloud에 있어, 두 번째 항목은 만들지 않았습니다. 업로드된 것은 없습니다."
+          ? "같은 에이전트가 이미 내 클라우드에 있어, 두 번째 항목은 만들지 않았습니다. 업로드된 것은 없습니다."
           : "This agent is already in your Cloud, so a second listing was not created. Nothing was uploaded.",
         remediation: ko
           ? "기존 이름 그대로 다시 올리면 그 항목이 갱신됩니다."
@@ -862,11 +862,11 @@ function classifyUploadFailure(
   if (signal.includes("cloud_agent_duplicate") || signal.includes("duplicate_hub_package")) {
     return {
       explained: true,
-      title: ko ? "이미 Hub에 등록된 에이전트입니다" : "This agent is already on the Hub",
+      title: ko ? "이미 허브에 등록된 에이전트입니다" : "This agent is already on the Hub",
       issue: {
         severity: "warning",
         message: ko
-          ? "같은 에이전트가 다른 계정 이름으로 이미 Hub에 올라와 있습니다. 업로드된 것은 없습니다."
+          ? "같은 에이전트가 다른 계정 이름으로 이미 허브에 올라와 있습니다. 업로드된 것은 없습니다."
           : "The same agent is already listed on the Hub by another account. Nothing was uploaded.",
       },
     };
@@ -878,8 +878,8 @@ function classifyUploadFailure(
       issue: {
         severity: "warning",
         message: ko
-          ? "이 에이전트는 다른 사람이 만든 것을 설치한 사본입니다. 실행하고 편성하는 것은 되지만, Hub 항목은 원작자의 것입니다. 업로드된 것은 없습니다."
-          : "This is an installed copy of someone else's agent. Run it and staff it into work orders — but the Hub listing belongs to its creator. Nothing was uploaded.",
+          ? "이 에이전트는 다른 사람이 만든 것을 설치한 사본입니다. 실행하고 편성하는 것은 되지만, 허브 항목은 원작자의 것입니다. 업로드된 것은 없습니다."
+          : "This is an installed copy of someone else's agent. Run it and staff it into work orders. But the Hub listing belongs to its creator. Nothing was uploaded.",
       },
     };
   }
@@ -893,7 +893,7 @@ function classifyUploadFailure(
           ? "서버의 최신 버전을 덮어쓰지 않았고, 이 PC의 로컬 파일도 그대로입니다."
           : "The newer Cloud version was not overwritten, and this machine's local files remain unchanged.",
         remediation: ko
-          ? "Agent Cloud에서 최신 사본을 복원해 차이를 확인한 뒤 다시 저장하세요."
+          ? "Agent 클라우드에서 최신 사본을 복원해 차이를 확인한 뒤 다시 저장하세요."
           : "Restore the latest Agent Cloud copy, review the differences, then save again.",
       },
     };
@@ -901,11 +901,11 @@ function classifyUploadFailure(
   if (signal.includes("cloud_precondition_required")) {
     return {
       explained: true,
-      title: ko ? "최신 Cloud 버전을 먼저 복원해야 합니다" : "Restore the latest Cloud version first",
+      title: ko ? "최신 클라우드 버전을 먼저 복원해야 합니다" : "Restore the latest Cloud version first",
       issue: {
         severity: "warning",
         message: ko
-          ? "이 폴더에는 안전하게 업데이트하는 데 필요한 Cloud 버전 기록이 없습니다."
+          ? "이 폴더에는 안전하게 업데이트하는 데 필요한 클라우드 버전 기록이 없습니다."
           : "This folder is missing the Cloud version record needed for a safe update.",
         remediation: ko
           ? "최신 사본을 복원한 뒤 편집하고 다시 저장하세요."
@@ -954,11 +954,11 @@ function classifyUploadFailure(
     if (onlyRoutingCard) {
       return {
         explained: true,
-        title: ko ? "Hub 공개에는 라우팅 카드가 필요합니다" : "Hub publishing needs a routing card",
+        title: ko ? "허브 공개에는 라우팅 카드가 필요합니다" : "Hub publishing needs a routing card",
         issue: {
           severity: "warning",
           message: ko
-            ? "Hub 공개 발행은 .agentlas/routing-card.json이 있어야 합니다. 소유자 전용 Agent Cloud 저장에는 이 카드가 필요하지 않습니다."
+            ? "허브 공개 발행은 .agentlas/routing-card.json이 있어야 합니다. 소유자 전용 클라우드 저장에는 이 카드가 필요하지 않습니다."
             : "Public Hub publishing requires .agentlas/routing-card.json. Owner-private Agent Cloud saves do not.",
           remediation: ko
             ? "라우팅 카드를 준비해 다시 공개 발행하거나, 별도 비공개 저장 버튼을 사용하세요."
@@ -969,7 +969,7 @@ function classifyUploadFailure(
     return {
       explained: true,
       title: publicHub
-        ? ko ? "Hub 공개 심사에서 막혔습니다" : "Public Hub review blocked the package"
+        ? ko ? "허브 공개 심사에서 막혔습니다" : "Public Hub review blocked the package"
         : ko ? "비공개 저장 안전 검사에서 막혔습니다" : "Private-save safety checks blocked the package",
       issue:
         findings.length > 0
@@ -1021,14 +1021,14 @@ function classifyUploadFailure(
   if (signal.includes("cloud_agent_limit_reached")) {
     return {
       explained: true,
-      title: ko ? "Cloud에 둘 수 있는 에이전트 자리가 찼습니다" : "Your Cloud agent seats are full",
+      title: ko ? "클라우드에 둘 수 있는 에이전트 자리가 찼습니다" : "Your Cloud agent seats are full",
       issue: {
         severity: "warning",
         message: ko
-          ? "업로드는 무료입니다. 요금제에서 Cloud에 보관할 수 있는 에이전트 수가 다 찼고, 아무것도 올라가지 않았습니다."
+          ? "업로드는 무료입니다. 요금제에서 클라우드에 보관할 수 있는 에이전트 수가 다 찼고, 아무것도 올라가지 않았습니다."
           : "Uploading is free. Your plan's Cloud agent storage limit is full, and nothing was uploaded.",
         remediation: ko
-          ? "쓰지 않는 Cloud 에이전트를 지우거나 요금제를 올린 뒤 다시 올리세요."
+          ? "쓰지 않는 클라우드 에이전트를 지우거나 요금제를 올린 뒤 다시 올리세요."
           : "Delete a Cloud agent you no longer need, or move to a larger plan, then upload again.",
         action: "choose-plan",
       },
@@ -1041,7 +1041,7 @@ function classifyUploadFailure(
       issue: {
         severity: "warning",
         message: ko
-          ? "Cloud에 있는 이 에이전트는 더 새로운 형식으로 저장돼 있어, 이 버전의 앱이 덮어쓰지 않았습니다. 아무것도 바뀌지 않았습니다."
+          ? "클라우드에 있는 이 에이전트는 더 새로운 형식으로 저장돼 있어, 이 버전의 앱이 덮어쓰지 않았습니다. 아무것도 바뀌지 않았습니다."
           : "The Cloud copy of this agent uses a newer format, so this version of the app did not overwrite it. Nothing changed.",
         remediation: ko ? "Agentlas를 최신 버전으로 업데이트한 뒤 다시 올리세요." : "Update Agentlas, then upload again.",
       },
@@ -1050,11 +1050,11 @@ function classifyUploadFailure(
   if (signal.includes("cloud_mutations_maintenance")) {
     return {
       explained: true,
-      title: ko ? "Cloud가 점검 중입니다" : "Agent Cloud is under maintenance",
+      title: ko ? "클라우드가 점검 중입니다" : "Agent Cloud is under maintenance",
       issue: {
         severity: "warning",
         message: ko
-          ? "지금은 Cloud에 쓰기가 잠겨 있습니다. 아무것도 올라가지 않았고 바뀐 것도 없습니다."
+          ? "지금은 클라우드에 쓰기가 잠겨 있습니다. 아무것도 올라가지 않았고 바뀐 것도 없습니다."
           : "Writes to the Cloud are paused right now. Nothing was uploaded and nothing changed.",
         remediation: ko ? "잠시 뒤 같은 폴더로 다시 시도하세요." : "Try the same folder again in a little while.",
       },
@@ -1071,7 +1071,7 @@ function classifyUploadFailure(
   ) {
     return {
       explained: true,
-      title: ko ? "Cloud 쪽에서 저장이 끝나지 않았습니다" : "The Cloud side did not finish saving",
+      title: ko ? "클라우드 쪽에서 저장이 끝나지 않았습니다" : "The Cloud side did not finish saving",
       issue: {
         severity: "warning",
         message: ko

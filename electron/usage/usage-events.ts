@@ -19,7 +19,7 @@ const POST_TIMEOUT_MS = 5_000;
 
 export const USAGE_MENUS = [
   "home", "one", "apps", "automation", "browser", "build", "business", "chat", "cloud", "dashboard", "finance", "firm",
-  "library", "local-models", "marketplace", "project", "prompts", "settings", "site", "startup-founder-studio", "workspace",
+  "library", "local-models", "marketplace", "project", "prompts", "settings", "site", "workspace",
 ] as const;
 export const USAGE_RUNTIME_FAMILIES = [
   "claude-code", "codex", "antigravity", "kimi", "grok", "cursor", "byok", "ollama", "lmstudio", "mlx", "agentlas-local", "acp", "agentlas", "other",

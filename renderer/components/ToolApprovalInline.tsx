@@ -3,14 +3,14 @@
 /*
  * 도구 승인 인라인 카드 — 실행이 붙어 있는 대화 안에서, 묻는 순간에만 뜬다.
  *
- * ★오너 결정(2026-08-15): 승인은 모달이 아니라 대화의 한 줄이다. 런타임이 실행 전에
+ * ★제품 결정: 승인은 모달이 아니라 대화의 한 줄이다. 런타임이 실행 전에
  * 물어본 요청(live)만 여기 온다. 이미 거부되고 지나간 것(post-denial)은 러너가 남긴
  * 알림 한 줄이 전부이며 카드가 되지 않는다.
  *
  * 칩은 네 답(allow_once · allow_session · allow_always · deny)을 번호 붙은 세로 목록으로 보여 준다
  * ("예 / 이 작업 동안 다시 묻지 않기 / 항상 허용 / 아니오").
  *
- * ★오너 2026-10-27 "승인카드 디자인이 좀 애매하다. 코덱스나 클로드코드 앱의 승인카드를 따라해라": 모양은
+ * ★the product rule "승인카드 디자인이 좀 애매하다. 코덱스나 클로드코드 앱의 승인카드를 따라해라": 모양은
  * components/ApprovalPrompt 한 곳 — 질문 한 줄, 실제 실행될 명령·경로(코드 블록), 번호 선택지, 단축키 힌트,
  * 여러 건이면 한 장씩 "1/3 · 다음". 선택지의 뜻과 저장·전송은 그대로다.
  */
@@ -52,7 +52,7 @@ const RUNTIME_LABEL: Record<string, string> = {
 };
 
 /**
- * A tool as a person reads it. MCP calls arrive as "mcp__<server>__<tool>" (owner 2026-10-04 screenshot:
+ * A tool as a person reads it. MCP calls arrive as "mcp__<server>__<tool>" (the product rule screenshot:
  * "mcp__one-team__one_supervi…" in an approval chip); the server prefix and underscores are machine spelling.
  */
 export function toolDisplayName(tool: string, lang: "ko" | "en" = "ko"): string {
@@ -99,13 +99,13 @@ export function ToolApprovalCard({
   const runtimeName = RUNTIME_LABEL[request.runtime] ?? request.runtime;
   const imageTool = /(?:image|dall|flux|midjourney|imagen)/i.test(request.tool);
   /*
-   * 권한 승격 요청(오너 결정 2026-08-25) — "읽기 전용이라 실행 불가"는 거절이 아니라
+   * 권한 승격 요청 — "읽기 전용이라 실행 불가"는 거절이 아니라
    * 이 칩으로 전체 액세스 승격을 묻는다. 채널은 일반 도구 승인과 같은 한 벌이고,
    * 문구만 승격의 의미(무엇이 넓어지는지)를 정확히 말한다.
    */
   const escalation = request.tool === "permission-escalation";
   /*
-   * A folder a room run needs (owner-named folder or a teammate's write lift, electron/mcp/run-workspace-grant.ts). The
+   * A folder a room run needs. The
    * phone already words this tool as a folder question (mobile tool_approval_presentation.dart); Desktop says the same:
    * the folder's last two path parts, and "edit" capability means creating and editing files there.
    */
@@ -116,7 +116,7 @@ export function ToolApprovalCard({
       || (ko ? "요청한 폴더" : "the requested folder")
     : "";
   /*
-   * 오너 지시 2026-08-24: 묻는 자리는 앱 어디서나 한 모양이다.
+   * 사용자 지시: 묻는 자리는 앱 어디서나 한 모양이다.
    * 예전에는 도구 이름과 [거부][이 작업 동안][이번만 허용] 이 한 줄에 가로로
    * 늘어서서, 무엇을 허락하는지 읽기 전에 버튼부터 보였다.
    * 규격은 docs/DESIGN-ASK-CARD.md.
@@ -165,7 +165,7 @@ export function ToolApprovalCard({
       ? (ko ? "이미지 생성을 허용할까요?" : "Allow image generation?")
       : (ko ? `${toolDisplayName(request.tool, ko ? "ko" : "en")} 사용을 허용할까요?` : `Allow ${toolDisplayName(request.tool, ko ? "ko" : "en")}?`);
   /*
-   * 오너 2026-10-27: Claude Code·Codex 의 승인 프롬프트 문구를 따른다 — 예 / 이 작업 동안 다시 묻지 않기 / 항상 허용 / 아니오.
+   * the product rule: Claude Code·Codex 의 승인 프롬프트 문구를 따른다 — 예 / 이 작업 동안 다시 묻지 않기 / 항상 허용 / 아니오.
    * 선택지의 뜻과 저장·전송(allow_once·allow_session·allow_always·deny)은 그대로다. "항상 허용"은 실제로 저장되는 범위만 말한다:
    * 영구 규칙은 사용자·작업 폴더·요청한 에이전트·정확한 대상(credentialResourceIdentity)·권한 수준에 묶인
    * consentBinding 한 건이다(electron/runtime/tool-approval.ts persistAlwaysGrant) — 도구 이름이나 명령 패턴 전체가 아니다.
@@ -214,7 +214,7 @@ export function ToolApprovalCard({
       id: "deny",
       title: ko ? "아니오" : "No",
       note: escalation
-        ? (ko ? "읽기 전용을 유지하고, 요청한 변경은 실행하지 않아요." : "Stay read-only — the requested change is not executed.")
+        ? (ko ? "읽기 전용을 유지하고, 요청한 변경은 실행하지 않아요." : "Stay read-only: the requested change is not executed.")
         : folderAccess
           ? folderWrite
             ? (ko ? "이 폴더에 파일을 만들거나 수정하지 않고 계속 진행해요." : "Continues without editing files in this folder.")
@@ -228,7 +228,7 @@ export function ToolApprovalCard({
   // Money is asked every time: the card offers only "yes, once" and "no".
   const askOptions = moneyCard ? allAskOptions.filter((option) => option.id === "allow_once" || option.id === "deny") : allAskOptions;
 
-  // "아니오, 그리고 대신 이렇게 하세요" (오너 2026-10-27): 거절에 한 줄을 실어 보낸다. 줄은 이 요청이 붙어 있던 방(request.chatId)의 오너
+  // "아니오, 그리고 대신 이렇게 하세요": 거절에 한 줄을 실어 보낸다. 줄은 이 요청이 붙어 있던 방(request.chatId)의 사용자
   // 메시지로 한 번 간다 — 개인 에이전트 대화에 그려진 감독 방 카드도 그 방으로 간다. 방이 없는 요청에는 보낼 곳이 없어 입력을 열지 않는다.
   const noteTarget = request.chatId ? { draftKey: request.id } : null;
   const choose = (id: string, note?: string) => {
@@ -382,7 +382,7 @@ export function ToolApprovalCard({
   const chipDetail = request.detail?.trim()
     ? `${runtimeName} · ${redactSecrets(request.detail.trim())}`
     : escalation
-      ? (ko ? "지금은 읽기 전용 — 허용하면 이 요청을 이어서 합니다" : "Read-only now — allowing continues this request")
+      ? (ko ? "지금은 읽기 전용 — 허용하면 이 요청을 이어서 합니다" : "Read-only now: allowing continues this request")
       : runtimeName;
   if (compact && chip) {
     // The app's own work folder is not the owner's (Main says so: cwdIsAppFolder): no folder is named for it.
@@ -498,7 +498,7 @@ export function ToolApprovalInline({
         "--agentlas-composer-inset": `${composerInset}px`,
       } as React.CSSProperties) : undefined}
     >
-      {/* One card at a time (owner 2026-10-27): the rest wait behind "1/3 · Next" instead of stacking above the composer. */}
+      {/* One card at a time: the rest wait behind "1/3 · Next" instead of stacking above the composer. */}
       {shown ? (
         <ToolApprovalCard key={shown.id} request={shown} compact={compact} chip={chip}
           deck={{ index: deck.index, total: deck.total, onPrev: deck.prev, onNext: deck.next }} />

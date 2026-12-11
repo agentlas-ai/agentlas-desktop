@@ -47,7 +47,7 @@ export function AgentSkillsTab({ ko, files, proposals, writable, busy, cloudLink
   const promoted = picked?.skillPromotion?.skills[0];
   return <div className={styles.cols} data-agent-skills-tab>
     <div className={styles.colLeft} style={{ width: 380 }}>
-      {waiting.length + lessons.length > 0 && <><div className={styles.secHead}>{ko ? "학습 내용 · 확인 대기" : "Learned — waiting for you"}<small>{waiting.length + lessons.length}</small></div>
+      {waiting.length + lessons.length > 0 && <><div className={styles.secHead}>{ko ? "학습 내용 · 확인 대기" : "Learned: waiting for you"}<small>{waiting.length + lessons.length}</small></div>
         {lessons.map((lesson) => <div key={lesson.key} className={styles.rowBlock}><b>{plainMemoryTitle(lesson.text, ko, 90)}</b><small>{ko ? "지침에 반영할 수 있어요" : "Ready to add to its instructions"}</small><div className={styles.rowActs}><button type="button" className={`${styles.btn} ${styles.btnSmall}`} disabled={busy || !writable} onClick={() => onPrepare(lesson.ids)}>{ko ? "변경안 생성" : "Prepare change"}</button></div></div>)}
         {waiting.map((proposal) => {
           const skill = proposal.skillPromotion?.skills[0];

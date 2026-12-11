@@ -3,10 +3,10 @@ import type { OneOrgMember } from "@shared/one-org";
 import type { OneTaskforce } from "@shared/one-taskforces";
 
 /**
- * The One session list as a tree (owner 2026-10-16): a group room is a parent row and the agents taking part in it are
+ * The One session list as a tree: a group room is a parent row and the agents taking part in it are
  * its children. A child stands for that member's seat thread (the 1:1 thread that already shows its room work), so the
  * tree shows membership only and merges no storage: a room is never folded into a seat thread, and a member's own 1:1
- * sessions stay top-level rows exactly as before (owner decision 2026-10-13 #1).
+ * sessions stay top-level rows exactly as before.
  *
  * Membership comes from typed facts only: the room's Taskforce member list, or for a room whose Taskforce is gone, the
  * chat's seat snapshot (seatKind "group" + participants). Titles and text never decide anything.
@@ -21,6 +21,8 @@ export interface OneSessionTreeChild {
   agentId: string;
   name: string;
   status: OneSessionChildStatus;
+  /** The member's face (tone + the language-free name its default face is drawn from); absent where the caller draws none. */
+  face?: { tone: string | undefined; seedName: string };
 }
 
 export interface OneSessionTreeNode<Row> {

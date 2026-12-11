@@ -83,7 +83,7 @@ const ENGINES: EngineDef[] = [
   { id: "upstage-api", label: "(API) Upstage", auth: "apikey", apiBackend: "upstage", keyEnv: "UPSTAGE_API_KEY", logoSrc: "/brand/agentlas-mark.png", logoAlt: "Upstage" },
   { id: "custom-api", label: "(API) Custom", auth: "apikey", apiBackend: "custom", keyEnv: "CUSTOM_API_KEY", logoSrc: "/brand/agentlas-mark.png", logoAlt: "Custom API" },
   { id: "kimi", label: "Kimi Code", auth: "cli", cliKind: "kimi", logoSrc: "/brand/llm/kimi.svg", logoAlt: "Kimi Code" },
-  // 실행되는 런타임과 이 목록은 반드시 같아야 한다(오너 결정 2026-08-18). cursor와
+  // 실행되는 런타임과 이 목록은 반드시 같아야 한다. cursor와
   // Copilot CLI는 실제로 실행되는데 여기 없어서 대시보드에서 연결할 길이 없었다.
   { id: "cursor", label: "Cursor", auth: "cli", detectKind: "cursor", manualSetup: "cursor", logoSrc: "/brand/llm/cursor.svg", logoAlt: "Cursor" },
   { id: "github-copilot-cli", label: "GitHub Copilot", auth: "cli", acpAgentId: "github-copilot-cli", manualSetup: "github-copilot-cli", logoSrc: "/brand/llm/githubcopilot.svg", logoAlt: "GitHub Copilot" },
@@ -107,7 +107,7 @@ function windowLabel(w: UsageWindow, ko: boolean): string {
 function formatReset(resetAt: number | null | undefined, ko: boolean): string {
   if (!resetAt) return "";
   const diff = resetAt - Date.now();
-  // Owner 2026-10-13: "2% · 3m", "2% · 7d" — the unit letter is enough, no "resets in" words.
+  // Owner: "2% · 3m", "2% · 7d" — the unit letter is enough, no "resets in" words.
   // The Korean picture (desktop-impl-gaps-1-ko B) spells the unit: "3시간 뒤 초기화".
   if (diff <= 0) return ko ? "0분" : "0m";
   const mins = Math.round(diff / 60_000);
@@ -189,7 +189,7 @@ export function EngineUsage() {
     } catch {
       /*
        * ★조용히 삼키면 연결 목록이 통째로 사라진 채 아무 말이 없다
-       *   (읽기 실패 실측 2026-09-08: 대시보드에서 "1/7 · 지휘" 가 소리 없이 없어졌다).
+       *   (읽기 실패 실측: 대시보드에서 "1/7 · 지휘" 가 소리 없이 없어졌다).
        *   연결이 없는 것과 못 읽은 것은 사용자에게 완전히 다른 사실이다.
        */
       setConnectionsLoadError(true);
@@ -417,14 +417,14 @@ export function EngineUsage() {
       }
       if (u.error === "keychain_blocked") {
         // macOS 키체인 접근이 거부/차단됨 — 로그인 문제가 아니라 앱→키체인 권한 문제.
-        return ko ? "키체인 접근 차단 — 허용 필요" : "keychain access blocked — allow access";
+        return ko ? "키체인 접근 차단 — 허용 필요" : "keychain access blocked: allow access";
       }
       if (u.error === "auth_expired") {
-        return ko ? "로그인 만료 — 재로그인 필요" : "login expired — re-login";
+        return ko ? "로그인 만료 — 재로그인 필요" : "login expired: re-login";
       }
       if (isRateLimited(u)) {
         // 429 = 연결·로그인 문제가 아님. 재로그인을 유도하면 오진이라 라벨부터 구분한다.
-        return ko ? "일시 제한(429) — 자동 재시도 중" : "rate-limited (429) — retrying";
+        return ko ? "일시 제한(429) — 자동 재시도 중" : "rate-limited (429): retrying";
       }
       return ko ? "조회 실패" : "fetch failed";
     }

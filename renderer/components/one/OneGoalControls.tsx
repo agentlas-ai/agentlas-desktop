@@ -36,7 +36,7 @@ export function goalErrorCode(message: string | null | undefined): string | null
 
 /**
  * What the Goal bar says after a failed read or action: one plain sentence per machine code, never "refresh and try again"
- * for a state the app settles by itself (owner 2026-10-25: the bar must always be actionable). Main alone decides what
+ * for a state the app settles by itself. Main alone decides what
  * runs; this only explains. Unknown codes say what was attempted and that the state shown above is current.
  */
 export function goalControlErrorText(input: { code: string | null; kind: "observation" | "action" | null; locale: "ko" | "en" }): string {
@@ -447,7 +447,7 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
   // armed against that old version while an independent schedule continues.
   // A failed ACTION is different: the session re-reads the Goal right after it, so the context is fresh and the buttons
   // must stay. Before, any action error made the bar say "Checking" with no Resume or Pause until the owner pressed
-  // "Refresh status" (production 2026-10-24 X Marketing: "Goal Checking" under a paused Goal). A background re-read in
+  // "Refresh status" (production X Marketing: "Goal Checking" under a paused Goal). A background re-read in
   // flight does not hide the controls either: every action re-reads and Main fences on the version.
   const observationFresh = goalObservationFresh(view);
   const ownerGrantHeld = goalHeldForOwnerGrant({ status: view.context?.runStatus, blockedReason: view.context?.blockedReason });
@@ -499,7 +499,7 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
   const shortStatus = view.pending ? (ko ? "처리 중" : "Working")
     : !observationFresh ? (ko ? "확인 중" : "Checking")
     : status === "blocked" && verificationUnavailable ? (ko ? "검증 오류" : "Verification error")
-    // Between turns looks exactly like running (owner 2026-09-28: "작동 중과 똑같게").
+    // Between turns looks exactly like running.
     : surface.state === "active_run" || surface.state === "active_idle" ? (ko ? "실행 중" : "Running")
     : surface.state === "needs_owner" ? (ko ? "확인 필요" : "Needs you")
     : surface.state === "active_unconfirmed" ? (ko ? "실행 확인 중" : "Checking run")
@@ -528,7 +528,7 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
     : review.blocker === "automation_setup"
       ? review.automationSetup?.reason === "runtime"
         ? (ko ? "자동화가 사용할 모델을 선택해 저장한 뒤 다시 연결을 확인해 주세요." : "Choose and save the automation's model, then return to review its connection.")
-        : (ko ? "자동화가 실행할 Hub 버전과 설정을 저장한 뒤 다시 연결을 확인해 주세요." : "Save the automation's Hub version and settings, then return to review its connection.")
+        : (ko ? "자동화가 실행할 허브 버전과 설정을 저장한 뒤 다시 연결을 확인해 주세요." : "Save the automation's Hub version and settings, then return to review its connection.")
     : review.blocker === "automation"
       ? (ko ? "예약 자동화가 붙은 목표라, 같은 게시가 두 번 나가지 않도록 여기서는 이어가지 않았어요."
         : "This goal has a scheduled automation, so it was not continued here to avoid posting the same thing twice.")
@@ -546,7 +546,7 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
       <span className={styles.label} title={label} role="status">{shortStatus}</span>
       {modelPending && <button type="button" ref={modelChipRef} className={styles.modelChip} data-goal-model-pending="true"
         aria-expanded={modelNoteOpen} aria-controls={modelNoteId} aria-describedby={modelNoteOpen ? modelNoteId : undefined}
-        aria-label={ko ? "모델 변경 대기 — 설명 보기" : "Model change pending — show details"}
+        aria-label={ko ? "모델 변경 대기 — 설명 보기" : "Model change pending: show details"}
         onClick={() => { setHelpOpen(false); setModelNoteOpen((open) => !open); }}
         onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) { setHelpOpen(false); setModelNoteOpen(true); } }}
         onBlur={(event) => { if (!(event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget))) setModelNoteOpen(false); }}>

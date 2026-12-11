@@ -689,7 +689,7 @@ export type {
 } from "./multimodal";
 
 /**
- * "acp" is the open seat (PRD 2026-08-15 Phase B-1): any agent that speaks the
+ * "acp" is the open seat (PRD Phase B-1): any agent that speaks the
  * Agent Client Protocol — built-in specs (OpenCode, Goose, Copilot CLI, …) or a
  * user-registered TerminalProfile in ACP mode — is detected and dispatched
  * through the generic ACP runner without a new RuntimeKind per vendor. Which
@@ -716,7 +716,7 @@ export interface TerminalProfile {
   /**
    * "acp": the profile is an Agent Client Protocol agent — `acp.command` +
    * `acp.args` spawn it, and it shows up in the engine picker as kind "acp"
-   * (PRD 2026-08-15 B-1). Absent/"template" keeps the legacy save-only template.
+   * (PRD B-1). Absent/"template" keeps the legacy save-only template.
    */
   mode?: "template" | "acp";
   acp?: { command: string; args: string[] };
@@ -997,7 +997,7 @@ export interface RuntimeStatus {
   /** ollama가 로컬에 받아둔 모델 목록 (설정 화면의 모델 선택용). 그 외 LLM은 미설정 */
   availableModels?: string[];
   /**
-   * How `availableModels` was obtained (PRD 2026-08-15 D-3). `failed` means the
+   * How `availableModels` was obtained (PRD D-3). `failed` means the
    * probe ran and yielded nothing usable — the picker may show a stale last-good
    * list (`stale: true`), and the UI must say so instead of showing an empty
    * menu that falsely implies an engine-level model fallback. `unsupported` is honest
@@ -1441,7 +1441,7 @@ export interface AgentFileTextSnapshotUi {
 }
 
 export interface McpToolCatalogEntry {
-  id: string; // "slack" | "discord" | "github" | "notion" ...
+  id: string; // "slack" | "discord" | "github" | "notion"...
   name: string;
   nameEn: string;
   description: string;
@@ -1514,7 +1514,7 @@ export interface InstalledMcpServer {
   installedAt: string;
 }
 
-/** 연결 상태 + 노출하는 툴 목록. test() / status()가 반환. */
+/** 연결 상태 + 노출하는 툴 목록. test / status가 반환. */
 export interface McpServerStatus {
   id: string;
   connected: boolean;
@@ -1602,7 +1602,7 @@ export interface ResolvedNode {
   id: string;
   /** 표시 이름 */
   name: string;
-  /** 회사 내 역할 ("CEO" / "마케팅 본부장" / ...) */
+  /** 회사 내 역할 ("CEO" / "마케팅 본부장" /...) */
   role: string;
   /** 실제 installed agent에 매핑되면 그 id (없으면 라벨/리졸버 생성 노드) */
   agentId?: string;
@@ -1754,7 +1754,7 @@ export type AutomationFixKind =
   /**
    * 이 자동화가 바깥을 바꾸는 단계를 갖고 있는데 읽기 전용으로 저장돼 있어, 부를 수 있는
    * 도구가 없는 상태로 매번 실행된다. 필요한 권한을 **여기서 한 번** 받아 저장한다 —
-   * 실행 중에 사람을 세우지 않기 위해서다(오너 지시 2026-08-20).
+   * 실행 중에 사람을 세우지 않기 위해서다.
    */
   | "grant_execution_permission"
   /** 세션 대화에서 이어서 해결. */
@@ -1987,7 +1987,7 @@ export interface Chat {
   seatKind?: "solo" | "group" | null;
   participants?: Array<{ slot: number; agentId: string | null; displayName: string }> | null;
   /**
-   * A room the personal agent opened and runs (electron/one/personal-agent-rooms.ts, owner 2026-10-27): the owner reads
+   * A room the personal agent opened and runs (electron/one/personal-agent-rooms.ts, the product rule): the owner reads
    * it but writes to the personal agent, it stays out of the Work lists, and "내가 직접 이어가기" makes it ordinary again.
    * Absent otherwise and on older hosts.
    */
@@ -2043,8 +2043,8 @@ export interface ChatGoalContext {
   runStatus?: string;
   pauseReason?: "user" | "app_closed" | "budget" | "runtime_unavailable" | "approval_required" | "crash_recovery" | null;
   /*
-   * ★막힌 이유. 저장소에는 있는데 화면까지 오지 않던 값이다 (실측 2026-09-08).
-   *   오너의 실데이터에서 목표 하나가 `blocked` + `verification_inconclusive` 로 서 있었는데,
+   * ★막힌 이유. 저장소에는 있는데 화면까지 오지 않던 값이다 (실측).
+   *   사용자의 실데이터에서 목표 하나가 `blocked` + `verification_inconclusive` 로 서 있었는데,
    *   이 칸이 없어서 화면은 "왜 멈췄는지" 를 알 방법이 없었다.
    */
   blockedReason?: string | null;
@@ -5166,7 +5166,7 @@ export interface AgentMessageEvent {
    * 이 발언을 만들며 **실제로 부른** 도구 이름들(중복 제거, 관측값).
    *
    * 시연 화면의 `Skill used: …` 줄은 호스트 인격의 라우터 템플릿이 본문으로 샌
-   * 것이라 막혔다(G-2/G-3, 2026-08-25). 사람이 보고 싶어 한 것 — "이 팀원이 무엇을
+   * 것이라 막혔다(G-2/G-3,). 사람이 보고 싶어 한 것 — "이 팀원이 무엇을
    * 써서 일했나" — 은 정당하므로, 모델이 쓴 산문 대신 관측된 사실로 싣는다.
    * 지어낼 수 없는 값이다.
    */
@@ -5217,7 +5217,7 @@ export interface McpInvocationEvent {
     /**
      * ★호스트가 하는 말. 모델의 답과 **같은 칸을 쓰지 않는다**.
      *
-     * 실측 사고(2026-08-08): 서피스 봉투 원문이 답변으로 저장됐고, 그걸 잘라낸 자리에
+     * 실측 사고: 서피스 봉투 원문이 답변으로 저장됐고, 그걸 잘라낸 자리에
      * 호스트가 "결과를 정리하는 중 문제가 생겨…"를 **본문 텍스트로** 넣었다. 자동화 등록
      * 요약도 답변 끝에 이어붙였다. 호스트 고지에 자기 행이 없어서 생긴 일이다.
      * 고지는 이 이벤트로 보내고 화면은 심각도를 가진 별도 행으로 그린다.
@@ -5392,7 +5392,7 @@ export interface McpInvocationEvent {
   runtimeAgentId?: string;
   /** 표시 이름 */
   agentName?: string;
-  /** 회사 내 역할 ("CEO" / "마케팅 본부장" / ...) */
+  /** 회사 내 역할 ("CEO" / "마케팅 본부장" /...) */
   role?: string;
   /** Model-economy role; kept separate from the human/firm role above. */
   modelRole?: RuntimeRole;
@@ -5548,7 +5548,7 @@ export interface AuthSession {
   /**
    * 로그인이 **실패로 끝난** 이유. signedIn:false 일 때만 실린다.
    *
-   * ★왜 (2026-09-07): 브라우저 로그인을 마쳤는데 저장이 실패하면(키체인 잠김 등)
+   * ★왜 : 브라우저 로그인을 마쳤는데 저장이 실패하면(키체인 잠김 등)
    * 예전에는 아무도 그 사실을 말하지 않고 3분 타임아웃 뒤 그냥 "로그인 안 됨"이 됐다.
    * 실패한 로그인은 왜 실패했는지 말할 수 있어야 한다.
    */
@@ -6241,7 +6241,7 @@ export interface HephaestusBuildAttachment {
 export interface HephaestusBuildRequest {
   /** 이번 턴의 사용자 입력(자연어). 1턴=원 요청, 인터뷰 답변 턴=사용자의 답변. */
   request: string;
-  /** Opaque reservation lets Stop reach Main before build() resolves. */
+  /** Opaque reservation lets Stop reach Main before build resolves. */
   clientRunId?: string;
   /** Renderer turn index for restoring the existing interview display, not execution authority. */
   conversationTurn?: number;
@@ -6268,7 +6268,7 @@ export interface HephaestusBuildRequest {
    * The host writes the interview receipt and the work brief from what it saw a
    * person send. Its own instruction, carried on a user-shaped turn, is not that
    * — counting it produced a brief whose `assumptions` listed a prompt Agentlas
-   * wrote to itself, tagged `source: "user"` (measured 2026-08-17).
+   * wrote to itself, tagged `source: "user"` (measured).
    */
   hostAuthoredContinuation?: boolean;
   /** Explicit answer to the conditional OpenCrab interview question. */
@@ -6306,7 +6306,7 @@ export interface RecAgent {
   canonicalCommand?: string;
   /** type 이 팀/회사면 firm 바인딩 경로로 실행. */
   isFirm?: boolean;
-  /** Active day-based lease (owner-purchased): calls cost 0 while it lasts. */
+  /** Active day-based lease: calls cost 0 while it lasts. */
   leased?: boolean;
   /** Exact executable identity; id/source alone are display compatibility fields. */
   target: OrchestrationTarget;
@@ -6417,7 +6417,7 @@ export type HubFriendInviteClaimResult =
   | { ok: false; code: "invalid_code" | "account_too_old" | "already_claimed" | "unavailable" | "signed_out" | "network" };
 
 /**
- * Agent-only mailbox entitlement. Not served yet (2026-09-25: no mail backend).
+ * Agent-only mailbox entitlement. Not served yet (: no mail backend).
  * Clients feature-detect it: absence means "coming soon", never "connected".
  */
 export interface HubMailboxEntitlement {
@@ -6804,7 +6804,7 @@ export interface InvocationRunReceipt {
   /**
    * Failed/interrupted run whose request a later run of the same chat took over, read from the ledger: the later run
    * started from this run's prompt row as the newest owner message, or ran the same prompt row again. Its failure is
-   * recovered history, not the room's current state (Yotube 2026-10-17: d85e262f → bb73a150).
+   * recovered history, not the room's current state (Yotube: d85e262f → bb73a150).
    * also set on a COMPLETED run that kept a failed step, when a later run took the request over (the full-access continuation); the
    * screen then stops calling that step the state of the run once the later run completed too.
    */
@@ -7150,7 +7150,7 @@ export interface AgentlasIpc {
   /** 데몬 자동 시작(로그인 기동) — 기본 off. 켜면 부팅 항목까지 같은 턴에 정합된다. */
   getDaemonAutostart: () => Promise<{ enabled: boolean; installed?: boolean; loaded?: boolean; reconciled?: boolean; reason?: string }>;
   setDaemonAutostart: (enabled: boolean) => Promise<{ enabled: boolean; installed?: boolean; loaded?: boolean; reconciled?: boolean; reason?: string }>;
-  /** 능력 규칙(capability_grants) — "항상 허용"의 영구 원장(오너 결정 2026-08-20). */
+  /** 능력 규칙(capability_grants) — "항상 허용"의 영구 원장. */
   listCapabilityGrants: (scope?: string) => Promise<Array<{
     id: number; capability: string; pattern: string | null;
     decision: "allow" | "deny"; scope: string; source: string; createdAt: string;
@@ -7238,20 +7238,20 @@ export interface AgentlasIpc {
     rejectClaim: (input: { claimId: string }) => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     confirmHome: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     revertHome: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
-    /** "Start here" (design 5.8.9): a takeover claim against a living home on another computer. Only REQUESTS (the yes is the Main confirmation window's; `reauth_required` is reported by oneHome.status().pendingReauth). `home_is_server` = use startMoveHere. */
+    /** "Start here" (design 5.8.9): a takeover claim against a living home on another computer. Only REQUESTS (the yes is the Main confirmation window's; `reauth_required` is reported by oneHome.status.pendingReauth). `home_is_server` = use startMoveHere. */
     startHere: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     /** Audit 59 F-1: the answer to a move that waits with `home_key_changed` ("the home's key is not the one this computer wrote down"): only REQUESTS (the yes is the Main confirmation window's, kind `acceptHomeKey`); on yes this computer takes the key the pointer shows for that home. `no_such_request` = nothing waits for it. */
     acceptHomeKey: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     /** The one question about an `away` computer's old records when the home waited its way in or was never seen: [send] (the yes is the Main confirmation window's; it also confirms an unconfirmed home) - nothing is sent before it. */
     sendLeftover: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
-    /** The home's answer to a record from a computer it does not know (status().leftover.receiver.requests): only REQUESTS; nothing is downloaded before the yes in the Main confirmation window. */
+    /** The home's answer to a record from a computer it does not know (status.leftover.receiver.requests): only REQUESTS; nothing is downloaded before the yes in the Main confirmation window. */
     mergeLeftover: (input: { kid: string }) => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     /** The exact number of Personal lines the merge would blank (> 20); a different number answers `count_changed` with the new one. */
     /** "Forget everything that came from this computer": the lines carrying its origin mark go through the owner's forget path, the merged conversation lines are deleted by id. Counts only. */
     /** Asynchronous: resolves when done. `code`: `forget_incomplete` (a line could not be deleted), `mark_incomplete` (some lines of that computer could not be identified: `notIdentified`, `markIncomplete`), `forget_running`. */
     forgetLeftoverFrom: (input: { kid: string }) => Promise<{ ok: boolean; code?: string; forgottenLines?: number; failedLines?: number; deletedMessages?: number; notIdentified?: number; markIncomplete?: boolean }>;
     /**
-     * Things made by a place that is not trusted wait for the owner (contracts/mirror-trust.md section 4). The owner window is given NUMBERS ONLY (`status().mirror.waiting`, `status().waitingReview`) and this one request:
+     * Things made by a place that is not trusted wait for the owner (contracts/mirror-trust.md section 4). The owner window is given NUMBERS ONLY (`status.mirror.waiting`, `status.waitingReview`) and this one request:
      * [Review] opens the Main-owned review window (kind `reviewWaiting`), which reads the words itself and answers over a selection. No word of what waits reaches this window.
      */
     reviewWaiting: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
@@ -7740,7 +7740,7 @@ export interface AgentlasIpc {
     remove: (key: string) => Promise<void>;
     /** 저장된 키의 이름만 바꾼다(값은 renderer 로 안 나감). 새 이름이 이미 있거나 옛 이름이 없으면 거절. */
     rename: (from: string, to: string) => Promise<{ ok: true } | { ok: false; reason: "invalid-name" | "same-name" | "missing-source" | "target-exists" }>;
-    /** 값 없는 목록: 저장된 키 이름·등록 여부·읽는 도구. One 이 맞는 키를 찾아 오너에게 물을 때 쓴다(미리보기도 없음). */
+    /** 값 없는 목록: 저장된 키 이름·등록 여부·읽는 도구. One 이 맞는 키를 찾아 사용자에게 물을 때 쓴다(미리보기도 없음). */
     inventory: () => Promise<Array<{ key: string; requiredBy: EnvVarMeta["requiredBy"]; hasValue: boolean | null }>>;
   };
   /** 멀티모달 전역 fallback — 에이전트/프로젝트 env가 없을 때 이미지·영상·음성 provider를 고른다. */
@@ -8446,7 +8446,7 @@ export interface AgentlasIpc {
     /**
      * What One actually remembers — the durable memory_entries the memory map is
      * drawn from (same rows, same count), bounded and path-free. The sheet lists
-     * these so "기억" and the map never disagree (owner report 2026-08-16).
+     * these so "기억" and the map never disagree.
      */
     listEntries: (input?: { limit?: number }) => Promise<OneDurableMemoryEntryUi[]>;
     /** Durably forget one entry and remove its recall projections. */
@@ -8662,7 +8662,7 @@ export interface AgentlasIpc {
     /**
      * 저장 **전에** 한 번 돌려 보고, 막히면 이어갈 길을 함께 받는다. 저장하지 않는다.
      *
-     * ★막힌 것을 문장 한 줄로 알리고 끝내면 사용자는 거기서 멈춘다(오너 2026-08-20).
+     * ★막힌 것을 문장 한 줄로 알리고 끝내면 사용자는 거기서 멈춘다.
      *   `recovery.options` 는 **호스트가 실제로 실행할 수 있는 것만** 담긴다 —
      *   모델이 지어낸 조치는 여기 오지 못한다.
      */
@@ -9174,9 +9174,6 @@ export interface AgentlasIpc {
       => Promise<{ ok: boolean; blockers: string[] | null; error: string | null }>;
     /** 진행 중 빌드 취소. */
     cancelBuild: (runId: string) => Promise<void>;
-    /** Startup Founder Studio — 패키지의 실제 GUI 런처를 띄우고 iframe 용 로컬 URL 반환. */
-    startStudio: (input?: { idea?: string }) => Promise<{ ok: boolean; url?: string; reason?: string; ideaQueued?: boolean }>;
-    stopStudio: () => Promise<void>;
   };
 }
 
@@ -9256,12 +9253,12 @@ export interface ToolApprovalRequestEvent {
   expiresAt?: string;
   /**
    * 요청이 붙어 있는 대화(chat id). 승인 카드는 이 대화 안에서만 뜨고, 다른 화면에는
-   * 확인필요 배지만 남는다(오너 결정 2026-08-15). 없으면(대화 없는 실행) 전역 배지.
+   * 확인필요 배지만 남는다. 없으면(대화 없는 실행) 전역 배지.
    */
   chatId?: string;
   /**
    * 이 호출의 능력 클래스(execute|edit|delete|network|other). "항상 허용"이 무엇을
-   * 영구 부여하는지 카드가 정확히 말할 수 있게 한다(오너 결정 2026-08-20).
+   * 영구 부여하는지 카드가 정확히 말할 수 있게 한다.
    */
   capability?: string;
   /** 실행 중인 에이전트 — 에이전트 스코프 규칙의 대상. */
@@ -9323,7 +9320,7 @@ export interface ToolApprovalDurableConsentReceipt {
 }
 
 /**
- * allow_always — 능력 규칙을 영구 기록해 **다시는 묻지 않는다**(오너 결정 2026-08-20).
+ * allow_always — 능력 규칙을 영구 기록해 **다시는 묻지 않는다**.
  * 대기 중인 이번 호출에는 allow_session 과 같게 작용하고, 기록은 capability_grants 로 간다.
  */
 export type ToolApprovalDecision = "allow_once" | "allow_session" | "allow_always" | "deny";
@@ -9352,7 +9349,7 @@ export interface ToolApprovalResolutionReceipt {
 }
 
 /**
- * What became of the line the owner wrote with "No, and do this instead" (owner 2026-10-27). The refusal itself is
+ * What became of the line the owner wrote with "No, and do this instead". The refusal itself is
  * the receipt's own `resolvedDecision`; this is only the note.
  *  - "sent":    accepted into the approval's own room as the owner's message (queued behind the running turn, or
  *               started as the next one). Exactly once per approval request.
@@ -9424,7 +9421,7 @@ export function updaterCanUseOfficialInstaller(state: {
  * 없어서 그 안내문이 승인함까지 올라왔고, 답해도 이어갈 내용이 없으니 사라지지도
  * 않아 12일 동안 남아 있었다.
  *
- * 오너 규칙: 답할 수 없는 것은 보여주지 않는다. 그래서 이 판정은 두 곳이 같이 쓴다 —
+ * 사용자 규칙: 답할 수 없는 것은 보여주지 않는다. 그래서 이 판정은 두 곳이 같이 쓴다 —
  * 질문을 받는 쪽(다시 내게 한다)과 목록을 만드는 쪽(올리지 않는다). 손으로 유지되는
  * 두 벌이면 한쪽만 고쳐져 다시 새어 나온다.
  *
@@ -9444,7 +9441,7 @@ export function isUnfilledQuestionTemplate(input: {
   // 서식의 질문 자리를 그대로 낸 경우. 이 문장 자체가 "여기에 질문을 써라"는 안내문이라
   // 사용자에게는 뜻이 없다.
   if (question === "question text ending with ?") return true;
-  // The compact ask line (prompt-modules core ask, 2026-10-14) shows the shape with ellipses: {"question":"…?",
+  // The compact ask line (prompt-modules core ask,) shows the shape with ellipses: {"question":"…?",
   // "options":[{"label":"…"}]}. A question that is only that placeholder is just as unanswerable.
   const ellipsisOnly = (value: string) => /^(?:…|\.{3})\??$/.test(value);
   if (ellipsisOnly(question)) return true;

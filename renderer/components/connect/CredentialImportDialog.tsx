@@ -3,7 +3,7 @@
 // 평소 쓰는 브라우저 프로필의 로그인 상태·저장된 비밀번호·방문 기록을 나누어 보여주고,
 // 사용자가 체크한 항목만 각각 전용 세션·암호화된 autofill vault·현재 작업 기록으로 가져온다.
 //
-// 목록은 "로그인 쿠키가 있는 사이트"만, **사이트 이름과 주소만** 보여준다(오너 결정 2026-08-20).
+// 목록은 "로그인 쿠키가 있는 사이트"만, **사이트 이름과 주소만** 보여준다.
 // 쿠키 개수·"로그인됨"·"연동됨" 같은 메타 배지는 렌더하지 않는다 — 그 숫자로 줄을 세우면
 // 광고·분석 도메인이 1등이 되고(googleadservices 23개 실측), 사용자에게도 아무 의미가 없다.
 // 한 줄은 호스트가 아니라 사이트(등록 가능 도메인)이고, 고르면 그 사이트 쿠키가 전부 복사된다.
@@ -86,7 +86,7 @@ export function CredentialImportDialog({
   useEffect(() => { stopRemaining.current = false; return () => { stopRemaining.current = true; }; }, []);
 
   /*
-   * ★대화상자는 Escape 로 닫혀야 한다 (실측 2026-09-08).
+   * ★대화상자는 Escape 로 닫혀야 한다 (실측).
    *   이 대화상자에는 Escape 처리가 **아예 없었다.** 나가는 길이 뒷배경 클릭뿐이라
    *   키보드만 쓰는 사람은 갇힌다. 모달은 어디서나 같은 방법으로 닫혀야 한다.
    */
@@ -733,6 +733,9 @@ export function CredentialImportDialog({
           .cid-body, .cid-result-body { padding-left: 18px; padding-right: 18px; }
           .cid-foot { padding: 11px 18px 16px; }
           .cid-count { max-width: 110px; }
+          .cid-categories { padding: 0 14px; }
+          .cid-category { gap: 10px; }
+          .cid-category-label { flex-wrap: wrap; gap: 0 8px; }
         }
       `}</style>
     </div>,

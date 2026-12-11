@@ -50,7 +50,7 @@ function effortsFor(
   if (perModel && perModel.length > 0) {
     return perModel.map((id) => ({ id, label: effortLabel(id) }));
   }
-  /* ★엔진이 준 영어 라벨을 그대로 올리던 자리 (실측 2026-09-08). */
+  /* ★엔진이 준 영어 라벨을 그대로 올리던 자리 (실측). */
   return effortOptions(runtime?.efforts);
 }
 
@@ -148,7 +148,7 @@ type DiscoveryNote = { key: string; text: string; signIn?: boolean; connect?: Ru
 /**
  * One line per runtime whose model listing failed. "Not signed in" is its own state (discoverySignInRequired:
  * ACP's typed refusal or the CLI's own signed-out answer) and says so, with the Connect action that runs the CLI's
- * sign-in. A signed-out grok used to read "could not read the model list. Check the connection …" (Windows 2026-10-24).
+ * sign-in. A signed-out grok used to read "could not read the model list. Check the connection …" (Windows).
  */
 export function modelDiscoveryNotes(runtimes: RuntimeStatus[], ko: boolean): DiscoveryNote[] {
   const notes: DiscoveryNote[] = [];
@@ -260,7 +260,7 @@ export function RuntimeControl() {
   const [localModelSnapshot, setLocalModelSnapshot] = useState<LocalModelHubSnapshot | null>(null);
   const [localModelBusy, setLocalModelBusy] = useState(false);
   /**
-   * ★실패는 화면에 도착해야 한다 (QA 실측 2026-09-08, 오너 2026-09-07 "안된다 금지").
+   * ★실패는 화면에 도착해야 한다 (QA 실측, the product rule "안된다 금지").
    *
    * 이 화면의 쓰기 경로 세 곳이 전부 `catch { setMessage(""); }` 였다. 저장이 거절되면
    * 문구가 **지워진다** — 즉 "아무 일도 안 일어난 화면"과 "거절당한 화면"이 픽셀 단위로
@@ -282,7 +282,7 @@ export function RuntimeControl() {
     // The local generate_image tool has executable adapters only for these
     // two CLIs. Input-vision support on a chat model is not image generation.
     // 로컬 모델은 비전 프로젝터(mmproj)가 붙어 이미지를 읽을 수 있을 때만 이 자리에 온다
-    // (오너 2026-09-13: "로컬 멀티모달 모델 있으면 등록되야함").
+    //.
     () => runtimes.filter(
       (runtime) => runtime.kind === "codex" || runtime.kind === "antigravity"
         || (runtime.kind === "agentlas-local"
@@ -1085,7 +1085,7 @@ export function RuntimeControl() {
                     {note.text}
                     {note.connect && (
                       <button type="button" className={s.btn}
-                        aria-label={`${note.connect.name} — ${connectCopy(ko).connect}`}
+                        aria-label={`${note.connect.name}: ${connectCopy(ko).connect}`}
                         onClick={() => setConnectSpec(note.connect ?? null)}>
                         {connectCopy(ko).connect}
                       </button>

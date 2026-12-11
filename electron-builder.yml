@@ -278,23 +278,6 @@ extraResources:
       - "**/*"
       - "!**/__pycache__/**"
       - "!**/*.pyc"
-  # Startup Founder Studio 패키지 — 자체 GUI 런처 + 빌드된 SPA(web/dist). 앱이 런처를 spawn 해
-  # 실제 스튜디오를 로컬 서빙하고 렌더러가 iframe 으로 띄운다. node_modules/소스/git 제외.
-  # Desktop runtime allowlist; validated again by studio-runtime-contract.cjs.
-  - from: studio-pack
-    to: studio-pack
-    filter:
-      - "scripts/open-studio-gui.py"
-      - "clean-studio-data.json"
-      - "templates/startup-brief.md"
-      - "templates/founder-execution-packet.md"
-      - "web/dist/index.html"
-      - "web/dist/favicon.svg"
-      - "web/dist/manifest.webmanifest"
-      - "web/dist/assets/*.js"
-      - "web/dist/assets/*.css"
-  - from: build-resources/studio-runtime-manifest.json
-    to: studio-pack/manifest.json
 
 # macOS first — Hardened Runtime + notarization 준비
 mac:

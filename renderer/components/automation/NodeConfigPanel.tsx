@@ -77,7 +77,7 @@ export function specFromLegacyToken(token: string, tz: string): ScheduleSpec | n
   //   이 분기가 없으면 복원이 null이 되고, ScheduleBuilder가 value=null로 마운트해
   //   daily-09:00 기본값을 즉시 방출한다 — 트리거 노드를 **클릭만** 해도 unsaved가
   //   켜지고, Save를 누르면 20분 주기가 하루 1회로 조용히 덮어써진다
-  //   (synthesizeLegacyGraph 주석의 그 사고가 그래프 경로에서 재발, 실측 2026-08-06).
+  //   (synthesizeLegacyGraph 주석의 그 사고가 그래프 경로에서 재발, 실측).
   const fields = s.split(/\s+/);
   if (fields.length === 5 && fields.every((f) => /^[\dA-Za-z*,/-]+$/.test(f))) {
     return { kind: "cron", expr: s, tz };
@@ -89,7 +89,7 @@ export function specFromLegacyToken(token: string, tz: string): ScheduleSpec | n
 /**
  * 이 패널 전용 이중언어 헬퍼.
  *
- * ★실사용 실측(2026-08-06): 앱 언어가 English인데 이 패널만 "무엇을 계산·가공하나",
+ * ★실사용 실측: 앱 언어가 English인데 이 패널만 "무엇을 계산·가공하나",
  * "스크립트 (AI가 채웁니다…)"처럼 한국어가 그대로 나와, 같은 화면에서 언어가 반쪽씩
  * 섞였다. 문자열 78곳이 하드코딩이고 locale 분기는 한 곳뿐이었다.
  * i18n 키를 새로 78개 만드는 대신 여기서 짝을 맞춘다 — 문구와 번역이 같은 줄에 있어
@@ -311,7 +311,7 @@ export function NodeConfigPanel({
             value={s("text")}
             onChange={(e) => onPatch({ text: e.target.value })}
             rows={5}
-            placeholder={bi(locale, "예: 이번 주 요약 — {{summary}}", "e.g. This week's summary — {{summary}}")}
+            placeholder={bi(locale, "예: 이번 주 요약 — {{summary}}", "e.g. This week's summary: {{summary}}")}
             style={{ ...inp, minHeight: 96, resize: "vertical" }}
           />
           <div style={{ fontSize: 11, color: "var(--muted-deep)", marginTop: 4 }}>
@@ -335,7 +335,7 @@ export function NodeConfigPanel({
             <div style={{ fontSize: 11, color: "var(--muted-deep)", marginTop: 4 }}>
               {bi(locale,
                 "여기 적으면 AI가 스크립트를 짭니다. 사람이 코드를 짤 필요는 없어요.",
-                "Write this and the AI produces the script — you never have to write code.")}
+                "Write this and the AI produces the script. You never have to write code.")}
             </div>
           </Field>
           <Field label={bi(locale, "언어", "Language")}>
@@ -344,7 +344,7 @@ export function NodeConfigPanel({
               <option value="js">javascript</option>
             </Select>
           </Field>
-          <Field label={bi(locale, "스크립트 (AI가 채웁니다 — 직접 고쳐도 됩니다)", "Script (the AI fills this in — you can edit it)")}>
+          <Field label={bi(locale, "스크립트 (AI가 채웁니다 — 직접 고쳐도 됩니다)", "Script (the AI fills this in. You can edit it)")}>
             <textarea
               value={s("code")}
               onChange={(e) => onPatch({ code: e.target.value })}
@@ -649,7 +649,7 @@ export function NodeConfigPanel({
                 style={{ ...inp, fontFamily: "var(--font-mono)" }}
               />
               <div style={{ fontSize: 11, color: "var(--muted-deep)", marginTop: 4 }}>
-                {bi(locale, "이 값을 적어야 실패한 발행을 다시 시도합니다. 비워 두면 한 번만 시도합니다 — 두 번 나가는 사고를 막기 위해서입니다.", "A failed publish is retried only when this is set. Leave it empty to try once — that prevents sending twice.")}
+                {bi(locale, "이 값을 적어야 실패한 발행을 다시 시도합니다. 비워 두면 한 번만 시도합니다 — 두 번 나가는 사고를 막기 위해서입니다.", "A failed publish is retried only when this is set. Leave it empty to try once. That prevents sending twice.")}
               </div>
             </Field>
           ) : null}
@@ -738,7 +738,7 @@ function dedupeRuntimes(runtimes: RuntimeStatus[]): string[] {
 }
 
 /*
- * ★보이는 이름과 **읽히는 이름**은 다르다 (실측 2026-09-08).
+ * ★보이는 이름과 **읽히는 이름**은 다르다 (실측).
  *   이 묶음은 이름을 `<div>` 로 그렸다 — 눈에는 보이지만 그 아래 입력칸과 **연결돼 있지
  *   않아서** 화면 낭독기에는 이름 없는 칸으로 읽힌다. 여기 한 곳만 고치면 이 패널의
  *   입력칸 12개가 한꺼번에 이름을 얻는다.

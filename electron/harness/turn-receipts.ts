@@ -413,9 +413,17 @@ export const MALFORMED_REQUEST_CODES: ReadonlySet<string> = new Set([
 /** The workspace roots of a conversation: its own working folder and its project's folder. When both are the same folder it is the project's. */
 export function rootsOfChat(chatId: string): FileRoots {
   try {
-    const row = (require("../store/db") as typeof import("../store/db")).getDb()
-      .prepare("SELECT c.working_folder AS w, p.folder_path AS p FROM chats c LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?").get(chatId) as { w: string | null; p: string | null } | undefined;
+    const db = (require("../store/db") as typeof import("../store/db")).getDb();
+    const stmt = db.prepare("SELECT c.working_folder AS w, p.folder_path AS p, c.parent_chat_id AS parent FROM chats c LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?");
+    let row = stmt.get(chatId) as { w: string | null; p: string | null; parent: string | null } | undefined;
     if (!row) return {};
+    // A group room's member run is a child ("division") chat with no project of its own: its files sit in the ROOM's project folder, so ask the parent
+    // (a few levels at most) instead of calling every file the agents wrote "outside the folder" ( E2E: all receipts of a room read "폴더 밖").
+    for (let hop = 0; hop < 3 && row && !row.p && row.parent; hop += 1) {
+      const up = stmt.get(row.parent) as typeof row | undefined;
+      if (!up) break;
+      row = { w: row.w, p: up.p, parent: up.parent };
+    }
     return { project: row.p ?? null, chatWorkspace: row.w && row.w !== row.p ? row.w : null };
   } catch { return {}; }
 }
@@ -485,7 +493,7 @@ export interface MessageReceiptInput {
   text: string;
   /** The delivery's intent id (harness/deliver-runtime.ts peerIntentId), when known. */
   intentId?: string | null;
-  /** What deliver() / sendPeerMessageTo answered: `{ok:true,...}` for deliver, `{delivered:boolean, code?}` for the tool answer. */
+  /** What deliver / sendPeerMessageTo answered: `{ok:true,...}` for deliver, `{delivered:boolean, code?}` for the tool answer. */
   result: { ok?: boolean; delivered?: boolean; code?: string };
   /** The message_send intent's own key (harness/peer-send-window.ts): every receipt of one intent - from its first card to its end - is this one row, whatever the target was at the time. */
   receiptKey?: string;
@@ -495,7 +503,7 @@ export interface MessageReceiptInput {
 
 /**
  * The receipt of one message_send: `done` when the message was delivered (the receiving conversation's row exists), `refused` with the typed code otherwise
- * (not_same_project, no_peer, target_not_allowed, repeated, ...). The sender's conversation draws "sent N characters to <name>" or "not sent"; the words come from the
+ * (not_same_project, no_peer, target_not_allowed, repeated,...). The sender's conversation draws "sent N characters to <name>" or "not sent"; the words come from the
  * receipt and the live conversation names (shared/receipt-card.ts), never from what the model says it did. A refusal a person can clear carries the buttons of
  * shared/owner-remedy.ts (hand the work to the personal agent). The id derives from the call (run + target + intent), so a repeat of the same call is the same row.
  */
@@ -514,7 +522,7 @@ export function recordMessageReceipt(input: MessageReceiptInput): RecordReceiptR
 
 /**
  * The receipt writer of a peer-reply wait (harness/peer-reply-wait.ts builds the value; this is the one door that puts it in the sender's conversation).
- * The wait id is the receipt id, so every state of one wait (waiting -> answered | expired | ...) is the same row. Never throws.
+ * The wait id is the receipt id, so every state of one wait (waiting -> answered | expired |...) is the same row. Never throws.
  */
 export function recordPeerWaitReceipt(value: { id: string; outcome: ReceiptOutcome; code?: string; ref: ReceiptRef; chatId: string; runId: string; scope?: unknown; at?: string }): RecordReceiptResult {
   return recordReceipt({ id: value.id, kind: "wait", outcome: value.outcome, ...(value.code ? { code: value.code } : {}), ref: value.ref, chatId: value.chatId, runId: value.runId,

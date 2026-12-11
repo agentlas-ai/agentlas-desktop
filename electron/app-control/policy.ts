@@ -13,7 +13,7 @@ export type AppControlPolicy =
   | { allowed: false; reason: string };
 
 // The company-server Business console and the Settings → company server card were removed with the NAS / company-server stack
-// (owner 2026-10-27; Desktop teams now use electron/org-seat). The namespaces stay denied and out of the model's catalog so that
+//. The namespaces stay denied and out of the model's catalog so that
 // nothing re-added under them becomes model-callable by accident.
 const BUSINESS_CONSOLE_OPERATIONS = /^business\./;
 const ENTERPRISE_SERVER_OPERATIONS = /^enterpriseServer\./;
@@ -68,7 +68,7 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
   // Where the personal agent's conversation is processed (Agentlas server and its model provider, or the owner's own CLI) is
   // the owner's decision, and the one-time notice that makes it effective is the owner's to answer. getState is a read.
   [/^oneFront\.(setFront|acknowledgeNotice)$/, "where the personal agent's replies are processed, and the notice that confirms it, are the owner's own act", "consent"],
-  // Agentlas Reach (owner 2026-10-23): the switch for exploring the owner's installed desktop apps in the background. reach.getExplore
+  // Agentlas Reach: the switch for exploring the owner's installed desktop apps in the background. reach.getExplore
   // and reach.status are reads (segment rule); only the switch itself is the owner's.
   [/^reach\.setExplore$/, "turning on background exploration of the owner's desktop apps (it downloads a driver and sends anonymous capability descriptions) is the owner's own switch", "consent"],
   // The handler already refuses app.call (ipc.ts invoke:returnSteeringRecovery); the policy says so before the call.
@@ -186,7 +186,7 @@ const EXPLICIT_WRITE_PATHS: ReadonlySet<string> = new Set([
   "document.generate", "document.revise", "experience.cloudReconcile", "externalCliSessions.importFolders", "externalCliSessions.importToProject", "firms.resolveOrg", "fs.openPath",
   "fs.pickDirectory", "fs.saveTextFile", "fs.showItemInFolder", "harness.call", "hephaestus.build", "hephaestus.contractVerify",
   "hephaestus.coreAuthStatus", "hephaestus.localGui", "hephaestus.package", "hephaestus.recover", "hephaestus.runUpdate", "hephaestus.securityScan",
-  "hephaestus.setEngineToggle", "hephaestus.setSupervisor", "hephaestus.startStudio", "hephaestus.stormbreaker", "interview.setMode", "judgment.judge",
+  "hephaestus.setEngineToggle", "hephaestus.setSupervisor", "hephaestus.stormbreaker", "interview.setMode", "judgment.judge",
   "judgment.judgeSubset", "launchd.enable", "marketplace.bookmarkAdd", "marketplace.syncBookmarks", "mcpTools.setEnabled", "mcpTools.test",
   "media.copyImage", "media.saveImage", "memoryDreaming.setEnabled", "migration.import", "multimodal.openVideoOutput", "oneActivation.resolveConcern", "oneActivation.resolveMobile",
   "oneActivation.resolveWork", "oneActivation.skip", "oneAttachments.bindToTeam", "oneAttachments.prepare", "oneAutoRecovery.judge",
@@ -267,7 +267,7 @@ export function appControlPolicy(entry: Pick<AppControlCatalogEntry, "path">): A
   return classifyAppControlPolicy(entry).policy;
 }
 
-// Operations the model's catalog does not carry at all (owner 2026-10-21): not callable, not listed as restricted either, and a
+// Operations the model's catalog does not carry at all: not callable, not listed as restricted either, and a
 // call by name is answered like any unknown operation. Declared, not inferred. Every one of them is denied above, so leaving a
 // name out only removes information, never grants anything; the generated catalog still mirrors the preload bridge.
 const MODEL_CATALOG_OMITTED: ReadonlyArray<RegExp> = [BUSINESS_CONSOLE_OPERATIONS, ENTERPRISE_SERVER_OPERATIONS, /^oneHome\./];
@@ -297,7 +297,7 @@ export function classifyAppControlPolicy(entry: Pick<AppControlCatalogEntry, "pa
   if (entry.path === "automations.terminalCloseCandidate") return explicit("read");
   // Connection state and key presence contain no credential material. They are necessary to operate Settings.
   if (/^(secrets\.hasApiKey|auth\.getSession|runtime\.connectGet|mcpTools\.oauthStatus)$/.test(entry.path)) return explicit("read");
-  // Owner 2026-10-11 ("볼트 입력이나 저장된 것 중 있는지 AI가 찾고 물어보면 되지"): One looks for a stored key a tool can use
+  // Owner ("볼트 입력이나 저장된 것 중 있는지 AI가 찾고 물어보면 되지"): One looks for a stored key a tool can use
   // and asks before using it. env.inventory is names and presence only (no value, no masked preview); a rename runs only
   // on a turn the owner wrote. Setting or deleting a key value stays the owner's own act (DENIED below).
   if (entry.path === "env.inventory") return explicit("read");

@@ -41,6 +41,16 @@ function pickText(ko: boolean, koText?: string, enText?: string): string {
 
 type PromptDetail = HubPromptSummary & { body?: string; tipsKo?: string; tipsEn?: string };
 
+
+/** A prompt category as a person reads it; an unknown category keeps its own word. */
+const PROMPT_CATEGORY_KO: Record<string, string> = {
+  business: "비즈니스", career: "커리어", creative: "창작", dev: "개발", health: "건강", image: "이미지", life: "생활",
+  marketing: "마케팅", money: "돈 관리", profile: "프로필", relationship: "관계", study: "공부", writing: "글쓰기",
+};
+function categoryLabel(category: string, ko: boolean): string {
+  return ko ? PROMPT_CATEGORY_KO[category.toLowerCase()] ?? category : category.charAt(0).toUpperCase() + category.slice(1);
+}
+
 export default function PromptStorePage() {
   const { t, locale } = useT();
   const ko = locale === "ko";
@@ -381,7 +391,7 @@ export default function PromptStorePage() {
                         className={"btn sm" + (category === c ? " primary" : "")}
                         onClick={() => setCategory(c)}
                       >
-                        {c}
+                        {categoryLabel(c, ko)}
                       </button>
                     ))}
                   </div>
@@ -594,10 +604,6 @@ function PromptCard({
     <div className="card portal-entity-card hub-entity-card">
       <div className="hub-card-head">
         <div className="hub-card-main">
-          <div className="hub-card-kicker">
-            {ko ? "프롬프트" : "PROMPT"}
-            {p.category ? ` · ${p.category}` : ""}
-          </div>
           <div className="portal-card-title hub-card-title">{title}</div>
           <div className="hub-card-author">{author}</div>
         </div>
@@ -611,7 +617,7 @@ function PromptCard({
       </div>
       <div className="hub-card-copy">{summary}</div>
       <div className="portal-chip-row hub-card-meta">
-        {inputs && <RdTag dashed>{"\u{1F4CE} "}{ko ? "입력물 필요" : "Inputs needed"}</RdTag>}
+        {inputs && <RdTag dashed>{ko ? "입력물 필요" : "Inputs needed"}</RdTag>}
         {(p.models ?? []).slice(0, 3).map((m) => (
           <RdTag key={m} dashed>{m}</RdTag>
         ))}
@@ -685,7 +691,7 @@ function PromptDetailDialog({
     | null
   >(null);
   const [copied, setCopied] = useState(false);
-  /* ★복사가 실패해도 아무 말이 없던 자리 (실측 2026-09-08). */
+  /* ★복사가 실패해도 아무 말이 없던 자리 (실측). */
   const [copyFailed, setCopyFailed] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [detailLoadError, setDetailLoadError] = useState(false);
@@ -906,7 +912,7 @@ function PromptDetailDialog({
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* ★실패해도 아무 말이 없었다 (실측 2026-09-08) — 복사됨 표시만 안 뜨고 끝이었다. */
+      /* ★실패해도 아무 말이 없었다 (실측) — 복사됨 표시만 안 뜨고 끝이었다. */
       setCopyFailed(true);
       setTimeout(() => setCopyFailed(false), 1800);
       setCopied(false);
@@ -954,7 +960,7 @@ function PromptDetailDialog({
 
         {inputs && (
           <div style={detailBlock}>
-            <div style={detailBlockTitle}>{"\u{1F4CE} "}{ko ? "필요 입력물" : "Required inputs"}</div>
+            <div style={detailBlockTitle}>{ko ? "필요 입력물" : "Required inputs"}</div>
             <div style={{ whiteSpace: "pre-wrap" }}>{inputs}</div>
           </div>
         )}

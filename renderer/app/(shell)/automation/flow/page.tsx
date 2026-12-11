@@ -249,7 +249,7 @@ function AutomationFlowPage() {
   const [runAggregateStatus, setRunAggregateStatus] = useState<WorkflowRunSnapshot["status"] | null>(null);
   /** 노드가 지금 무엇을 하는 중인가 — 실패가 아닌 상태 변화(C44). */
   const [nodeProgress, setNodeProgress] = useState<Record<string, string>>({});
-  /* ★[로그] 탭은 실제 진행을 시간순으로 다 적는다(오너 지시 2026-08-09:
+  /* ★[로그] 탭은 실제 진행을 시간순으로 다 적는다(사용자 지시:
      "앞으로 로그 탭에다 실제 진행상황 다 띄워라 이런식으로 다 디테일하게").
      예전 로그 탭에는 실패 요약 몇 줄과 "실행 진행 중…" 한 줄뿐이라, 도는 동안
      화면이 아무 말도 하지 않았다. 커널이 이미 보내고 있던 이벤트를 버리지 않고 쌓는다. */
@@ -261,7 +261,7 @@ function AutomationFlowPage() {
   const [nodeFailures, setNodeFailures] = useState<
     Record<string, { code: string; reason: string; nextAction: string }>
   >({});
-  /* 승인 게이트 폐지(오너 이사회 결정 2026-08-10) — 이 화면은 더 이상 실행 중 승인을
+  /* 승인 게이트 폐지 — 이 화면은 더 이상 실행 중 승인을
      묻지 않는다. 스냅샷 실패는 그대로 반영한다(승인 결정으로 실패를 지우던 억제 상태도
      함께 없앴다 — 억제할 승인 카드 자체가 없다). */
   const applySnapshotFailures = useCallback(
@@ -454,7 +454,7 @@ function AutomationFlowPage() {
   //   밀면, 드래그하던 좌표가 어긋난다(게이트 실측) — 펴는 것은 사람이 한다.
   // 하단 통합 패널은 보기 모드에서 기본으로 열려 있다 — 세션 대화·행동 카드가
   // 여기 살기 때문에, 접혀 있으면 "화면이 아무 말도 안 한다"가 된다.
-  /* ★하단은 한 섹션, 세 탭 — VS Code 터미널 탭과 같은 계약(오너 지시 2026-08-09).
+  /* ★하단은 한 섹션, 세 탭 — VS Code 터미널 탭과 같은 계약.
      예전에는 대화·로그·상세가 서로 다른 자리에 흩어져 같은 실행을 세 번
      다르게 설명했다. 한 번에 하나만 보이고, 주의가 필요한 탭은 점으로 부른다. */
   const [bottomTab, setBottomTab] = useState<"session" | "log">("session");
@@ -490,7 +490,7 @@ function AutomationFlowPage() {
   const hasActionCards = decisionCount > 0;
   useEffect(() => {
     // 결정이 필요해지면 패널을 열고 **그 탭으로 데려간다** — 어디를 눌러야 하는지
-    // 사용자가 추측하게 두지 않는다(오너 실측: "뭘 눌러야하는지도 모르겠고").
+    // 사용자가 추측하게 두지 않는다.
     // 결정이 필요해지면 **오른쪽 상세를 편다** — 접힌 열 뒤에서 조용히 기다리게 두지 않는다.
     if (!hasActionCards) return;
     setRightOpen(true);
@@ -524,11 +524,11 @@ function AutomationFlowPage() {
       consumesLabel: t("auto.flow.consumes"),
       failExit: locale === "en" ? "on failure" : "실패",
       failExitHint: locale === "en"
-        ? "Taken only when this step fails — wire it to a step that handles the failure."
+        ? "Taken only when this step fails. Wire it to a step that handles the failure."
         : "이 단계가 실패했을 때만 가는 길입니다 — 실패를 처리할 단계로 이어 주세요.",
       cleanupExit: locale === "en" ? "cleanup" : "정리",
       cleanupExitHint: locale === "en"
-        ? "Runs once at the end whether the step succeeded or failed — for tidying up."
+        ? "Runs once at the end whether the step succeeded or failed. For tidying up."
         : "성공하든 실패하든 마지막에 한 번 도는 뒷정리 길입니다.",
       aiNoteHint: locale === "en"
         ? "Leave a note for the AI, or have it set this step up"
@@ -585,7 +585,7 @@ function AutomationFlowPage() {
   // automation 로드/변경 시 캔버스 시드.
   useEffect(() => {
     if (!seedGraph) return;
-    // 저장 직후 1회는 건너뛴다 — 캔버스가 이미 방금 저장한 그 상태다(save() 주석 참고).
+    // 저장 직후 1회는 건너뛴다 — 캔버스가 이미 방금 저장한 그 상태다(save 주석 참고).
     if (skipNextHydrationRef.current) {
       skipNextHydrationRef.current = false;
       return;
@@ -610,8 +610,8 @@ function AutomationFlowPage() {
     /*
      * ★분기 노드(eval·condition)는 핸들이 **`true`/`false` 둘뿐**이고 `out-b` 가 없다.
      *   그래서 핸들을 안 적은 엣지를 `out-b` 로 붙이면 **없는 자리를 가리켜 선이
-     *   통째로 사라진다.** 실측 2026-08-20 (캠페인 E3): 8노드 7엣지로 사슬이 완전한
-     *   그래프가 화면에서는 두 덩어리로 끊어져 보였고, 오너가 "연결이 다 안 되어
+     *   통째로 사라진다.** 실측 (캠페인 E3): 8노드 7엣지로 사슬이 완전한
+     *   그래프가 화면에서는 두 덩어리로 끊어져 보였고, 사용자가 "연결이 다 안 되어
      *   있는데"라고 지적했다. 데이터는 멀쩡한데 화면이 거짓말한 것이다.
      *
      *   커널은 검증을 통과하면 참 쪽으로 간다 — 그러니 핸들이 없으면 `true` 다.
@@ -634,7 +634,7 @@ function AutomationFlowPage() {
         //   (실측: 자연어로 만든 반복 그래프를 캔버스에서 열었다 저장하기만 해도 죽었다).
         data: typeof e.maxIterations === "number" ? { maxIterations: e.maxIterations } : undefined,
         label: e.sourceHandle && !/^out-[tblr]$/.test(e.sourceHandle) ? e.sourceHandle : undefined,
-        // ★선은 직각으로 꺾인다(오너 실판정 2026-08-06) — 대각선 베지어는 노드 사이를
+        // ★선은 직각으로 꺾인다 — 대각선 베지어는 노드 사이를
         //   가로질러 스파게티가 된다. 꺾인 선은 위→아래 배치와 함께 회로도처럼 읽힌다.
         type: "smoothstep",
         pathOptions: { borderRadius: 8 },
@@ -906,7 +906,7 @@ function AutomationFlowPage() {
   }, [rfNodes.length, fitView]);
 
   /*
-   * ★실행 에러·워닝도 이 로그로 온다(오너 지시 — 169 항목 6번). 처음엔 편집 검증만
+   * ★실행 에러·워닝도 이 로그로 온다. 처음엔 편집 검증만
    * 옮기고 실행 실패는 상단 팝업에 남겨 뒀는데, 그 팝업이 정확히 "캔버스를 밀어내고
    * 읽기 전에 사라지는" 원래 문제였다. 편집 중엔 검증 이슈, 평시엔 최근 실행의
    * 실패·상태가 같은 패널에 줄로 쌓인다 — VS Code 하단 패널과 같은 계약.
@@ -925,7 +925,7 @@ function AutomationFlowPage() {
         code: "dangling-node", // 로그 표시용 자리 — 문구는 message가 전부 말한다.
         // ★시각을 앞세운다 — 어제의 실패(옛 claude 핀 시절 기록)가 "지금 클로드를 쓰고
         //   있다"는 오해를 낳았다(실측). 기록은 기록으로 읽히게 한다.
-        message: `${when ? `[${when}] ` : ""}${node?.label || nodeId} — ${ownerFailureText(failure, locale === "en" ? "en" : "ko").reason}`,
+        message: `${when ? `[${when}] ` : ""}${node?.label || nodeId}: ${ownerFailureText(failure, locale === "en" ? "en" : "ko").reason}`,
       } as unknown as WorkflowIssue);
     }
     if (liveRunning) {
@@ -1128,12 +1128,12 @@ function AutomationFlowPage() {
     const api = ipc();
     if (!api || !automation || publishing) return;
     setPublishing(true);
-    setMessage(locale === "en" ? "Publishing to the Hub…" : "Hub에 올리는 중입니다…");
+    setMessage(locale === "en" ? "Publishing to the Hub…" : "허브에 올리는 중입니다…");
     try {
       const res = await api.automations.publishGraph(automation.id);
       // 거절이든 성공이든 **무엇이 일어났는지 그대로** 말한다.
       setMessage(res.ok
-        ? (locale === "en" ? `Published as ${res.slug} (${res.version}).` : `Hub에 올렸습니다 — ${res.slug} (${res.version}).`)
+        ? (locale === "en" ? `Published as ${res.slug} (${res.version}).` : `허브에 올렸습니다 — ${res.slug} (${res.version}).`)
         : res.reason);
     } catch (error) {
       setMessage(error instanceof Error
@@ -1218,7 +1218,7 @@ function AutomationFlowPage() {
       }
       // ★저장 직후에는 캔버스가 진실이다. setAutomation이 하이드레이션을 다시 돌리면
       //   needsLayout(겹침 휴리스틱)이 사용자가 손으로 잡은 배치를 결정적 재배치로
-      //   덮어썼다 — "저장을 눌렀더니 그래프 생김새가 바뀐다"(오너 실측 2026-08-08).
+      //   덮어썼다 — "저장을 눌렀더니 그래프 생김새가 바뀐다".
       //   방금 저장한 그래프로는 캔버스를 재시드하지 않는다.
       skipNextHydrationRef.current = true;
       setAutomation(next);
@@ -1269,7 +1269,7 @@ function AutomationFlowPage() {
     setToggling(true);
     setMessage(automation.enabled
       ? (locale === "en" ? "Turning it off…" : "끄는 중입니다…")
-      : (locale === "en" ? "Turning it on — checking what it needs…" : "켜는 중입니다 — 필요한 연결을 확인합니다…"));
+      : (locale === "en" ? "Turning it on: checking what it needs…" : "켜는 중입니다 — 필요한 연결을 확인합니다…"));
     try {
       // Setting the same status twice is the same as setting it once, so a busy store is asked again quietly.
       const receipt = await retryQuietly(() => api.automations.toggle(previous.id, requestedEnabled),
@@ -1828,7 +1828,7 @@ function AutomationFlowPage() {
     );
   }
 
-    /* ★상세(인스펙터)는 오른쪽 열이 아니라 하단 탭 하나다 — 오너 지시(2026-08-09):
+    /* ★상세(인스펙터)는 오른쪽 열이 아니라 하단 탭 하나다 — 사용자 지시:
      "바텀시트에 인스펙터를 띄우라… 겹친 세 가지를 탭으로, VS Code 터미널 탭처럼".
      한 상황을 두 자리에서 다른 말로 설명하던 것이 중복 효과(HE.md)였고,
      사용자는 어느 쪽을 눌러야 하는지 몰랐다. */
@@ -2093,7 +2093,7 @@ return (
               <button onClick={()=>void openVersions()}>{locale === "en" ? "History" : "이전 판"}</button>
               <button onClick={()=>void runNow(true)} disabled={running}>{t("auto.flow.simulate")}</button>
               {freshStartable ? <button data-testid="fresh-automation-run" onClick={()=>void runNow(false,undefined,true)} disabled={running || liveRunning}>{locale === "en" ? "Start fresh" : "처음부터 새 실행"}</button> : null}
-              <button onClick={()=>void publishToHub()} disabled={publishing}>{locale === "en" ? "Publish to Hub" : "Hub에 올리기"}</button>
+              <button onClick={()=>void publishToHub()} disabled={publishing}>{locale === "en" ? "Publish to Hub" : "허브에 올리기"}</button>
             </div></details>
             <GraphControl data-testid="toggle-enabled" label={automation.enabled ? t("auto.action.disable") : t("auto.action.enable")} icon={<IconPower size={17}/>} aria-pressed={automation.enabled} onClick={()=>void toggleEnabled()} disabled={toggling}/>
             {!liveRunning ? <GraphControl primary label={resumable ? (locale === "en" ? "Continue run" : "이어서 실행") : t("auto.flow.run_now")} icon={<IconBolt size={18}/>} onClick={()=>void runNow()} disabled={running}/> : null}
@@ -2216,7 +2216,7 @@ return (
             </p>
             {versions.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--muted-deep)" }}>
-                {locale === "en" ? "No earlier version yet — the first one appears after your next save." : "아직 이전 판이 없습니다. 다음 저장부터 남습니다."}
+                {locale === "en" ? "No earlier version yet: the first one appears after your next save." : "아직 이전 판이 없습니다. 다음 저장부터 남습니다."}
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -2271,7 +2271,7 @@ return (
           </div>
           <div style={{ color: "var(--muted-deep)" }}>
             {locale === "en"
-              ? "If you already turned it on, it may be for a different copy — the installed app and a dev run count as different apps."
+              ? "If you already turned it on, it may be for a different copy. The installed app and a dev run count as different apps."
               : "이미 켰다면 다른 실행본에 켰을 수 있습니다 — 설치본과 개발 실행은 서로 다른 앱으로 취급됩니다."}
             {" "}({cuaPerm.missing.join(" · ")})
           </div>
@@ -2364,7 +2364,7 @@ return (
               없는 정상 편집 상태에서 패널 자체가 렌더되지 않아, [노드 추가]를 눌러도
               팔레트가 갈 곳이 없었다 — 눌러도 아무 일이 없는 버튼(게이트 실측 2026-08-09). */}
           {(!editing || Boolean(message) || dirty || logRows.length > 0 || paletteOpen || selectedNodeId || selectedEdgeId) ? (
-            /* ★터미널처럼 한 패널 — 로그가 위, 챗 입력이 아래 고정(오너 지시: 플로팅 금지·합치기). */
+            /* ★터미널처럼 한 패널 — 로그가 위, 챗 입력이 아래 고정. */
             <div className="automation-issue-log titlebar-nodrag" style={{ height: logOpen ? logHeight : 38, display: "flex", flexDirection: "column" }}>
               <div
                 className="automation-issue-log-grip"
@@ -2516,7 +2516,7 @@ return (
                     onChange={(event) => { if (event.target.files) addArchitectFiles(event.target.files); }}
                   />
                   {/*
-                    * ★조용히 버리고 있었다 (실측 2026-09-08). 첨부가 8개를 넘으면
+                    * ★조용히 버리고 있었다 (실측). 첨부가 8개를 넘으면
                     *   앞 8개만 남기고 나머지를 버리면서 "파일은 최대 8개까지" 라는 문구를
                     *   만들어 두는데, 그 값을 **읽는 곳이 한 곳도 없었다.**
                     *   사용자는 12개를 붙였는데 8개만 남은 이유를 알 방법이 없다.
@@ -2739,7 +2739,7 @@ function LoopBoundPanel({
       </div>
       {isBackEdge ? (
         <>
-          <p className="automation-node-panel-hint">{L("앞 단계로 되돌아갑니다. 몇 바퀴까지 돌지 정해야 실행할 수 있어요 — 자동화는 아무도 보고 있지 않을 때 돌기 때문입니다.", "This goes back to an earlier step. Set how many rounds it may loop before it can run — automations run while nobody is watching.")}</p>
+          <p className="automation-node-panel-hint">{L("앞 단계로 되돌아갑니다. 몇 바퀴까지 돌지 정해야 실행할 수 있어요 — 자동화는 아무도 보고 있지 않을 때 돌기 때문입니다.", "This goes back to an earlier step. Set how many rounds it may loop before it can run. Automations run while nobody is watching.")}</p>
           <label className="automation-field">
             <span>{L("최대 반복 횟수", "Maximum repeats")}</span>
             <input
@@ -2896,7 +2896,7 @@ function pillBtn(active: boolean): React.CSSProperties {
     color: active ? "var(--accent)" : "var(--muted-deep)",
     cursor: "pointer",
     // 라벨은 한 줄로 — 폭이 모자라면 글자가 접혀 "Edit name & / schedule",
-    // "Turn / on"처럼 두 줄이 되고 알약 높이가 제각각 튀었다(실측 2026-08-18).
+    // "Turn / on"처럼 두 줄이 되고 알약 높이가 제각각 튀었다(실측).
     whiteSpace: "nowrap",
     // 버튼이 눌리는 대신 넘치게 둔다. 줄어들 수 있으면 제목 자리를 먼저 먹고,
     // 결국 제목이 세로 한 글자씩 무너진다.

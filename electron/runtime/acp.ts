@@ -12,7 +12,7 @@ import { claimAttemptChild, releaseAttemptChild } from "./attempt-children";
 import { beginAdapterEffectRun, type AdapterEffectReport } from "../invocation/adapter-effect-context";
 import { ACP_PREFERRED_KINDS } from "./acp-kinds";
 // Generic ACP runner — one client for every runtime that speaks the Agent Client
-// Protocol (PRD 2026-08-15 D-5). Replaces the weak hand-coded drivers of the
+// Protocol (PRD D-5). Replaces the weak hand-coded drivers of the
 // "B" grade runtimes (cursor: no tool display; grok: tool kind guessed from
 // `type` strings; kimi: absent from the terminal). Claude Code and Codex stay
 // on their native stream drivers on purpose: ACP's usage_update is context
@@ -23,7 +23,7 @@ import { ACP_PREFERRED_KINDS } from "./acp-kinds";
 //   plan                → onStatus      tool_call(_update)  → onTool (fixed vocabulary)
 //   stopReason          → RunnerResult.failure (marker, never a text guess)
 //
-// Boundaries (PRD 2026-08-13 §8 round 2, coverage plan §1.3): the initialize
+// Boundaries (PRD §8 round 2, coverage plan §1.3): the initialize
 // self-report is a tool surface, not a trust surface; session/request_permission
 // is not the approval chokepoint (claude-agent-acp runs bypassPermissions and
 // never asks) — read-only runs still refuse mutating tools when asked, but the
@@ -101,25 +101,25 @@ export interface AcpAgentSpec {
 
 export const ACP_AGENTS: Record<string, AcpAgentSpec> = {
   cursor: { id: "cursor", label: "Cursor Agent (ACP)", command: "cursor-agent", args: ["acp"], registryId: "cursor" },
-  // Grok Build 1.0.51, measured 2026-10-16 with a fake stdio MCP server: session/load and session/resume of the live
+  // Grok Build 1.0.51, measured with a fake stdio MCP server: session/load and session/resume of the live
   // session each stopped the previous server (stdin closed) and started the new table within ~60 ms, no model call.
   grok: { id: "grok", label: "Grok Build (ACP)", command: "grok", args: ["agent", "stdio"], registryId: "grok-build", mcpRebindOnResume: true },
-  // Kimi Code 0.28.0, measured 2026-10-16: session/load and session/resume of the live session keep its first servers
+  // Kimi Code 0.28.0, measured: session/load and session/resume of the live session keep its first servers
   // (the new table never starts), so a changed MCP table opens a new process (acp-mcp-binding.ts).
   kimi: { id: "kimi", label: "Kimi CLI (ACP)", command: "kimi", args: ["acp"], registryId: "kimi" },
-  // 오너 결정(2026-08-18): 내장 제공은 **구독 인증 자산이 있는 CLI만** 둔다.
+  // 제품 결정: 내장 제공은 **구독 인증 자산이 있는 CLI만** 둔다.
   // OpenCode·Goose는 자체 모델도 구독도 없이 사용자의 API 키를 중개하는 껍데기라,
   // 우리가 BYOK로 직접 부르는 것과 결과가 같으면서 러너 계약(캐시·세션·usage)만 하나
   // 더 늘린다 — 내장 목록에서 제거했다. 사용자가 원하면 설정의 ACP 프로필로 직접
   // 등록할 수 있다(그 자리는 "사용자가 추가한 것"이지 우리가 제공하는 것이 아니다).
   "github-copilot-cli": { id: "github-copilot-cli", label: "GitHub Copilot CLI (ACP)", command: "npx", args: ["-y", "@github/copilot@1.0.95", "--acp"], registryId: "github-copilot-cli" },
   // gemini는 레지스트리에 `gemini --acp`로 선언돼 있지만 **아직 내장하지 않는다 —
-  // 보류이지 기각이 아니고, 판단은 오너 몫이다.** 위 기준("구독 인증 자산이 있는가")에
+  // 보류이지 기각이 아니고, 판단은 사용자 몫이다.** 위 기준("구독 인증 자산이 있는가")에
   // 해당하는지가 열린 질문이기 때문이다:
-  //   · 개인 Code Assist 티어가 2026-06-18 중단됐다고 알려져 있다(엔터프라이즈 전용).
+  //   · 개인 Code Assist 티어가 중단됐다고 알려져 있다(엔터프라이즈 전용).
   //     그렇다면 이 CLI가 우리에게 주는 것은 구독 자산이 아니라 사용자의 API 키이고,
   //     그건 OpenCode·Goose를 뺀 것과 정확히 같은 사유가 된다.
-  //   · 실측 2026-08-18 (gemini-cli 0.55.1): initialize는 loadSession/image/http+sse를
+  //   · 실측 (gemini-cli 0.55.1): initialize는 loadSession/image/http+sse를
   //     전부 광고하는데, 개인 Google 계정의 session/new는 "Gemini Code Assist for
   //     individuals는 더 이상 지원하지 않는다 — Antigravity로 옮겨라"로 거절한다.
   //     즉 이 기기에서는 프로토콜은 멀쩡하고 계정 자격만 없다.
@@ -130,7 +130,7 @@ export const ACP_AGENTS: Record<string, AcpAgentSpec> = {
   // 버튼이 화면에 새로 생긴다.
 };
 
-// ACP_PREFERRED_KINDS lives in ./acp-kinds (import-free, so the effect-boundary code reads the same list).
+// ACP_PREFERRED_KINDS lives in./acp-kinds (import-free, so the effect-boundary code reads the same list).
 export { ACP_PREFERRED_KINDS };
 
 /** ACP tool-call kinds → label. Fixed by the protocol; identical across agents. */
@@ -139,7 +139,7 @@ const TOOL_KIND_LABEL: Record<string, string> = {
   execute: "execute", think: "think", fetch: "fetch", other: "tool",
 };
 export function normalizeToolKind(kind: unknown): string {
-  const k = String(kind ?? "other").toLowerCase();
+  const k = (typeof kind === "string" ? kind : "other").toLowerCase();
   return TOOL_KIND_LABEL[k] ? k : "other";
 }
 
@@ -347,7 +347,9 @@ export class AcpSessionClient {
   }
 
   private handleToolCall(update: any, starts: boolean): void {
-    const id = String(update.toolCallId ?? update.tool_call_id ?? "");
+    // An agent's JSON can hold an object whose own `toString` is not a function; String / template conversion of it throws.
+    const rawId = update.toolCallId ?? update.tool_call_id;
+    const id = typeof rawId === "string" || typeof rawId === "number" ? String(rawId) : "";
     if (!id) return;
     const prev = this.tools.get(id) ?? {};
     const merged: ToolState = {
@@ -363,11 +365,11 @@ export class AcpSessionClient {
     this.tools.set(id, merged);
     const kind = normalizeToolKind(merged.kind);
     const label = TOOL_KIND_LABEL[kind];
-    const name = merged.title ? `${label}: ${merged.title}` : label;
+    const name = typeof merged.title === "string" && merged.title ? `${label}: ${merged.title}` : label;
     const text = (value: unknown) => typeof value === "string" ? value : value == null ? undefined : JSON.stringify(value);
     // A tool is reported to the host exactly once, at completion, like every
     // other runner (Claude Code, Codex, local). Emitting a second event at start
-    // doubled every tool row and success counter downstream (2026-09-13). The
+    // doubled every tool row and success counter downstream. The
     // start is still recorded for the effect report.
     if (starts && !merged.started) merged.started = true;
     const done = merged.status === "completed" || merged.status === "failed";
@@ -473,7 +475,7 @@ export class AcpSessionClient {
 }
 
 /**
- * Kimi Code's AskUserQuestion bridge (measured 2026-10-16, Kimi Code 0.28.0 over ACP): session/request_permission with
+ * Kimi Code's AskUserQuestion bridge (measured, Kimi Code 0.28.0 over ACP): session/request_permission with
  * toolCall.title "AskUserQuestion", the question as the toolCall's text content, one allow_once option per answer
  * (`q0_opt_<n>`, named by the answer label) and one reject_once `q0_skip`. Selecting `q0_skip` dismisses it (the model
  * reads "User dismissed the question without answering"). Only that exact shape is read as a question.
@@ -570,12 +572,14 @@ async function openAcp(
     env: NodeJS.ProcessEnv;
     timeoutMs: number;
     label?: string;
+    /** The owner's Stop: a turn stopped while the agent is still starting (a cold `npx`, a slow initialize) ends now, not after timeoutMs. */
+    signal?: AbortSignal;
     /** Present only for a resident session; preserves its exact executable generation. */
     executableOwner?: AcpExecutableOwner;
     /**
      * grok 전용 도구 관문 — `grok agent --plugin-dir <DIR>`.
      *
-     * ★실측 2026-08-19(grok 1.0.5): 이 플래그는 `grok agent` 하위 명령에만 있고
+     * ★실측(grok 1.0.5): 이 플래그는 `grok agent` 하위 명령에만 있고
      * ("Highest-priority plugin scope; always trusted — hooks and MCP servers
      * activate without a prompt"), 최상위 `grok` 에 붙이면 실행이 아예 안 뜬다.
      * grok 의 유일한 실행 경로가 이 `agent stdio` 이므로 관문은 여기에 건다.
@@ -632,7 +636,7 @@ async function openAcp(
       protocolVersion: ACP_PROTOCOL_VERSION,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "agentlas-desktop", version: "1.0" },
-    }, { timeoutMs: opts.timeoutMs });
+    }, { timeoutMs: opts.timeoutMs, ...(opts.signal ? { signal: opts.signal } : {}) });
     if (init?.protocolVersion !== ACP_PROTOCOL_VERSION) {
       throw new Error(`ACP protocolVersion ${String(init?.protocolVersion)} unsupported (client speaks v${ACP_PROTOCOL_VERSION} only)`);
     }
@@ -642,8 +646,9 @@ async function openAcp(
     const chosen = authMethods.length > 0 ? chooseAuthMethod(authMethods, opts.env) : undefined;
     if (chosen?.id) {
       try {
-        await conn.request("authenticate", { methodId: chosen.id }, { timeoutMs: opts.timeoutMs });
+        await conn.request("authenticate", { methodId: chosen.id }, { timeoutMs: opts.timeoutMs, ...(opts.signal ? { signal: opts.signal } : {}) });
       } catch {
+        if (opts.signal?.aborted) throw new Error("aborted");
         // Already-logged-in runtimes may reject authenticate yet accept
         // session/new; if not, session/new fails loudly right after.
       }
@@ -693,7 +698,7 @@ function closeAcpSession(session: Session): Promise<void> {
 /*
  * ★상주 세션 풀 — 이 파일의 핵심 변경.
  *
- * 예전에는 매 실행의 finally 가 conn.close() + killCliTree() 를 불렀다. ACP 는 여러 턴을
+ * 예전에는 매 실행의 finally 가 conn.close + killCliTree 를 불렀다. ACP 는 여러 턴을
  * 살 수 있는 프로토콜인데, 우리가 매번 끊고 있었다는 뜻이다. 이제 실행이 끝나면 세션을
  * **풀에 반납**하고, 다음 턴이 같은 키(chatId × 런타임 × 지문 × cwd × MCP × 실행파일)면
  * 그대로 이어 쓴다. 수명·예산·리퍼는 acp-session-pool.ts + agent-residency.ts 가 맡는다.
@@ -887,7 +892,7 @@ export async function probeAcpModels(
       };
     }
     // The agent's own current model is the right default — never the first row of
-    // an alphabetical list (live E2E 2026-08-15: OpenCode's first row was a Vertex
+    // an alphabetical list (live E2E: OpenCode's first row was a Vertex
     // model whose credential file was gone, so a fresh chat failed on auth).
     const current = rows.find((r) => r.current)?.id;
     return { ...outcome, ...(current ? { defaultModel: current } : {}), init: session.init };
@@ -909,7 +914,7 @@ export async function probeAcpModels(
 /**
  * The error data minus per-request noise. Copilot CLI's 403 carries every response header (request ids, date),
  * so the failure reason changed on every probe and "report once per change" logged an error each minute
- * (1.2.84 production, 2026-10-10: 18 lines in 13 minutes).
+ * (1.2.84 production,: 18 lines in 13 minutes).
  */
 function stableAcpErrorData(data: unknown): unknown {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
@@ -922,14 +927,14 @@ const acpProbeInFlight = new Map<string, Promise<DiscoveryOutcome & { init?: any
 export const ACP_PROBE_TTL_MS = 10 * 60 * 1000;
 
 /**
- * Cached ACP discovery for detect(): spawning a full agent per 10s detect tick
+ * Cached ACP discovery for detect: spawning a full agent per 10s detect tick
  * would be far too heavy, so one probe per (spec, command) is reused for 10
  * minutes. A failed probe is retried after 1, 2, 4, 8 and 16 minutes and then
  * no more until a person's act clears it (failed-discovery-retry.ts): a denied
  * account stays denied, and every retry spawns the agent (`npx -y
  * @github/copilot` for Copilot). An agent that answered "no model option"
  * (status unsupported) gave a settled answer, not a failure: it is not asked
- * again until then either. Concurrent detect() calls share one probe.
+ * again until then either. Concurrent detect calls share one probe.
  */
 export async function probeAcpModelsCached(
   spec: AcpAgentSpec,
@@ -1180,7 +1185,7 @@ export function withAgentConfigOptions(stored: unknown, update: readonly unknown
 
 /**
  * Apply a requested effort through the agent's advertised thought_level option with session/set_config_option, only
- * when the agent offers that exact level, and confirm the acknowledgement. Measured 2026-10-16: Grok Build 1.0.51
+ * when the agent offers that exact level, and confirm the acknowledgement. Measured: Grok Build 1.0.51
  * advertises `reasoning_effort` (xhigh, high, medium, low; current high); Kimi Code 0.28.0 advertises `thinking`
  * (off, on), which is not an effort level, so a requested level is recorded as unsupported, never mapped by guess.
  * GitHub Copilot CLI (403 for this account) and Cursor (not installed) were not measured; the same rule applies.
@@ -1313,7 +1318,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
     // Model selection is a session operation; prompt still binds session identity.
     // The conversation (which ACP session id this chat resumes) does not depend on the permission: a permission change opens a
     // new process/session (the mode is chosen when a session is created or loaded) that loads the same conversation back
-    // (owner 2026-10-12: permission is the one exception, a new session that resumes), never a cold start.
+    //, never a cold start.
     const identityHash = (mode: boolean) => createHash("sha256")
       .update(mode ? "acp-session-v3\0" : "acp-conversation-v4\0")
       .update(spec.id)
@@ -1411,6 +1416,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
         cwd,
         env: agentEnv,
         timeoutMs: 60_000,
+        ...(req.signal ? { signal: req.signal } : {}),
         label: req.backendLabel || spec.label,
         ...(executableOwner ? { executableOwner } : {}),
         // 도구 관문 — grok 의 `agent` 하위 명령만 이 플래그를 받는다(openAcp 주석 참조).
@@ -1772,8 +1778,8 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
         sessionId, contextFingerprint, turnContext: bootstrap?.turnContext ?? req.turnContext, stableBlocks: req.turnContextStable });
       stableContextDelivery = context.delivery;
       // The output contract closes the ACP text on both paths: a declared final-boundary-adjacent exception to the lifetime
-      // order (ledger desktop.main.acp.session-prompt.fresh / .resume). ACP has no schema or system channel, so the contract
-      // shares one text with the owner's words. Measured 2026-10-15 with the real codex and claude CLIs on these exact
+      // order (ledger desktop.main.acp.session-prompt.fresh /.resume). ACP has no schema or system channel, so the contract
+      // shares one text with the owner's words. Measured with the real codex and claude CLIs on these exact
       // texts (108 calls): plain tasks 18/18 either way; with a conflicting owner format request, last 36/36 and ahead of
       // the owner text 31/36 (all five misses answered in the owner's format). Placement only; the declared module is unchanged.
       const promptText = resumed
@@ -2042,9 +2048,9 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
  * A session/load refusal that proves the session no longer exists, from a typed marker or a host check, never from message
  * text:
  *  - ACP's own resource_not_found, -32002 (the official SDK's RequestError.resourceNotFound). GitHub Copilot CLI 1.0.95
- *    answers session/load of a missing id with it (measured 2026-10-16: -32002, data {uri: "Session <id> not found"}).
- *  - Grok Build 1.0.51 (measured 2026-10-16 offline, scratch HOME): -32603 with data.code "FS_NOT_FOUND".
- *  - Kimi Code 0.28.0 (measured 2026-10-16, scratch KIMI_CODE_HOME): -32602 with data exactly {sessionId: <the id>}
+ *    answers session/load of a missing id with it (measured: -32002, data {uri: "Session <id> not found"}).
+ *  - Grok Build 1.0.51 (measured offline, scratch HOME): -32603 with data.code "FS_NOT_FOUND".
+ *  - Kimi Code 0.28.0 (measured, scratch KIMI_CODE_HOME): -32602 with data exactly {sessionId: <the id>}
  *    (its harness maps session.not_found there), or no session directory in its store (kimi-journal.ts).
  *  - GitHub Copilot CLI: no session-state/<id> folder in its product mirror or the account folder (copilotSessionGone).
  *  - Cursor has no measured marker (cursor-agent is not installed here); only -32002 would count.

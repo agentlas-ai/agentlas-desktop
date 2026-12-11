@@ -132,7 +132,7 @@ export function claudeArtifactPathsFromToolUse(name: string, input: unknown): st
   // Bash가 만든 파일도 산출물이다 — 리다이렉트/tee/cp/mv의 목적지가 절대
   // 경로이고 확장자를 가진 경우만 보수적으로 등재한다(장치 파일·옵션 제외).
   // 이것 없이는 셸로 쓴 index.html이 결과 탭에 영영 안 올랐다
-  // (U-D-1 범위 밖 3종 ②, 2026-08-25).
+  // (U-D-1 범위 밖 3종 ②,).
   if (/^Bash$/iu.test(name) && typeof record.command === "string") {
     const command = record.command;
     const paths = new Set<string>();
@@ -263,8 +263,8 @@ const CLAUDE_WORKSPACE_SANDBOX_SETTINGS = {
  *
  * macOS/Linux: the strict workspace sandbox above, unchanged. Windows: none. Claude Code's sandbox exists only on
  * macOS, Linux and WSL2 ("Sandboxing is currently only supported on macOS, Linux, and WSL2"), so with
- * `failIfUnavailable` every native-Windows write turn exited at startup (2026-10-24 audit F1 / W-05). Owner decision
- * 2026-10-24 ("편집 허용+셸은 관문"): on Windows a write run allows file edits (acceptEdits, the runtime's configured
+ * `failIfUnavailable` every native-Windows write turn exited at startup ( audit F1 / W-05). Owner decision
+ * ("편집 허용+셸은 관문"): on Windows a write run allows file edits (acceptEdits, the runtime's configured
  * permission) and every shell call (Bash, or the PowerShell tool) goes through the Agentlas tool gate hook, which blocks
  * the call when it cannot run (write-sandbox-launch-guard.ts, tool-broker-runtime.ts windowsPowerShellHookCommand).
  */
@@ -278,7 +278,7 @@ export function claudeWorkspaceSandboxSettings(
  * The [Write run] notice of a claude-code write run (ledger desktop.main.claude-code.system, module R09
  * runtime.permissions.workspace_sandbox: configuration, trigger permission; one text per host platform, which never
  * changes within an install). It must say what actually bounds the run. macOS/Linux: the OS workspace sandbox
- * (claudeWorkspaceSandboxSettings), text unchanged. Windows has no Claude Code sandbox (owner decision 2026-10-24,
+ * (claudeWorkspaceSandboxSettings), text unchanged. Windows has no Claude Code sandbox (the product rule,
  * "편집 허용+셸은 관문"): every shell call goes through the Agentlas tool gate, so the notice says that, and names the
  * Windows launchers the gate refuses (shared/write-sandbox-launch-guard.ts) instead of macOS ones; SIGILL/exit 132 is a
  * macOS sandbox signal and is left out.
@@ -321,7 +321,7 @@ export const WRITE_MODE_PRE_ALLOWED_TOOLS = ["Bash", "BashOutput", "KillShell", 
 /**
  * A read rule for the running agent's own package: its AGENTS.md, docs and references, i.e. the files its instructions
  * point to. A write (acceptEdits) or read run reads only inside its working folders, and nobody answers a headless
- * prompt. Production 2026-10-17, Yotube room: Motion Explainer Video Producer ran as a task-force write worker, and its
+ * prompt. Production, Yotube room: Motion Explainer Video Producer ran as a task-force write worker, and its
  * Reads of ~/.agentlas/agentlas-agent/motion-explainer-video-producer/docs/stage-guide.md and AGENTS.md came back
  * "requested permissions to read … but you haven't granted it yet". A codex worker at write reads them through its
  * sandbox. The rule is read only: the package is never added as a working folder, so the run cannot edit it.
@@ -382,6 +382,23 @@ export function claudeInstalledPluginReadRules(platform: NodeJS.Platform = proce
   return rules;
 }
 
+/**
+ * The read-only tools of Agentlas's own Claude plugin (hephaestus, server "hephaestus-network"): status, search, memory reads and goal context.
+ * A read or write run admits them up front: a headless run has nobody to answer the CLI's prompt, so "is this working?" stopped on two
+ * approval cards for a status read. Tools that record, publish, call agents or sign in are not here and still ask.
+ */
+export const AGENTLAS_PLUGIN_READ_ONLY_TOOLS: readonly string[] = [
+  "agentlas_auth_status", "hephaestus_network_status", "hephaestus_search", "agentlas_tool_search", "agentlas_read_agent_file", "agentlas_resolve_plugins",
+  "memory_search", "memory_get", "memory_timeline", "memory_crosscheck",
+  "workforce_goal_context", "workforce_goal_runtime", "workforce_search_candidates", "workforce_expand_candidates", "workforce_validate_selection",
+  "workforce_preflight_work_order", "workforce_validate_execution_receipt", "model_resolve_allocation", "goal_strategy",
+].map((tool) => `mcp__plugin_hephaestus_hephaestus-network__${tool}`);
+
+export function claudeAgentlasPluginReadTools(permission: RunnerRequest["permission"], opts: { browserOnly?: boolean; untrustedNoTools?: boolean } = {}): string[] {
+  if (opts.browserOnly || opts.untrustedNoTools || permission === "full") return [];
+  return permission === "read" || permission === "write" ? [...AGENTLAS_PLUGIN_READ_ONLY_TOOLS] : [];
+}
+
 export function claudeBuiltinPreAllowedTools(
   permission: RunnerRequest["permission"],
   opts: { browserOnly?: boolean; untrustedNoTools?: boolean } = {},
@@ -399,7 +416,7 @@ export function claudeBuiltinPreAllowedTools(
 /**
  * 권한 칩 → claude 권한 플래그. **순수 함수다.**
  *
- * 모듈 밖으로 꺼내 둔 이유(2026-09-07): 이 판단이 러너 안쪽 지역 변수로만 살면,
+ * 모듈 밖으로 꺼내 둔 이유: 이 판단이 러너 안쪽 지역 변수로만 살면,
  * "설치된 CLI 로 실제로 이 벡터가 아직 통하는가"를 재는 프로브가 그 벡터를 **베껴
  * 적을 수밖에 없다.** 베낀 사본은 러너가 바뀌어도 안 바뀌므로, 프로브가 초록인데
  * 제품은 막히는 상태가 만들어진다. 프로브는 이 함수를 그대로 부른다.
@@ -407,7 +424,7 @@ export function claudeBuiltinPreAllowedTools(
 /**
  * result.modelUsage 의 세션 누적 집계를 읽는 진단용 순수 함수.
  *
- * ★왜 (오너 2026-09-07: "버전 바뀌어도 알아서 읽게 해라"). claude-code 에는 모델 목록
+ * ★왜. claude-code 에는 모델 목록
  *   명령이 없어(detect.ts `no-list-concept:cli-aliases`) 우리가 보낼 수 있는 것은 벤더
  *   별칭 `opus|sonnet|haiku|fable` 뿐이고, 화면에도 그것만 보였다. 버전을 코드에 적어
  *   두면 벤더가 세대를 올리는 순간 거짓이 된다.
@@ -441,7 +458,7 @@ export function observedClaudeModelId(modelUsage: unknown): string | null {
  *   { inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, webSearchRequests, costUSD,
  *     contextWindow, maxOutputTokens, canonicalModel? } keyed by the model string the CLI used ("claude-opus-5[1m]").
  * The CLI fills contextWindow per request from its own model table and the account's opt-ins, so it is the window that
- * actually admits this session's requests (production 2026-10-17: autocompact at 967,014 tokens on "sonnet" = 1M).
+ * actually admits this session's requests (production: autocompact at 967,014 tokens on "sonnet" = 1M).
  * Only the turn's root model counts (subagent models share the map; the map also carries earlier models after --resume).
  * null when the root model is unknown, not in the map, reported with two different windows, or 0 (crash/startup results
  * carry zeroed values): never a guess.
@@ -524,7 +541,7 @@ export function claudePermissionArgs(
   if (permission === "full") return ["--permission-mode", "bypassPermissions"];
   if (permission === "write") {
     // 쓰기 실행은 프로젝트 폴더 밖 임시 파일(/tmp/claude-<uid>/…, TMPDIR)을 쓰려다 "requested permissions
-    // to write … but you haven't granted it yet" 로 헤드리스 거절을 맞았다(실측 2026-09-13,
+    // to write … but you haven't granted it yet" 로 헤드리스 거절을 맞았다(실측,
 
     return ["--permission-mode", "acceptEdits", ...claudeScratchDirArgs()];
   }
@@ -590,8 +607,8 @@ export async function claudeExecutionSettings(req: RunnerRequest): Promise<strin
     return JSON.stringify({ hooks: { ...fullBrokerHooks, PreToolUse: [...fullPreToolUse, schedulerGate] } });
   }
   /*
-   * 런처 관문(2026-09-14, 페르소나 라운드 2 재시험): seatbelt 는 `open`·osascript·launchctl 같은 OS 런처가
-   * 샌드박스 밖에 프로세스를 만드는 것을 막지 못한다(실측: .command 를 open → 터미널 앱이 에뮬레이터를 띄움,
+   * 런처 관문(, 페르소나 라운드 2 재시험): seatbelt 는 `open`·osascript·launchctl 같은 OS 런처가
+   * 샌드박스 밖에 프로세스를 만드는 것을 막지 못한다(실측:.command 를 open → 터미널 앱이 에뮬레이터를 띄움,
    * 승격 0건). 쓰기 실행은 그런 Bash 호출을 실행 전에 거부하고, 거부문이 승격 요청으로 이어진다.
    * 관문 스크립트가 없으면 쓰기 실행을 시작하지 않는다 — 관문 없이 "샌드박스"라고 부르는 것이 그 구멍이다.
    */
@@ -619,13 +636,13 @@ export async function claudeExecutionSettings(req: RunnerRequest): Promise<strin
 }
 
 /**
- * 답변 언어는 사용자가 쓴 언어를 따른다(오너 2026-10-14, 화면 언어는 메뉴용). 그런데 Claude Code 사용자 설정
- * `"language": "korean"` 은 CLI 가 시스템 수준에 넣어서 프롬프트를 이긴다(실측 2026-09-14, claude 2.1.270). 그래서
+ * 답변 언어는 사용자가 쓴 언어를 따른다. 그런데 Claude Code 사용자 설정
+ * `"language": "korean"` 은 CLI 가 시스템 수준에 넣어서 프롬프트를 이긴다(실측, claude 2.1.270). 그래서
  * 제품 실행은 그 값을 빈 문자열로 덮는다 — 2.1.296 실측: 덮지 않으면 영어 질문에도 한국어, "" 이면 질문 언어 그대로.
  * --settings 는 두 번 주면 뒤의 것만 남으므로(위 claudeExecutionSettings 주석) 기존 설정 객체에 language 만 합친다.
  */
 /**
- * The user's own Claude instruction files, left out of every product run (owner decision 2026-10-06, all users:
+ * The user's own Claude instruction files, left out of every product run (the product rule, all users:
  * personal coding rules must not drive product agents). `~/.claude/CLAUDE.md` and the user rules folder are the
  * person's rules for their own sessions — on this machine they made product agents answer "**[Hope]**" and follow
  * a git-commit policy. `claudeMdExcludes` drops only these files: the user's settings, plugins, hooks and sign-in
@@ -644,7 +661,7 @@ export function withoutPersonalClaudeInstructions(settings: string, env: NodeJS.
 }
 
 export async function withProductReplyLanguage(settings: string | null, _locale?: RunnerRequest["locale"]): Promise<string> {
-  // Owner 2026-10-14: the reply follows the user's language; the app language is for menus. A personal
+  // Owner: the reply follows the user's language; the app language is for menus. A personal
   // "language": "korean" would still force Korean, so the product run clears it. Measured (claude 2.1.296, personal
   // setting korean): unset → an English question answered in Korean; "" → English for English, Korean for Korean.
   const language = "";
@@ -818,7 +835,7 @@ const CANDIDATES = [
   // `.cmd` 심은 cmd.exe로 실행돼 실행정책과 무관하고, `.exe`는 네이티브 인스톨러 산출물이다.
   ...(process.platform === "win32"
     ? [
-        "claude.cmd", // PATH의 npm .cmd 심 (실행정책 무관)
+        "claude.cmd", // PATH의 npm.cmd 심 (실행정책 무관)
         "claude.exe", // 네이티브 인스톨러 exe
         path.join(process.env.APPDATA ?? "", "npm", "claude.cmd"),
         path.join(process.env.LOCALAPPDATA ?? "", "npm", "claude.cmd"),
@@ -950,12 +967,12 @@ function flattenHistory(req: RunnerRequest): string {
  * 세션 지문 — 안정 시드(sessionFingerprintSeed)가 있으면 시드만 해시한다. 시드가 곧
  * 세션 정체성의 전부다: 모델/effort/권한은 매 호출 CLI 인자로 다시 적용되므로 세션을
  * 가를 이유가 없고, 지문에 섞으면 칩 하나 바꿀 때마다 대화 연속성이 끊긴다
- * (2026-07-16 세션유지 사고 — 턴마다 fingerprint_changed로 세션 전멸).
+ * ( 세션유지 사고 — 턴마다 fingerprint_changed로 세션 전멸).
  * 시드가 없는 레거시 호출만 시스템 프롬프트 전체 해시로 폴백한다.
  * Build처럼 runtimeSessionId를 직접 넘기는 표면은 호출자가 세션 수명을 관리한다.
  */
 /*
- * ★Owner decision 2026-09-07 — a conversation survives a model change.
+ * ★Owner decision — a conversation survives a model change.
  *
  * The model used to be part of session identity, on the reasoning that a session belongs to the
  * model that created it. The reasoning is sound and the result was not: a usage limit that moved
@@ -1027,7 +1044,7 @@ export function claudeStreamEventRecognized(ev: unknown): boolean {
 
 /**
  * claude stream-json 이벤트 하나에서 실패 표식을 읽는다 — 순수 함수(게이트가 픽스처 주입).
- * 실측 스트림(2026-08-06): rate_limit_event(status:rejected) → assistant(error:"rate_limit")
+ * 실측 스트림: rate_limit_event(status:rejected) → assistant(error:"rate_limit")
  * → result(is_error:true, api_error_status:429). 종료코드는 가변 — 이벤트가 진실.
  */
 /**
@@ -1122,7 +1139,7 @@ export function claudeFailureFromEvent(
       : Array.isArray(ev.errors) ? ev.errors.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
         .map((item) => item.trim()).join("; ") : "";
     // A known startup refusal names its own cause (CLI 2.1.302 startup_failure_reason: session_held_by_background,
-    // cwd_unavailable, ...): that typed reason is the provider code, never the generic error_during_execution envelope.
+    // cwd_unavailable,...): that typed reason is the provider code, never the generic error_during_execution envelope.
     const startupReason = claudeProviderCode(ev.startup_failure_reason);
     const code = startupReason
       ?? claudeProviderCode(ev.terminal_reason && ev.terminal_reason !== "completed" ? ev.terminal_reason : undefined)
@@ -1131,7 +1148,7 @@ export function claudeFailureFromEvent(
       ?? prior?.providerCode;
     const lead = claudeErrorLead(startupReason ? "turn_setup_failed" : code, locale);
     const message = `${lead}${code ? ` (${code})` : ""}${providerText ? `: ${providerText}` : ""}`.slice(0, 2000);
-    // A 5xx (529 overloaded, 503, 500 ...) is the provider's outage: the shared server-failure code every runner uses, so it gets the
+    // A 5xx (529 overloaded, 503, 500...) is the provider's outage: the shared server-failure code every runner uses, so it gets the
     // same short continuation as on codex or an API lane (shared/transient-provider-failure.ts). It was a plain exit before.
     const serverFailure = typeof ev.api_error_status === "number" ? serverFailureCodeForStatus(ev.api_error_status) : null;
     return {
@@ -1161,7 +1178,7 @@ function claudeBackgroundOrigin(ev: ClaudeStreamEvent): boolean {
  * The typed cause of a zeroed startup-refusal result, else undefined. CLI 2.1.302 writes startup_failure_reason on "the
  * zeroed error_during_execution result a stream-json run writes before exiting on a known startup failure" (enum:
  * session_held_by_background, cwd_unavailable, temp_dir_unusable, worktree_resume_refused, org_*, proxy_invalid,
- * cli_version_too_old, ...). Nothing ran: num_turns is 0 and no model request was made.
+ * cli_version_too_old,...). Nothing ran: num_turns is 0 and no model request was made.
  */
 export function claudeStartupRefusal(ev: Record<string, unknown>): string | undefined {
   if (ev.type !== "result" || ev.is_error !== true || ev.num_turns !== 0 || ev.parent_tool_use_id || ev.isSidechain === true) return undefined;
@@ -1194,11 +1211,11 @@ export interface ClaudeResultUsage {
 
 /**
  * What a runner turn's own CLI results add up to, in the two scopes the model-call ledger requires to agree (flow audit
- * 2026-10-18 AD-7; ledger: usage.inputTokens must equal rawInputTokens + cachedInputTokens + cacheCreationInputTokens).
+ * AD-7; ledger: usage.inputTokens must equal rawInputTokens + cachedInputTokens + cacheCreationInputTokens).
  *
  * Usage contract (CLI 2.1.302):
  *  - A result's `usage` is the ROOT agent's own model requests of that one CLI turn, "a per-turn main-loop usage" (the
- *    SDK type's wording). It is not a running total: two production passes (35f7ec1f, 2026-10-18) recorded exactly the sum
+ *    SDK type's wording). It is not a running total: two production passes (35f7ec1f,) recorded exactly the sum
  *    of their root transcript's per-message usage (38,575,896 / 83,415 and 741,142 / 4,311 input / output tokens) and none
  *    of the 25-31 M tokens their subagents spent. total_cost_usd, duration_api_ms and modelUsage ARE session running
  *    totals ("read the latest result rather than summing") and are never added here.
@@ -1345,7 +1362,7 @@ const runClaudeTurn = async (
   );
   const workforceMcpConfig = await inspectWorkforceMcpConfig(runReq);
   const hasExactWorkforceMcpGrant = Boolean(workforceMcpConfig);
-  // Host-authority Workforce row (2026-09-05): the grant travels for the receipt, but the
+  // Host-authority Workforce row : the grant travels for the receipt, but the
   // run keeps the host's own MCP wiring and permission mode.
   const hostAuthorityWorkforce = Boolean(runReq.workforceRuntimeToolGrant) && !runReq.untrustedNoTools;
   const workforceGrantHasTools = Boolean(runReq.workforceRuntimeToolGrant?.grantedToolIds.length);
@@ -1429,7 +1446,7 @@ const runClaudeTurn = async (
       : "";
   /*
    * 쓰기 실행은 작업 폴더 샌드박스 안에서 돈다. 샌드박스·승인 거부를 말해 주지 않으면 모델은 그것을
-   * "이 기계의 한계"로 진단한다 — 실측(페르소나 루프 2026-09-13): 에뮬레이터·GUI 실행이 샌드박스에 막히자
+   * "이 기계의 한계"로 진단한다 — 실측(페르소나 루프): 에뮬레이터·GUI 실행이 샌드박스에 막히자
    * 15분간 네 방법을 시도한 뒤 "하이퍼바이저 접근 권한이 없다"고 사용자에게 보고했다(기계는 멀쩡했다).
    */
   const writeSandboxNotice =
@@ -1499,7 +1516,7 @@ const runClaudeTurn = async (
   // 출력 형태 계약 — 실측 claude 2.1.234 `--json-schema <schema>`.
   const schemaArgs = req.outputSchema ? ["--json-schema", JSON.stringify(req.outputSchema.schema)] : [];
 
-  // MCP 서버 구성 주입 — mcp/client.ts가 설치·활성 서버를 .mcp.json으로 직렬화해 경로를 넘긴다.
+  // MCP 서버 구성 주입 — mcp/client.ts가 설치·활성 서버를.mcp.json으로 직렬화해 경로를 넘긴다.
   // 이게 있어야 에이전트가 브라우저(Playwright) 등 실제 MCP 툴을 호출한다. (사용자 config와 병합)
   let agentAppMcpConfigArg = runReq.mcpConfigPath;
   let cleanupAgentAppMcpConfig = () => {};
@@ -1542,7 +1559,7 @@ const runClaudeTurn = async (
   const isolatedMcpArgs: string[] = [];
   /*
    * 헤드리스에서 권한 프롬프트로 막히지 않도록 승인된 MCP 툴을 미리 허용한다.
-   * ★읽기 실행 포함 — 오너 결정 2026-08-18. 읽기의 경계는 위 READ_ONLY_DENIED_TOOLS
+   * ★읽기 실행 포함 — 제품 결정. 읽기의 경계는 위 READ_ONLY_DENIED_TOOLS
    * (파일 변경·셸)이 이름으로 지키고, MCP 서버는 우리 승인 관문을 이미 통과한 것만
    * 이 목록에 온다. 예전엔 write/full 전용이라, 읽기 실행이 MCP 설정은 받았는데
    * 모든 호출이 승인 대기로 자동 거부되는 반배선 상태가 됐다.
@@ -1555,7 +1572,7 @@ const runClaudeTurn = async (
       ? runReq.mcpAllowedTools
       : [];
   /*
-   * ★오너 결정(2026-08-15): 묻는 순간이 없는 헤드리스 실행은 **권한 범위 안의 도구를
+   * ★제품 결정: 묻는 순간이 없는 헤드리스 실행은 **권한 범위 안의 도구를
    * 처음부터 풀어 둔다.** `acceptEdits` 는 파일 편집만 자동 허용하고 Bash·웹은 여전히
    * 물어보는데, `-p` 에는 답할 사람이 없어 런타임이 스스로 거부하고 지나갔다 — 그래서
    * "파일 편집은 되는데 npm test 만 조용히 안 되는" 실행이 나왔고, 그 뒤에 "다음부터
@@ -1574,11 +1591,12 @@ const runClaudeTurn = async (
   // RunnerRequest.readOutsideWorkingFolder). Full already bypasses permissions.
   const personalReadRules = req.permission === "full" || runReq.browserOnly || runReq.untrustedNoTools || !runReq.readOutsideWorkingFolder
     ? [] : [claudeAgentPackageReadRule(os.homedir())].filter((rule): rule is string => !!rule);
-  const preAllowedTools = [...builtinPreAllowed, ...mcpPreAllowed, ...packageReadRules, ...pluginReadRules, ...personalReadRules];
+  const agentlasPluginReads = claudeAgentlasPluginReadTools(req.permission, { browserOnly: runReq.browserOnly, untrustedNoTools: runReq.untrustedNoTools });
+  const preAllowedTools = [...builtinPreAllowed, ...mcpPreAllowed, ...agentlasPluginReads, ...packageReadRules, ...pluginReadRules, ...personalReadRules];
   recordClaudeCapabilityRequest({ permission: req.permission, browserOnly: Boolean(runReq.browserOnly),
     untrustedNoTools: Boolean(runReq.untrustedNoTools), allowedBuiltins: builtinPreAllowed });
   const allowedToolArgs = preAllowedTools.length > 0 ? ["--allowedTools", preAllowedTools.join(",")] : [];
-  // ★C38 — 도구 호출 직전 관문. 실측(2026-08-04, claude 2.1.220): PreToolUse deny가
+  // ★C38 — 도구 호출 직전 관문. 실측(, claude 2.1.220): PreToolUse deny가
   // `--permission-mode bypassPermissions`를 이기고 Bash 호출을 실제로 막았다. 허용 깃발
   // (`--allowedTools`)은 켜기만 하므로, 선언되지 않은 호출을 거절하는 곳은 여기뿐이다.
   // Settings and the write-sandbox launch guard are checked before the CLI starts: their refusals precede dispatch.
@@ -1613,7 +1631,7 @@ const runClaudeTurn = async (
     : [];
   // A Main-issued effect observation looks only: read built-ins, the Main-selected MCP config and
   // nothing from the user's CLI setup (settings, plugins, CLAUDE.md). ~6k tokens per look instead of
-  // the full conversation context (isolated measurement 2026-09-24).
+  // the full conversation context (isolated measurement).
   const minimalObservationArgs = runReq.minimalObservation && !runReq.untrustedNoTools
     ? ["--setting-sources", "", "--strict-mcp-config", "--tools", "Read,Glob,Grep,LS",
         "--disable-slash-commands", "--no-session-persistence"]
@@ -1633,7 +1651,7 @@ const runClaudeTurn = async (
       : claudeEngineBrowserEnabled({ env: runReq.env ?? process.env, cwd: runReq.cwd ?? agentRunCwd() }),
   });
   if (browserSurface.receipt) events.onStatus(browserSurface.receipt);
-  // The person's user-scope MCP servers stay out of every product run (owner decision 2026-10-11): strict config, or
+  // The person's user-scope MCP servers stay out of every product run: strict config, or
   // a deny by name where strict would also drop a plugin server the run needs (claude-personal-context.ts).
   const mcpIsolation = claudeMcpIsolation(selectionFor(runReq.agentId, undefined, runReq.chatId), runReq.mcpAllowedTools ?? [], browserSurface.pluginBrowserNeeded);
   events.onStatus(mcpIsolation.receipt);
@@ -1652,7 +1670,7 @@ const runClaudeTurn = async (
   // `--append-system-prompt`에 24KB를 실으면 잘려서 exit 1. `--append-system-prompt-file`은
   // 경로만 넘기므로 안전. 사용자 프롬프트(+히스토리)는 stdin으로 보낸다(`-p`는 stdin을 읽음).
   //
-  // 캐시 계약(2026-08-18 A/B 실측, run-e.sh):
+  // 캐시 계약( A/B 실측, run-e.sh):
   //  - append를 턴1에만 보내면 재개 스폰의 요청 형상이 턴1과 달라져 세션 프리픽스가
   //    매 턴 전액 재작성된다. **같은 바이트를 매 스폰 다시 보내야** 턴2부터 캐시가 읽힌다
   //    (실측: no-fork+매 턴 동일 append = 턴2 write 373tok vs 현행 패턴 = 매 턴 26K+ 재작성).
@@ -1706,7 +1724,7 @@ const runClaudeTurn = async (
     : "--append-system-prompt-file";
   // A minimal observation replaces the prompt too (its own 5 sentences are the whole prompt).
   const promptFileFlag = runReq.minimalObservation ? "--system-prompt-file" : systemPromptFileFlag;
-  // --fork-session 제거(2026-08-18 실측): fork는 재개 스폰마다 요청 프리픽스를 바꿔
+  // --fork-session 제거( 실측): fork는 재개 스폰마다 요청 프리픽스를 바꿔
   // 세션 캐시를 영원히 못 잇게 한다(fork 재개 3턴 연속 write 8.6K+ vs no-fork 3턴째
   // write 360). `-p` 재개는 fork 없이도 매 스폰 새 세션 파일을 만들므로(D실측: 재개마다
   // 새 session_id 반환) 원본 세션 훼손·동시성 문제도 없다.
@@ -1756,14 +1774,14 @@ const runClaudeTurn = async (
         ];
 
   /*
-   * ★상주 — 이 턴이 끝나도 프로세스를 죽이지 않는다(Phase 5, 오너 최우선 요구).
+   * ★상주 — 이 턴이 끝나도 프로세스를 죽이지 않는다(Phase 5, 사용자 최우선 요구).
    *
    * 예전에는 매 턴이 `-p`(단발)로 새 프로세스를 띄우고 `--resume` 으로 문맥만 이었다.
    * `--input-format stream-json` 을 붙이면 같은 프로세스가 stdin 으로 여러 턴을 받는다
    * (실측: 두 턴이 같은 pid·같은 session_id). 키가 있는(=대화에 속한) 실행만 풀에서
    * 빌린다 — chatId 가 없는 일회성 실행은 이어 쓸 다음 턴이 정의상 없다.
    *
-   * ★상주는 **속도·비용 최적화이지 연속성의 근거가 아니다**(오너 규칙 2026-08-20).
+   * ★상주는 **속도·비용 최적화이지 연속성의 근거가 아니다**.
    * 프로세스가 사라져도 손실이 아니다: 연속성은 지금 그대로 세션 id(`--resume`)와
    * 대화 히스토리 재주입이 잇는다. 그래서 아래 모든 실패 경로가 조용히 1회성 경로로
    * 떨어지고, 사용자 화면에는 아무 차이도 남지 않는다.
@@ -1819,7 +1837,7 @@ const runClaudeTurn = async (
    * not from taking the owner's directions mid-turn. Such a turn used to run one-shot `-p`, which has no input channel
    * once started, so native steering never applied: production 1.3.67, Yotube room (every daily-production turn binds the
    * Agentlas Browser, so isolatedMcpConfig): 0 of 6 claude-code steers applied while codex app-server applied 25 of 25;
-   * on 2026-10-18 the owner's 02:45Z/02:46Z directions waited for the 43-minute turn to end. An attended chat turn of
+   * on the owner's 02:45Z/02:46Z directions waited for the 43-minute turn to end. An attended chat turn of
    * that kind now opens a stream-json process of its own under a pool key no other turn can match, and the process is
    * discarded when the turn ends (finally below), so the grant still dies with its turn.
    */
@@ -1859,7 +1877,7 @@ const runClaudeTurn = async (
    * Another process of this chat owner that holds the native session this turn resumes. Codex (claimCodexThreadWriter)
    * and ACP (retireSupersededAcpSessions) hand a session over only after its previous process has exited and refuse
    * while that process runs a turn; Claude marked a busy sibling "retire on release" and resumed the same session at
-   * once, and closed an idle one without waiting (flow audit 2026-10-18 AD-5). Both now follow the same contract: a
+   * once, and closed an idle one without waiting (flow a review-18 AD-5). Both now follow the same contract: a
    * sibling running a turn is a typed pre-dispatch refusal (runtime_session_owner_busy), and every retired one has
    * exited before this turn spawns or reuses a process (runtime_retired_cli_exit_timeout otherwise).
    */
@@ -2040,7 +2058,7 @@ const runClaudeTurn = async (
    * A one-shot turn speaks the same uuid'd stream-json input as a resident one.
    * Measured offline on the installed 2.1.302: a uuid'd stream-json message is queued, run and answered before the CLI
    * exits on stdin EOF, and that turn's init, assistant and result frames carry the uuid as user_message_uuid(s); the
-   * result of a plain-text prompt carries none. Production 2026-10-18 (Yotube Goal turn fd5f52e7, 1.3.67): a resumed
+   * result of a plain-text prompt carries none. Production (Yotube Goal turn fd5f52e7, 1.3.67): a resumed
    * one-shot first ran the task notifications the session had queued for its earlier background tasks, and the CLI joined
    * the prompt into that turn, so the turn's result was attributed to the task notification. With no uuid to tell it was
    * ours, the root result read as background work: the 5 s exit grace never started, the process lived until every
@@ -2263,7 +2281,7 @@ const runClaudeTurn = async (
     let structuredRuntimeError: Error | null = null;
     /**
      * `--resume` named a session the CLI never wrote to disk: an error result with zero turns
-     * ("No conversation found with session ID"). Measured 2026-09-25: an owner pause that stopped
+     * ("No conversation found with session ID"). Measured: an owner pause that stopped
      * the first turn while the CLI was starting stored the init session id; the owner's Resume then
      * failed at once as "claude error", and the Goal blocked on checkpoint_producer_no_effects.
      */
@@ -2278,7 +2296,7 @@ const runClaudeTurn = async (
     let usageWindowRejected = false;
     /** A stream delta or a non-synthetic assistant message: the model ran (the CLI's refusal notice is a "<synthetic>" message). */
     let modelWorkSeen = false;
-    /** Stream events of a shape this adapter understands (assistant/user content, stream_event, typed result, ...). Zero + exit 0 = runtime_protocol_unrecognized. */
+    /** Stream events of a shape this adapter understands (assistant/user content, stream_event, typed result,...). Zero + exit 0 = runtime_protocol_unrecognized. */
     let recognizedEventCount = 0;
     let lastEmit = 0;
     let sessionId: string | undefined;
@@ -2349,7 +2367,7 @@ const runClaudeTurn = async (
 
      * not an operation. Emitting it as a tool event made every schema-bound verifier judgment fail
 
-     * closed with verification_effects_tool_observed (isolated live run 2026-09-25, after batch
+     * closed with verification_effects_tool_observed (isolated live run, after batch
 
      * judgments gained an output schema in 9353befb) and the Goal blocked on verification_unavailable.
 
@@ -2360,7 +2378,7 @@ const runClaudeTurn = async (
      * The structured answer itself (StructuredOutput input). With --json-schema, claude 2.1.282 streams prose first
      * (e.g. "4") and carries the schema JSON only here and in result.result; the display used to prefer the streamed
      * prose, so every schema-bound judgment on claude returned prose and automatic-goal intake failed
-     * (automatic_goal_intake_unavailable — routed defect R1, 2026-09-25).
+     * (automatic_goal_intake_unavailable — routed defect R1,).
      */
     let structuredAnswer: string | null = null;
     const toolInputById = new Map<string, unknown>();
@@ -2428,7 +2446,9 @@ const runClaudeTurn = async (
       const alreadyDeclined = announcedCallDeclined(denial);
       announceToolDenied(denial);
       // A path is shown by the card itself; in this line it only reaches the phone as the mask "[local-path]".
-      const what = what0 && !path.isAbsolute(what0) && !/^[A-Za-z]:[\\/]/.test(what0) ? `: ${what0}` : "";
+      // An MCP tool id (mcp__<server>__<tool>) is said as its tool words ("hephaestus network status"), never the raw id.
+      const shown = what0 ? (/^mcp__.+?__(.+)$/.exec(what0)?.[1]?.replace(/_+/g, " ").trim() || what0) : what0;
+      const what = shown && !path.isAbsolute(shown) && !/^[A-Za-z]:[\\/]/.test(shown) ? `: ${shown}` : "";
       // "자동으로 거부됐다"는 문장은 사람에게 '끝났다'로 읽힌다(페르소나 루프 라운드 1: 배너가 떠 있었는데도 실패로 기록).
       // 다음 행동 — 아래 승인 배너에서 허용 — 을 문장 안에 넣는다.
       const ko = alreadyDeclined ? `권한이 없어 이 단계는 하지 않았습니다${what}.`
@@ -2619,7 +2639,7 @@ const runClaudeTurn = async (
       parent_tool_use_id?: string | null;
       isSidechain?: boolean;
       result?: unknown;
-      // `result` 이벤트는 입력·출력·캐시 토큰을 **전부** 싣는다(실측 확인 2026-07-28).
+      // `result` 이벤트는 입력·출력·캐시 토큰을 **전부** 싣는다(실측 확인).
       // 예전에는 output 만 읽고 나머지를 버려서, 할당 영수증의 `usage` 를 채울 수
       // 없었다 — 스키마가 non-null 일 때 입력·출력 둘 다를 요구하기 때문이다.
       usage?: {
@@ -2980,7 +3000,7 @@ const runClaudeTurn = async (
         // this exact native terminal. Neither receipt asserts external quiescence.
         terminalSucceeded = completedResult;
         const resultShape = ev as { subtype?: unknown; num_turns?: unknown };
-        // A zeroed result that names a typed startup refusal (session_held_by_background, cwd_unavailable, ...) is that
+        // A zeroed result that names a typed startup refusal (session_held_by_background, cwd_unavailable,...) is that
         // refusal, never a missing conversation: the stored binding stays (flow audit AD-2). Only a zero-turn error with
         // no typed cause keeps the measured "No conversation found" meaning.
         const startupRefusal = claudeStartupRefusal(ev as unknown as Record<string, unknown>);
@@ -3202,7 +3222,7 @@ const runClaudeTurn = async (
          * The CLI refused to start and named why (claudeStartupRefusal): nothing ran, no model request was made, and the
          * stored session is not missing. It used to read as "conversation missing" (any zero-turn resume error): the binding
          * was deleted and a fresh session started, so a session still held by its previous process
-         * (session_held_by_background) split into two conversations (flow audit 2026-10-18 AD-2). The binding stays and the
+         * (session_held_by_background) split into two conversations (flow a review-18 AD-2). The binding stays and the
          * refusal is returned typed, pre-dispatch, with the CLI's reason as its provider code.
          */
         broken = true;

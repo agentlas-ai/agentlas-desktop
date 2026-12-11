@@ -99,7 +99,7 @@ export function ConversationListButton({ item, active, locale, onOpen, onRemove,
   return (
     <div className={styles.conversationRow} data-unavailable={unavailable ? "true" : "false"}>
       <button type="button" className={`${styles.taskButton} ${styles.sessionButton} ${oneRunCometHostClass}`} data-active={active ? "true" : "false"} data-plain={plain ? "true" : undefined} data-one-running={spinning ? "true" : "false"} title={roomTitle} onClick={() => onOpen(item.id)} aria-current={active ? "page" : undefined} {...buttonProps}>
-        {isGroup ? <span className={styles.sessionGroupAvatar} data-faces={plain ? "group" : undefined} aria-label={roomTitle}>
+        {isGroup && plain ? <span className={styles.sessionAgentTag} aria-label={locale === "ko" ? "에이전트 단톡" : "Agent group chat"}>[Agent]</span> : isGroup ? <span className={styles.sessionGroupAvatar} data-faces={plain ? "group" : undefined} aria-label={roomTitle}>
           {showOne && <OneAgentPortrait status="quiet" label={oneName} tone={oneAvatarTone} size="small" />}
           {groupMembers.slice(0, showOne ? 2 : 3).map((groupMember) => (
             <OneAgentPortrait key={groupMember.installedAgentId} status={groupMember.archivedAt ? "locked" : groupMember.statusKind} label={groupMember.displayName} tone={groupMember.icon} agent={groupMember.agent} size="small" />

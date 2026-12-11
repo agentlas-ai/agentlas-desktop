@@ -1,5 +1,5 @@
 import { isAutoMessageGoalId } from "../../shared/auto-goal";
-import { isLeadRoomChat, routeLeadRoomOwnerMessage, routeLeadRoomPeerMessage } from "../one/room-lead-runtime";
+import { isLeadRoomChat, isMarkedLeadRoom, roomOwnerPermission, routeLeadRoomOwnerMessage, routeLeadRoomPeerMessage } from "../one/room-lead-runtime";
 import { assertAgentChatWritable } from "../one/personal-agent-rooms";
 import { generatedVideoAccountKey } from "./generated-video-receipts";
 import { createHostVideoCustody } from "./host-video-custody";
@@ -536,7 +536,7 @@ function nextObservableSequence(record: RunRecord): number {
 }
 
 /**
- * The wire form of one live partial, or null when it brings nothing new (perf review 2026-10-17, R-03).
+ * The wire form of one live partial, or null when it brings nothing new (perf review, R-03).
  *
  * A partial's `text` is the accumulated answer of its stream. The run's own answer already went out as `delta` +
  * `textLen`; a teammate's (agentId) went out whole on every frame, so a 10 KB answer cost about 1.25 MB of IPC and
@@ -668,7 +668,7 @@ export function authoritativeOnePermission(
   // An explicit read is still honored: it can only narrow. The Desktop
   // recovery turn, team reports and Agent Mail send read without a mode,
   // and intent promotion to "task" turned each into write (P17 replay
-  // 2026-10-16: two recovery turns ran write under a read-only chip).
+  //: two recovery turns ran write under a read-only chip).
   return requestedPermission === "read" ? "read" : auto;
 }
 
@@ -705,7 +705,7 @@ const NATIVE_OWNER_RECOVERY_PREFIX = "native-owner:";
 /** invocation_current_turn_steers code of an uncertain owner text the owner took back into the composer. */
 const OWNER_RECOVERY_RETURNED_CODE = "owner_recovery_returned";
 
-/** A waiting Goal refused this run and parked its relay (start(): deferSystemRelay with originRunId = the run id). */
+/** A waiting Goal refused this run and parked its relay (start: deferSystemRelay with originRunId = the run id). */
 function relayParkedForRun(runId: string): boolean {
   try {
     return Boolean(getDb().prepare("SELECT 1 FROM deferred_system_relays WHERE origin_run_id = ? LIMIT 1").get(runId));
@@ -797,7 +797,7 @@ function ownerStopWithdrawalCause(row: DurableQueuedSteer): "run-stopped" | "goa
 /**
  * A host-written turn (promptOrigin "system": a teammate's room note, a relay) steered into a One teammate session never
  * lifts it above the cap that session was started with (one_team_dispatches.delegation_permission "write" = a session the
- * AGI started from a model-written brief, 2026-10-20 audit). The cap is the session's, not the sender's, so it is applied
+ * AGI started from a model-written brief, audit). The cap is the session's, not the sender's, so it is applied
  * here for every steer path: room_say once queued its text into such a session as "full". The owner's own turns keep the
  * owner's choice, and a session with no cap is unchanged. A store that cannot answer because it is locked refuses the
  * steer (the callers retry a lock) instead of guessing "uncapped".
@@ -824,11 +824,11 @@ function steerRequestUnderSessionCap<T extends McpInvocationRequest>(request: T)
 /**
  * The run's user-message cursor INCLUDING its own prompt row (ID-1). invoke_started.latestUserMessageRowId is read before
  * the run writes the owner's prompt row (mcp/client.ts persistUserMessage runs after the durable start), so for 34 of 44
- * owner-bound runs since 2026-10-14 the cursor was below the run's own prompt, and a Goal resume after a restart read the
+ * owner-bound runs since the cursor was below the run's own prompt, and a Goal resume after a restart read the
  * owner's own prompt as a newer direction (Yotube run_d627367a 10-14 00:25Z and 05:32Z: newer_user_direction, then a
  * fresh-context retry). Recorded on invoke_prompt_bound once the row exists: the prompt row when no other owner message
  * landed between the start cursor and it, else the start cursor unchanged. invoke_started keeps its admission-time value,
- * so desktop-recovery-admission (owner-run automatic recovery) reads exactly what it read before.
+ * so desktop-recovery-admission reads exactly what it read before.
  */
 export function promptBoundUserCursor(chatId: string, runId: string, promptMessageId: string): { latestUserMessageRowId?: number } {
   try {
@@ -851,7 +851,7 @@ export function promptBoundUserCursor(chatId: string, runId: string, promptMessa
 /**
  * An owner message that changes an ongoing Goal's targets becomes a Goal revision (applied at the next stop).
  * Asynchronous: never delays or refuses the turn. Every review — answered, unanswered or skipped — leaves a machine
- * reasonCode in the run ledger; silence was how the owner's target restatements disappeared (2026-09-24).
+ * reasonCode in the run ledger; silence was how the owner's target restatements disappeared.
  * One review for every way an owner message enters (D2): a turn's own prompt (start), a direction typed into a running
  * turn (steerCurrentTurn, nativeOwnerText: Desktop, the background service, the phone), and a queued direction whose
  * start failed and was kept as the owner's message. Only the start path reviewed before: production Yotube 10-13..10-18,
@@ -873,7 +873,7 @@ function reviewOwnerDirectionForGoal(input: { runId: string; chatId: string; goa
       console.warn(`[goal-amendment] review unanswered goal=${goalId} reason=${review.reasonCode}`);
       // The message still steers this turn and the Goal stays unchanged. No room notice:
       // the judge being down is an internal state the owner cannot act on (13 identical
-      // notices in the Youtube room, 2026-10-10). The coded review event below is the
+      // notices in the Youtube room,). The coded review event below is the
       // durable receipt; the Goal panel still shows the current conditions.
     }
     tryRecordRunEvent({ runId, chatId, kind: "goal_owner_amendment_reviewed", payload: {
@@ -1098,7 +1098,7 @@ function exactOneInvocationParticipants(
    * 명단을 만드는 판단은 shared/one-team-preflight.ts 에 있다 — 부수효과가 없어
    * 게이트가 실제로 불러 볼 수 있고, "Hub 좌석이 섞여도 명단이 무효가 되지
    * 않는다"는 계약을 동작으로 검사한다. 여기 인라인으로 있던 동안 그 계약이
-   * 깨졌고 문장 대조 게이트는 전부 초록이었다(인수 실측 2026-08-26).
+   * 깨졌고 문장 대조 게이트는 전부 초록이었다(인수 실측).
    *
    * 팀과 Hub 좌석은 이 명단에 오르지 않는다: 못박을 로컬 설치본 버전이 없기
    * 때문이며, 실행기에는 taskForceTargets / borrowAgents 로 따로 실린다.
@@ -1531,11 +1531,11 @@ function ownerStoppedGoalAfterAnswer(chatId: string, sourceMessageId: string): b
 }
 
 /**
- * Owner 2026-10-14: termination is the model's judgment on its goal tree ("종료를 모델이 직접판단하는거아님? 그게 골 트리
+ * Owner: termination is the model's judgment on its goal tree ("종료를 모델이 직접판단하는거아님? 그게 골 트리
  * 구조인데"), and the host checks outcomes, not mid-run tool-call settlement ("작업마다 정산하지말고 … 업로드된걸 보면 되지").
  * A finite Goal whose model declared completion closes here unless the verifier returned a positive "failed" verdict:
  * verification that could not run, threw, or stayed inconclusive no longer loops the Goal. The Yotube Goal looped from
- * 2026-10-13 23:07Z (owner "현 상태 수용하고 종결") through 1.3.33 on verification_unavailable.
+ * 23:07Z through 1.3.33 on verification_unavailable.
  */
 function closeGoalOnModelJudgment(goalId: string, reason: string): boolean {
   if (getChatGoalRevision(goalId)?.lifecycle !== "finite") return false;
@@ -1556,7 +1556,7 @@ function closeGoalOnModelJudgment(goalId: string, reason: string): boolean {
  * The chat is still held by earlier work. The outward code stays invocation_cleanup_pending (the send queue and the
  * renderer key on it); the cause names the holder, and recordStartRefusalCause stores it as causeCode. Nine different
  * checks used to throw the same bare error, and one swallowed the fence's own error: the owner's message after a restart
- * was refused with no recorded reason (W7 2026-10-17, copy taken while the Yotube Goal turn was running).
+ * was refused with no recorded reason (W7, copy taken while the Yotube Goal turn was running).
  */
 function cleanupPending(holder: string, cause?: unknown): Error {
   return Object.assign(new Error("invocation_cleanup_pending"),
@@ -2287,7 +2287,7 @@ export class InvocationService {
     } catch { /* Diagnostics cannot replace the original error or prevent cleanup. */ }
   }
 
-  /** The no-start ledger keeps its outward code; this typed run event keeps the cause. Production 1.3.47 (2026-10-16):
+  /** The no-start ledger keeps its outward code; this typed run event keeps the cause. Production 1.3.47 :
    * the daemon wrapped a Main checkpoint refusal as runtime_turn_unsettled and its console is not persisted.
    * Machine identifiers only: phase, host kind, ledger code, checkpoint kind, cause codes. One event per error. */
   private recordStartRefusalCause(runId: string, chatId: string, error: unknown, context: { phase: string; reasonCode?: string; startBoundaryCrossed?: boolean }): void {
@@ -2627,7 +2627,7 @@ export class InvocationService {
   }
 
   /**
-   * Release the lease of a run that has ended here. A release the store refuses (a lock past busy_timeout, 2026-10-18 "database is
+   * Release the lease of a run that has ended here. A release the store refuses (a lock past busy_timeout, "database is
    * locked") used to be swallowed with a warning: the row stayed 'active' for this process, which then read the chat as running for
    * good (processLeasedChatIds), queued directions polled for it forever, every new start was refused
    * invocation_chat_owned_by_other_run, and only a restart repaired it. The refused release is kept and retried with backoff (and
@@ -2704,11 +2704,11 @@ export class InvocationService {
     this.processLeaseWaits.set(chatId, timer);
   }
 
-  /** 오너가 보낸 요청이 이 대화에서 차례를 기다린다 — 자동 재개는 그 뒤로 미룬다. */
+  /** 사용자가 보낸 요청이 이 대화에서 차례를 기다린다 — 자동 재개는 그 뒤로 미룬다. */
   hasQueuedOwnerRequest(chatId: string): boolean {
     if (this.steerQueues.get(chatId)?.length) return true;
     // The owner's request is reserved (invoke:run) before One's preflight judges run. A host resume that started
-    // in that window took the chat and the owner's start was refused: Thread Marketing 2026-10-04, preflight at
+    // in that window took the chat and the owner's start was refused: Thread Marketing, preflight at
     // 05:00:15.5Z, sweep resume at 05:00:17.8Z, "could not start" at 05:00:20.5Z. Bounded in time so a pending
     // row left by a crashed process cannot hold a Goal back.
     try {
@@ -2927,7 +2927,7 @@ export class InvocationService {
   /**
    * Owner directions a turn never took (current-turn rows still `queued`) whose run is no longer live anywhere: the app
    * closed or crashed before the run's own end could carry them, or an older version left them (D5). An owner stop ends
-   * them rejected owner_control_run_stopped (production chat 89bc5018: two rows queued since 2026-10-10, run cancelled by
+   * them rejected owner_control_run_stopped (production chat 89bc5018: two rows queued since, run cancelled by
    * the owner at 23:54:22Z). Any other end (closing the app, an update restart, a crash, a failure) carries them as the
    * chat's next turn (carried-owner-followups.ts), which the recovery below starts like any queued direction. A run
    * whose lease is still held by a process is left to that process; a run with no receipt is left as it is.
@@ -3067,7 +3067,7 @@ export class InvocationService {
         if (releaseQueuedSteerRecoveryHold(row.id, "original-run-start-uncertain")) row = getDurableQueuedSteer(row.id)!;
       }
       if (row.recoveryState === "held") {
-        // A held relay One wrote to a teammate has no owner to decide on it: measured 2026-10-12, two such rows sat
+        // A held relay One wrote to a teammate has no owner to decide on it: measured, two such rows sat
         // for days after their run ended in a browser-login wait without a receipt. Once that run's lease is released
         // and an hour has passed, close it; the Goal re-derives what still needs saying. Owner-written ones stay held.
         // An idle-chat direction (steerFromOwner) names the run it planned as its "original": no start ever made that run an owner
@@ -3291,7 +3291,7 @@ export class InvocationService {
         const decision = decideInvocationAdmission({
           ...durableAdmission,
           decision: "rejected",
-          // ★2026-09-23 — 실제 거절 코드를 남긴다. 고정 사유만 남기면 화면이 구체 문구
+          // ★ — 실제 거절 코드를 남긴다. 고정 사유만 남기면 화면이 구체 문구
           //   (예산 소진·정리 중·앱 종료 중…)를 원리적으로 고를 수 없었다. 식별자 모양일 때만
           //   쓴다(사용자 내용은 원장에 들어가지 않는다). 아니면 예전 고정 사유.
           reasonCode,
@@ -3408,7 +3408,7 @@ export class InvocationService {
       ...requestWithoutMainContext
     } = incoming;
     // A Goal Main admitted for an earlier background-service turn of this chat follows that turn; once it ended the room is
-    // not bound to it any more (2026-10-15: both team rooms stayed bound to Goals whose runs had failed).
+    // not bound to it any more (: both team rooms stayed bound to Goals whose runs had failed).
     if (!backgroundObservation && invocationProcessOwner().ownerKind !== "daemon") {
       try { followDaemonTurnGoalOfChat(req.chatId); } catch (error) { console.warn("[invocation] service-turn Goal could not be settled:", error); }
     }
@@ -3427,7 +3427,7 @@ export class InvocationService {
     if (!backgroundObservation && !chat.goalId) {
       // A `blocked` contract is a live goal too (it asked the owner a question, or a hard stop parked it): the
 
-      // (2026-09-28) unbound through two owner messages while its goal waited for exactly that answer.
+      //  unbound through two owner messages while its goal waited for exactly that answer.
       const orphan = getDb().prepare(
         "SELECT goal_id FROM chat_goal_contracts WHERE chat_id = ? AND status IN ('active','blocked') ORDER BY updated_at DESC LIMIT 1",
       ).get(chat.id) as { goal_id: string } | undefined;
@@ -3444,7 +3444,7 @@ export class InvocationService {
     }
     // The owner's answer to the Goal's own host card is a typed decision (long-run/goal-owner-card-decision.ts). "Stop here and
     // summarize" ends the Goal now, whatever a judge or verifier could say: this turn then runs as an ordinary turn of the
-    // room and writes the summary once, and no automatic Goal is admitted from it. Finance validation 2026-10-28: the choice
+    // room and writes the summary once, and no automatic Goal is admitted from it. Finance validation: the choice
     // reopened the Goal as words, its summary was verified inconclusive and the same card came back three times.
     let ownerCardStoppedGoalId: string | null = null;
     let ownerCardHeldGoal = false;
@@ -3490,7 +3490,7 @@ export class InvocationService {
     // Exactly the shapes those two channels start with (mobile-bridge/authority.ts, telegram/connect.ts): the binding
     // plus that channel's own execution surface (and Telegram's surface text) and nothing else — no company work, graph
     // or recovery custody.
-    // Owner intake (owner-intake.ts): a phone message into a Work room ("mobile" binding) is the owner's too — it was refused
+    // Owner intake: a phone message into a Work room ("mobile" binding) is the owner's too — it was refused
     // goal_explicit_resume_required on a paused Goal while the One room's phone message ran.
     const ownerSurface = ownerMessageSurface(req, workspaceBinding, executionContext);
     const ownerRemoteTurn = ownerSurface === "mobile" || ownerSurface === "mobile-one" || ownerSurface === "telegram-one";
@@ -3566,7 +3566,7 @@ export class InvocationService {
     };
     if (requestedOneMode) {
       /*
-       * ★오너 결정 2026-08-20 — One 잠금해제. 예전에는 모든 일반 One 턴을
+       * ★제품 결정 — One 잠금해제. 예전에는 모든 일반 One 턴을
        * solo_locked + local-only 로 강등해 One 이 Work 의 기능(라우팅·워크포스·
        * 파이프라인)을 쓸 수 없었다. One 은 최고권한자다: Work 대화와 같은 실행
        * 계약을 그대로 받는다. 경계는 정적 강등이 아니라 행동 시점 승인
@@ -3610,7 +3610,7 @@ export class InvocationService {
     const controller = nativeController ?? new AbortController();
     const startedAt = new Date().toISOString();
     /*
-     * ★청구가 실패하면 **예약을 반드시 풀어 준다** (오너 기기 로그 실측 2026-09-07:
+     * ★청구가 실패하면 **예약을 반드시 풀어 준다** (사용자 기기 로그 실측:
      *   `Error: One team preflight Task binding changed`).
      *
      * 이 호출은 try/catch 없이 던지고 있었다. 그러면 실행은 시작도 못 했는데 제안은
@@ -3642,7 +3642,7 @@ export class InvocationService {
         throw new Error("One team preflight run binding changed");
       }
       /*
-       * ★수리 2026-08-25 — 화면이 보여준 팀이 실행에 실리게.
+       * ★수리 — 화면이 보여준 팀이 실행에 실리게.
        * 예전에는 `borrowAgents: []` 가 하드코딩이고 hubMode 가 workforce 가
        * 아니면 무조건 local-only 였다. 그래서 사람이 단톡방에 앉힌 Hub 대여
        * 좌석은 실행 페이로드에 실릴 통로 자체가 없었다(실측: 좌석 2명,
@@ -3753,7 +3753,7 @@ export class InvocationService {
     let oneContextParts: OneContextPart[] | undefined;
     let oneMachineTurnContext: string | undefined;
     // A teammate in a One room does its piece and answers One. One's persona, the owner's One profile and the approved One
-    // memory are One's own; a teammate re-reading them every turn only costs input (production 2026-10-12: the Motiondirector
+    // memory are One's own; a teammate re-reading them every turn only costs input (production: the Motiondirector
     // room turns carried "You are One … Identity: Hope" and ended with the owner's progress-bar instruction).
     let roomTeammateTurn = false;
     if (requestedOneMode) {
@@ -3925,7 +3925,7 @@ export class InvocationService {
     const resultFolder = executionCwd;
     // The attachment grant is bound to the owner's exact text. A team run executes the proposal's prompt, which
     // prepends standing-staff preferences when a member has a handover note or style (production 1.3.47,
-    // 2026-10-16: every room turn with a file was refused before start, runtime_turn_unsettled).
+    //: every room turn with a file was refused before start, runtime_turn_unsettled).
     const oneAttachmentPrompt = preparedOneTeamPreflight ? preparedOneTeamPreflight.userAuthoredPrompt : invocationRequest.userPrompt;
     const claimedOneAttachments = requestedOneAttachmentRef
       ? (yield oneStartCheckpoint("attachments.claim", { ref: requestedOneAttachmentRef, chatId: chat.id, userPrompt: oneAttachmentPrompt, runId, resultFolder, teamProposalId: preparedOneTeamPreflight?.proposalId ?? null }, () => claimOneAttachments({
@@ -3996,7 +3996,7 @@ export class InvocationService {
     if (effectObservation && runReq.permissions !== "read") throw new Error("effect_observation_must_be_read_only");
     // The owner's reply to the Goal's own question is the resume, however short it is ("승인"): soak 1.2.50,
 
-    // goal_owner_answer_required from 2026-09-28 11:51Z until a manual resume the next day.
+    // goal_owner_answer_required from 11:51Z until a manual resume the next day.
     const reopen = boundGoal ? stoppedGoalMessageReopens(boundGoal, runReq.taskIntent) : { reopens: false, ownerAnswer: false };
     const ownerAnswersGoalQuestion = reopen.ownerAnswer;
     // A host continuation or retry may wait between turns without a pending
@@ -4005,7 +4005,7 @@ export class InvocationService {
     /*
      * A Goal the sweep has just queued for its next continuation (retry due) has no turn running yet. The owner's task
      * message takes that turn: it was refused goal_episode_admission_stale (the producer is admitted only while the Goal
-     * is running) and the owner's message failed in 3 s (W7 2026-10-17, YouTube room, the owner wrote while the sweep's
+     * is running) and the owner's message failed in 3 s (W7, YouTube room, the owner wrote while the sweep's
      * retry had queued the Goal). The chat still runs one turn at a time; the sweep's continuation, if it comes later,
      * finds the chat busy and schedules its next retry.
      */
@@ -4101,7 +4101,7 @@ export class InvocationService {
     // and only then turns the held final into an error. That reply arrives as a durable message
     // identity, not as streamed partial text, so partialText stays empty — and the run used to
     // append a second, false "failed before it could finish a reply" notice under it
-    // (2026-10-04, verify-one-improvement-proof-producer failed-worker scenario).
+    // (, verify-one-improvement-proof-producer failed-worker scenario).
     let durableAssistantReplyBound = false;
     /*
      * Host-level safety net: one decision for the failure of an owner turn, taken at the one place the failure
@@ -4173,10 +4173,10 @@ export class InvocationService {
       return ownerFailure;
     };
     // `errorCode` is the run's own terminal code. A cause inside the app (shared/run-failure-cause.ts) is reported as
-    // "app-failed", never as a needs-owner ask: the owner has nothing to do (Yotube 2026-10-17, goal_episode_admission_missing).
+    // "app-failed", never as a needs-owner ask: the owner has nothing to do (Yotube, goal_episode_admission_missing).
     // `failure` is the run's error event when it has one: its typed provider failure (quota, rate limit, sign-in, refusal, an
     // unfinished provider turn) is worded by shared/run-failure-notice.ts, and is the provider's outcome, never an app problem
-    // (F51, 2026-10-21: a turn blocked by the provider's content safety filters read "The run failed …" + "App problem").
+    // (F51,: a turn blocked by the provider's content safety filters read "The run failed …" + "App problem").
     // `delivery` is the host's fact that this failed attempt sent nothing to a model, where the throwing site knows it (the error event's
     // turnDelivery, or runnerRefusedBeforeDispatch); the run ledger's attempt rows say the same for the rest (turn-placement.ts).
     /*
@@ -4223,7 +4223,7 @@ export class InvocationService {
         || record.steeringInterruptRequested || isOwnerGoalStopCause(abortReason)) return;
       try {
         // An internal failure is never worded from its code or its exception (shared/owner-failure-class.ts): the host's decision
-        // carries the one plain line (recovering / uncertain / exhausted ...). External failures take the existing wording below.
+        // carries the one plain line (recovering / uncertain / exhausted...). External failures take the existing wording below.
         if (ownerFailure && (ownerFailure.action === "recover" || ownerFailure.action === "say") && ownerFailure.line && ownerFailure.plan !== "background") {
           const latestLine = listChatMessages(chat.id, 20).filter((entry) => entry.role === "assistant").at(-1);
           if (latestLine?.text !== ownerFailure.line) {
@@ -4236,7 +4236,7 @@ export class InvocationService {
         // The notice is a reply bubble under the owner's own message, so it is written in the language that message was
         // written in; the app language is the fallback (a host-started turn has no owner words). The phone and the
         // desktop sent locale "en" for every turn of the Korean-speaking owner while the room spoke Korean (YouTube
-        // 2026-10-28: "올리라고" was answered "The run failed ..."). One shared rule with the phone's own reading of host
+        //: "올리라고" was answered "The run failed..."). One shared rule with the phone's own reading of host
         // text (shared/owner-visible-activity-text.ts inferOwnerLocale): a Hangul character, never a word list.
         const locale = runReq.promptOrigin === "system" ? pickLocale(runReq)
           : inferOwnerLocale(runReq.oneUserAuthoredPrompt ?? runReq.userPrompt, pickLocale(runReq));
@@ -4711,7 +4711,7 @@ export class InvocationService {
        * The project-derived id is the workforce roster's continuity key, not a per-conversation Goal.
        * A second goalMode chat in the same project re-used the first chat's long run (rootChatId = the
        * first chat), so pausing from the second chat failed goal_control_scope_mismatch (isolated live
-       * run 2026-09-25). Same rule as chats:setGoalMode: a new Goal whose derived id already has a run
+       * run). Same rule as chats:setGoalMode: a new Goal whose derived id already has a run
        * owned by another conversation gets its own id.
        */
       projectionGoalId = freshGoalIdForChat(projectionGoalId, chat.id);
@@ -4722,7 +4722,7 @@ export class InvocationService {
          * Bind the chat BEFORE the ledger row is created: ensureGoalLongRun finds its root chat through
          * chats.goal_id. Binding afterwards created a long run with rootChatId null, and the first usage
          * receipt then failed long_run_usage_anchor_mismatch, killing the turn as
-         * mcp-runtime-config-unavailable (isolated live run 2026-09-24, goalMode Work chat without a task).
+         * mcp-runtime-config-unavailable (isolated live run, goalMode Work chat without a task).
          */
         if (objective) setChatGoalBinding(chat.id, projectionGoalId);
         if (!objective || !ensureGoalLedgerGoal({
@@ -4741,7 +4741,7 @@ export class InvocationService {
            * 그런데 화면의 목표 칩·완료 판정·"껐다 켜면 이어가기"는 **그 계약**을 본다.
            * 그래서 칩은 뜨는데 닫을 대상도 이어갈 대상도 없었다.
            *
-           * 실측(오너 설치본 v1.1.8, QA 격리 재현 둘 다 같은 모양):
+           * 실측:
            *   goal:auto-message:…  계약 있음 · 실행 있음 → 33초 만에 completed 로 닫힘
            *   goal:desktop:…       계약 **없음** · 실행 있음 → 영원히 안 닫힘
            * 그 저장소에서 목표가 완료된 적은 한 번도 없었다(completed 0).
@@ -4780,7 +4780,7 @@ export class InvocationService {
     // A Desktop Goal turn is admitted only while its Goal is running (admitGoalProducer). Host continuations make it
     // running (or queued, confirmed right after start) before they start, and a pending wait was superseded above;
     // only an owner message may resume a Goal that waits for the owner or a scheduled retry. A system turn arriving
-    // then (a One relay drained after the Goal's turn asked the owner a question: Youtube launch 2026-10-10 07:00Z,
+    // then (a One relay drained after the Goal's turn asked the owner a question: Youtube launch 07:00Z,
     // run 7f8c7a55) spent 37 s of model calls and failed goal_episode_admission_missing. Refuse it before any call.
     // A turn the background service hosts did not supersede the Goal's pending wait (above) and never takes the Goal's episode, so
     // a wait that is still pending is simply not in its way: the turn runs beside it as an ordinary one.
@@ -4791,7 +4791,7 @@ export class InvocationService {
       && ["waiting_tool", "blocked", "waiting_user"].includes(goalLongRun.status)) {
       /*
        * The refusal stands, but a relay is a teammate's work handed back or a room follow-up for One: dropping it lost
-       * that work for good (group room 8f3e09ee, 1.3.4, 2026-10-12). Park it with the cause; the chat's next real turn
+       * that work for good (group room 8f3e09ee, 1.3.4,). Park it with the cause; the chat's next real turn
        * carries it as context. Host continuations (task turns) are not relays and are not parked.
        */
       if (invocationRequest.oneMode && invocationRequest.taskIntent === "conversation") {
@@ -4841,7 +4841,7 @@ export class InvocationService {
       record.automaticGoalId = goalLongRun.goalId;
       // A Goal whose canonical rows disagree (a closed contract on a live ledger row, a revision bound elsewhere) cannot
       // own this turn's Stop custody. That used to throw here, after the durable receipt, and refuse every owner message
-      // in the chat for good (no-dead-end sweep 2026-10-25). The message runs as an ordinary turn instead; the Goal keeps
+      // in the chat for good (no-dead-end sweep). The message runs as an ordinary turn instead; the Goal keeps
       // its rows untouched and the turn's own Stop stays unconditional (it aborts this run's controller).
       if (goalLongRun.rootChatId === chat.id) {
         try {
@@ -4868,7 +4868,7 @@ export class InvocationService {
     let goalControllerAttemptSettled = false;
     /*
      * The orchestrator's runtime-selected event can arrive before the automatic Goal is admitted
-     * (the admission judgment runs inside the pre-execution hook, ~9s in the 2026-09-24 isolated run).
+     * (the admission judgment runs inside the pre-execution hook, ~9s in the isolated run).
      * Binding only on that event left every first-turn Goal without a controller attempt, so its
      * checkpoint could never mint settled effects and blocked
      * after turn one — even a read-only "2+2" One goal. Remember the selection and bind once the
@@ -4900,12 +4900,12 @@ export class InvocationService {
     /*
      * A fresh explicit Goal (goal chip or goalMode turn) had no revision until a later sweep adopted the owner's
      * recorded turn, so its first controller attempt carried no revision and the first verification always ended
-     * verification_goal_revision_unbound (live 2026-09-25). Adopt the same recorded grant — this turn's
+     * verification_goal_revision_unbound (live). Adopt the same recorded grant — this turn's
      * invoke_started + invoke_prompt_bound are durable by now — before the producer admission is captured and before the
      * attempt is stamped. Adopting after the capture made a LATER owner turn on a Goal without a revision (a paused
      * explicit Goal from before da35c424, resumed by the owner's message) fail goal_episode_admission_stale, then
      * goal_episode_admission_missing: the adoption moved the run version under the captured custody, and only the Goal's
-     * own first turn is exempt from that (W7 2026-10-17, YouTube room, on 1.3.63 and 1.3.64 alike).
+     * own first turn is exempt from that (W7, YouTube room, on 1.3.63 and 1.3.64 alike).
      */
     const adoptRecordedExplicitGrant = (): void => {
       if (!goalLongRun || (executionContext && !(ownerRemoteTurn && record.ownerLease?.ownerKind !== "daemon")) || getChatGoalRevision(goalLongRun.goalId)) return;
@@ -5025,7 +5025,7 @@ export class InvocationService {
       goalInvocationProjection?.settleOpenWorkers(completed);
     };
     /*
-     * 권한 승격 표식(오너 결정 2026-08-25) — 읽기 전용 실행이 쓰기를 만나 표식을 냈는가.
+     * 권한 승격 표식 — 읽기 전용 실행이 쓰기를 만나 표식을 냈는가.
      * 표식은 본문에서 지워지고, 완주한 뒤 그 대화 안 승인칩으로 "전체 액세스로
      * 진행할까요?"를 묻는다. 대화가 붙은 사용자 실행에서만 — 사이트/모바일 경계와
      * 헤드리스(사전 부여) 경로는 기존 결정 그대로 둔다.
@@ -5037,7 +5037,7 @@ export class InvocationService {
      * 조건이 `permissions === "read"` 였다. 그런데 사람이 실제로 막히는 자리는 그것만이
      * 아니다: 쓰기 권한 실행에서도 작업 폴더 밖 경로는 거부되고, 그때 화면에는 "승인할 사람이
      * 붙어 있지 않습니다"라는 문장과 기계 코드 한 줄만 남았다 — **채팅 앞에 사람이 앉아
-     * 있는데도**, 권한을 올릴 버튼 하나 없이(QA 실측 2026-09-07).
+     * 있는데도**, 권한을 올릴 버튼 하나 없이(QA 실측).
      *
      * 이미 full 인 실행은 더 올릴 것이 없으므로 제외한다. 승격 자체는 여전히 사람이 칩에
      * 답해야 일어나고, 무응답은 기존 계약대로 거부로 닫힌다.
@@ -5204,7 +5204,7 @@ export class InvocationService {
         }
         /*
          * A goal-chip Goal gets its ledger row from the client DURING its first turn (after runtime selection:
-         * live 2026-09-25, row 12 s after invoke_started), so that turn had no controller attempt and no revision and its
+         * live, row 12 s after invoke_started), so that turn had no controller attempt and no revision and its
          * first verification was always verification_goal_revision_unbound. Bind as soon as the row exists.
          */
         if (!goalLongRun && projectionGoalId && lastControllerSelection && !goalControllerAttemptId && !goalControllerAttemptSettled
@@ -5232,7 +5232,7 @@ export class InvocationService {
           && (event.kind === "final" || event.kind === "partial")
           && typeof event.text === "string"
           && (hasPermissionEscalationMarker(event.text)
-            // Measured 2026-09-24: the model wrote the marker as its last line, but the final event text
+            // Measured: the model wrote the marker as its last line, but the final event text
             // is built from the stripped durable copy — no chip was ever offered. The client carries the fact.
             || (event.kind === "final" && event.permissionEscalationMarkerForVerification === true))
         ) {
@@ -5331,7 +5331,7 @@ export class InvocationService {
           // A team turn whose workers did not all verify ends on an error that still carries the synthesis's question
           // to the owner (mcp/client.ts runBoundTaskForceInvocation re-emits the held final as kind "error"). The card is
           // in the transcript and answerable, so the turn waits for the owner exactly like a final question: its Goal is
-          // held, not re-woken. Measured 2026-10-25 (HMG Work room, 1.3.89): every turn there ended
+          // held, not re-woken. Measured (HMG Work room, 1.3.89): every turn there ended
           // task-force-verification-failed, a question was never registered, and the Goal resumed 30-80 s after each
           // card, keeping the chat busy for 20+ minutes at a time; no answer receipt was ever recorded in that chat.
           record.pendingQuestion = true;
@@ -5427,7 +5427,7 @@ export class InvocationService {
           if (!ownerChat) throw new Error("artifact_owner_missing");
           /*
            * ★A surface that cannot be persisted is one result card, not the turn.
-           *   Since 6bdbab38 (2026-09-12) persistence runs before publication, and a
+           *   Since 6bdbab38  persistence runs before publication, and a
            *   manifest it cannot serialize/validate threw straight out of the sink —
            *   the runtime then reported invoke-threw and the whole run failed, where
            *   the projection contract below says a bad surface degrades to a
@@ -5618,7 +5618,7 @@ export class InvocationService {
           && event.text.trim()
           // One's quiet reply on a host-started review or check-in is deliberately not saved (dots parity): its
           // durable record is the one_quiet_reply run event, not a transcript row. Treating it as a lost result
-          // failed every quiet turn and retried the review until its attempts ran out (QA 2026-10-04).
+          // failed every quiet turn and retried the review until its attempts ran out (QA).
           && !isHostQuietReply(hostNoticePurpose, event.text)
         ) {
           // A native/IO failure can occur between model completion and the transcript write. Never publish or ledger a
@@ -5965,12 +5965,12 @@ export class InvocationService {
         // revision (applied at the next stop). Asynchronous: never delays or
         // refuses this turn. Every review — answered, unanswered or skipped —
         // leaves a machine reasonCode in the run ledger; silence was how the
-        // owner's target restatements disappeared (2026-09-24).
+        // owner's target restatements disappeared.
         const amendmentGoalId = projectionGoalId ?? boundGoal?.goalId ?? null;
         if (amendmentGoalId && chat.kind === "user" && ["one", "work"].includes(chat.originSurface ?? "")
           && runReq.promptOrigin !== "system") {
           reviewOwnerDirectionForGoal({ runId, chatId: chat.id, goalId: amendmentGoalId, sourceMessageId,
-            // The owner's phone or Telegram message is the owner's direction for the room's Goal too (owner intake).
+            // The owner's phone or Telegram message is the owner's direction for the room's Goal too.
             notReviewed: ownerRemoteTurn && !runReq.planMode ? null
               : !localUserTurn ? "not_local_user_turn" : ownerDirectionReviewSkip(runReq, runWorkspaceBinding, executionContext) });
         }
@@ -5980,7 +5980,7 @@ export class InvocationService {
           // exact Goal while this turn is preparing. No provider dispatch may
           // follow a failed resume transaction.
           // `detail` names the check that failed (or the thrown error): the refusal used to keep only the coarse reason,
-          // and the owner's message after a restart failed "목표 상태가 방금 바뀌어" with no recorded cause (W7 2026-10-17).
+          // and the owner's message after a restart failed "목표 상태가 방금 바뀌어" with no recorded cause (W7).
           const stall: { reason: "state-changed" | "revision" | "attempt-live" | "budget" | "contract" | "not-ready" | "claimed-wait" | "effect-boundary-uncertain"; detail?: string } = { reason: "state-changed" };
           const refuse = (detail: string) => { stall.detail = detail; return null; };
           try {
@@ -5992,7 +5992,7 @@ export class InvocationService {
               if (!current) return refuse("goal_run_missing");
               // CAS on the LATEST version: any host event (sweep re-stamp, accounting, a wait note) moves the version, and
               // refusing on that refused the owner's message with "the Goal just changed state" (no-dead-end sweep
-              // 2026-10-25). The message still resumes only a Goal that is stopped now; one another turn took (running) or
+              //). The message still resumes only a Goal that is stopped now; one another turn took (running) or
               // that ended runs this message as an ordinary turn below.
               if (!["paused", "blocked", "waiting_tool", "queued"].includes(current.status)) return refuse(`status:${stoppedGoalReactivation!.status}>${current.status}`);
               if (getChat(chat.id)?.goalId !== current.goalId || current.rootChatId !== chat.id) return refuse("chat_goal_binding_changed");
@@ -6018,7 +6018,7 @@ export class InvocationService {
                   previousStatus: current.status } });
               stall.reason = "contract";
               // An explicit Goal defined without a contract row (chats:defineGoal) is not a Goal that "just changed
-              // state": refusing it repeated forever, for every owner message (production 2026-10-24, X Marketing room).
+              // state": refusing it repeated forever, for every owner message (production, X Marketing room).
               // Write its contract from its own ledger row first; an automatic Goal always has one from its admission.
               if (!isAutoMessageGoalId(current.goalId)) ensureExplicitGoalContract(getDb(), current.goalId);
               const contractChanged = getDb().prepare(`UPDATE chat_goal_contracts
@@ -6083,7 +6083,7 @@ export class InvocationService {
             record.longRunProjection = undefined;
             projectionGoalId = null;
             // The owner's message is never refused because the Goal could not be resumed (it was, forever, for a Goal
-            // missing a contract row: X Marketing room 2026-10-24; and for a version race: W7 2026-10-17). It runs now as an
+            // missing a contract row: X Marketing room; and for a version race: W7). It runs now as an
             // ordinary turn of this chat; the Goal keeps its state and the chip still resumes it. The machine cause stays in
             // goal_reactivation_refused and in the notice code; no automatic replay of the Goal's old attempt happens.
             const ko = "목표는 지금 상태 그대로 두고, 이 메시지는 일반 대화로 바로 처리합니다. 목표를 이어가려면 목표 칩에서 재개하세요.";
@@ -6111,9 +6111,9 @@ export class InvocationService {
             runReq.promptOrigin === "system" || runReq.planMode || chat.kind === "division" || controller.signal.aborted || hostRecoveryOf(runReq) !== null) return;
         // Goal custody is Desktop-only: this process cannot admit a Goal controller (producerAdmission stays
         // null), so a Goal admitted mid-turn would have its first dispatch refused with goal_episode_admission_missing.
-        // The turn stays ordinary and finishes here, but its intake must not be dropped: production 2026-10-11 10:08Z (run
+        // The turn stays ordinary and finishes here, but its intake must not be dropped: production 10:08Z (run
         // 97164057-c169-4868-89c0-53ebd22e9c8f, room chat 8f3e09ee-0ab7-4d6b-aa0a-8ae7d5e96549, 1.2.96) lost a recurring
-        // "every day ... upload" brief here, so no One chat could ever become a continuous Goal. Classify off the critical path
+        // "every day... upload" brief here, so no One chat could ever become a continuous Goal. Classify off the critical path
         // with Desktop's own resolver; a Goal-bound message goes to Main (which owns Goal custody), or leaves a durable marker
         // when Main is away. Once the chat holds a live Goal, ownerTurnStartsOnDesktop routes its next turn to Desktop.
         // Agentlas 2.0 a session with no project cannot hold a Goal (the composer's Goal row is off there and says why), so its
@@ -6195,7 +6195,7 @@ export class InvocationService {
            *
            * Date.parse(null) 은 NaN 이고 setTimeout(fn, NaN) 은 **즉시** 실행된다. 그래서
            * 이 줄은 무제한 목표를 시작하자마자 취소해 버린다 — 상한을 푸는 변경에서 가장
-           * 조용히 반대로 도는 자리다(오너 지시 2026-09-08 주기·시간 무제한).
+           * 조용히 반대로 도는 자리다.
            */
         } catch {
           tryRecordRunEvent({ runId, chatId: chat.id, kind: "automatic_goal_binding_failed", payload: { sourceMessageId } });
@@ -6247,7 +6247,7 @@ export class InvocationService {
           // The client names the chat's bound Goal whatever its state. A Goal that is not running (paused, blocked,
           // waiting) is not this turn's episode: the owner's conversational message, or a message whose resume could not
           // apply, runs as an ordinary turn. Binding it here re-attached the stopped Goal and refused the dispatch with
-          // goal_episode_admission_missing ("App problem") for every such message (no-dead-end sweep 2026-10-25).
+          // goal_episode_admission_missing ("App problem") for every such message (no-dead-end sweep).
           if (goalId && !goalControllerAttemptId) {
             const named = getLongRunByGoalId(goalId);
             // A turn hosted by the background service holds no producer custody and never will (the Goal's own episodes run on
@@ -6479,8 +6479,8 @@ export class InvocationService {
          * The verdict is read from the runner's own final text. The final *event* no longer carries
          * the marker: the client's universal sink derives its text from the durable copy, and the
          * durable copy has every protocol line stripped (stripStrayProtocolTokens) — so from the
-         * first observation (2026-09-23) every One/Work look ended effect_observation_marker_missing
-         * although the model wrote a valid marker (session transcript, 2026-09-24). The automation
+         * first observation  every One/Work look ended effect_observation_marker_missing
+         * although the model wrote a valid marker (session transcript,). The automation
          * path already read result.finalText and settled.
          */
         if (effectObservation && effectObservationParsed?.status !== "reported" && typeof result.finalText === "string") {
@@ -6493,7 +6493,7 @@ export class InvocationService {
          * A failed goal pass stopped the loop with the goal still open (quota, auth, refusal, exhausted
          * transient). Its stop reason and reset time go into the long-run ledger with a scheduled retry;
          * nothing else in this turn may claim completion or register a wait on top of it. Before
-         * 2026-09-24 the stop was set in the client and read nowhere, so the reset time died there.
+         * the stop was set in the client and read nowhere, so the reset time died there.
          */
         if (result.goalPassStop && !executionContext && !controller.signal.aborted
           && goalLongRun && result.goalPassStop.goalId === goalLongRun.goalId) {
@@ -6611,11 +6611,11 @@ export class InvocationService {
             if (!finiteTimerEndsTurn) {
               const latest = current ? getLongRun(current.id) : null;
               if (latest?.status === "running") transitionLongRun({ runId: latest.id, to: "blocked", actorKind: "host", reason });
-              // The generic code hides the cause (owner DB 2026-10-04: 39 refusals in an hour, all generic).
+              // The generic code hides the cause.
               tryRecordFailureEvent({ runId, chatId: chat.id, source: "invoke", errorCode: reason,
                 errorMessage: unknownCause ? `${reason}: ${unknownCause}` : reason });
               // Say what was refused and what the owner can do — the old sentence ("Review the requested subject
-              // and the execution state") named neither (2026-09-27).
+              // and the execution state") named neither.
               const message = pickLocale(runReq) === "ko"
                 ? "대기 조건을 확인하지 못했습니다. 확인은 백그라운드에서 처리하며 가능한 다음 작업을 계속합니다."
                 : "The wait condition is unconfirmed. Its check runs in the background while the next available work continues.";
@@ -6679,7 +6679,7 @@ export class InvocationService {
             if (quietFirstQuestionClose) {
               // closed above: nothing to hold or schedule
             } else if (record.pendingQuestion) {
-              // The turn asked the owner: this Goal waits for the answer (owner 2026-10-20 "답오기전에 해당작업 보류하며 다른
+              // The turn asked the owner: this Goal waits for the answer (the product rule "답오기전에 해당작업 보류하며 다른
               // 작업은 진행"). It is held, not scheduled: nothing wakes it to ask the same card again, and its Work project's
               // provider stays free for the owner's other conversations. The answer (any owner message here) reopens it, and the
               // blocked-goal sweep releases it when the owner answered where a Goal cannot reopen (the phone, Telegram).
@@ -6693,9 +6693,9 @@ export class InvocationService {
               }
             } else if (!result.goalEpisodeYield && result.goalHostWakeRequested?.goalId === turnGoalId) {
               // The turn ended with safe work left on this finite Goal: the host wakes the next episode itself (spaced
-              // follow-up → blocked-goal sweep). No automation owns it any more (owner 2026-10-20: a Goal continuation is
+              // follow-up → blocked-goal sweep). No automation owns it any more (the product rule: a Goal continuation is
               // not a graph). An enabled "Goal continuation" row used to own this step; 4 of the 5 on the owner's store
-              // had next_run_at NULL and woke nobody (production 1.3.11, Yotube 2026-10-12: 45 minutes in waiting_tool).
+              // had next_run_at NULL and woke nobody (production 1.3.11, Yotube: 45 minutes in waiting_tool).
               transitionLongRun({ runId: current.id, to: "waiting_tool", actorKind: "host", reason: GOAL_CONTINUATION_HOST_WAKE });
               this.scheduleGoalContinuation(current.goalId, record, GOAL_CONTINUATION_HOST_WAKE);
             } else {
@@ -6909,7 +6909,7 @@ export class InvocationService {
               record.nativeGoalEpisodePending = false;
               this.pendingGoalVerifications.delete(runId);
               this.publishActiveChats();
-              // 검증을 기다리며 줄 선 오너 요청은 지금 바로 돈다(스윕의 옛 목표 재개보다 먼저).
+              // 검증을 기다리며 줄 선 사용자 요청은 지금 바로 돈다(스윕의 옛 목표 재개보다 먼저).
               this.drainSteerQueue(record.chatId);
               if (record.automaticGoalDeadline) clearTimeout(record.automaticGoalDeadline);
               this.settleAutomaticGoalInterruption(record);
@@ -6981,7 +6981,7 @@ export class InvocationService {
                 ? folderGone ? workingFolderMissingMessage(pickLocale(runReq))
                   : hostInternalFailureMessage(pickLocale(runReq), forecastAppResend(getDb(), runId, { hostInternalFailure: true })) : rawMessage };
         let message = safeFailure.message;
-        // Same safety net as the sink: the catch-all is where an untyped throw (TypeError ...) becomes the owner's failure text.
+        // Same safety net as the sink: the catch-all is where an untyped throw (TypeError...) becomes the owner's failure text.
         if (!record.background && !runReq.agentAppMode) {
           const hostDecision = decideHostFailure({ terminalKind: terminalDisposition.terminalKind, code: safeFailure.code, delivery: turnProvedNotDispatched ? "not-dispatched" : undefined,
             failure: { code: safeFailure.code, message: rawMessage }, thrown: error });
@@ -7043,7 +7043,7 @@ export class InvocationService {
             chatId: runReq.chatId,
             agentId: record.actualAgentId,
             payload: { resultFolder: record.resultFolder, errorCode: safeFailure.code, errorMessage: message,
-              // Measured 2026-09-28 (isolated app, before): a turn cut by app quit landed here as
+              // Measured (isolated app, before): a turn cut by app quit landed here as
               // invoke-threw with no cause, so it read as a crash. Keep Main's own stop marker.
               ...(controller.signal.aborted && controller.signal.reason instanceof Error
                 && invocationHostStopCause(controller.signal.reason.message)
@@ -7132,8 +7132,8 @@ export class InvocationService {
       })))))).catch((error: unknown) => {
         console.warn("[invocation] execution cleanup failed:", error);
         // The inner chain settles the slot in its own finally. Still registered here means a lifetime wrapper rejected
-        // before that chain was attached (or its finally threw first): start() already returned, so settle and
-        // publish here or the chat stays "running" and refuses every later start (independent review 2026-10-04).
+        // before that chain was attached (or its finally threw first): start already returned, so settle and
+        // publish here or the chat stays "running" and refuses every later start (independent review).
         if (this.activeRuns.has(runId)) this.releaseUndispatchedStart(runId, runReq.chatId, error, startBoundary.cleanups ?? [], record);
       }).finally(() => lifetime.afterSettled(async () => {
         videoDrained = true;
@@ -7203,7 +7203,7 @@ export class InvocationService {
   /**
    * A failure after the durable start receipt that the runner's own terminal settlement will never see: a synchronous
    * throw before the completion chain was assigned (the caller gets the error), or a lifetime wrapper rejecting before
-   * the inner chain was attached (start() already returned, so `settledRecord` is published). Live 2026-10-04 (TPA
+   * the inner chain was attached (start already returned, so `settledRecord` is published). Live (TPA
    * study, update-like restart): one "database is locked" here left the chat refusing every retry with
    * chat_invocation_active until the app was reopened. Undo what the start acquired, record the terminal fact once,
    * and release the slot.
@@ -7312,7 +7312,7 @@ export class InvocationService {
       } else if (!record.executionContext && getChat(record.chatId)?.goalId) return false;
       return true;
     };
-    // start()'s run-id gate (runtime/run-id.ts) takes only a strict UUID; a prefixed id was claimed durably and then refused every time.
+    // start's run-id gate (runtime/run-id.ts) takes only a strict UUID; a prefixed id was claimed durably and then refused every time.
     const successorRunId = randomUUID();
     if (!claimInvocationBrowserLoginWait({ wait: parked.durable, prerequisite: parked.handle.prerequisite,
       ownerEpoch: desktopAppInstanceId(), successorInvocationId: successorRunId, isCurrent: current })) return;
@@ -7470,23 +7470,23 @@ export class InvocationService {
       if (pendingBlockedGoalRetry(run.id)) return;
       // Every follow-up of the same reason doubles its spacing (30 s, 1 min, 2 min … 6 h) until the owner speaks or
       // uses a Goal control; a time the turn asked for is honoured. A turn that asked to wait and could not register
-      // it completes with nothing started, so it counts across completed turns (the 2026-10-04 Thread Marketing loop:
+      // it completes with nothing started, so it counts across completed turns (the Thread Marketing loop:
       // 39 turns in an hour). Any other reason starts over after a completed turn, so a productive Goal keeps the 30 s
       // step while a failing one backs off. Only the first case was spaced before, and the same loop came back with
-      // another reason: X Marketing 2026-10-05 failed runtime_turn_unsettled every minute for 25 minutes.
+      // another reason: X Marketing failed runtime_turn_unsettled every minute for 25 minutes.
       // A turn whose completion claim the verifier could not judge moved nothing either: it counts the same way, or a verifier that
       // keeps failing would wake a full model turn every 30 s.
       const nothingStarted = reason === "goal_wait_registration_failed" || reason === "verification_unavailable";
       // A turn that ended because its passes stopped doing anything (client goal_idle_pass_yield) completed, yet it
       // is no progress either: its follow-ups count across completed turns too, so the Goal backs off instead of
-      // being woken again after 30 s. Production 2026-10-06, Youtube launch on 1.2.69: after the idle yield the sweep
+      // being woken again after 30 s. Production, Youtube launch on 1.2.69: after the idle yield the sweep
       // resumed the same blocked check 1.5 minutes later, every time.
       const turnRunId = record.request?.runId;
       const idleYield = !nothingStarted && Boolean(turnRunId && getDb().prepare(
         "SELECT 1 FROM run_events WHERE run_id = ? AND kind = 'goal_idle_pass_yield' LIMIT 1").get(turnRunId));
       const followUpReason = idleYield ? "goal_idle_pass_yield" : reason;
       // A turn that ended on an owner question completed too, but until the owner answers nothing can move: count it
-      // across completed turns. Production 1.3.29, Yotube room 2026-10-13 21:09–21:53Z: every follow-up restarted at
+      // across completed turns. Production 1.3.29, Yotube room 21:09–21:53Z: every follow-up restarted at
       // retryIndex 0, so the Goal woke about once a minute and asked the same phone-verification card 8 times.
       const ownerQuestion = followUpReason === "goal_owner_answer_required";
       const ownerSince = (getDb().prepare("SELECT MAX(created_at) AS at FROM chat_messages WHERE chat_id = ? AND role = 'user'")
@@ -7494,7 +7494,7 @@ export class InvocationService {
       const repeats = consecutiveGoalTurnFollowUps(run.id, followUpReason, ownerSince, Date.now(),
         { sinceCompletedTurn: !nothingStarted && !idleYield && !ownerQuestion });
       const plan = goalTurnFollowUpPlan({ repeats, requestedNotBefore: options.requestedNotBefore });
-      // The same move already failed for one machine cause (wake-arbiter.ts, owner 2026-09-24): the follow-up shows the time
+      // The same move already failed for one machine cause (wake-arbiter.ts, the product rule): the follow-up shows the time
       // the sweep will really start it and carries that cause, instead of a 30 s step the arbiter would only defer again.
       const sameCause = sameCauseWakeHold(run.id, record.chatId);
       const held = sameCause && Date.parse(sameCause.retryAt) > Date.parse(plan.nextAt) ? sameCause : null;
@@ -7525,7 +7525,7 @@ export class InvocationService {
   }
 
   /**
-   * 읽기 전용 턴이 표식으로 요청한 권한 승격 — 오너 결정 2026-08-25.
+   * 읽기 전용 턴이 표식으로 요청한 권한 승격 — 제품 결정.
    *
    * "권한이 모자라 실행 불가"는 거절이 아니라 행동 시점 승인칩으로 승격을 묻는다.
    * 기존 승인 한 벌(중재자 → capability_grants 규칙 → 그 대화 안 live 칩)을 그대로
@@ -7575,7 +7575,7 @@ export class InvocationService {
     // exact originating invocation AND its verifier have released ownership.
     await input.record.completion;
     const sourceRunId = input.record.request.runId ?? "";
-    // The owner approved: from here a continuation that does not start is told to the owner with its cause (2026-10-27
+    // The owner approved: from here a continuation that does not start is told to the owner with its cause (
     // 01:31Z and 05:02Z, YouTube room: two approvals ended in goal_waiting_system_start_refused and nothing was said).
     // An owner Stop or Goal control after the approval is itself the owner's answer and stays quiet.
     const refuse = (code: string) => {
@@ -7595,7 +7595,7 @@ export class InvocationService {
       if (this.activeChatIds().includes(input.chatId)) throw Object.assign(new Error("permission_escalation_chat_busy"), { code: "permission_escalation_chat_busy" });
       const successorRunId = randomUUID();
       // The successor start every continuation uses (browser-login too): a rooted predecessor mints a fresh root; a rootless
-      // one (a phone or Telegram turn, a relay) continues rootless on its own surface, as it ran. successor() alone gave a
+      // one (a phone or Telegram turn, a relay) continues rootless on its own surface, as it ran. successor alone gave a
       // rootless source no admission, and the continuation then ran without the source's surface.
       const successorStart = input.record.mainLifetime
         ? input.record.mainLifetime.successorStart(input.chatId, successorRunId) : { admission: undefined };
@@ -7605,7 +7605,7 @@ export class InvocationService {
       const carriesSurface = canResumeInvocationBrowserLoginWait(input.record.executionContext);
       // The read-only turn rested its Goal for the owner's answer (goal_owner_answer_required); the approval is that
       // answer, so the Goal runs again before its continuation starts, exactly as a restored sign-in resumes it. A Goal
-      // the owner paused (owner hold) is never woken here. Only a Goal turn's own Goal (no execution surface) moves.
+      // the owner paused is never woken here. Only a Goal turn's own Goal (no execution surface) moves.
       if (input.goalId && !input.record.executionContext) {
         const goal = getLongRunByGoalId(input.goalId);
         if (goal && !longRunOwnerHold(goal.id) && ["waiting_user", "queued", "waiting_tool"].includes(goal.status)) {
@@ -8204,7 +8204,7 @@ export class InvocationService {
 
   /**
    * Where a queued turn waits: an owner turn goes ahead of host-written (system) turns already queued in the same chat,
-   * keeping the order among owner turns and among system turns. Production 2026-10-18, Yotube room 8f3e09ee: the owner's
+   * keeping the order among owner turns and among system turns. Production, Yotube room 8f3e09ee: the owner's
    * 04:37Z direction was carried at 05:34Z behind a teammate relay queued at 04:44Z; the relay ran first as a read-only
    * turn for 13 minutes and the direction started only at 05:47Z. A head a drain may already have taken is never
    * displaced: only while the chat's run is active (no drain can be pending) may the new turn take the head.
@@ -8218,7 +8218,7 @@ export class InvocationService {
 
   /**
    * When a run ends without the owner stopping it, the owner directions it never dispatched become the chat's next turn
-   * (carried-owner-followups.ts: production 2026-10-17, a team run left the owner's style direction queued for 81
+   * (carried-owner-followups.ts: production, a team run left the owner's style direction queued for 81
    * minutes and then refused it, so it was lost). A stopped run keeps them refused: the stop withdrew the turn
    * (clearQueuedDirectionsForStop settles them owner_control_run_stopped). Closing the app or restarting for an update is
    * not the owner's stop: those directions are carried too, and restart recovery starts the carried turn (D5).
@@ -8399,8 +8399,8 @@ export class InvocationService {
         request.oneMode && request.promptOrigin !== "system" ? QUEUED_ONE_ROOM_INHERITANCE : undefined);
     } catch (error) {
       // A start refused before anything reached a model (a "not ready yet" code, shared/transient-send-refusal.ts, or a locked
-      // store that start() marked refused-before-dispatch) is the owner's direction waiting, not an uncertain dispatch: it used
-      // to be held for recovery with no retry and sat undelivered (no-dead-end sweep 2026-10-25; the drain path already retried
+      // store that start marked refused-before-dispatch) is the owner's direction waiting, not an uncertain dispatch: it used
+      // to be held for recovery with no retry and sat undelivered (no-dead-end sweep; the drain path already retried
       // the same two refusals). It takes the drain queue with backoff under a new run id; a start that may have crossed a
       // provider boundary is not retryable and is held below.
       if (this.queueRefusedIdleSteer(req.chatId, row, runId, error) === "scheduled") {
@@ -8426,7 +8426,7 @@ export class InvocationService {
   }
 
   /**
-   * Owner intake (owner-intake.ts): the one entry for an owner's message from a surface without the Desktop composer's own
+   * Owner intake: the one entry for an owner's message from a surface without the Desktop composer's own
    * send queue (the phone; renderer-send-queue.ts is the composer's). It is never refused for the state of the chat:
    *  - a turn of the chat is running here: the message becomes that turn's queued direction (steer);
    *  - otherwise it starts now; a start refused only because the chat is not free yet (shared/transient-send-refusal.ts:
@@ -8629,7 +8629,7 @@ export class InvocationService {
         return this.durableSteerReceipt(existing);
       }
     }
-    // 목표 턴이 끝나고 검증을 기다리는 동안에도 대화는 아직 "진행 중"이다. 그 사이 오너가 보낸 요청은
+    // 목표 턴이 끝나고 검증을 기다리는 동안에도 대화는 아직 "진행 중"이다. 그 사이 사용자가 보낸 요청은
     // 거절(invocation_cleanup_pending·goal_verification_pending)하지 않고 줄 세워, 검증이 끝나는 즉시 돌린다
     // (Codex 의 Tab 대기열·Claude Code 의 작업 중 입력 대기열과 같은 규칙).
     const active = [...new Map([...this.browserLoginWaitingRuns, ...this.settlingRuns, ...this.activeRuns.entries()])].filter(([, record]) => !record.background).find(([, record]) => record.chatId === req.chatId);
@@ -8786,7 +8786,7 @@ export class InvocationService {
   }
 
   /**
-   * Wire replay for a viewer (perf review 2026-10-17, R-04 / H2).
+   * Wire replay for a viewer (perf review, R-04 / H2).
    *
    * The live texts (the run's answer so far, each teammate's) ride only on an answer the viewer rebuilds from: the first
    * replay (afterOrdinal 0), one it asks to hydrate from (`hydrate`), or one that is not a complete tail. A complete
@@ -8821,7 +8821,7 @@ export class InvocationService {
    * Main-owned recovery receipt; held directions are never replay permission. Lists the held next-turn directions and
    * every uncertain owner text of the chat's running turns (`native-owner:<intent>`, the form returnSteeringRecovery
    * takes), whichever host or source wrote it (D6). Only the daemon's native-owner-text rows used to be listed
-   * (nativeOwnerTextRecovery); a Desktop uncertain row had no exit: production a4f949a6 (Yotube, 2026-10-13 13:51Z,
+   * (nativeOwnerTextRecovery); a Desktop uncertain row had no exit: production a4f949a6 (Yotube, 13:51Z,
    * owner_control_episode_reply_lost) stayed uncertain for five days.
    */
   steeringRecovery(chatId: string): InvocationSteerRecovery[] {
@@ -8881,7 +8881,7 @@ export class InvocationService {
    * The chat's latest run started from the owner's own message (it recorded `origin_user_message`): "the execution
    * choices the chat last ran with" for the owner's next text. latestReceipt can be a host-written turn (a teammate's
    * report turn runs read-only, a Goal continuation), and taking its permission ran the owner's next message read-only:
-   * production 2026-10-18, Yotube room, the 01:45:27Z report turn was read-only and the owner's 01:49:46Z answer to a
+   * production, Yotube room, the 01:45:27Z report turn was read-only and the owner's 01:49:46Z answer to a
    * question card ran with "Bash is disabled for this session", although the Goal it resumed holds full access.
    */
   latestOwnerReceipt(chatId: string): InvocationRunReceipt | null {
@@ -8893,7 +8893,15 @@ export class InvocationService {
         AND COALESCE(json_extract(started.payload_json, '$.background'), 0) != 1
         AND EXISTS (SELECT 1 FROM run_events origin WHERE origin.run_id = started.run_id AND origin.kind = 'origin_user_message')
       ORDER BY started.ts DESC, started.rowid DESC LIMIT 1`).get(chatId) as { run_id: string } | undefined;
-    return this.withSteeringRecovery(row ? getInvocationRunReceipt(row.run_id) : null);
+    const found = this.withSteeringRecovery(row ? getInvocationRunReceipt(row.run_id) : null);
+    if (found) return found;
+    // A group room's chat runs no turn of its own (its members do, in their own sessions), so it has no receipt: what the owner last ran the room with is the room's own memory
+    // of it (one/room-lead-runtime.ts roomOwnerPermission). Without it every "the owner's last permission" fallback read "read" for a room.
+    try {
+      const permission = isMarkedLeadRoom(chatId) ? roomOwnerPermission(chatId) : null;
+      if (permission) return { runId: `room-owner-permission:${chatId}`, chatId, status: "completed", startedAt: "", updatedAt: "", eventCount: 0, executionPermission: permission, ownerAuthored: true } as InvocationRunReceipt;
+    } catch { /* no memory of it: the callers' own default */ }
+    return null;
   }
 
   latestOneSurface(input: { runId: string; chatId: string; taskId: string }) {
@@ -9179,7 +9187,7 @@ export class InvocationService {
     };
     if (record.oneMode && record.actualAgentId) {
       // 사람이 멈춘 실행(중지·Goal 일시정지/삭제)과 방향 전환은 실패가 아니다 — 조직도에 붉은
-      // "실패 · 확인 필요"로 남기지 않는다(2026-09-26 실측: Goal 삭제 직후 좌석이 실패로 표시).
+      // "실패 · 확인 필요"로 남기지 않는다( 실측: Goal 삭제 직후 좌석이 실패로 표시).
       const stopped = isNonFailureInvocationStop(receipt);
       const failed = !stopped && (receipt.status === "failed" || receipt.status === "interrupted");
       const creditBlocked = receipt.errorCode === "insufficient_credits" || /insufficient[_ -]?credits/i.test(receipt.errorMessage || "");
@@ -9288,7 +9296,7 @@ export class InvocationService {
    * (dispatch-1f9ca888) waited behind the leader's run; when the run ended its start threw "database is locked", the drain
    * marked it failed and never ran it, and the leader never read the report. The 1.3.54 store_busy retry covers only the
    * model-call path. A lock is transient, and this start is retried only while it provably sent nothing: a lock in the
-   * drain claim (the CAS rolled back), or a start that refused before dispatch (start() marks it). A start that had
+   * drain claim (the CAS rolled back), or a start that refused before dispatch (start marks it). A start that had
    * already recorded its planned run leaves that id spent and the retry starts a new run. Bounded by
    * STEER_DRAIN_STORE_BUSY_DELAYS_MS; the head keeps its place in the queue meanwhile.
    */
@@ -9301,11 +9309,11 @@ export class InvocationService {
     phase: "claim" | "start", error: unknown): "scheduled" | "exhausted" | "not-retryable" {
     const typed = innermostTypedCode(error) ?? refusalCode(error) ?? null;
     const storeBusy = innermostTypedCode(error) === STORE_BUSY_CODE;
-    // No-dead-end sweep 2026-10-25: a start refused because the chat or its channel was not ready yet (the same codes the
+    // No-dead-end sweep: a start refused because the chat or its channel was not ready yet (the same codes the
     // owner's message queue retries) is retried too, with the message queue's backoff and deadline, instead of ending the
     // owner's direction "failed". A waiting Goal's refusal of a system relay keeps its own parking path below.
-    // The outward code counts too: invocation_cleanup_pending carries its holder (cleanup_other_admission_pending, ...) as the
-    // innermost code, and that refusal held the owner's message for recovery instead of waiting for the chat (owner intake).
+    // The outward code counts too: invocation_cleanup_pending carries its holder (cleanup_other_admission_pending,...) as the
+    // innermost code, and that refusal held the owner's message for recovery instead of waiting for the chat.
     const transient = !storeBusy && typed !== "goal_waiting_system_start_refused"
       && (isTransientSendRefusalCode(typed) || ownerIntakeWaits(error));
     if (!storeBusy && !transient) return "not-retryable";
@@ -9386,8 +9394,8 @@ export class InvocationService {
     this.settleQueuedSteerDurably(next.id, "failed", cause);
     const detail = error instanceof Error ? error.message : String(error);
     const message = storeBusyExhausted && !storeLock ? ownerIntakeHeldNotice(pickLocale(next.request)) : detail;
-    // The queued direction was never a chat message (start() persists it), so a failed start used
-    // to erase the owner's sentence and leave no trace of why (Youtube room, 2026-10-10 08:55).
+    // The queued direction was never a chat message (start persists it), so a failed start used
+    // to erase the owner's sentence and leave no trace of why (Youtube room, 08:55).
     // Log the cause marker with the typed code, keep the sentence as the owner's own turn, and say so briefly.
     console.warn(`[invocation] queued steer failed to start steer=${next.id} chat=${chatId} cause=${cause} code=${code ?? "none"} `
       + `detail=${redactSecrets(detail).replace(/\s+/g, " ").slice(0, 400)}`);
@@ -9425,7 +9433,7 @@ export class InvocationService {
   }
 
   /**
-   * start() parks only One conversation relays (a teammate report, a room follow-up) when a waiting Goal refuses them. A
+   * start parks only One conversation relays (a teammate report, a room follow-up) when a waiting Goal refuses them. A
    * queued host direction of another shape was refused the same way and then dropped: the One supervisor's direction into
    * a room (taskIntent "task", steerFromSupervisor) or a relay into a chat that is not a One chat. It goes to the same
    * deferred store (deferred-system-relays.ts), so the chat's next turn that runs carries it exactly once. Returns true
@@ -9450,7 +9458,7 @@ export class InvocationService {
 
   /**
    * The owner takes a held direction back into the composer (invoke:returnSteeringRecovery). Its text is returned and
-   * the held row retired in ONE transaction, so the composer holds the only copy. Owner 2026-10-18: a held follow-up
+   * the held row retired in ONE transaction, so the composer holds the only copy. Owner: a held follow-up
    * stayed listed forever because only host-written held rows were ever retired; One now puts the text back once
    * (renderer 38f5892d) and this retires the row. Both held forms One lists are accepted: a queued direction held at
    * restart (invocation_steers) and an owner text a native turn could not confirm (`native-owner:<intent>`). It runs on

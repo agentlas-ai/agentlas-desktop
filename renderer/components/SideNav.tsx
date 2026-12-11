@@ -182,7 +182,7 @@ export function SideNav({
       { label: t("nav.localModels"), href: "/local-models", icon: IconCpu },
       /*
        * 프롬프트 스토어는 화면도 번역 문구도 다 있는데 들어가는 문이 없었다
-       * (감사 2026-08-25: 렌더러 전체에서 /prompts 로 가는 링크 0건). 화면을
+       * (a review-25: 렌더러 전체에서 /prompts 로 가는 링크 0건). 화면을
        * 만들어 두고 아무도 못 가는 것은 없는 것과 같다.
        */
       { label: t("nav.prompts"), href: "/prompts", icon: IconFileUp },
@@ -359,7 +359,7 @@ export function SideNav({
             <div
               id="sidenav-hub-search-suggestions"
               className={popupMenu.panelPopover} role="listbox"
-              aria-label={locale === "ko" ? "Hub 자동완성" : "Hub suggestions"}
+              aria-label={locale === "ko" ? "허브 자동완성" : "Hub suggestions"}
               style={{
                 position: "absolute",
                 top: "calc(100% + 6px)",
@@ -377,11 +377,11 @@ export function SideNav({
             >
               {searchLoading && currentSearchSuggestions.length === 0 ? (
                 <div style={{ padding: "10px 9px", fontSize: 11.5, color: "var(--muted-deep)" }}>
-                  {locale === "ko" ? "Hub에서 찾는 중…" : "Searching Hub…"}
+                  {locale === "ko" ? "허브에서 찾는 중…" : "Searching Hub…"}
                 </div>
               ) : currentSearchSuggestions.length === 0 ? (
                 <div style={{ padding: "10px 9px", fontSize: 11.5, color: "var(--muted-deep)" }}>
-                  {locale === "ko" ? "일치하는 Hub 항목이 없습니다." : "No matching Hub items."}
+                  {locale === "ko" ? "일치하는 허브 항목이 없습니다." : "No matching Hub items."}
                 </div>
               ) : (
                 currentSearchSuggestions.map((listing, index) => {

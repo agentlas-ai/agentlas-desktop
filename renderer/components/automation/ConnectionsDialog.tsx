@@ -94,7 +94,7 @@ export function ConnectionsDialog({ automationId, locale, onClose }: {
   useEffect(() => { void load(); }, [load, ownerRevision]);
 
   /*
-   * ★대화상자는 Escape 로 닫혀야 한다 (실측 2026-09-08).
+   * ★대화상자는 Escape 로 닫혀야 한다 (실측).
    *   이 대화상자에는 Escape 처리가 **아예 없었다.** 나가는 길이 뒷배경 클릭과 닫기 단추뿐이라
    *   키보드만 쓰는 사람은 갇힌다. 모달은 어디서나 같은 방법으로 닫혀야 한다.
    */
@@ -210,7 +210,7 @@ export function ConnectionsDialog({ automationId, locale, onClose }: {
 
             {swapped ? (
               <div data-testid="connections-swapped" style={{ fontSize: 12, color: "var(--ink)" }}>
-                {ko ? `바꿨습니다 — ${swapped}` : `Changed — ${swapped}`}
+                {ko ? `바꿨습니다 — ${swapped}` : `Changed: ${swapped}`}
               </div>
             ) : null}
             {refusal ? (
@@ -582,7 +582,7 @@ function AgentSwapSection({ automationId, agents, ko, locale, onOutcome }: {
       ]);
       const rows: Array<{ ref: string; label: string; targetType: "agent" | "firm" | "hub"; targetVersion: string | null }> = [];
       for (const firm of firms) {
-        rows.push({ ref: firm.id, label: `${pickLocalized(firm, locale).name} — CEO`, targetType: "firm", targetVersion: null });
+        rows.push({ ref: firm.id, label: `${pickLocalized(firm, locale).name} (CEO)`, targetType: "firm", targetVersion: null });
       }
       for (const agent of visibleAgents(installed)) {
         rows.push({ ref: agent.id, label: pickLocalized(agent, locale).name, targetType: "agent", targetVersion: null });
@@ -593,7 +593,7 @@ function AgentSwapSection({ automationId, agents, ko, locale, onOutcome }: {
         if (listing.callable !== true || !listing.packageHash) continue;
         rows.push({
           ref: listing.slug,
-          label: `${pickLocalized(listing, locale).name} — Hub`,
+          label: `${pickLocalized(listing, locale).name} (Hub)`,
           targetType: "hub",
           targetVersion: listing.packageHash,
         });
@@ -706,7 +706,7 @@ function AgentSwapSection({ automationId, agents, ko, locale, onOutcome }: {
           {(found[agent.nodeId] ?? []).length ? (
             <div data-testid={`connections-found-${agent.nodeId}`} style={{ display: "grid", gap: 4 }}>
               <span style={{ fontSize: 11, color: "var(--muted-deep)" }}>
-                {ko ? "찾은 것 — 쓰려면 누르세요" : "Found — click to use"}
+                {ko ? "찾은 것 — 쓰려면 누르세요" : "Found: click to use"}
               </span>
               {(found[agent.nodeId] ?? []).map((row) => (
                 <button

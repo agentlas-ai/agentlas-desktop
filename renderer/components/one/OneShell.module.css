@@ -173,7 +173,7 @@
     transform var(--one-motion-panel, 200ms) var(--one-ease-panel, ease);
 }
 
-/* 신호등 옆 상단 여백을 창 손잡이로 쓴다. .rail 의 padding-top 48px 안쪽이라
+/* 신호등 옆 상단 여백을 창 손잡이로 쓴다..rail 의 padding-top 48px 안쪽이라
    내용과 겹치지 않는다. */
 .railDrag {
   position: absolute;
@@ -443,6 +443,39 @@
   color: var(--danger);
 }
 
+/* A group room in the sidebar list: a plain orange tag marks the session kind; its members' faces are on the rows under it. */
+.sessionAgentTag {
+  color: var(--agent-tag-orange, #e8590c);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+:global(:root[data-theme="dark"]) .sessionAgentTag {
+  color: var(--agent-tag-orange, #ff8a3d);
+}
+
+.taskToolbarAgentTag {
+  flex: 0 0 auto;
+  color: var(--agent-tag-orange, #e8590c);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+:global(:root[data-theme="dark"]) .taskToolbarAgentTag {
+  color: var(--agent-tag-orange, #ff8a3d);
+}
+
+.sessionButton:has(> .sessionAgentTag) {
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 40px;
+}
+
 .sessionGroupAvatar {
   position: relative;
   width: 40px;
@@ -710,7 +743,7 @@
 
 /* 가로 flex 다. 예전 6칸 grid 는 사이드바가 열려 앞 두 칸(사이드바 단추·구분선)이 display:none
    이어도 빈 칸 사이 간격 24px 을 그대로 먹어, 결과 패널을 연 440px 대화 열에서 제목이
-   "Thread Mar…" 로 일찍 잘렸다(오너 1.2.41). flex 는 사라진 자식의 간격을 세지 않는다. */
+   "Thread Mar…" 로 일찍 잘렸다. flex 는 사라진 자식의 간격을 세지 않는다. */
 .taskToolbar {
   position: relative;
   height: 64px;
@@ -799,7 +832,7 @@
   align-items: center;
   gap: 12px;
   overflow: hidden;
-  /* .taskToolbar 는 titlebar-nodrag 라 상단 바 전체가 드래그 불가였다. 버튼이
+  /*.taskToolbar 는 titlebar-nodrag 라 상단 바 전체가 드래그 불가였다. 버튼이
      없는 가운데 칸만 다시 드래그 영역으로 돌려 창을 잡을 수 있게 한다. */
   -webkit-app-region: drag;
 }
@@ -1579,7 +1612,7 @@
 
 .decisionInline {
   /* 불투명한 흰 바탕은 상수가 아니라 테마 토큰으로 낸다 — 상수 흰색 위에 테마
-     글자색(--ink)이 오면 다크에서 흰 상자 + 흰 글자가 된다(오너 실사용 2026-09-07). */
+     글자색(--ink)이 오면 다크에서 흰 상자 + 흰 글자가 된다. */
   position: relative;
   width: min(var(--one-composer-width, 720px), 100%);
   margin: 0 auto 7px;
@@ -1921,13 +1954,14 @@
 }
 
 .composerDock {
-  --one-composer-width: 720px;
+  /* The composer, the strip above it and the words under it share the message column's 760px edges. */
+  --one-composer-width: 760px;
   box-sizing: border-box;
   position: relative;
   z-index: 30;
   flex: 0 0 auto;
   width: 100%;
-  padding: 10px 24px 12px;
+  padding: 12px 28px 16px;
   pointer-events: none;
   background: var(--paper);
   border-top: 1px solid var(--paper-edge);
@@ -1935,7 +1969,7 @@
 
 .steeringQueue {
   /* 불투명한 흰 바탕은 상수가 아니라 테마 토큰으로 낸다 — 상수 흰색 위에 테마
-     글자색(--ink)이 오면 다크에서 흰 상자 + 흰 글자가 된다(오너 실사용 2026-09-07). */
+     글자색(--ink)이 오면 다크에서 흰 상자 + 흰 글자가 된다. */
   width: min(var(--one-composer-width, 720px), 100%);
   min-height: 38px;
   display: grid;
@@ -2137,7 +2171,7 @@
   scrollbar-width: thin;
 }
 
-/* A square tile per attachment inside the composer (owner 2026-10-14, the Codex composer). */
+/* A square tile per attachment inside the composer. */
 .composer[data-has-files="true"] {
   grid-template-rows: auto minmax(30px, auto) minmax(32px, auto);
   grid-template-areas:
@@ -2239,7 +2273,7 @@
   min-height: 120px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  /* 툴바 행은 내용 높이만큼 자란다 — 고정 높이면 그보다 큰 툴바가 위로 넘쳐 입력 줄을 덮는다(오너 2026-10-25). */
+  /* 툴바 행은 내용 높이만큼 자란다 — 고정 높이면 그보다 큰 툴바가 위로 넘쳐 입력 줄을 덮는다. */
   grid-template-rows: minmax(50px, auto) minmax(38px, auto);
   grid-template-areas:
     "input input"
@@ -2478,7 +2512,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  /* 하단 툴바는 어떤 폭에서도 한 줄이다. 줄을 꺾으면 칩 묶음이 툴바 행보다 커져 입력 줄을 덮었다(오너 2026-10-25,
+  /* 하단 툴바는 어떤 폭에서도 한 줄이다. 줄을 꺾으면 칩 묶음이 툴바 행보다 커져 입력 줄을 덮었다(the product rule,
      방 "Yotube": 자리표시자 위에 + 와 AGI 가 앉았다). 넘치면 useToolbarFit 이 아래 [data-fit] 단계로 칩 글자를 접는다. */
   flex-wrap: nowrap;
   overflow: visible;
@@ -2566,7 +2600,7 @@
   cursor: pointer;
 }
 /* 글자 칩은 줄어들며 뭉개지지 않는다 — 넘치면 글자째로 아이콘이 된다(위 [data-fit] 단계). 글자는 150px 에서 말줄임한다.
-   옛 규칙(오너 1.2.41: 칩이 숨은 가로 스크롤 밖으로 밀려 "Full acces" 로 잘림)은 줄어드는 칩으로 막았지만, 그러면 넘침을
+   옛 규칙은 줄어드는 칩으로 막았지만, 그러면 넘침을
    잴 수 없어 접기가 늦다. 이제 넘치면 권한 칩은 2 단계에서 아이콘이 되고, 가로 밀기는 전부 아이콘이 된 뒤의 마지막 보루다. */
 .composerChip { flex: 0 0 auto; min-width: 0; }
 .composerChip > svg { flex: 0 0 auto; }
@@ -3178,7 +3212,7 @@
 
 /* 조직 탭에서는 조직 행 자체가 받은편지함이고, 헤더의 검색이 사람·대화·기록을 모두
    훑으므로 두 번째 내비게이션은 같은 계층을 겹쳐 보일 뿐이다 — 그래서 숨긴다.
-   ★ 단 세션 탭에서는 이 셋이 목록 그 자체다 (2026-08-24). 스코프 없이 숨기면
+   ★ 단 세션 탭에서는 이 셋이 목록 그 자체다. 스코프 없이 숨기면
      세션 목록이 DOM 에는 다 있는데 화면에는 0크기로 아무것도 안 보인다 — 실제로
      그렇게 나갔고, 웹 재동기 실렌더 검증에서 잡혔다. "있는가"와 "보이는가"는
      다른 질문이다. */
@@ -3451,9 +3485,9 @@
 }
 
 /*
- * 홈 기록 열 접기 (오너 결정 2026-08-25 "다 접힌 상태").
+ * 홈 기록 열 접기.
  * 접힘 폭은 0이 아니라 44px — 펴기 버튼이 들어갈 자리다. 폭 0으로 숨기면 다시 열 길이
- * 사라진다. 열 폭은 .body 의 3번째 트랙이고 transition 이 이미 걸려 있어 그대로 미끄러진다.
+ * 사라진다. 열 폭은.body 의 3번째 트랙이고 transition 이 이미 걸려 있어 그대로 미끄러진다.
  */
 .homeHistoryRailCollapsed {
   position: relative;
@@ -3527,7 +3561,7 @@
 }
 
 /*
- * ★ 그룹 채팅에서는 **말풍선은 이름 아래로** (오너 지적 2026-08-24).
+ * ★ 그룹 채팅에서는 **말풍선은 이름 아래로**.
  *
  * 위 규칙이 답변 줄을 가로 배치로 만든다. 일반 채팅은 자식이 말풍선 하나뿐이라 문제가
  * 없는데, 그룹 채팅에는 그 앞에 화자 줄(아바타·이름·시각)이 하나 더 들어간다. 그래서
@@ -3554,12 +3588,12 @@
   --paper: var(--white);
   --paper-2: var(--paper-3);
   --paper-edge: var(--paper-edge-strong);
-  /* --ink local override removed — it would reference itself (colour migration 2026-09-05) */
+  /* --ink local override removed — it would reference itself (colour migration) */
   --ink-soft: var(--muted-deep);
   --accent-soft: var(--info-soft);
 }
 
-/* 차트·시각물이 든 답은 말풍선이 없다(오너 2026-09-29 "챗창에 경계선 없게") — Claude 처럼 차트가 대화
+/* 차트·시각물이 든 답은 말풍선이 없다 — Claude 처럼 차트가 대화
    바탕 위에 바로 놓인다. 글자 왼쪽 선은 차트 왼쪽 선과 같다. 시각물이 없는 답은 위 말풍선 그대로. */
 .message[data-role="assistant"] .messageBody[data-one-visual-answer="true"]:not([data-doc="true"]) {
   /* 말풍선은 글 길이만큼 줄어든다 — 짧은 한 줄 + 차트면 차트가 기본 300px 로 쪼그라들었다(실측). 열 전체를 쓴다. */
@@ -3584,12 +3618,12 @@
   background: var(--black);
   color: var(--white);
   /* 본문 렌더러는 문단·목록에 인라인으로 var(--ink) 를 박는다. 인라인은 클래스를 이기므로
-     위의 color:var(--white) 만으로는 검은 말풍선 안에서 글자가 검게 남는다(오너 지적 2026-08-23).
+     위의 color:var(--white) 만으로는 검은 말풍선 안에서 글자가 검게 남는다.
      변수 자체를 이 말풍선 안에서 뒤집어 모든 자손이 함께 밝아지게 한다. */
   --ink: var(--white);
   --ink-soft: var(--white-soft);
   --hairline: 1px solid rgba(255, 255, 255, .16);
-  /* ★ 2026-08-24 실측: 본문은 `--ink` 가 아니라 **`--design-ink`** 로 칠해진다
+  /* ★ 실측: 본문은 `--ink` 가 아니라 **`--design-ink`** 로 칠해진다
      (.design-output-surface { color: var(--design-ink) }). 그 토큰은 최상위에서
      `--design-ink: var(--ink)` 로 **한 번 계산되어 굳기 때문에**, 여기서 `--ink` 만
      뒤집으면 본문은 여전히 최상위의 검은 값(var(--ink))을 쓴다 — 검은 말풍선에 검은 글자다.
@@ -3601,7 +3635,7 @@
   --design-line: rgba(255, 255, 255, .18);
   --design-line-2: rgba(255, 255, 255, .24);
   --output-surface-ink: var(--white);
-  /* ★ 2026-09-08 실측: 글자만 뒤집고 **바닥은 안 뒤집었다**.
+  /* ★ 실측: 글자만 뒤집고 **바닥은 안 뒤집었다**.
      위에서 --design-ink 를 흰색으로 바꿨는데 --design-panel 계열은 최상위의 밝은 값
      (var(--paper) = #ffffff)으로 남아 있었다. 그래서 이 검은 말풍선 안에 산출물 표면이
      들어오면 **흰 상자에 흰 글자**가 된다 — playwright 로 잰 대비비가 1.00 이었다
@@ -3616,6 +3650,9 @@
   --design-panel: rgba(255, 255, 255, .07);
   --design-panel-muted: rgba(255, 255, 255, .11);
 }
+
+/* Links keep the moss accent (#6b6e52) otherwise, about 2.9:1 on the black bubble. */
+.message[data-role="user"] .messageBody :global(a) { color: var(--white); text-decoration: underline; text-underline-offset: 2px; }
 
 .messageBody > :global(div) {
   font-size: 13.5px !important;
@@ -3751,7 +3788,7 @@
   .composer { min-height: 94px; }
 }
 
-/* 문서형 답변 — 계획서·PRD·보고서는 대화 흐름 안에서 렌더된 문서 카드로 보인다(오너 지시 2026-08-23). */
+/* 문서형 답변 — 계획서·PRD·보고서는 대화 흐름 안에서 렌더된 문서 카드로 보인다. */
 .messageBody[data-doc="true"] {
   max-width: min(820px, 100%);
   margin-top: 6px;
@@ -4329,7 +4366,7 @@
   opacity: .75;
 }
 
-/* 칸마다 자기 입력창 — 대화 하나에 입력창 하나(오너 결정 2026-08-24). */
+/* 칸마다 자기 입력창 — 대화 하나에 입력창 하나. */
 .splitPaneComposer {
   flex: 0 0 auto;
   display: flex;
@@ -4473,11 +4510,11 @@
 }
 
 /* ===========================================================================
- * 모션 시스템 — 한 벌의 토큰 (오너 지적 2026-08-25
+ * 모션 시스템 — 한 벌의 토큰 (사용자 지적
  *   "클로드 브라우저 봐봐, 저렇게 스무스하게. 사이드바 보여주는 곳들이 전부
  *    움직여줘야 함. 렌더링 품질.")
  *
- * 지속시간·이징을 바꾸는 자리는 여기 하나다. 각 자리는 var() 로만 쓰고 폴백을
+ * 지속시간·이징을 바꾸는 자리는 여기 하나다. 각 자리는 var 로만 쓰고 폴백을
  * 함께 적어, 이 파일보다 먼저 그려지는 순간에도 값이 비지 않게 한다.
  *
  * 토큰을 0 으로 눌러 "즉시"로 만드는 스위치가 둘 있다. 토큰은 상속되므로 이
@@ -4498,16 +4535,16 @@
  * 눌러 늘리면 내용이 찌그러져 이 재정렬 자체가 사라진다. 대신 비용을 세 겹으로
  * 묶는다 — (a) 드래그 중에는 전환을 아예 끄고(위 1번) (b) 흐르는 시간을 200ms 로
  * 못박고 (c) will-change:width 를 결과 패널이 조작되는 동안에만 건다
- * (OneActivityTimeline.module.css 의 .artifactRail[data-resizing="true"]).
+ * (OneActivityTimeline.module.css 의.artifactRail[data-resizing="true"]).
  * 영구 승격은 비용만 내고 얻는 게 없다. contain 은 일부러 안 쓴다 — 그 패널은
  * 라이브 브라우저·앱 미리보기를 담고, contain:layout 이 그 안의 position:fixed
  * 자식을 가둔다.
  * =========================================================================== */
 /*
- * 토큰은 :root 가 아니라 .body 에 건다. CSS Modules 는 로컬 클래스가 하나도 없는
- * 규칙(`:global(:root){}`)을 거절한다 — 빌드가 통째로 깨진다. .body 는 One 화면의
+ * 토큰은 :root 가 아니라.body 에 건다. CSS Modules 는 로컬 클래스가 하나도 없는
+ * 규칙(`:global(:root){}`)을 거절한다 — 빌드가 통째로 깨진다..body 는 One 화면의
  * 최상위 격자이므로 아래 모든 자리가 상속으로 받는다. 유일한 예외는 포털로 나가는
- * 시트(OneBottomSheet)이고, 거기서는 같은 값을 .layer 에 한 번 더 선언한다.
+ * 시트(OneBottomSheet)이고, 거기서는 같은 값을.layer 에 한 번 더 선언한다.
  */
 .body {
   --one-motion-fast: 120ms;     /* 손잡이·그립처럼 뜨고 지는 어포던스 */
@@ -4519,7 +4556,7 @@
   --one-ease-exit: cubic-bezier(0.4, 0, 1, 1);
 }
 
-/* 스위치 1 — 사람이 끄는 중. (0,2,1) 이라 위 .body(0,1,0)를 확실히 이긴다. */
+/* 스위치 1 — 사람이 끄는 중. (0,2,1) 이라 위.body(0,1,0)를 확실히 이긴다. */
 :global(html[data-one-resizing="true"]) .body {
   --one-motion-fast: 0ms;
   --one-motion-panel: 0ms;
@@ -4542,7 +4579,7 @@
 }
 
 /* --- 홈 기록 열 ------------------------------------------------------------
- * 열 폭(44px ↔ 360px)은 .body 의 grid-template-columns 가 이미 흐른다.
+ * 열 폭(44px ↔ 360px)은.body 의 grid-template-columns 가 이미 흐른다.
  * 다만 접힘 띠와 펼친 열은 서로 다른 조건부 렌더라 내용이 튀어나온다 —
  * 폭이 흐르는 동안 내용도 같이 붙게 페이드를 준다. */
 .homeHistoryRail,
@@ -4579,7 +4616,7 @@
 }
 
 /* --- 모바일 서랍 (≤760px) --------------------------------------------------
- * base 의 .rail 전환 규칙은 소스 앞이라 여기서 다시 쓴다. 웹 전용 동기화
+ * base 의.rail 전환 규칙은 소스 앞이라 여기서 다시 쓴다. 웹 전용 동기화
  * 패치가 이 미디어 블록에 규칙을 덧대므로, 파일 맨 끝에서 덮어야 이긴다
  * (같은 특이도면 뒤에 오는 쪽이 이긴다 — 모바일이 통째로 안 먹던 그 자리). */
 @media (max-width: 760px) {
@@ -4649,7 +4686,7 @@
   pointer-events: auto;
 }
 
-/* 화면 밖에서 오너를 기다리는 대화 — 세션 행의 파란 점(AttentionDot). */
+/* 화면 밖에서 사용자를 기다리는 대화 — 세션 행의 파란 점(AttentionDot). */
 /* 제목 줄은 [제목][점?][경고?][시각] 한 줄이다 — 항목 수가 늘어도 줄바꿈하지 않게 열을 자동으로. */
 .sessionTitleLine:has(.sessionAttentionDot) {
   grid-auto-flow: column;
@@ -4690,9 +4727,15 @@
 .oneRoomMemberNotice > p + p { margin-top: 4px; }
 
 /* 단톡방 대화: 말풍선 사이·답글 사이를 촘촘히. 대화처럼 이어 읽히도록 줄 간격만 줄인다(색·모양은 그대로). */
-.body .messages[data-one-room="true"] { gap: 12px; }
-.body .messages[data-one-room="true"] .message { gap: 3px; }
-.body .messages[data-one-room="true"] .message[data-taskforce="true"][data-role="assistant"] .messageBody { padding: 7px 11px; }
+/* A room reads like a group chat (Muse, Slack): a 32px face, the name and time on one line, the text right under the name, no bubble. */
+.body .messages[data-one-room="true"] { gap: 18px; }
+.body .messages[data-one-room="true"] .message { column-gap: 12px; row-gap: 0; }
+.body .messages[data-one-room="true"] .message[data-taskforce="true"][data-role="assistant"] { grid-template-columns: 32px minmax(0, 1fr); }
+.body .messages[data-one-room="true"] .message[data-taskforce="true"][data-role="assistant"] .messageBody { padding: 0; }
+.body .messages[data-one-room="true"] .messageAvatarSlot { width: 32px; height: 32px; }
+.body .messages[data-one-room="true"] .messageAvatarSlot > :global(*) { zoom: .8; }
+.body .messages[data-one-room="true"] .taskforceMessageMeta { min-height: 20px; margin-bottom: 2px; }
+.body .messages[data-one-room="true"] .taskforceMessageMeta strong { font-size: 13.5px; font-weight: 650; }
 
 /* A send Main never took (one-first-send-outbox): not sent, with a one-tap resend. */
 .firstSendStatus {
@@ -4789,3 +4832,110 @@
 .shell[data-embed="true"] .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shell[data-embed="true"] .composerChip[data-one-composer-trigger]:hover,
 .shell[data-embed="true"] .composerChip[data-one-composer-trigger][aria-expanded="true"] { background: var(--paper-3); color: var(--ink); }
+
+/* The strip above a room's composer: same width and side edges as the composer, spaced like the pill under it, Stop at the far end. */
+.splitPaneNote[data-room-pane-working] {
+  box-sizing: border-box;
+  width: min(var(--one-composer-width, 720px), 100%);
+  margin: 0 auto 8px;
+  padding: 6px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  border-radius: 12px;
+  background: var(--paper-2);
+  line-height: 1.5;
+  pointer-events: auto;
+}
+.splitPaneNote[data-room-pane-working] .splitPaneRailToggle { margin-left: auto; }
+/* Model, effort and permission words under the pill end where the pill's rounded end does, not at its very edge. */
+.shell[data-embed="true"] .composerTools { padding-inline: 12px; }
+
+/* Who is doing what: one line per working member under the strip, on the strip's own edges. */
+.splitPaneLines {
+  box-sizing: border-box;
+  width: min(var(--one-composer-width, 720px), 100%);
+  margin: -2px auto 8px;
+  padding: 0 12px;
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-deep);
+  pointer-events: auto;
+}
+.splitPaneLines li { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.splitPaneLines strong { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.splitPaneLines span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The mark of a room's own line (no speaker): a neutral circle the size of a small portrait, never a character. */
+.roomNoticeMark { width: 40px; height: 40px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--paper-2); color: var(--muted-deep); }
+
+/* ── Conversation look of Claude / Codex ──
+   The answer is text on the page, no bubble; the person's own message is a light grey bubble on the right; reading size 14.5px / 1.65. */
+.message[data-role="assistant"] .messageBody:not([data-doc="true"]) {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.message[data-role="assistant"] .messageBody > :global(div),
+.message[data-role="user"] .messageBody > :global(div) {
+  font-size: 14.5px !important;
+  line-height: 1.65 !important;
+}
+.message[data-role="user"] .messageBody {
+  padding: 9px 15px;
+  border-radius: 18px;
+  background: var(--paper-3);
+  color: var(--ink);
+  --ink: var(--rd-ink, #1f1e1d);
+  --ink-soft: var(--muted-deep);
+  --hairline: 1px solid var(--paper-edge);
+  --design-ink: var(--rd-ink, #1f1e1d);
+  --design-ink-2: var(--muted-deep);
+  --design-muted: var(--muted-deep);
+  --design-faint: var(--muted);
+  --design-line: var(--paper-edge);
+  --design-line-2: var(--paper-edge-strong);
+  --output-surface-ink: var(--rd-ink, #1f1e1d);
+  --design-bg: transparent;
+  --design-panel: var(--paper);
+  --design-panel-muted: var(--paper-2);
+}
+.message[data-role="user"] .messageBody :global(a) { color: var(--accent); }
+:global(:root[data-theme="dark"]) .message[data-role="user"] .messageBody {
+  --ink: #ececea; --design-ink: #ececea; --output-surface-ink: #ececea;
+}
+.message[data-taskforce="true"][data-role="assistant"] .messageBody:not([data-doc="true"]) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+/* The person's own line needs no "나" header (Claude, Codex): its time shows only while the message is pointed at. */
+.body .messages[data-one-room="true"] .message[data-taskforce="true"][data-role="user"] .taskforceMessageMeta { min-height: 0; height: 0; margin: 0; overflow: visible; opacity: 0; transform: translateY(-18px); transition: opacity .12s; }
+.body .messages[data-one-room="true"] .message[data-taskforce="true"][data-role="user"]:hover .taskforceMessageMeta { opacity: 1; }
+
+/* Composer as one box (Claude / Codex): the text on top, a tool row inside the same box — "+" at the left, model and permission next to Send at the right. */
+.shell[data-embed="true"] .composer {
+  --pane-meta-h: 32px; --pane-gap: 2px;
+  --pane-btn-bottom: 8px;
+  padding: 10px 10px 8px;
+  border-radius: 20px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, var(--paper-edge)), 0 6px 20px rgba(15, 18, 20, 0.06), 0 1px 2px rgba(15, 18, 20, 0.04);
+}
+.shell[data-embed="true"] .composer:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 22%, var(--paper-edge)), 0 10px 28px rgba(15, 18, 20, 0.09); }
+.shell[data-embed="true"] .composer textarea,
+.shell[data-embed="true"] .composer textarea:focus {
+  min-height: 28px; padding: 4px 6px; border-radius: 0; background: transparent; box-shadow: none;
+}
+.shell[data-embed="true"] .composerTools { justify-content: flex-end; padding-inline: 40px 46px; }
+/* Running: the mic and the Stop button both sit at the right end, so the words keep clear of both. */
+.shell[data-embed="true"] .composer:has(.composerActions > :nth-child(2)) .composerTools { padding-right: 88px; }
+.shell[data-embed="true"] .composerDock { border-top: 0; }

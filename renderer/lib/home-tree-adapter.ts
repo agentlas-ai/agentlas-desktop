@@ -51,7 +51,7 @@ export function menuTreeRows(rows: readonly HomeTreeRow[]): MenuTreeRow[] {
 
 /** Member rows under one open room: name, and the same dot the Session list gives (needs-attention / running / failed / idle). */
 export function memberChildren(
-  roomChatId: string, list: readonly HomeTreeParticipant[], org: ReadonlyMap<string, OneSessionTreeMember> | null, roomRunning: boolean, locale: "ko" | "en",
+  roomChatId: string, list: readonly HomeTreeParticipant[], org: ReadonlyMap<string, OneSessionTreeMember & { icon?: string }> | null, roomRunning: boolean, locale: "ko" | "en",
 ): OneSessionTreeChild[] {
   return list.map((participant, index) => {
     const member = org?.get(participant.agentId);
@@ -64,6 +64,7 @@ export function memberChildren(
       agentId: participant.agentId,
       name,
       status: member ? oneSessionChildStatus(member, roomRunning) : participant.name === null ? "unavailable" : "idle",
+      face: { tone: member?.icon, seedName: participant.name ?? member?.displayName ?? name },
     };
   });
 }

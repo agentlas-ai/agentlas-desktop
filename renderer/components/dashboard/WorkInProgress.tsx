@@ -2,9 +2,9 @@
 // A chat that waits for the owner carries a red dot and the kind in words; pressing the card opens THAT chat (the old blue dot on the
 // product switcher did "go to the first waiting chat"; this is its replacement, one card per chat).
 // What is read, when (rule: a signal, not a timer on unchanged state):
-//   home.tree()      at open, on a chat / task / project change (one read per 400 ms burst), and a 60 s net while the window is visible
+//   home.tree      at open, on a chat / task / project change (one read per 400 ms burst), and a 60 s net while the window is visible
 //   home.lines(ids)  with each tree read, for the (at most four) cards on screen only
-//   projects.list()  with each tree read, through the shared view cache (names only; a failed read leaves the names out)
+//   projects.list  with each tree read, through the shared view cache (names only; a failed read leaves the names out)
 //   active chats     pushed whole by Main (onActiveChats) + one read at open
 //   waiting / done   from lib/attention.ts (it already holds them; no read here)
 "use client";
@@ -87,9 +87,9 @@ function Card({ row, line, waiting, working, project, ko }: { row: HomeTreeRow; 
   const faces = line?.faces ?? [];
   const visual = row.kind === "work"
     ? <span className={s.tile}><TerminalGlyph /></span>
+    // A group room is marked by the orange [Agent] tag in its title (as in the sidebar), not three overlapped faces that left no room for the name.
     : row.kind === "group"
-      ? <span className={s.faces}>{(faces.length > 0 ? faces.map((f) => ({ id: f.agentId, name: f.name })) : row.agentNames.length > 0 ? row.agentNames.slice(0, 3).map((name) => ({ id: undefined, name })) : [{ id: undefined, name: title }]).slice(0, 3)
-        .map((f, index) => <AgentAvatar key={`${f.id ?? f.name}:${index}`} name={f.name} agentId={f.id} size={28} />)}</span>
+      ? null
       : <AgentAvatar name={row.agentNames[0] || title} agentId={faces[0]?.agentId} size={32} />;
   const open = useCallback(async () => {
     if (waiting && waiting.questions > 0 && !waiting.personalAgentHref) { await openPendingConfirmation({ chatId: row.id }); return; }
@@ -103,7 +103,7 @@ function Card({ row, line, waiting, working, project, ko }: { row: HomeTreeRow; 
       {visual}
       {/* A card is not a label button: its text block is a block box, like the other card-shaped buttons of the app. */}
       <div className={s.wipText}>
-        <b className={s.wipTitle}>{title}</b>
+        <b className={s.wipTitle}>{row.kind === "group" ? <span className={s.agentTag}>[Agent] </span> : null}{title}</b>
         <span className={s.wipSub} data-need={needs ? "true" : "false"}>{sub}</span>
       </div>
       <time className={s.wipTime} dateTime={row.updatedAt}>{relTime(row.updatedAt, ko)}</time>

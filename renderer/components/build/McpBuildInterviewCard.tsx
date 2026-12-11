@@ -23,7 +23,7 @@ function candidateLabel(candidate: McpBuildCandidate, ko: boolean): string {
     "browser-interaction": ["브라우저 조작이 필요한 요청", "The request needs browser interaction"],
     "desktop-interaction": ["데스크탑 조작이 필요한 요청", "The request needs desktop interaction"],
     "workspace-preview": ["로컬 개발 서버 미리보기가 필요한 요청", "The request needs a local development preview"],
-    "agent-routing": ["에이전트·Hub 탐색이 필요한 요청", "The request may need agent or Hub routing"],
+    "agent-routing": ["에이전트·허브 탐색이 필요한 요청", "The request may need agent or Hub routing"],
     "current-web-research": ["최신 웹 조사가 필요한 요청", "The request needs current web research"],
     "repository-work": ["저장소 작업이 포함된 요청", "The request includes repository work"],
     "workspace-files": ["워크스페이스 파일 작업이 필요한 요청", "The request needs workspace file access"],
@@ -63,7 +63,7 @@ export function McpBuildInterviewCard(props: {
   const { plan, ko } = props;
 
   /*
-   * ★대화상자는 Escape 로 닫혀야 한다 (실측 2026-09-08).
+   * ★대화상자는 Escape 로 닫혀야 한다 (실측).
    *   이 카드에는 Escape 처리가 없어 나가는 길이 "취소" 단추뿐이었다.
    */
   useEffect(() => {
@@ -223,7 +223,7 @@ export function McpBuildInterviewCard(props: {
   const altNote = step.alternativeName
     ? ko
       ? `제외 — 대신 이미 포함된 "${step.alternativeName}"을(를) 씁니다`
-      : `Skip — "${step.alternativeName}" is already included instead`
+      : `Skip: "${step.alternativeName}" is already included instead`
     : ko
       ? "이 도구 없이 진행"
       : "Continue without this tool";

@@ -36,6 +36,8 @@ const HOST_CLASS_TITLE: Readonly<Record<string, Title>> = {
   store_busy: { ko: "저장소가 잠시 바쁨", en: "Storage was busy" },
   project_busy: { ko: "프로젝트의 다른 채팅이 실행 중", en: "Another chat in this project is running" },
   provider_connection: { ko: "모델 공급자에 연결하지 못함", en: "Could not reach the model provider" },
+  protocol_unrecognized: { ko: "모델 프로그램의 응답을 이해하지 못함", en: "Could not understand the model program" },
+  local_server_unreachable: { ko: "로컬 모델 서버가 꺼져 있음", en: "The local model server is not running" },
   browser_host_unavailable: { ko: "Agentlas Browser를 쓸 수 없음", en: "Agentlas Browser unavailable" },
   session_reopen: { ko: "이전 세션을 다시 열지 못함", en: "Could not reopen the previous session" },
   working_folder: { ko: "작업 폴더를 쓸 수 없음", en: "Working folder unavailable" },

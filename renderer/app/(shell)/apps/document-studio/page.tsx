@@ -377,7 +377,7 @@ export default function DocumentStudioPage() {
     const prompt = figureCaption.trim();
     if (figureBusy) return;
     if (!prompt) {
-      setError(locale === "en" ? "Write a figure note first — it is the image prompt." : "도표 메모를 먼저 작성하세요 — 그게 이미지 프롬프트입니다.");
+      setError(locale === "en" ? "Write a figure note first. It is the image prompt." : "도표 메모를 먼저 작성하세요 — 그게 이미지 프롬프트입니다.");
       return;
     }
     setFigureBusy(true);
@@ -468,7 +468,7 @@ export default function DocumentStudioPage() {
     setExportOpen(false);
   }
 
-  // PDF는 저장 위치를 네이티브 다이얼로그가 정하므로 download() 경로를 쓰지 않는다.
+  // PDF는 저장 위치를 네이티브 다이얼로그가 정하므로 download 경로를 쓰지 않는다.
   // 결과에는 어떤 엔진이 만들었는지가 담겨 오고, 그대로 사용자에게 보여준다 —
   // Chromium 으로 만든 PDF를 LaTeX 조판인 것처럼 말하지 않기 위해서다.
   async function exportPdf() {
@@ -825,7 +825,7 @@ export default function DocumentStudioPage() {
               onChange={(e) => setFigureCaption(e.target.value)}
               rows={4}
               style={figureInput}
-              placeholder={locale === "en" ? "Describe a figure — then Render it into an image." : "도표를 묘사한 뒤 생성으로 이미지를 만드세요."}
+              placeholder={locale === "en" ? "Describe a figure: then Render it into an image." : "도표를 묘사한 뒤 생성으로 이미지를 만드세요."}
               aria-label={locale === "en" ? "Figure note" : "도표 메모"}
             />
           </aside>

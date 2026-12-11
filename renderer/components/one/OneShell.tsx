@@ -289,7 +289,8 @@ import { OneTurnFiles, linkedFileOfTurnFile } from "./OneTurnFiles";
 import { distinctTurnFiles, settleTurnFileOps, turnFilesOfActivity, type TurnFile } from "@/lib/turn-files";
 import { approvalClosedRowIds, placeApprovalRecords } from "@/lib/approval-record-lines";
 import { useSettledApprovals } from "@/lib/use-settled-approvals";
-import { useRoomChildren } from "@/lib/room-children";
+import { childOfRoom, useRoomChildren } from "@/lib/room-children";
+import { homeBridge } from "@/lib/home-tree";
 import { OneTaskforceConversation } from "./OneTaskforceConversation";
 import {
   memberForAgent, OneDiscussionReplyContext, OneDiscussionThread, useOneDiscussion,
@@ -384,7 +385,7 @@ function keepPrevIfDeepEqual<T>(next: T): (prev: T | null | undefined) => T {
 }
 
 /*
- * ★2026-09-23 — 예전엔 cause.code 만 봤다. Electron IPC 는 커스텀 속성을 버리므로 이 값은
+ * ★ — 예전엔 cause.code 만 봤다. Electron IPC 는 커스텀 속성을 버리므로 이 값은
  *   늘 undefined 였고, 무해한 경합(already_resolved·stale_binding)도 운영 복구로 번졌다.
  *   이제 IPC 경계가 싣는 코드 접두어까지 ipcErrorCode 하나로 읽는다.
  */
@@ -395,16 +396,16 @@ function oneTeamPreflightErrorCode(cause: unknown): string | undefined {
 const ONE_PERMISSION_STORAGE_KEY = "agentlas.one.permission-mode.v1";
 const ONE_LEFT_RAIL_COLLAPSED_STORAGE_KEY = "agentlas.one.left-rail-collapsed.v1";
 /*
- * v2 (2026-08-24): 예전 키에는 "열림" 이 저장돼 있어서, 보여줄 산출물이 하나도
+ * v2 : 예전 키에는 "열림" 이 저장돼 있어서, 보여줄 산출물이 하나도
  * 없는 대화에서도 오른쪽 패널이 탭만 띄운 채 화면 절반을 먹고 있었다.
  * 이제 닫힌 채로 시작하고, 그 대화가 실제로 무언가를 만들면 한 번 열린다.
  */
 const ONE_CONTEXT_RAIL_OPEN_STORAGE_KEY = "agentlas.one.context-rail-open.v2";
-/** 홈 화면 기록 열의 펼침 상태. 기본 닫힘 — 오너 결정 2026-08-25 "다 접힌 상태". */
+/** 홈 화면 기록 열의 펼침 상태. 기본 닫힘 — 제품 결정 "다 접힌 상태". */
 const ONE_HOME_HISTORY_OPEN_STORAGE_KEY = "agentlas.one.home-history-open.v1";
-/** The right rail is resizable (owner request 2026-08-16); the width persists like its open state. */
+/** The right rail is resizable; the width persists like its open state. */
 /*
- * v2 로 올린 이유(오너 결정 2026-08-24 "디폴트 값 지금의 반으로 줄여라"):
+ * v2 로 올린 이유:
  * 예전 키에는 화면 절반을 넘는 폭이 이미 저장돼 있어서, 기본값만 줄여도
  * 실제로 뜨는 폭은 그대로였다(실측 648px = 상한까지 벌어진 값).
  * 키를 올려 모두가 새 기본 폭에서 시작하고, 그 뒤 직접 끈 폭은 그대로 남는다.
@@ -412,7 +413,7 @@ const ONE_HOME_HISTORY_OPEN_STORAGE_KEY = "agentlas.one.home-history-open.v1";
 const ONE_CONTEXT_RAIL_WIDTH_STORAGE_KEY = "agentlas.one.context-rail-width.v2";
 /* 처음 열릴 때 오른쪽 패널이 화면을 너무 많이 먹었다 — 기본을 절반으로 줄인다
    (오너 결정 2026-08-24). 사용자가 넓히면 그 값이 기억되므로 기본만 낮춘다. */
-/* 실제로 뜨던 폭(실측 648px)의 절반 — 오너 결정 2026-08-24. */
+/* 실제로 뜨던 폭(실측 648px)의 절반 — 제품 결정. */
 const ONE_CONTEXT_RAIL_WIDTH_DEFAULT = 324;
 /*
  * 하한은 기본값보다 커서는 안 된다. 340 이던 동안 기본값 210 은 clamp 에
@@ -423,7 +424,7 @@ const ONE_CONTEXT_RAIL_WIDTH_MIN = 200;
 const ONE_CONTEXT_RAIL_WIDTH_MAX = 1280;
 /** A file viewer needs enough room for document chrome and readable body text. */
 const ONE_CONTEXT_RAIL_FILE_READABLE_WIDTH = 560;
-/* 오너 지시 2026-08-24: "켜져도 지금의 반만". 0.432 -> 0.216. */
+/* 사용자 지시: "켜져도 지금의 반만". 0.432 -> 0.216. */
 const ONE_CONTEXT_RAIL_RESULT_RATIO = 0.216;
 
 type OnePaneCommitWaiter = Readonly<{
@@ -560,7 +561,7 @@ const EMPTY_ONE_MEMORY_MAP: OneMemoryMapSnapshot = Object.freeze({
 /**
  * The permission chip names what the running turn may actually do. A host-written turn (a teammate report, a room
  * follow-up, an observation episode) can run narrower than the chip; the chip used to keep saying "Full access" while
- * that turn ran read-only and told the owner it was read-only (Yotube 2026-10-25). The owner's setting stays in the title.
+ * that turn ran read-only and told the owner it was read-only (Yotube). The owner's setting stays in the title.
  */
 function onePermissionChipText(input: {
   selection: OnePermissionMode;
@@ -674,7 +675,7 @@ function firstApprovalLabel(confirmation: PendingConfirmation): string | null {
 const QUESTION_SUPERSEDED_CODE = "question_superseded";
 
 /**
- * An answer to a question a newer one replaced is never dropped (owner 2026-10-25: "안되는 경우가 없어야지"): it goes
+ * An answer to a question a newer one replaced is never dropped: it goes
  * out as a new owner message that names the question, exactly like the Work card (lib/question-answer-delivery.ts).
  */
 function questionReplacedNotice(locale: "ko" | "en"): string {
@@ -685,7 +686,7 @@ function questionReplacedNotice(locale: "ko" | "en"): string {
 
 /**
  * 질문을 낸 실행의 영수증 — 답은 이 실행의 권한을 잇는다. 대화의 최신 실행을 읽으면 그 사이에 돈
- * 읽기 전용 팀 보고 턴의 권한으로 오너의 답이 실행됐다(운영 2026-10-18 01:49Z: "Bash가 비활성화").
+ * 읽기 전용 팀 보고 턴의 권한으로 사용자의 답이 실행됐다(운영 01:49Z: "Bash가 비활성화").
  * 질문의 실행을 모르거나 다른 대화의 영수증이면 null — 호출자가 읽기로 닫는다.
  */
 async function questionSourceReceipt(confirmation: PendingConfirmation): Promise<InvocationRunReceipt | null> {
@@ -701,7 +702,12 @@ async function sourceRunReceipt(chatId: string, runId: string | null | undefined
   const api = ipc();
   if (!api || !runId) return null;
   const receipt = await api.invoke.receipt(runId).catch(() => null);
-  return receipt?.runId === runId && receipt.chatId === chatId ? receipt : null;
+  if (!receipt || receipt.runId !== runId) return null;
+  if (receipt.chatId === chatId) return receipt;
+  // A question a room member asked came from the member's own session in this room: that run is this room's too, so the person's answer
+  // keeps the permission the room had (it fell to read-only before - "읽기 전용 · 이번 실행" after answering a member's card).
+  const parent = childOfRoom.get(receipt.chatId)?.parent ?? (await api.chats.get(receipt.chatId).catch(() => null))?.parentChatId ?? null;
+  return parent === chatId ? receipt : null;
 }
 
 function decisionRejectCopy(locale: "ko" | "en"): string {
@@ -1065,8 +1071,8 @@ function toUiMessages(history: ChatHistoryEntry[]): UiMessage[] {
       suppressRecoveryReply = false;
       continue;
     }
-    // An interrupted answer (owner's new message, host stop, update, restart) is an internal state, not a reply: the
-    // turn that follows answers instead. Drawing it ("중단됨 · …") only read as a fault (owner 2026-10-14: "이거 다 UI에
+    // An interrupted answer is an internal state, not a reply: the
+    // turn that follows answers instead. Drawing it ("중단됨 · …") only read as a fault (the product rule: "이거 다 UI에
     // 안보이게 해"). The record keeps it with its banner, so history never mistakes it for a finished answer.
     if (entry.role === "assistant" && isInterruptedPartial(entry.text)) continue;
     if (entry.role === "user") {
@@ -1158,7 +1164,7 @@ const ONE_SYSTEM_PROMPTS = ["retry_unfinished", "runtime_recovered", "auto_recov
 
 /**
  * An answer cut off before it finished is kept with its "interrupted" banner (shared/interrupted-partial.ts), but on
- * screen it reads like a step of the work, not an error: one quiet line with its first sentence (owner 2026-10-14:
+ * screen it reads like a step of the work, not an error: one quiet line with its first sentence (the product rule:
  * "중단된 답변입니다 이런거 너무 많아서 오류같음 … 추론과정처럼 한줄로").
  */
 function interruptedPartialLine(text: string, locale: string): string {
@@ -1251,7 +1257,7 @@ function readableOneJson(text: string): string | null {
  * During streaming, hide an unfinished fence from its opening marker onward;
  * once closed, reuse the canonical parser so malformed JSON is still removed.
  */
-// 메시지 객체가 같으면 답도 같다 — 토큰마다 대화 전체를 다시 파싱하지 않는다(2026-09-14 실측: 스트리밍 델타마다 전 메시지 재계산).
+// 메시지 객체가 같으면 답도 같다 — 토큰마다 대화 전체를 다시 파싱하지 않는다( 실측: 스트리밍 델타마다 전 메시지 재계산).
 const visibleOneMessageTextCache = new WeakMap<UiMessage, string>();
 function visibleOneMessageText(message: UiMessage): string {
   const cached = visibleOneMessageTextCache.get(message);
@@ -1275,7 +1281,7 @@ function projectVisibleOneMessageText(message: UiMessage): string {
     return "";
   }
   // "One continued the remaining steps" and its siblings are the host continuing on its own: not conversation
-  // (owner 2026-10-14, "자동이어가기도 굳이 챗창에는 안나와도"). They stay in the record, not on screen.
+  //. They stay in the record, not on screen.
   if (oneSystemPromptLabel(message)) return "";
   // 좌석 사건 줄(자리 담당이 바뀌었다·누가 맡았다)은 내부 프롬프트가 아니라 **대화에
   // 남는 사실**이다. 표식이 붙은 줄만 열어 준다 — 표식 없는 system 줄은 아래에서 그대로
@@ -1406,7 +1412,7 @@ function writeBriefingDismissal(signature: string): number {
  * 마지막으로 열어 본 One 대화. 앱을 껐다 켜거나 다른 화면에 다녀와도 그 대화로 돌아온다.
  * "새 대화"를 누르면 지워져 홈에서 시작한다 — 사용자가 명시적으로 바꾼 것이기 때문이다.
  *
- * ★ 왜 필요한가 (오너 신고 2026-08-24): One 은 열 때마다 항상 홈(빈 대화)에서 시작했고,
+ * ★ 왜 필요한가: One 은 열 때마다 항상 홈(빈 대화)에서 시작했고,
  *   돌아갈 대화를 고르는 길도 없어서 "켤 때마다 기존 대화가 날아간다" 로 보였다.
  */
 const LAST_ONE_CONVERSATION_KEY = "agentlas.one.lastConversationId";
@@ -1442,7 +1448,7 @@ function rememberRailMode(mode: OneRailMode): void {
 }
 
 /*
- * 대화 줄에 붙는 이름 — **누구와 한 대화인지**다 (오너 결정 2026-08-24).
+ * 대화 줄에 붙는 이름 — **누구와 한 대화인지**다.
  * 상태 문구("결과 확인")가 아니라 이름을 쓴다: 단톡방이면 방 이름, 한 명이면 그 자리에
  * 앉은 에이전트의 **표시 이름**(고유 식별자가 아니라 사용자가 바꿀 수 있는 이름),
  * 그 밖에는 One.
@@ -1631,7 +1637,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   const [loaded, setLoaded] = useState(false);
   const [projections, setProjections] = useState<OneTaskProjection[]>([]);
   const [conversations, setConversations] = useState<Chat[]>([]);
-  // 세션 목록 순서(오너 2026-09-28 "최근 대화가 가장 위로"): 보낸 순간 그 프레임에 올리는 로컬 표식과,
+  // 세션 목록 순서: 보낸 순간 그 프레임에 올리는 로컬 표식과,
   // 목록 위에 포인터가 있는 동안 잡아 두는 순서. 메신저처럼 누르려는 줄이 손 밑에서 도망가지 않는다.
   const [sessionActivityBumps, setSessionActivityBumps] = useState<Record<string, string>>({});
   const [sessionOrderHold, setSessionOrderHold] = useState<string[] | null>(null);
@@ -1643,7 +1649,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   const [confirmations, setConfirmations] = useState<PendingConfirmation[]>([]);
   // A list read that started before an answer must not bring that answered card back (lib/confirmation-answer-fence).
   const answeredConfirmationsRef = useRef(createConfirmationAnswerFence());
-  // 사이드바 실행 신호(실시간 방송, 오너 대기 제외): 작은 점 = 지금 실행, 혜성 = 실행 + 살아 있는 목표.
+  // 사이드바 실행 신호(실시간 방송, 사용자 대기 제외): 작은 점 = 지금 실행, 혜성 = 실행 + 살아 있는 목표.
   const { running: liveRunningChatIds, spinning: spinningChatIds } = useOneRunSignals(activeChatIds, confirmations);
   const [keyRequestSheet, setKeyRequestSheet] = useState<McpRunKeyRequest | null>(null);
   const [committedAnswers, setCommittedAnswers] = useState<CommittedQuestionAnswer[]>([]);
@@ -1674,7 +1680,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   // Org chart requests (staff sheet, add picker) take tokens from this counter. It never restarts, even after a request
   // is spent and cleared — a mounted chart compares against its last token.
   const orgSheetSerial = useRef(0);
-  /** One 자신을 고치는 창. 팀원 편집과 같은 창을 쓴다(오너 지시 2026-08-23). */
+  /** One 자신을 고치는 창. 팀원 편집과 같은 창을 쓴다. */
   const [editOneTarget, setEditOneTarget] = useState<OneEditSelfTarget | null>(null);
   const [oneEditorOpen, setOneEditorOpen] = useState(false);
   const oneEditorNavigating = useRef(false);
@@ -1796,7 +1802,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   // Each entry belongs to exactly one conversation (Main queues steers per chat). The strip and
   // the "it started" hand-off read only the visible conversation's entries; a chat-less list let
   // one room's "다음 지시" show in every room and be inserted as a user bubble wherever the next
-  // run attached (production X/Threads/YouTube rooms, 2026-10-04).
+  // run attached (production X/Threads/YouTube rooms,).
   const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string; chatId: string }>>([]);
   // Read by the active-chat listener, which must not re-subscribe on every queue change.
   const queuedSteersRef = useRef(queuedSteers);
@@ -1849,7 +1855,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   // Instructions typed while the run is still being prepared (no runId yet).
   // They join the queue strip at once and reach Main as steers the moment the
   // run exists — Codex queues a message typed during the model's first
-  // processing the same way; dropping it (measured 2026-08-16) is not parity.
+  // processing the same way; dropping it (measured) is not parity.
   const pendingSteersRef = useRef<Array<{ id: string; text: string }>>([]);
   // A running One turn accepts the next instruction directly; never revive an
   // obsolete two-step steering draft from an earlier app version.
@@ -1989,7 +1995,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       && !(explicitResume && intent.deliveryObserved)) return;
     // The room's 3 s outbox tick re-entered here for every failure. After an app restart the
     // run stays owned by the previous process, so Main refused each attempt
-    // (`invocation_owner_unavailable`) — 1,260 refusals in one day in Youtube launch, 2026-10-10.
+    // (`invocation_owner_unavailable`) — 1,260 refusals in one day in Youtube launch,.
     // Back off per intent and stop automatic delivery once the refusal is definitive.
     const backoff = currentTurnBackoffRef.current.get(intent.intentId);
     if (backoff && Date.now() < backoff.nextAt) return;
@@ -2070,7 +2076,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     if (locallyStoppedFollowupIdsRef.current.has(intent.intentId) || intent.autoDeliveryPaused || intent.requiresReprepare) return;
     // The room's 3 s outbox tick re-entered here for every failure. After an app restart the
     // run stays owned by the previous process, so Main refused each attempt
-    // (`invocation_owner_unavailable`) — 1,260 refusals in one day in Youtube launch, 2026-10-10.
+    // (`invocation_owner_unavailable`) — 1,260 refusals in one day in Youtube launch,.
     // Back off per intent and stop automatic delivery once the refusal is definitive.
     const backoff = currentTurnBackoffRef.current.get(intent.intentId);
     if (backoff && Date.now() < backoff.nextAt) return;
@@ -2153,7 +2159,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                   receipt = await waitForOneFollowupDelivery(bridge.invoke.preflightSteerEnqueue(input)).catch((error: unknown) => {
                     // Main refuses for good once the submission takes no more directions (held, settled, cancelled).
                     // Kept first in the FIFO it blocked every later message of the chat: production 1.3.9, Hope 1:1,
-                    // behind a follow-up bound to a submission held since 2026-10-10.
+                    // behind a follow-up bound to a submission held since.
                     if (String(error).includes("one_preflight_submission_not_receiving")) return null;
                     throw error;
                   });
@@ -2206,7 +2212,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                   });
                   if (!sent) {
                     // The chat is idle and its turns start in the background service: the saved text goes as a new
-                    // message (Main refuses to start it as a Desktop turn, production 1.2.93, 2026-10-11).
+                    // message (Main refuses to start it as a Desktop turn, production 1.2.93,).
                     if (activeThreadChatIdRef.current !== chatId || !submitTextRef.current
                       || (composerHandleRef.current?.getValue() ?? "").trim() || attachmentDraftsRef.current.length) {
                       showDeliveryNotice();
@@ -2268,7 +2274,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     let disposed = false;
     let running = false;
     // A read that keeps failing backs off instead of asking Main every second (442 refusals in 4 minutes after a
-    // paused Goal, room "Youtube launch", 2026-10-11).
+    // paused Goal, room "Youtube launch",).
     let failures = 0;
     let quietUntil = 0;
     const refresh = async () => {
@@ -2330,8 +2336,8 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     const retryHead = localFollowupIntents.find(intent => intent.chatId === chatId && !intent.autoDeliveryPaused && !(intent.followupCustodyVersion === 2 && intent.capturePending)
       && !locallyStoppedFollowupIdsRef.current.has(intent.intentId) && !terminalFollowupIdsRef.current.has(intent.intentId));
     if (!chatId || !retryHead || retryHead.requiresReprepare) return;
-    // The same head still waiting means Main could not take it yet: wait 3 s, 6 s, 12 s ... up to 60 s between tries
-    // instead of every 3 s (native channel lost, production 1.2.92, 2026-10-11 01:57Z).
+    // The same head still waiting means Main could not take it yet: wait 3 s, 6 s, 12 s... up to 60 s between tries
+    // instead of every 3 s (native channel lost, production 1.2.92, 01:57Z).
     let lastHead = "", skip = 0, span = 1, tries = 0;
     const timer = window.setInterval(() => {
       if (activeThreadChatIdRef.current !== chatId) return;
@@ -2624,7 +2630,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   //. A pane the person is not working in starts closed and ignores another pane's write.
   const [contextRailOpen, setContextRailOpenState] = useState(() => (embedded && !embedFocused ? false : readStoredBoolean(ONE_CONTEXT_RAIL_OPEN_STORAGE_KEY, false)));
   /*
-   * 홈 화면 기록 열도 접힌 채로 시작한다 (오너 결정 2026-08-25: "다 접힌 상태").
+   * 홈 화면 기록 열도 접힌 채로 시작한다.
    * 첫 화면에서 오른쪽을 차지하던 패널은 둘이었다 — 결과 패널(위 v2)과 이 기록 열.
    * 접되 **출구를 남긴다**: 접힘 폭은 0이 아니라 펴기 버튼 하나가 들어가는 띠이고,
    * 사용자가 편 상태는 기존 계약대로 기억한다.
@@ -3051,7 +3057,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     .filter((message) => isHousekeepingHostNotice(normalizeChatHostNotice(message.role, message.hostNotice)))
     .map((message) => message.id)), [visibleMessages]);
   /*
-   * One failure surface per run (owner Yotube 2026-10-17: run d85e262f drew a red failure block AND a Hope bubble "the run
+   * One failure surface per run (a run drew a red failure block AND a Hope bubble "the run
    * failed …", both still up after a later run took the request over). By the durable marker (runId + status), never by
    * wording, and without a fold or a quiet line in One (NH26): a failure line about a run whose request a later run took
    * over (block supersededByRunId) is history; an app-side failure line ("app-failed") about a run this thread draws is
@@ -3071,7 +3077,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, [threadRuns, visibleMessages]);
   /*
    * ★ A run Main executes that this screen never attached to must read as live and finish only when Main settles it
-   * (production Yotube 2026-10-17: Goal turn bb73a150, resumed by the 1.3.64 update restart's sweep, worked for 12+ minutes
+   * (production Yotube: Goal turn bb73a150, resumed by the 1.3.64 update restart's sweep, worked for 12+ minutes
    * while the room drew it as a finished "명령 22개 실행함" block with no time and a still dot). The chat timeline is a
    * ledger read and calls such a run "interrupted"; Main's receipt (invoke:receipt) is the authority. Ask Main about those
    * blocks, follow a live one like any run this screen did not start, keep its rows fresh while it stays unattached, and
@@ -3129,7 +3135,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, [threadRuns]);
   /*
    * 브라우저를 쓴 적 있는 대화라는 이유로 오른쪽 패널을 저 혼자 열던 자리
-   * (제거, 오너 지시 2026-08-24 "우측사이드바 디폴트로 접히고"). 열림 상태가
+   * (제거, 사용자 지시 "우측사이드바 디폴트로 접히고"). 열림 상태가
    * 저장까지 돼서, 한 번 열린 뒤로는 무엇을 지워도 다시 열린 채로 시작했다.
    */
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -3155,7 +3161,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   const [composerDockEl, setComposerDockEl] = useState<HTMLDivElement | null>(null);
   /*
    * 작성창 하단 툴바는 늘 한 줄이고 입력 줄 아래에 있다 — 넘치면 칩 글자를 접는다(OneShell.module.css [data-fit]).
-   * 오너 2026-10-25 (방 "Yotube", 목표 실행 중): 툴바가 두 줄로 꺾이자 고정 높이 툴바 행에서 위로 넘쳐 입력 줄을 덮었다.
+   * the product rule (방 "Yotube", 목표 실행 중): 툴바가 두 줄로 꺾이자 고정 높이 툴바 행에서 위로 넘쳐 입력 줄을 덮었다.
    * 작성창은 대화가 열린 뒤에야 그려질 수 있어 ref 객체 대신 요소 상태로 받는다 — 요소가 생기면 훅이 다시 붙는다.
    */
   const [composerToolsEl, setComposerToolsEl] = useState<HTMLDivElement | null>(null);
@@ -3187,8 +3193,8 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   /*
    * Stop drops the work queued behind a run, never what the owner wrote: Main discards the chat's queued
    * directions on stop/pause (InvocationService.cancel, stopGoal), so the strip's texts go back into that chat's
-   * composer to send again or edit, as Codex restores queued messages on interrupt. Production 2026-08-31 to
-   * 2026-10-04: 6 of 34 owner directions were discarded by a stop or Goal pause and reached no one.
+   * composer to send again or edit, as Codex restores queued messages on interrupt. Production to
+   *: 6 of 34 owner directions were discarded by a stop or Goal pause and reached no one.
    */
   const returnQueuedSteersToComposer = useCallback((chatId: string) => {
     const returned = queuedSteersRef.current.filter((item) => item.chatId === chatId).map((item) => item.text);
@@ -3245,7 +3251,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     const stopNotice = (appLocale === "ko" ? "중단 요청을 전달했습니다. 종료 결과를 기다리는 중입니다…" : "Stop requested. Waiting for the terminal result…")
       + (localPauseFailed ? (appLocale === "ko" ? " 로컬 지시의 정지 저장은 확인하지 못했습니다. 다시 열기 전에 확인해 주세요." : " Local pause storage is unconfirmed; review before reopening.") : "");
     // Claim the notice before crossing IPC. Main may publish a terminal event
-    // synchronously while cancel() is still waiting for its acknowledgement.
+    // synchronously while cancel is still waiting for its acknowledgement.
     cancelNoticeRunIdRef.current = runId;
     cancelNoticeTextRef.current = stopNotice;
     setActionNotice(stopNotice);
@@ -3401,7 +3407,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, [scrollFollow]);
 
   /*
-   * ★위로 올린 사람은 흐름이 다시 끌어내리지 않는다 (실측 2026-09-28, X Marketing).
+   * ★위로 올린 사람은 흐름이 다시 끌어내리지 않는다 (실측, X Marketing).
    *   따라가기가 "맨 아래 160px 안" 만 봐서, 답이 흐르는 중에 휠 한 칸(100px)씩 올리면 다음 조각이
    *   곧바로 맨 아래로 되돌렸다 — 800px 올려도 맨 아래에서 21px 에 머물렀다. 위로 움직인 것은 사람의 뜻이다.
    *   맨 아래에 다시 닿으면 따라가기가 돌아온다(내용이 줄어 브라우저가 올린 것도 거기서 풀린다).
@@ -3487,7 +3493,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   /**
    * 대화를 처음 그릴 때 맨 아래에 **붙여 둔다**.
    *
-   * ★한 번만 내리면 안 된다 (실측 2026-09-08): 60개짜리 대화를 열면 1180px 창에서는
+   * ★한 번만 내리면 안 된다 (실측): 60개짜리 대화를 열면 1180px 창에서는
    *   내려갔는데 1440px 창에서는 그대로 맨 위였다. 첫 프레임 뒤에도 폰트·이미지·코드
    *   블록이 자리를 잡으며 전체 높이가 계속 늘기 때문이다. 몇 번 더 따라 내려간다.
    *   ★사람이 손을 대면 즉시 멈춘다 — 읽던 자리를 뺏는 건 안 내려가는 것보다 나쁘다.
@@ -3803,7 +3809,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       // 그려지는 것만 뺀다 — origin 검사는 남겨 둔다. 계약이 깨지면 조용히 넘어가는 대신
       // 여기서 걸러지는 편이 낫다.
       /*
-       * ★ 2026-08-24 (오너 신고: "One 킬 때마다 기존 대화 날아감"): 팀 대화를 이 목록에서
+       * ★: 팀 대화를 이 목록에서
        *   빼 두었는데, 팀 목록을 그리는 화면은 **끝내 만들어지지 않았다**(taskforces 상태를
        *   렌더하는 곳이 저장소에 하나도 없다). 그래서 팀과 나눈 대화는 어디에도 나타나지
        *   않아 돌아갈 길이 없었다 — 지워진 것이 아니라 닿을 수 없었던 것이다.
@@ -3811,7 +3817,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
        */
       const taskforceChatIds = new Set(taskforceRows.map((taskforce) => taskforce.chatId));
       /*
-       * ★ `!chat.taskId` 를 뺐다 (오너 결정 2026-08-24: "두 개 합치라").
+       * ★ `!chat.taskId` 를 뺐다.
        *   작업이 붙은 대화는 이 목록에서 빠지고 아래 작업 목록으로만 떴다. 그래서 같은
        *   일이 두 군데로 갈렸고, 작업 줄에는 이름 대신 "결과 확인" 같은 상태 문구가 붙었다.
        *   목록은 하나이고 작업은 그 대화의 상태일 뿐이므로 전부 대화 줄로 세운다.
@@ -4109,7 +4115,8 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         }
         // A pane of Space has no list to keep in order; it re-reads only its own chat when that chat changed.
         if (embedded) {
-          if (change.id === selectedConversationIdRef.current) void refreshAll({ includeOrg: false });
+          // The room this pane shows is its own chat: a row written into it (a receipt, a teammate's line) while the run goes on must redraw it even when no conversation is "selected" in the list.
+          if (change.id === selectedConversationIdRef.current || change.id === embedRef.current?.chatId) void refreshAll({ includeOrg: false });
           return;
         }
         // 다른 방에 답·자동화 보고가 떨어지면 5초 폴링을 기다리지 않고 목록만 다시 읽는다.
@@ -4210,7 +4217,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
      * 그것을 안 채우니, 라이브 이벤트를 놓친 실행은 서버가 답을 냈고 기록에도 남았는데
      * 화면에는 내 말풍선만 남는다 — 새로고침해야 보인다.
      *
-     * 웹 이식본에서 먼저 실측됐다(2026-08-24, 이벤트 스트림 미개설). 데스크탑은 IPC 라
+     * 웹 이식본에서 먼저 실측됐다(, 이벤트 스트림 미개설). 데스크탑은 IPC 라
      * 놓칠 일이 드물지만 안전망이 존재한다는 것 자체가 "놓칠 수 있다"는 뜻이고, 나머지를
      * 다 복원하면서 정작 답만 빼놓는 안전망은 반쪽이다. 새로고침이 하는 일을 그대로 한다.
      *
@@ -4243,7 +4250,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     /*
      * ★ Main may already be running this chat's next turn: an interrupting or queued
      * direction starts as soon as this run settles, with no idle broadcast in
-     * between. Measured 2026-09-27: the direction's answer reached the transcript
+     * between. Measured: the direction's answer reached the transcript
      * 14s later and never appeared (and no progress was shown) until the chat was
      * reopened. Follow whatever Main runs now.
      */
@@ -4286,7 +4293,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     cacheOneActivity(chatId, restoredActivity);
     // The person may have opened another conversation while this settle awaited
     // Main. The screen's Activity is drawn as *that* conversation's last block, so
-    // painting it here put X Marketing's run into Thread Marketing (2026-09-28).
+    // painting it here put X Marketing's run into Thread Marketing.
     if (!settledRunMayPaintScreen({ settleChatId: chatId, screenRunChatId: runChatIdRef.current })) return;
     activityEventRunIdRef.current = latestReceipt.runId;
     setActivityStateRunId(latestReceipt.runId);
@@ -4324,9 +4331,9 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       /*
        * ★폴백은 **이번 실행의 우회로**다. 사용자의 모델 선택을 바꾸는 신호가 아니다.
        *
-       * 실사용 실측 2026-09-07. 여기서 셋을 했었다:
+       * 실사용 실측. 여기서 셋을 했었다:
        *   writeStoredOneRuntimeSelection(selection)  ← One 의 **전역** 핀(localStorage)
-       *   api.chats.setRuntimeSelection(chatId, ...) ← 대화 핀을 DB 에 영구 저장
+       *   api.chats.setRuntimeSelection(chatId,...) ← 대화 핀을 DB 에 영구 저장
        *   setOneRuntime(...)                          ← 작성창 칩을 폴백 모델로 교체
        * 제미나이가 한도(25분이면 풀린다)로 한 번 실패하면 그 순간 One 이 통째로 grok 으로
        * 굳었다. 대화 하나가 아니라 **전역 핀**이라 새 대화도 grok 으로 시작했다.
@@ -4354,7 +4361,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     }
     if (event.kind === "partial" && isLivePartialCommitBoundary(event)) {
       // Main saved the streamed turn as its own row. Settle the live bubble under that
-      // row id and start the next turn empty (X Marketing 2026-09-27: without this the
+      // row id and start the next turn empty (X Marketing: without this the
       // same text came back after the reply as an "interrupted answer").
       streamTextRef.current = "";
       oneTranscriptRevisionRef.current += 1;
@@ -4374,7 +4381,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         ? upsertLiveMessage(current, partialText, true, eventRunId).map((message) => message.id === "one-live-response" && event.goalResult ? { ...message, goalResult: event.goalResult } : message)
         : current);
       /*
-       * ★ 답이 흘러나오는 동안에도 화면이 따라 내려간다 (오너 지적 2026-08-24).
+       * ★ 답이 흘러나오는 동안에도 화면이 따라 내려간다.
        *
        * 예전에는 **다 끝났을 때만** 내려갔다. 긴 답은 아래로 계속 자라는데 화면은 그대로라,
        * 답이 오고 있는데도 사용자는 빈 화면을 본다 — "답이 안 온다"로 읽힌다.
@@ -4406,7 +4413,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       const text = event.text ?? streamTextRef.current;
       // Commit the streamed answer under its own id. Leaving it as the shared
       // "one-live-response" row meant the next turn's live row *replaced* it
-      // (measured 2026-08-15: the previous answer vanished while a queued
+      // (measured: the previous answer vanished while a queued
       // instruction ran, until the history reload brought it back).
       oneTranscriptRevisionRef.current += 1;
       // A tool-only turn completes with no text (R-065): its work block shows what it did; no blank answer bubble.
@@ -4427,7 +4434,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       unsubscribeRunRef.current?.();
       unsubscribeRunRef.current = null;
       /*
-       * ★실행이 끝났다고 읽던 자리를 뺏지 않는다 (실측 2026-09-28, X Marketing).
+       * ★실행이 끝났다고 읽던 자리를 뺏지 않는다 (실측, X Marketing).
        *   목표 대화는 몇 분마다 실행이 끝나는데, 끝날 때마다 무조건 맨 아래로 부드럽게 끌어내려
        *   위로 올려 읽던 사람이 4,000px → 21,617px 로 튕겼다. 맨 아래를 보고 있을 때만 따라간다.
        */
@@ -4545,7 +4552,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       && activityChatIdRef.current != null;
     const sameActivityThread = promotionHandoff || activityChatIdRef.current === activeThreadChatId;
     /*
-     * ★ 아직 어느 대화인지 모르는 순간에는 구독을 끊지 않는다 (2026-08-24).
+     * ★ 아직 어느 대화인지 모르는 순간에는 구독을 끊지 않는다.
      *
      * 이 효과는 화면 상태가 바뀔 때마다 다시 돈다. 대화가 작업으로 승격되는 짧은 순간에는
      * 화면이 어느 대화를 보고 있는지 잠깐 비는데, 그때 아래에서 **도는 실행의 실시간
@@ -4578,7 +4585,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
      *
      * 이 자리는 "사용자가 다른 대화로 옮겼다"고 보고 **도는 실행의 실시간 구독을 끊는**
      * 곳이다. 웹 이식본에서 전송 직후 이 teardown 이 돌아, 방금 건 구독이 열리기도 전에
-     * 닫히는 것이 관측됐다(2026-08-24). 판정이 왜 "옮겼다"로 나왔는지는 두 값을 나란히
+     * 닫히는 것이 관측됐다. 판정이 왜 "옮겼다"로 나왔는지는 두 값을 나란히
      * 봐야 알 수 있는데, 그 순간을 사람이 재현해 잡기 어렵다.
      *
      * `window.__ipcTrace` 가 정의돼 있을 때만 적는다 — 없으면 아무 일도 하지 않으므로
@@ -4654,7 +4661,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     }
     const chatId = activeThreadChatId;
     /*
-     * ★좌석을 옮기면 **앞 좌석의 대화를 먼저 치운다** (오너 녹화 2026-09-26).
+     * ★좌석을 옮기면 **앞 좌석의 대화를 먼저 치운다**.
      *   레일에서 Marketing → Bitvoin → Vibe coder 로 옮겨도 머리말만 바뀌고 본문은
      *   Marketing 의 "Task Progress" 가 그대로 남았다. 새 대화의 기록이 비어 있으면
      *   아래 "빈 스냅샷은 지금 화면을 지우지 않는다" 규칙이 **남의 대화**를 지켜 줬기
@@ -4752,7 +4759,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         // start without a run receipt must keep each original held text visible.
         setHeldFollowupRecovery(steeringRecovery);
         // Directions waiting behind the live run are kept in Main's queue; this strip is local and is dropped on a
-        // room switch, so coming back rebuilds it from Main (production 2026-10-05: an owner direction to the Thread
+        // room switch, so coming back rebuilds it from Main (production: an owner direction to the Thread
         // room "disappeared" after visiting another room while it was still queued).
         const waiting = attachment?.queuedSteers ?? [];
         setQueuedSteers((current) => current.some((item) => item.chatId === chatId) || waiting.length
@@ -4861,12 +4868,12 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         setError(null);
         /*
          * ★대화를 못 읽었는데 화면에는 "대화를 시작해 보세요" 빈 화면이 떴다
-         *   (실측 2026-09-08). 자기 대화가 지워진 것처럼 보인다.
+         *   (실측). 자기 대화가 지워진 것처럼 보인다.
          *   복구는 뒤에서 돌더라도, 지금 보고 있는 사람에게는 사실을 말해야 한다.
          */
         setActionNotice(appLocale === "ko"
           ? "이 대화를 불러오지 못했습니다. 지워진 것이 아니라 읽지 못한 것입니다 — 다시 열어 보세요."
-          : "This conversation could not be loaded. It was not deleted — the read failed. Try opening it again.");
+          : "This conversation could not be loaded. It was not deleted. The read failed. Try opening it again.");
       }
     });
     return () => {
@@ -4947,7 +4954,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   });
   const onePermissionLabel = onePermissionChip.label;
   /*
-   * ★머리말·담당·작성창 문구는 **지금 연 대화**로 판정한다 (좌석 전환 실측 2026-09-26).
+   * ★머리말·담당·작성창 문구는 **지금 연 대화**로 판정한다 (좌석 전환 실측).
    *   activeThreadChat 은 런타임 탐지와 함께 늦게 도착해, 그 사이(격리 앱에서 1.5~2.4초)
    *   본문은 새 좌석인데 머리말·"…에게 메시지"·조직도 선택은 앞 좌석으로 남았다.
    *   조회가 오기 전에는 방금 연 대화 객체(conversation)를 쓰고, 앞 대화의 것은 쓰지 않는다.
@@ -5103,7 +5110,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, [activeThreadChatId, selectedConversationId]);
   useEffect(() => () => onePaneCommitWaiterRef.current.dispose(), []);
   /*
-   * 세션 목록 — **하나의 목록**이다 (오너 결정 2026-08-24).
+   * 세션 목록 — **하나의 목록**이다.
    *
    * 예전에는 시간으로 묶고 그 아래에 작업 목록을 따로 붙였다. 화면에서는 "지난 7일" 과
    * "최근" 이 갈려 보였고, 같은 날 대화가 서로 다른 덩어리에 흩어졌다. 사람이 찾는 것은
@@ -5124,7 +5131,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
    *
    * 자리를 뜬 팀원의 대화가 그냥 열리기만 하면, 사용자는 답이 왜 One 말투로
    * 바뀌었는지 알 길이 없다. 나간 사실을 대화 안에 회색 줄로 남긴다
-   * (오너 결정 2026-08-24). 나간 시각 뒤의 첫 메시지 앞에 놓아, 언제부터
+   *. 나간 시각 뒤의 첫 메시지 앞에 놓아, 언제부터
    * One 이 대신 받고 있는지가 시간 순서로 드러나게 한다.
    */
   const departureNotices = useMemo(() => {
@@ -5141,7 +5148,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       /*
        * 조직에 없는 id 를 "나갔다"로 읽으면 안 된다. 조직이 아직 안 실려 왔을
        * 때도, 애초에 팀원 자리가 아닌 대화일 때도 같은 모양이라서 One 대화에
-       * "나간 팀원 나갔습니다" 가 떴다(실측 2026-08-24). 나간 시각이 실제로
+       * "나간 팀원 나갔습니다" 가 떴다(실측). 나간 시각이 실제로
        * 적혀 있고 이름을 아는 경우에만 줄을 남긴다.
        */
       if (!member || !member.archivedAt) continue;
@@ -5203,7 +5210,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       sortAt: latestIso(chat.lastActivityAt ?? chat.updatedAt, sessionActivityBumps[chat.id]),
     }));
     /*
-     * 작업은 **줄을 따로 세우지 않는다** (오너 결정 2026-08-24: "두 개 합치라").
+     * 작업은 **줄을 따로 세우지 않는다**.
      * 예전에는 대화 줄과 작업 줄이 각각 서서, 같은 일이 두 번 보이고 한쪽에는 이름 대신
      * "결과 확인" 같은 상태 문구가 붙었다. 작업은 그 대화의 상태일 뿐이므로 점으로만 쓴다.
      * 대화가 아직 없는 작업만(드물다) 한 줄을 얻는다.
@@ -5254,6 +5261,35 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     return (oneOrgState?.members ?? []).filter((member) => !member.archivedAt && member.unavailable && ids.has(member.installedAgentId));
   }, [activeTaskforce, oneOrgState]);
   taskforceRoomRef.current = Boolean(activeTaskforce);
+  // A room's own send hands its work to the room's router (and a big request to the room Goal driver): the run the composer subscribed to
+  // may never send a terminal event, so the Stop button stayed after the Goal had finished. While a room shows "busy", ask Main's records
+  // every 4 s; two reads in a row with no member working, no held turn and no active Goal end the composer's running state.
+  const roomIdleStreakRef = useRef(0);
+  useEffect(() => {
+    const roomId = activeTaskforce?.chatId ?? null;
+    roomIdleStreakRef.current = 0;
+    if (!busy || !roomId) return;
+    const bridge = homeBridge();
+    if (!bridge?.roomWaiting) return;
+    let cancelled = false;
+    const tick = setInterval(() => {
+      void bridge.roomWaiting!(roomId).then((state) => {
+        if (cancelled) return;
+        const idle = state && !state.busy && (state.held?.length ?? 0) === 0 && (state.working?.length ?? 0) === 0 && !(state.goal && state.goal.active);
+        roomIdleStreakRef.current = idle ? roomIdleStreakRef.current + 1 : 0;
+        if (roomIdleStreakRef.current >= 2 && activeThreadChatIdRef.current === roomId) {
+          unsubscribeRunRef.current?.();
+          unsubscribeRunRef.current = null;
+          runIdRef.current = null;
+          activityRunIdRef.current = null;
+          activeRunStartedAtRef.current = null;
+          setBusy(false);
+          setActivity(initialOneActivityState());
+        }
+      }).catch(() => undefined);
+    }, 4000);
+    return () => { cancelled = true; clearInterval(tick); };
+  }, [busy, activeTaskforce?.chatId]);
   const taskforceEditing = useMemo(
     () => taskforceEditingId ? taskforces.find((taskforce) => taskforce.id === taskforceEditingId) ?? null : null,
     [taskforceEditingId, taskforces],
@@ -5302,7 +5338,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   // 활성 세션의 좌석 1급 조회(SEAT-SESSION-PLAN-v2) — 해체(T7) 여부가 읽기 전용
   // 아카이브 배너·전송 대체 CTA 를 결정한다. 좌석이 없거나 조회가 실패하면 평소대로.
   /*
-   * ★좌석 조회 결과는 **어느 대화의 것인지와 함께** 들고 있는다 (오너 녹화 2026-09-26).
+   * ★좌석 조회 결과는 **어느 대화의 것인지와 함께** 들고 있는다.
    *   예전에는 좌석만 담아 두어, 다른 좌석으로 옮긴 직후 새 조회가 오기 전까지 **앞 대화의
    *   좌석**으로 새 대화를 판정했다. 새 대화의 담당(B)이 앞 좌석 점유자(A)에 없으니
    *   "이 세션의 에이전트가 사라졌습니다" 빨간 띠와 "메시지를 입력할 수 없습니다"가
@@ -5351,7 +5387,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       ),
     );
   }, [activeChatRecord, activeSeat, oneOrgState]);
-  // A teammate session the personal agent opened (owner 2026-10-27): read here, spoken to through the personal agent.
+  // A teammate session the personal agent opened: read here, spoken to through the personal agent.
   const activeRoomLive = usePersonalAgentRoom(activeThreadChatId);
   const activePersonalAgentRoom = activeRoomLive || isPersonalAgentRoom(activeChatRecord);
   // A one-to-one room whose agent was deleted: readable, nobody answers (item 1). Main refuses the send too.
@@ -5376,7 +5412,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
      * 웹 One 에는 "이 기계에 설치된 것"이라는 개념이 없어 Hub 대여 좌석의
      * `installedAgentId` 가 방 명단의 값과 맞지 않는다. 그래서 그 좌석은 방에 멀쩡히
      * 앉아 있고 목록도 정상으로 돌아오는데 **"이번 턴" 지목 후보에서만 통째로
-     * 빠졌다** — 돈 내고 빌린 자리에 부분 지목을 쓸 수 없었다(웹 실측 2026-08-26).
+     * 빠졌다** — 돈 내고 빌린 자리에 부분 지목을 쓸 수 없었다(웹 실측).
      *
      * 좌석의 정체는 하나가 아니다. 설치본 id · 좌석 id · 슬러그 중 무엇으로 불려도
      * 같은 좌석이다. 걸러 내려던 것(보관됨·잠김·실패)은 그대로 걸러진다.
@@ -5414,7 +5450,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   // 좌석 에이전트가 패키지에 선언한 추천 작업(defaultPrompts). 어느 에이전트의 것인지와 함께 든다.
   const [seatSuggestionRead, setSeatSuggestionRead] = useState<{ agentId: string; items: OneSeatSuggestion[] } | null>(null);
   const activeSeatMemberAgentId = activeOneMember?.installedAgentId ?? null;
-  // Owner 2026-10-13: a teammate's 1:1 seat also shows what it did in group rooms, in time order, marked "@room".
+  // Owner: a teammate's 1:1 seat also shows what it did in group rooms, in time order, marked "@room".
   // Room work runs in division sessions under each room, so it is read separately and never mixed into this chat's pages.
   const seatRoomWorkAgentId = activeOneMember && activeThreadChatNow?.kind !== "division" && !activeTaskforce ? activeOneMember.installedAgentId : null;
   const [seatRoomWork, setSeatRoomWork] = useState<{ agentId: string; rows: Array<UiMessage & { room: { chatId: string; title: string; sessionChatId: string } }> } | null>(null);
@@ -5520,7 +5556,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     return () => { cancelled = true; };
   }, [activeThreadChatId]);
   /*
-   * Owner 2026-10-18: a held follow-up showed as a card of jargon ("재시작 뒤 외부 효과가 불확실해 보류했습니다 … 새 지시로
+   * Owner: a held follow-up showed as a card of jargon ("재시작 뒤 외부 효과가 불확실해 보류했습니다 … 새 지시로
    * 결정하세요") with no button to send or drop it. Main holds an owner-written direction whose delivery a restart made
    * uncertain and never replays it. The owner's own text goes back into the composer once, like Stop does, and the
    * owner sends or deletes it. No notice.
@@ -5605,7 +5641,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       if (disposed || refreshing) return;
       refreshing = true;
       try {
-        // Read the raw Main bridge instead of ipc()'s 15-second cache. A newly
+        // Read the raw Main bridge instead of ipc's 15-second cache. A newly
         // scaffolded app must appear in the One rail while the user is still
         // watching the same conversation.
         const apps = await bridge.appFactory.listApps(chatId);
@@ -5664,7 +5700,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, [activeThreadChatId, busy, outputRailVisible, surface?.manifestId]);
 
   // 산출물 목록은 실행 이벤트마다 자란다. 콜백이 그것에 매이면 모든 말풍선의 Markdown memo 가
-  // 이벤트마다 깨진다(2026-09-28 X Marketing 스크롤 끊김) — 누를 때 최신 값을 읽는다.
+  // 이벤트마다 깨진다( X Marketing 스크롤 끊김) — 누를 때 최신 값을 읽는다.
   const runtimeArtifactsRef = useRef(runtimeArtifacts);
   runtimeArtifactsRef.current = runtimeArtifacts;
   const openOneLinkedFile = useCallback((file: LinkedFileArtifact) => {
@@ -5823,7 +5859,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   useEffect(() => {
     if (!composerMenu) return;
     /*
-     * ★닫으면 초점이 body 로 떨어졌다 (대화상자 실측 2026-09-08: 모델·추론 강도·권한 3개).
+     * ★닫으면 초점이 body 로 떨어졌다 (대화상자 실측: 모델·추론 강도·권한 3개).
      *   작성창 바로 위의 메뉴라 닫은 뒤엔 원래 있던 자리로 돌아가야 한다 —
      *   안 그러면 키보드로는 문서 맨 위부터 다시 Tab 해야 한다.
      */
@@ -5870,7 +5906,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     // A fresh submit navigates from "new" to the chat it created while the
     // user may already be typing the next instruction into the same box.
     // Restoring that chat's (empty) draft erased what they typed (measured
-    // 2026-08-16: text sent during "준비하는 중" vanished without a trace).
+    //: text sent during "준비하는 중" vanished without a trace).
     // Carry in-progress text over instead of replacing it with nothing.
     const pendingCarry = pendingNewChatDraftCarryRef.current;
     const freshSubmitLanding = previousKey === "new"
@@ -5962,7 +5998,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       if (handoffRetry) { clearTimeout(handoffRetry); handoffRetry = null; }
       if (!chatIds.includes(chatId)) {
         /*
-         * ★ 실시간이 안 왔는데 서버는 끝났다고 한다 (2026-08-24 프로덕션 실측).
+         * ★ 실시간이 안 왔는데 서버는 끝났다고 한다 ( 프로덕션 실측).
          *
          * 웹은 실행마다 새 실시간 연결을 연다. 그 연결이 안 열리면 답이 만들어지고
          * 크레딧까지 나갔는데도 **화면에는 아무것도 안 온다** — 새로고침해야만 보였다.
@@ -6018,7 +6054,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
               // A queued direction whose run this screen never attached to (see
               // the hand-off retry below) may already have answered. Its answer
               // lives in the durable transcript: read it rather than leaving the
-              // conversation ending on the instruction (QA 2026-09-27).
+              // conversation ending on the instruction (QA).
               const unattachedQueue = queuedSteersRef.current.some((item) => item.chatId === chatId);
               setQueuedSteers((current) => current.filter((item) => item.chatId !== chatId));
               if (unattachedQueue) withdrawQueuedNotice();
@@ -6033,7 +6069,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       if (runIdRef.current) {
         /*
          * ★ An interrupting direction starts its run while the interrupted run
-         * still owns this screen (QA 2026-09-27: "새 지시를 저장했습니다" stayed up,
+         * still owns this screen (QA: "새 지시를 저장했습니다" stayed up,
          * the answer landed in the transcript at +14s and never appeared). The
          * chat never goes idle between the two runs, so this broadcast is the
          * only one until the new run ends — returning here lost the hand-off.
@@ -6510,7 +6546,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       return;
     }
     // "Send again" on a direction for a turn that has since ended cannot reach that turn any more; retrying it only
-    // re-paused the card (room "Youtube launch", 2026-10-11). The owner asked to send it, so it goes as a new message.
+    // re-paused the card (room "Youtube launch",). The owner asked to send it, so it goes as a new message.
     if (intent.currentTurnRunId && activeThreadChatIdRef.current === intent.chatId) {
       const api = ipc();
       const current = await api?.invoke.currentTurn(intent.chatId).catch(() => undefined);
@@ -6663,7 +6699,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         }
         if (activeThreadChatIdRef.current !== chatId) return { status: "rejected", runId: candidateRunId };
         /*
-         * ★2026-09-23 — 이 갈래는 goalAdmissionControlFailure 보다 먼저 돈다. 예전엔 Main 이 모든
+         * ★ — 이 갈래는 goalAdmissionControlFailure 보다 먼저 돈다. 예전엔 Main 이 모든
          *   사전 거절을 고정 사유(main_start_pre_dispatch_refused)로 적었고 여기서는 일반 문구만
          *   냈다 — 구체 문구(예산 소진·정리 중·앱 종료 중…)가 원리적으로 닿지 않았다. 이제 원장에
          *   실제 코드가 남으니, 그 코드(없으면 방금 받은 오류의 코드)로 구체 문구를 먼저 고른다.
@@ -6909,7 +6945,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     }
     // Main may spend seconds admitting (preflight judges, runtime checks) before it
     // lists this chat as active. Until invoke.run answers, "not active" means "not
-    // yet", never "already finished" (QA 2026-09-27: settled 0.7s after sending,
+    // yet", never "already finished" (QA: settled 0.7s after sending,
     // the stream stayed blank and the answer appeared ~9s late).
     admittingRunIdsRef.current.add(runId);
     try {
@@ -7064,7 +7100,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
           subscribeRun(attachment.runId);
           if (typeof api.invoke.replay !== "function") for (const event of attachment.events) consumeRunEventRef.current(event, attachment.runId);
           /*
-           * ★오너 규칙 2026-09-23 — 진행 중인 목표·실행이 있는 방에 보낸 말은 거절하거나
+           * ★사용자 규칙 — 진행 중인 목표·실행이 있는 방에 보낸 말은 거절하거나
            *   "다시 보내세요"로 돌려보내지 않는다. 목표 스윕이 방금 다시 돌린 실행에
            *   화면이 아직 붙지 않았을 때(runIdRef 없음) 여기로 온다. 예전에는 다시 붙기만
            *   하고 글은 작성창으로 되돌렸다. 이제 같은 방의 기존 방향 전환(steer)으로
@@ -7135,15 +7171,15 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       }
       /*
        * ★실행이 시작되지 않았는데 **쓴 글이 사라지고 아무 말도 없었다**
-       *   (보내기 실패 실측 2026-09-08). 화면은 처음 화면으로 돌아가 있어서
+       *   (보내기 실패 실측). 화면은 처음 화면으로 돌아가 있어서
        *   사용자는 자기 글이 어디로 갔는지 알 방법이 없었다.
        *   Work 는 같은 상황에서 글을 작성창에 되돌리고 이유를 말한다. 맞춘다.
        */
       /*
-       * (2026-10-11) The text is no longer put back in the composer: the message is already in the transcript
+       *  The text is no longer put back in the composer: the message is already in the transcript
        *   (Main saves it when it is accepted), and a refusal that needs the owner is one neutral line.
        * ★한 번만 되돌리면 지워진다: 실패 직후 화면이 방금 만든 대화(또는 홈)로
-       *   옮겨가고, 그 순간 초안 복원 효과가 **빈 초안**을 덮어쓴다(실측 2026-09-08:
+       *   옮겨가고, 그 순간 초안 복원 효과가 **빈 초안**을 덮어쓴다(실측:
        *   되돌려 놓아도 입력창이 계속 비어 있었다). 자리 이동이 끝난 뒤 한 번 더 본다 —
        *   그 사이 사용자가 새로 쓰기 시작했으면 건드리지 않는다.
        */
@@ -7205,7 +7241,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         selectedTaskIdRef.current = proposal.binding.taskId;
         selectedConversationIdRef.current = null;
       }
-      // 오너가 그 사이 다른 메뉴로 갔으면 끌고 돌아오지 않는다 — 실행은 그대로 시작한다.
+      // 사용자가 그 사이 다른 메뉴로 갔으면 끌고 돌아오지 않는다 — 실행은 그대로 시작한다.
       if (nav.hostRoute()) {
         nav.openTask(proposal.binding.taskId);
       }
@@ -7246,7 +7282,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       // A proposal is bound to one exact Task version, roster and runtime. When Main says that binding is gone,
       // asking again can never succeed — only a fresh proposal can. Stop on this one and hand the text back.
       // Any run started in this room (a recovery turn too) moves that Task and ends the binding, so nothing may
-      // ask One to recover while an attempt is still to come (P17 replay 2026-10-16; production 1.3.47 Yotube).
+      // ask One to recover while an attempt is still to come (P17 replay; production 1.3.47 Yotube).
       const step = oneTeamPreflightAutoStartStep({
         code: oneTeamPreflightFailureCode(cause),
         failures,
@@ -7314,7 +7350,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
      * 예전에는 세 조건 중 하나만 없어도 조용히 돌아갔다. 카드는 서버가 들고
      * 있는 제안 상태로 뜨는데 누를 근거(pendingTeamPrompt)는 이 화면의 메모리에만
      * 있어서, 새로고침하거나 다른 대화를 다녀오면 "아무리 눌러도 무반응" 이
-     * 됐다(오너 지적 2026-08-24). 낼 수 있는 카드에는 누를 길이 있어야 한다.
+     * 됐다. 낼 수 있는 카드에는 누를 길이 있어야 한다.
      */
     if (!proposal) return;
     if (runIdRef.current) {
@@ -7513,7 +7549,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     /*
      * Main refuses a turn over its byte budget (store/one-preflight-steers: 200KB for a
      * request, 32KB for a follow-up queued before the first run starts). Measured
-     * 2026-09-27 with a 243k-character paste: the screen showed the machine code
+     * with a 243k-character paste: the screen showed the machine code
      * `one_preflight_invalid_prompt`, and the failure also raised an operational
      * recovery turn that answered the *previous* message a second time. Say the limit
      * here, keep the text, and start nothing.
@@ -7695,11 +7731,11 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       }
       return;
     }
-    // 단톡방의 모든 오너 글은 One 의 방 경로(오케스트레이터 → Goal·전략·전술·타깃 → 팀 디스패치)로 간다.
-    // 방은 토론장이 아니라 One 이 진행하고 팀원이 일하는 곳이다(오너 2026-10-12). 토론 엔진으로 보내는 길은 닫았다 —
-    // 2026-10-11 Yotube 브리프가 토론으로 흡수돼 Goal 이 만들어지지 않았다.
+    // 단톡방의 모든 사용자 글은 One 의 방 경로(오케스트레이터 → Goal·전략·전술·타깃 → 팀 디스패치)로 간다.
+    // 방은 토론장이 아니라 One 이 진행하고 팀원이 일하는 곳이다. 토론 엔진으로 보내는 길은 닫았다 —
+    // Yotube 브리프가 토론으로 흡수돼 Goal 이 만들어지지 않았다.
     // 화면은 한가해 보여도 Main 은 이 대화의 끝난 턴을 아직 정리·검증하는 중일 수 있다. 그때 새 실행을
-    // 시작하면 Main 이 거절해 요청이 사라졌다(2026-09-26 QA 0b03862a: invocation_cleanup_pending →
+    // 시작하면 Main 이 거절해 요청이 사라졌다( QA 0b03862a: invocation_cleanup_pending →
     // 20초 뒤 옛 목표만 재개). 그 경우 새 요청은 줄에 세우고 정리가 끝나면 바로 돌린다.
     let settlingChatId: string | null = null;
     if (!resume && !busy && attachmentSnapshot.length === 0 && activeThreadChatIdRef.current) {
@@ -7883,7 +7919,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         /*
          * 단톡방은 그 자체가 "여럿이 있는 자리"다. 그런데 편성 조건에 방의
          * 존재가 없어서, 칩을 일일이 붙이지 않으면 3명짜리 방에서도 One 혼자
-         * 답했다(오너 지적 2026-08-24 "one만 일하냐?"). 방에 살아 있는 팀원이
+         * 답했다. 방에 살아 있는 팀원이
          * 있으면 그 방의 말은 팀의 일이다.
          */
         const taskforceForChat = taskforces.find((item) => item.chatId === chatId) ?? null;
@@ -7937,7 +7973,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
           ...(submissionRuntimeSelection ? { runtimeSelection: submissionRuntimeSelection } : {}),
           ...((() => {
             // 이번 턴에 지정한 팀원이 우선이고, 없으면 방의 팀원이 기본이다.
-            // ★수리 2026-08-25 — 예전에는 local 칩만 남기고 Hub 대여 좌석 칩을
+            // ★수리 — 예전에는 local 칩만 남기고 Hub 대여 좌석 칩을
             // 버렸다. 그래서 허브 좌석만 앉은 방은 "이번 턴 지정"이 통째로
             // 비고 One 혼자 실행됐다. 좌석의 설치행 id 로 되돌려 함께 보낸다.
             const chipIds = taskForceTargetSnapshot
@@ -8206,7 +8242,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         shownThreadChatIdRef.current = chat.id;
         // The exported Electron renderer cannot rely on App Router fetching an
         // RSC payload for a query-only transition. In that build
-        // router.replace() falls back to a full document reload, destroying
+        // router.replace falls back to a full document reload, destroying
         // the optimistic text/photo before Main has persisted the turn. This
         // is the same /one document, so update its query in-place and notify
         // Next's history listener without replacing the renderer process.
@@ -8302,7 +8338,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       if (isPreviousOneSendPending(cause) && !runIdRef.current) {
         // Main still prepares an earlier message of this room (another window, or one sent just before). That is a
         // state, not a fault: the text stays in the conversation as not sent, with a one-tap resend, and no
-        // operational recovery turn starts (release peer 2026-10-16: the refusal became recovery run 14815f00 and
+        // operational recovery turn starts (release peer: the refusal became recovery run 14815f00 and
         // the owner's resent text was never saved).
         setMessages((current) => current.filter((item) => item.id !== preflightId));
         if (attachmentSnapshot.length > 0) {
@@ -8352,7 +8388,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
        * mcp/client.ts persistUserMessage), 화면의 낙관적 줄은 메모리에만 있어서
        * 다음 기록 새로고침에 사라진다.
        *
-       * 오너 실사용 2026-09-07: "내가 보낸 메세지가 자꾸 없어진다 사진도 없어지고".
+       * 사용자 실사용: "내가 보낸 메세지가 자꾸 없어진다 사진도 없어지고".
        * 위 두 갈래(새 대화 실패·첨부 준비 실패)만 초안을 되돌려 주고, **그 외 전부**는
        * 아무것도 되돌리지 않았다. 실행 전에 던지는 길은 그 둘 말고도 많다 —
        * 팀 preflight, 워크스페이스 영수증, IPC, 그리고 Main 이 저장 전에 던지는 모든 것.
@@ -8377,12 +8413,12 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         settleFirstSend(firstSend.chatId, preflightSubmissionId);
       }
       /*
-       * ★되돌려 주는 것만으로는 부족하다 — **왜 안 갔는지**도 말해야 한다 (2026-09-08).
+       * ★되돌려 주는 것만으로는 부족하다 — **왜 안 갔는지**도 말해야 한다.
        *
        *   위 두 갈래(새 대화 실패·첨부 준비 실패)만 문구를 냈고, **그 밖의 전부**는
        *   글만 조용히 작성창으로 돌아왔다. 사용자 입장에서는 보낸 글이 되돌아온 것과
        *   아무 일도 안 일어난 것이 구별되지 않는다.
-       *   오너 2026-09-07: "아무것도 안떠서 되는지 안 되는지 알 수 없잖아".
+       *   the product rule: "아무것도 안떠서 되는지 안 되는지 알 수 없잖아".
        *
        *   `setError` 는 이 화면에서 **한 번도 그려지지 않는 상태**였다(설정만 하고 읽는
        *   자리가 없다). 그래서 이미 화면에 그려지는 actionNotice 로 낸다.
@@ -8429,7 +8465,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
           })()),
       );
       /*
-       * ★No operational recovery turn for a request refused before it started (release peer 2026-10-16; production
+       * ★No operational recovery turn for a request refused before it started (release peer; production
        *   Yotube 8f3e09ee 04:00Z, run bc515c4b). The refused request is not in Main's transcript — it is back in the
        *   composer — so a recovery turn could only read the room's older task and answered "the original work is
        *   done, nothing is left" in its place. The owner's exact request stays with the owner instead.
@@ -8784,7 +8820,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         const nextRecoveryRunId = verification.nextRecoveryRunId;
         if (!nextRecoveryRunId) { setAutoRecovery({ phase: "stopped", reason: "undecided", diagnosis: safeDiagnosis }); return; }
         // One start per recovery id: a refused start (native_gui_original_start_replayed) asked again for the same id
-        // and restarted it about five times a second, flashing the room between busy and idle (Yotube, 2026-10-14).
+        // and restarted it about five times a second, flashing the room between busy and idle (Yotube,).
         if (attemptedRecoveryRunIdsRef.current.has(nextRecoveryRunId)) { setAutoRecovery({ phase: "stopped", reason: "undecided", diagnosis: safeDiagnosis }); return; }
         attemptedRecoveryRunIdsRef.current.add(nextRecoveryRunId);
         state.originalRunId = verification.originalRunId;
@@ -8971,7 +9007,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       return stillPending;
     };
     // While a run is going the answer goes to that run, like a typed message (steer or queue). A continuous Goal room is
-    // always running, so "press again when it finishes" left its cards greyed out forever (owner 2026-10-14, X Marketing).
+    // always running, so "press again when it finishes" left its cards greyed out forever.
     if (api && busy) {
       if (!projectedTask && !isActiveOneConversation) return;
       // One answer per question: "항상 승인" answers through two handlers, and a second commit was refused as stale.
@@ -8999,7 +9035,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       || (shouldStart && projectedTask && !projectedTask.truth.mayStartExecution)
     ) return;
     /*
-     * 카드는 누른 순간 닫는다(오너 2026-09-27: "제출하면 바로 스무스하게 전달되야지").
+     * 카드는 누른 순간 닫는다.
      * 예전에는 영수증 조회 → 확정 IPC 두 번을 기다린 뒤에야 카드가 사라져 눌렀는지 알 수 없었다.
      * 확정이 거절되면 아래 catch 가 Main 의 대기 목록을 다시 읽어 카드를 되살린다.
      */
@@ -9113,7 +9149,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
    *
    * 승인 시트가 물어보는 것은 "이 대화에서 지금 하려는 일을 해도 되느냐"이므로, 한 번
    * 준 허락도 그 대화를 넘지 않는다. 전역으로 두면 사용자가 다른 맥락에서 기억하지 못하는
-   * 허락이 남는다(오너 결정 2026-08-15: 승인은 묻는 순간, 그 대화 안에서만).
+   * 허락이 남는다.
    *
    * 저장이 화면 상태가 아니라 localStorage 인 이유: 앱을 껐다 켜면 잊는 허락은 사용자
    * 입장에서 "눌렀는데 또 묻는다"가 되고, 그러면 아무도 두 번째부터 신뢰하지 않는다.
@@ -9155,7 +9191,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         if (!approved || manualAlwaysApprovalRef.current.has(auto.sourceMessageId)) continue;
         // "Always approve" is a permission grant ("may I do this?"), like a CLI's bypass mode. A question with a real
         // choice is never answered for the owner: the first option was posted as the owner's own message and acted on
-        // (X Marketing 2026-10-14 21:21 KST, "조회 자동화 생성" created and enabled an automation).
+        // (X Marketing 21:21 KST, "조회 자동화 생성" created and enabled an automation).
         if (!isPermissionOnlyConfirmation(auto)) continue;
         const reply = firstApprovalLabel(auto) ?? "Approve. Proceed with the proposed action.";
         await answerConfirmation(auto, reply);
@@ -9297,7 +9333,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     return (async () => {
       try {
         /*
-         * 새 세션(오너 2026-09-26): 좌석을 누르면 늘 **마지막 대화**가 열려서, 좌석 에이전트와
+         * 새 세션: 좌석을 누르면 늘 **마지막 대화**가 열려서, 좌석 에이전트와
          * 처음부터 다시 시작할 길이 없었다. fresh 는 같은 좌석으로 빈 대화를 새로 만든다 —
          * createChat 이 좌석을 붙이므로 담당·좌석 판정은 기존 대화와 같다.
          */
@@ -9325,7 +9361,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         await paneCommit;
         /*
          * 좌석이 실패로 표시됐는데 그 실패는 다른 대화(예: 방)의 실행에서 났다면, 1:1 창은 비어 있어
-         * "실패"라는 말만 있고 이유가 없다(오너 2026-10-12, Motiondirector). 마지막 실패의 사유를 이
+         * "실패"라는 말만 있고 이유가 없다. 마지막 실패의 사유를 이
          * 창에 카드로 보인다. chatId 를 떼서 다시 시도는 막고(다른 대화에서 몰래 돌지 않게), 'One에게
          * 맡기기'는 지금 이 창에서 돌게 한다.
          */
@@ -9403,7 +9439,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
    * 되살린 척하지 않고, 같은 질문을 다시 보내는 길만 정직하게 연다.
    */
   /**
-   * ★ 재시도는 원 실행의 모델로 간다 (UX-2, 2026-09-05).
+   * ★ 재시도는 원 실행의 모델로 간다 (UX-2,).
    * 실패·미응답 턴의 "다시 시도"가 컴포저의 *지금* 선택으로 나가, 사용자가 그 턴에 고른
    * 모델이 재시도 한 번에 바뀌었다(실측: 원 실행 qwen3-32b → 재실행 qwen3-235b).
    * 원장 final 이 남긴 실행 모델이 현재 런타임의 선택지 안에 있을 때만 그 모델을 싣는다 —
@@ -9879,7 +9915,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0] ?? null;
   }, [oneExperienceReuse, selected, selectedValueClosure]);
   // 표시 규칙은 one-decision-receipt.ts가 단독으로 갖는다 — 지나간 선택이 대화 맨
-  // 아래에 눌어붙던 회귀(제보 2026-08-13)를 그 규칙의 케이스 게이트가 지킨다.
+  // 아래에 눌어붙던 회귀(제보)를 그 규칙의 케이스 게이트가 지킨다.
   const latestCommittedAnswer = useMemo(() => (
     selected?.chatId
       ? visibleDecisionReceipt(committedAnswers, messages, {
@@ -9956,7 +9992,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, []);
   /*
    * 산출물이나 터미널 기록이 하나라도 있으면 오른쪽 패널을 저 혼자 열던 자리
-   * (제거, 오너 지시 2026-08-24 "우측사이드바 디폴트로 접히고"). 열림 상태가
+   * (제거, 사용자 지시 "우측사이드바 디폴트로 접히고"). 열림 상태가
    * 저장까지 돼서, 한 번 무언가를 만든 뒤로는 모든 대화가 패널을 편 채로
    * 시작했다(실측: 지운 직후에도 다시 true 로 저장됨). 결과는 이제 대화 안의
    * 결과 카드로 알리고, 패널은 사람이 열 때 열린다.
@@ -10120,7 +10156,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   /*
    * 이 질문에 지금 여기서 바로 답할 수 있나 — 못 한다면 왜인가(shared/ask-action-bar).
    * 새 메시지를 이미 보냈거나(접수 준비 중 포함) 실행이 돌고 있으면 옛 질문의 답을 확정하면
-   * 안 된다. 실측(2026-09-27, 격리 앱): "Preparing" 중에 보기를 누르면 옛 질문 답이 확정돼
+   * 안 된다. 실측(, 격리 앱): "Preparing" 중에 보기를 누르면 옛 질문 답이 확정돼
    * 두 번째 실행이 겹치고 "이전 요청 접수 불명"이 떴다. 그때는 답을 새 메시지로 보낸다.
    */
   const visibleConfirmationBlock: AskActionBlock = !visibleSelectedConfirmation
@@ -10129,7 +10165,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     : teamPreflightBusy || questionOutrunByNewerUserMessage(visibleSelectedConfirmation, messages)
       ? "newer_message"
       // A run that is merely going (a Goal continuation keeps the room busy) does not block the answer any more
-      // (no-dead-end sweep 2026-10-25, measured live: a busy click only selected the option and nothing was sent).
+      // (no-dead-end sweep, measured live: a busy click only selected the option and nothing was sent).
       // The tap answers: answerConfirmation's busy branch saves the answer in Main and hands it to the running turn,
       // like the Work card (ba80e9748). An answer outrun by a newer owner message still goes out as a new message.
       : "none";
@@ -10149,7 +10185,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   const composerInteractionBlocked = composerSettingsBlocked || teamDecisionPending || activeDirectSessionUnavailable;
   // A running room is almost always busy: files picked while it runs go with the next direction (fileGroupId, queued),
   // the same path addAttachmentFiles already accepts. Disabling the + button while busy left supervisor and Goal rooms
-  // with no way to attach at all (owner 2026-10-14).
+  // with no way to attach at all.
   const composerAttachmentBlocked = teamPreflightBusy || selectedReadOnly || teamDecisionPending || activeDirectSessionUnavailable;
   const oneDisplayName = oneProfile?.displayName.trim() || "One";
   /*
@@ -10176,7 +10212,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, [railMode, mail.loaded, mailTabVisible, setRailMode]);
   // Arriving at a specific conversation (notification, Work, dashboard link) must show
   // it. The rail mode is remembered across visits, so a last-used Mail tab covered the
-  // requested chat with the mailbox list (QA 2026-09-27).
+  // requested chat with the mailbox list (QA).
   const arrivedChatIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     const previous = arrivedChatIdRef.current;
@@ -10188,7 +10224,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   // synthesis belong to One. Never borrow either identity for user messages.
   const assistantSpeaker = activeTaskforce
     // A line with no speaker in a group room is the room's own (a failure or a limit), never the personal agent talking.
-    ? { label: appLocale === "ko" ? "대화" : "Room", tone: oneAvatarTone, status: "quiet" as const }
+    ? { label: appLocale === "ko" ? "방 알림" : "Room notice", tone: oneAvatarTone, status: "quiet" as const, roomNotice: true as const }
     : activeOneMember
       ? { label: activeOneMember.displayName, tone: activeOneMember.icon, status: activeOneMember.statusKind }
       : { label: oneDisplayName, tone: oneAvatarTone, status: "quiet" as const };
@@ -10222,7 +10258,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     let totalBytes = current.reduce((sum, item) => sum + item.size, 0);
     const errors: string[] = [];
     for (const original of incoming) {
-      // A large photo or screenshot is shrunk to fit the image limit instead of refused (owner 2026-10-14).
+      // A large photo or screenshot is shrunk to fit the image limit instead of refused.
       const file = await fitImageUnder(original, ONE_ATTACHMENT_LIMITS.maxImageBytes);
       let kind: OneAttachmentDraft["kind"] = attachmentKind(file);
       const perFileLimit = kind === "image" ? ONE_ATTACHMENT_LIMITS.maxImageBytes : ONE_ATTACHMENT_LIMITS.maxFileBytes;
@@ -10349,7 +10385,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
    * main 쪽에는 준비·예약·클레임·실패 라이프사이클이 완성돼 있었는데
    * (`electron/one/briefing-actions.ts`), 그 파이프라인의 유일한 열쇠인
    * `oneBriefingActionRef` 를 만드는 `oneBriefing:startAction` 을 렌더러가 **한 번도
-   * 부르지 않았다**(2026-07-28 실측: `startAction` 문자열이 렌더러에 0건). 그래서
+   * 부르지 않았다**( 실측: `startAction` 문자열이 렌더러에 0건). 그래서
    * 브리핑 버튼은 항상 화면 이동만 했고, 800줄짜리 실행 경로는 어떤 조작으로도
    * 도달할 수 없었다.
    *
@@ -10654,7 +10690,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                 setRailMode("settings");
               }}
               onEditIdentity={(member) => {
-                // 이름·캐릭터는 '에이전트 만들기'와 같은 창에서 고친다(오너 지적 2026-08-23).
+                // 이름·캐릭터는 '에이전트 만들기'와 같은 창에서 고친다.
                 setEditMemberTarget({
                   memberId: member.id,
                   displayName: member.displayName,
@@ -10805,14 +10841,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                 <span className={styles.taskToolbarDivider} aria-hidden="true" />
                 </>}
                 <div className={styles.taskToolbarIdentity}>
-                  {activeTaskforce ? <span className={styles.taskforceToolbarPortraits} aria-hidden="true">
-                    {leadRoom ? null : <OneAgentPortrait status={busy ? "working" : "quiet"} label={oneDisplayName} tone={oneAvatarTone} size="small" />}
-                    {activeTaskforce.memberAgentIds.slice(0, leadRoom ? 3 : 2).map((agentId) => {
-                      const member = oneOrgState?.members.find((item) => item.installedAgentId === agentId);
-                      const unavailable = memberUnavailable(member);
-                      return <OneAgentPortrait key={agentId} status={unavailable || !member ? "locked" : member.statusKind} label={member?.displayName ?? "Unavailable"} tone={member?.icon ?? "blue"} size="small" />;
-                    })}
-                  </span> : activeSeatEmpty ? (
+                  {activeTaskforce ? <span className={styles.taskToolbarAgentTag} aria-label={appLocale === "ko" ? "에이전트 단톡" : "Agent group chat"}>[Agent]</span> : activeSeatEmpty ? (
                     // 빈 자리는 점선 자리로 그린다 — 담당이 없는 것을 One 의 얼굴로 덮지 않는다(§4-2).
                     <span
                       className={styles.emptySeatPortrait}
@@ -10972,7 +11001,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                     <span className={styles.homeMessageAuthor}>{oneDisplayName}</span>
                     <strong id="one-home-message-title">{appLocale === "ko" ? "무엇을 맡길까요?" : "What should I take care of?"}</strong>
                   </section>
-                  {/* 추천 작업은 작성창 바로 위로 옮겼다(오너 2026-09-26). 좌석 붙이기만 여기 남는다. */}
+                  {/* 추천 작업은 작성창 바로 위로 옮겼다. 좌석 붙이기만 여기 남는다. */}
                   {firstRequestEntry === "home" && <OneSeatAttachLink locale={appLocale} onAttachSeat={openSeatAttachFromHome} />}
                   {homeMemoryMapOpen && (
                     <section className={styles.homeMemoryMapPanel} aria-label={appLocale === "ko" ? "One 기억 지도" : "One memory map"}>
@@ -11053,7 +11082,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                     // Narrative output remains the primary final response.
                     // Only a genuinely visual/interactive surface replaces its
                     // duplicate Markdown payload.
-                    // Codex parity (owner decision 2026-08-15): the model's
+                    // Codex parity: the model's
                     // answer is the answer, drawn as Markdown in the thread.
                     // A structured result card below never replaces it, and a
                     // Surface's flattened narrative never stands in for it
@@ -11103,7 +11132,9 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                     // 같은 줄의 연속 assistant 라도 말한 팀원이 바뀌면 얼굴을 다시 그린다.
                     const messageSpeakerMember = message.role === "assistant" ? memberForAgent(oneOrgState?.members, message.speakerAgentId) : undefined;
                     const messageSpeaker = messageSpeakerMember
-                      ? { label: messageSpeakerMember.displayName, tone: messageSpeakerMember.icon, status: messageSpeakerMember.statusKind }
+                      ? { label: messageSpeakerMember.displayName, tone: messageSpeakerMember.icon, status: messageSpeakerMember.statusKind,
+                        // The member's own face (chosen > default of its name), the same rule as the sidebar: without it a member with no chosen icon wore the personal agent's character.
+                        agent: { id: messageSpeakerMember.installedAgentId, seedName: messageSpeakerMember.displayName } }
                       // An earlier answer of an agent that is gone keeps a name of its own, not the personal agent's face and name.
                       : message.role === "assistant" && message.speakerAgentId
                         ? { label: appLocale === "ko" ? "삭제된 에이전트" : "Removed agent", tone: assistantSpeaker.tone, status: "locked" as const }
@@ -11128,7 +11159,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                         </>}
                         {(hasVisibleContent || hasAttachments) && !foldedIntoWork && (drawsAsHostNotice
                           ? (message.hostNotice?.purpose === "automation-report" && !agiActionNoticeLine(message.hostNotice, message.text)
-                            // 자동화 보고 = 원장이 센 행동 요약 + 로고, 원문은 펼침 안에(오너 2026-09-28).
+                            // 자동화 보고 = 원장이 센 행동 요약 + 로고, 원문은 펼침 안에.
                             ? <AutomationReportSummary runId={message.hostNotice.runId} text={message.text} locale={appLocale === "ko" ? "ko" : "en"}
                                 fallback={<HostContinuationNotice text={message.text} locale={appLocale === "ko" ? "ko" : "en"} notice={message.hostNotice} onOpenChat={openDispatchedSession} chatId={activeThreadChatId} />} />
                             : <HostContinuationNotice text={message.text} locale={appLocale === "ko" ? "ko" : "en"} notice={message.hostNotice} onOpenChat={openDispatchedSession} chatId={activeThreadChatId} />)
@@ -11164,12 +11195,16 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                                 data-one-message-avatar={assistantGroupStart ? "true" : "spacer"}
                                 aria-hidden={!assistantGroupStart || undefined}
                               >
-                                {assistantGroupStart && <OneAgentPortrait
+                                {/* A room's own line (a failure, a limit) is not the personal agent talking: a plain room mark, no character face. */}
+                                {assistantGroupStart && ("roomNotice" in messageSpeaker && messageSpeaker.roomNotice
+                                  ? <span className={styles.roomNoticeMark}><IconUsers size={16} /></span>
+                                  : <OneAgentPortrait
                                   status={busy && message.streaming ? "working" : messageSpeaker.status}
                                   label={messageSpeaker.label}
                                   tone={messageSpeaker.tone}
+                                  agent={"agent" in messageSpeaker ? messageSpeaker.agent : undefined}
                                   size="small"
-                                />}
+                                />)}
                               </span>
                             )}
                             <div className={message.room ? `${styles.messageContent} ${roomWorkStyles.roomBubble}` : styles.messageContent}>
@@ -11229,7 +11264,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                               )}
                               {/*
                                 * 에이전트가 앞머리에 보고서 표식을 남긴 글은 대화 거품이
-                                * 아니라 읽는 문서로 그린다(오너 지시 2026-08-24). 글의
+                                * 아니라 읽는 문서로 그린다. 글의
                                 * 모양으로 추측하지 않는다 — 표식이 있을 때만이다.
                                 * 답이 자라는 중에는 평소대로 그린다: 표식만 있고 본문이
                                 * 아직 한 줄인 글을 문서 카드로 세우면 빈 액자가 된다.
@@ -11413,7 +11448,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                   이제 순서가 반대다: 런타임이 말한 사유가 있으면 **그것을 보여 준다.**
                   사유가 정말 없을 때만 일반 문구로 떨어진다.
                 */}
-                {/* 목표·자동화가 이 방에서 살아 있으면 실패한 턴은 턴의 실패일 뿐 — 방 전체를 멈춤처럼 말하지 않는다(오너 2026-09-28). */}
+                {/* 목표·자동화가 이 방에서 살아 있으면 실패한 턴은 턴의 실패일 뿐 — 방 전체를 멈춤처럼 말하지 않는다. */}
                 {teamPreflight && ["workforce_reserved", "recovery_required"].includes(teamPreflight.status) && receipt?.status !== "completed" && receipt?.interruptionCause !== "steering" && !teamPreflightBusy && !busy && !awaitingWorkforceConsent && !(activeThreadChatId && spinningChatIds.has(activeThreadChatId)) && (
                   <p className={styles.teamPreflightRecovery} role="status">
                     {receipt?.errorMessage?.trim()
@@ -11985,7 +12020,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
               // lets the user pull it back before the model receives it. Stop
               // clears the queue in Main, so the strip clears with it and its
               // texts return to the composer (see stopRun) — a strip that outlives its queue was the recording's
-              // "steering cannot be cancelled" (2026-08-15 21:25, frames 46–72).
+              // "steering cannot be cancelled" ( 21:25, frames 46–72).
               <div key={queued.id} className={styles.steeringQueue} role="status" aria-live="polite" data-one-steering-queue="true">
                 <span>{appLocale === "ko" ? "다음 지시" : "Next instruction"}</span>
                 {/* A direction queued with files carries the chat-file marker for Main; the strip shows the words only. */}
@@ -12018,7 +12053,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                 행동(같은 멤버로 새 단톡)으로 대체된다(막다른 길 금지, 기획 §4-6). */}
             {activeSeatDissolved && <div className={styles.steeringQueue} role="status" data-one-dissolved-banner="true">
               <span>{appLocale === "ko" ? "이 단톡은 해체되었습니다" : "This group chat was dissolved"}</span>
-              <strong>{appLocale === "ko" ? "기록은 그대로 보존됩니다 — 열람은 계속할 수 있습니다." : "Its records are preserved — you can keep reading."}</strong>
+              <strong>{appLocale === "ko" ? "기록은 그대로 보존됩니다 — 열람은 계속할 수 있습니다." : "Its records are preserved: you can keep reading."}</strong>
               <button
                 type="button"
                 data-one-dissolved-continue="true"
@@ -12038,7 +12073,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
               locale={appLocale === "ko" ? "ko" : "en"} onClose={() => setContinueAgentChatOpen(false)} />
             {activePersonalAgentRoom && <PersonalAgentRoomNotice locale={appLocale === "ko" ? "ko" : "en"} width="100%"
               onOpenPersonalAgent={() => router.push(PERSONAL_AGENT_HREF)} />}
-            {/* 새 세션 추천 작업 — 작성창 바로 위(오너 2026-09-26, Codex 식). */}
+            {/* 새 세션 추천 작업 — 작성창 바로 위. */}
             {firstRequestEntry && !activeSeatDissolved && !activePersonalAgentRoom && (
               <OneFirstRequestCards locale={appLocale} entry={firstRequestEntry} cards={firstRequestCards} onInsert={insertFirstRequestPrompt} hasDraft={composerHasText} />
             )}
@@ -12093,7 +12128,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                 onSubmit={(submittedValue) => {
                   if (activeSeatDissolved || activeDirectSessionUnavailable) return;
                   // Enter never stops a run: an empty Enter (a second keydown after an IME commit, a cleared composer)
-                  // paused the owner's Goal right after sending (2026-10-14). Stop is the button only.
+                  // paused the owner's Goal right after sending. Stop is the button only.
                   if (busy && !submittedValue.trim()) return;
                   void submit(submittedValue);
                 }}
@@ -12109,14 +12144,14 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                   /*
                    * ★같은 파일을 두 목록에서 받는다 — 중복은 신원이 아니라 내용으로 판단한다.
                    *
-                   * clipboard.files 와 clipboard.items[].getAsFile() 은 같은 스크린샷을
-                   * 가리키지만, getAsFile() 은 호출할 때마다 **새 File 객체**를 만든다.
+                   * clipboard.files 와 clipboard.items[].getAsFile 은 같은 스크린샷을
+                   * 가리키지만, getAsFile 은 호출할 때마다 **새 File 객체**를 만든다.
                    * 그래서 객체 신원으로 거르면 한 번도 걸리지 않고, 붙여넣은 사진이 늘
                    * 두 장이 된다.
                    */
                   const seen = new Set<string>();
-                  // lastModified 는 빼야 한다 — getAsFile() 이 만든 새 File 은 lastModified 가
-                  // 호출 시각이라 같은 스크린샷도 매번 다른 키가 되어 두 장이 붙었다(2026-09-27 오너 실측).
+                  // lastModified 는 빼야 한다 — getAsFile 이 만든 새 File 은 lastModified 가
+                  // 호출 시각이라 같은 스크린샷도 매번 다른 키가 되어 두 장이 붙었다( 사용자 실측).
                   const identityOf = (file: File) => `${file.name}|${file.size}|${file.type}`;
                   const add = (file: File | null) => {
                     if (!file) return;
@@ -12391,7 +12426,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         </main>
         {/*
           * 접힘이 기본이지만 **출구가 반드시 보인다** — 접힌 자리에 펴기 버튼 한 칸을 남긴다.
-          * 폭 0으로 숨기면 다시 열 길이 없어진다(오너 규칙: 내는 상태에는 푸는 길이 있어야 한다).
+          * 폭 0으로 숨기면 다시 열 길이 없어진다.
           */}
         {!selected && !conversation && !homeHistoryOpen && (
           <aside
@@ -12840,7 +12875,7 @@ function oneTeamMemberUnavailableText(
     switch (reason) {
       case "not_installed": return "이 기기에 설치되어 있지 않습니다.";
       case "source_missing": return "원본 폴더가 사라져 실행할 파일이 없습니다.";
-      case "call_only": return "공개 Hub 에이전트는 호출 전용이어서 이번 실행에 포함되지 않았습니다.";
+      case "call_only": return "공개 허브 에이전트는 호출 전용이어서 이번 실행에 포함되지 않았습니다.";
       case "hidden": return "숨김 상태라 부를 수 없습니다.";
       default: return "이번 턴에는 부를 수 없었습니다.";
     }
@@ -12848,7 +12883,7 @@ function oneTeamMemberUnavailableText(
   switch (reason) {
     case "not_installed": return "It is not installed on this machine.";
     case "source_missing": return "Its source folder is gone, so there is nothing to run.";
-    case "call_only": return "This public Hub agent is call-only and was not carried into this run.";
+    case "call_only": return "This public 허브 agent is call-only and was not carried into this run.";
     case "hidden": return "It is hidden, so it cannot be called.";
     default: return "It could not be called on this turn.";
   }
@@ -12937,12 +12972,12 @@ function DecisionCard({ confirmation, taskId, locale, disabled, block = "none", 
   const decision: OneDecisionViewV1 = normalizeOneDecision(confirmation, taskId, judgedReaders);
   const riskRank = Number(decision.risk.level.slice(1));
   /*
-   * ★여러 개 고르는 질문은 펜스의 구조(multiSelect)만으로 질문 카드다 (오너 2026-10-24).
-   *   예전(f9a1b7038, 2026-09-29)에는 V2 의 판정 집합(oneDecisionMultiSelectableIndexes: blockedReason 없음)만
+   * ★여러 개 고르는 질문은 펜스의 구조(multiSelect)만으로 질문 카드다.
+   *   예전(f9a1b7038,)에는 V2 의 판정 집합(oneDecisionMultiSelectableIndexes: blockedReason 없음)만
    *   보기로 썼다. 판정이 아직 안 왔거나 모델이 없으면 normalizeOneDecision 이 R4 로 닫혀 모든 보기가 잠기고,
    *   집합이 비어 아래 승인 카드로 떨어졌다 — 다중 선택이면 승인 답(approvalReply)도 null 이라 승인 단추는 죽어
-   *   있었다. 보기는 V4 오너 답(폰)과 같은 규칙으로 고른다: 성격이 거절·수정인 줄만 빼고 위험·잠금은 읽지 않는다.
-   *   고른 보기는 그 이름 그대로 오너의 답으로 갈 뿐 권한을 주지 않는다(commitAnswer reply).
+   *   있었다. 보기는 V4 사용자 답(폰)과 같은 규칙으로 고른다: 성격이 거절·수정인 줄만 빼고 위험·잠금은 읽지 않는다.
+   *   고른 보기는 그 이름 그대로 사용자의 답으로 갈 뿐 권한을 주지 않는다(commitAnswer reply).
    *   질문 카드냐 승인 카드냐는 shared/one-decision.ts oneDecisionQuestionCardIndexes 한 곳이 정한다
    *   (계약 scripts/test-one-multi-select-question-card.cjs).
    */
@@ -13015,20 +13050,20 @@ function DecisionCard({ confirmation, taskId, locale, disabled, block = "none", 
       || decision.target.value
       || confirmation.question;
     /*
-     * 오너 지시 2026-08-24: 묻는 자리는 앱 어디서나 한 모양이다.
+     * 사용자 지시: 묻는 자리는 앱 어디서나 한 모양이다.
      * 예전에는 제목·요약·선택지·승인·항상승인·거절이 한 줄에 가로로 늘어서서
      * 무엇을 고르는지 읽을 수 없었다("승인 칩도 누가 저딴식으로 만드냐").
      * 규격은 docs/DESIGN-ASK-CARD.md, 모양은 AskCard 하나가 정한다.
      */
     /*
-     * 고르는 질문과 승인은 같은 주제가 아니다(오너 지적 2026-08-24
+     * 고르는 질문과 승인은 같은 주제가 아니다(사용자 지적
      * "넌 동작방식이랑 승인이 같은 주제냐?"). 한 카드에 "패널을 어떻게
      * 나눌까" 세 갈래와 "항상 승인 / 거절" 을 함께 담으면, 무엇을 답하는
      * 자리인지 알 수 없다. 고를 것이 있으면 고르는 것만 묻고, 승인·거절은
      * 고를 것이 없을 때의 답이다.
      */
     /*
-     * ★고르는 질문은 아래 동작 줄이 있어야 끝난다 (오너 신고 2026-09-27, 1.2.44/45).
+     * ★고르는 질문은 아래 동작 줄이 있어야 끝난다.
      *   "추가 항목"처럼 여러 개 고르는 질문에서 보기를 누르면 강조만 토글됐고, 이 카드에는
      *   제출도 건너뛰기도 직접 입력도 없었다 — 답이 화면을 떠날 길이 0개였다. 그리고 새 메시지를
      *   보낸 뒤 "Preparing" 동안에도 카드는 그대로 눌려, 하나만 고르는 질문은 새 요청 옆에서
@@ -13119,7 +13154,7 @@ function DecisionCard({ confirmation, taskId, locale, disabled, block = "none", 
             </button>
           ))}
           {/*
-            * ★단추만 없는 완성된 기능이었다 (실측 2026-09-08).
+            * ★단추만 없는 완성된 기능이었다 (실측).
             *   `clarifyConfirmation` 은 One 에게 "무엇이 빠졌는지 물어보고 선택지를 다시
             *   정리해 달라"고 실제로 실행을 거는 완성된 경로이고, 라벨
             *   `one.shell.decision.change_scope` 도 두 언어로 이미 있었다. 부모는 그 핸들러를
@@ -13307,7 +13342,7 @@ function ResolvedDecisionReceipt({ receipt, locale }: { receipt: CommittedQuesti
 /**
  * 작성창의 Enter 처리 — **한글 조합 확정과 전송을 가르는 자리.**
  *
- * ★실사용 실측 2026-09-07 (오너): One 에서 한글을 치고 Enter 를 누르면 전송이 아니라
+ * ★실사용 실측: One 에서 한글을 치고 Enter 를 누르면 전송이 아니라
  *   **줄바꿈이 들어갔다.** "다시" 를 치면 "다\n시" 가 된다. 사용자는 문장을 못 쓴다.
  *
  * 원인은 브라우저마다 다른 이벤트 순서다. 크로미움은 조합 확정 Enter 에서
@@ -13315,7 +13350,7 @@ function ResolvedDecisionReceipt({ receipt, locale }: { receipt: CommittedQuesti
  * `isComposing === false` 로 온다. 그걸 잡으려고 `onCompositionEnd` 에서
  * `setTimeout(…, 0)` 으로 ref 를 잠깐 더 켜 두는데(위 composerComposingRef),
  * 옛 코드는 그 ref 가 켜져 있으면 **아무것도 안 하고 return** 했다.
- * 전송은 막혔지만 `preventDefault()` 를 안 했으니 textarea 의 기본 동작
+ * 전송은 막혔지만 `preventDefault` 를 안 했으니 textarea 의 기본 동작
  * (줄바꿈 삽입)이 그대로 일어난다. 막은 것이 아니라 다른 일이 일어나게 둔 것이다.
  *
  * 규칙:

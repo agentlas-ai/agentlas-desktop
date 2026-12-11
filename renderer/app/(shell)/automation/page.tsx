@@ -51,7 +51,7 @@ export default function AutomationListPage() {
   /* Hub에서 받기 — 올리는 길과 받는 길이 둘 다 메인 프로세스에만 있었다. */
   const [hubSlug, setHubSlug] = useState("");
   const [installing, setInstalling] = useState(false);
-  /* ★결정을 기다리는 자동화를 목록에서 알아볼 수 없었다(실렌더 2026-08-09).
+  /* ★결정을 기다리는 자동화를 목록에서 알아볼 수 없었다(실렌더).
      이 목록이 첫 화면인데, 승인 대기로 멈춘 그래프가 정상인 것과 똑같이 보여서
      사용자는 [지금 실행]을 눌렀고 — 그것은 같은 자리에서 또 멈춘다. */
   const [waiting, setWaiting] = useState<Record<string, string>>({});
@@ -89,7 +89,7 @@ export default function AutomationListPage() {
       setFirms(fm);
       // 각 자동화의 마지막 실행에서 "사람이 결정해야 끝나는 실패"만 추린다.
       // 실패해도 목록은 그대로 뜬다 — 배지가 없다고 목록을 못 보면 더 나쁘다.
-      // (승인 대기 배지는 승인 게이트 폐지(2026-08-10)로 제거 — EVAL_STUCK 은 승인이
+      // (승인 대기 배지는 승인 게이트 폐지로 제거 — EVAL_STUCK 은 승인이
       //  아니라 사람의 판정 교정이 필요한 상태라 남는다.)
       void Promise.all(list.map(async (automation) => {
         const snap = await api.automations.latestRun(automation.id).catch(() => null);
@@ -113,7 +113,7 @@ export default function AutomationListPage() {
     const api = ipc();
     if (!api || !hubSlug.trim() || installing) return;
     setInstalling(true);
-    setMessage(locale === "en" ? "Fetching it from the Hub…" : "Hub에서 받는 중입니다…");
+    setMessage(locale === "en" ? "Fetching it from the Hub…" : "허브에서 받는 중입니다…");
     try {
       const res = await api.automations.installGraphFromHub(hubSlug.trim());
       if (!res.ok) { setMessage(res.reason); return; }
@@ -121,7 +121,7 @@ export default function AutomationListPage() {
       await refresh();
       // 받아온 것은 꺼진 채로 들어온다 — 그 사실을 말해 주지 않으면 안 도는 이유를 모른다.
       setMessage(locale === "en"
-        ? `Installed "${res.name}". It is switched off — look it over, then turn it on.`
+        ? `Installed "${res.name}". It is switched off. Look it over, then turn it on.`
         : `"${res.name}"을(를) 받았습니다. 꺼진 상태이니 살펴본 뒤 켜 주세요.`);
     } catch (error) {
       setMessage(error instanceof Error
@@ -137,9 +137,9 @@ export default function AutomationListPage() {
     if (!api) return;
     // ★누르면 먼저 반응한다 — 켜기 게이트(연결 검사)가 도는 몇 초 동안 버튼이
     //   그대로면 사람은 "안 눌렸나?" 하고 다시 누른다(플로우 화면에서 고친 병의
-    //   목록 화면 쌍둥이, 실측 2026-08-06).
+    //   목록 화면 쌍둥이, 실측).
     setMessage(enabled
-      ? (locale === "en" ? "Turning it on — checking what it needs…" : "켜는 중입니다 — 필요한 연결을 확인합니다…")
+      ? (locale === "en" ? "Turning it on: checking what it needs…" : "켜는 중입니다 — 필요한 연결을 확인합니다…")
       : (locale === "en" ? "Turning it off…" : "끄는 중입니다…"));
     try {
       await api.automations.toggle(id, enabled);
@@ -254,17 +254,17 @@ export default function AutomationListPage() {
 
       <section className={styles.list} data-tour-id="automation.list">
         <div className={styles.listTools}>
-          <GraphControl label={`${locale === "en" ? "Graphs" : "그래프"} ${graphItems.length}`} icon={<IconLayers size={17}/>} aria-pressed={tab === "graph"} onClick={()=>setTab("graph")}/>
-          <GraphControl label={`${locale === "en" ? "One automations" : "One 자동화"} ${oneItems.length}`} icon={<IconChat size={17}/>} aria-pressed={tab === "one"} onClick={()=>setTab("one")}/>
-          <details className={styles.menu}><summary title={locale === "en" ? "Describe a graph" : "말로 만들기"} aria-label={locale === "en" ? "Describe a graph" : "말로 만들기"}><IconPlus size={17}/></summary><div className={styles.menuContent} style={{left:0,right:"auto",width:420,maxWidth:"80vw", background:"var(--popup-card-bg)", boxShadow:"var(--popup-shadow)", borderRadius:"var(--popup-radius)"}}><DescribeAutomation locale={locale} onCreated={()=>void refresh()}/></div></details>
-          <details className={styles.menu}><summary title={locale === "en" ? "Install from Hub" : "Hub에서 받기"} aria-label={locale === "en" ? "Install from Hub" : "Hub에서 받기"}><IconDownload size={17}/></summary><div className={styles.menuContent} style={{left:0,right:"auto", background:"var(--popup-card-bg)", boxShadow:"var(--popup-shadow)", borderRadius:"var(--popup-radius)"}}>
+          <GraphControl label={`${locale === "en" ? "Graphs" : "그래프"} ${graphItems.length}`} icon={<IconLayers size={16}/>} showLabel aria-pressed={tab === "graph"} onClick={()=>setTab("graph")}/>
+          <GraphControl label={`${locale === "en" ? "One automations" : "One 자동화"} ${oneItems.length}`} icon={<IconChat size={16}/>} showLabel aria-pressed={tab === "one"} onClick={()=>setTab("one")}/>
+          <details className={styles.menu}><summary title={locale === "en" ? "Describe a graph" : "말로 만들기"} aria-label={locale === "en" ? "Describe a graph" : "말로 만들기"} className={styles.labeled}><IconPlus size={16}/><span>{locale === "en" ? "Describe" : "말로 만들기"}</span></summary><div className={styles.menuContent} style={{left:0,right:"auto",width:420,maxWidth:"80vw", background:"var(--popup-card-bg)", boxShadow:"var(--popup-shadow)", borderRadius:"var(--popup-radius)"}}><DescribeAutomation locale={locale} onCreated={()=>void refresh()}/></div></details>
+          <details className={styles.menu}><summary title={locale === "en" ? "Install from Hub" : "허브에서 받기"} aria-label={locale === "en" ? "Install from Hub" : "허브에서 받기"} className={styles.labeled}><IconDownload size={16}/><span>{locale === "en" ? "From Hub" : "허브에서 받기"}</span></summary><div className={styles.menuContent} style={{left:0,right:"auto", background:"var(--popup-card-bg)", boxShadow:"var(--popup-shadow)", borderRadius:"var(--popup-radius)"}}>
             <input value={hubSlug} onChange={e=>setHubSlug(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")void installFromHub();}} placeholder={locale === "en" ? "Graph name" : "그래프 이름"} aria-label={locale === "en" ? "Graph name" : "그래프 이름"}/>
             <button disabled={installing || !hubSlug.trim()} onClick={()=>void installFromHub()}>{locale === "en" ? "Install" : "받기"}</button>
           </div></details>
         </div>
         {message ? <div role="status">{message}</div> : null}
         <KeptRequestsList locale={locale} />
-        {loading ? <LoadingEstimate locale={locale} operationKey="automation-list" expectedSeconds={[1,8]} compact/> : tab === "one" ? <OneAutomationTable items={oneItems} locale={locale} onToggle={(id,enabled)=>void toggle(id,enabled)} onRemove={id=>void remove(id)}/> : graphItems.length===0 ? <div>{t("auto.empty")}{oneItems.length>0 ? <> <button type="button" onClick={()=>setTab("one")}>{locale === "en" ? `Schedules made in chat (${oneItems.length})` : `대화로 만든 예약 ${oneItems.length}개 보기`}</button></> : null}</div> : <ul style={{listStyle:"none",padding:0,margin:0}}>
+        {loading ? <LoadingEstimate locale={locale} operationKey="automation-list" expectedSeconds={[1,8]} compact/> : tab === "one" ? <OneAutomationTable items={oneItems} locale={locale} onToggle={(id,enabled)=>void toggle(id,enabled)} onRemove={id=>void remove(id)}/> : graphItems.length===0 ? <div className={styles.emptyState}>{t("auto.empty")}{oneItems.length>0 ? <> <button type="button" onClick={()=>setTab("one")}>{locale === "en" ? `Schedules made in chat (${oneItems.length})` : `대화로 만든 예약 ${oneItems.length}개 보기`}</button></> : null}</div> : <ul style={{listStyle:"none",padding:0,margin:0}}>
           {graphItems.map(a=><li className={styles.row} key={a.id}>
             <span className={styles.state} data-active={a.enabled} title={a.enabled ? (locale === "en" ? "Enabled" : "켜짐") : (locale === "en" ? "Paused" : "정지")}/>
             <Link className={styles.rowTitle} href={`/automation/flow?id=${encodeURIComponent(a.id)}`} title={`${humanSchedule(a.scheduleHuman,locale)} · ${targetLabel(a).name} · ${runtimeSelectionLabel(a.runtimeSelection,locale)}`}>{a.name}</Link>

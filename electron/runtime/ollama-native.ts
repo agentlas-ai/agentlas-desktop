@@ -1,7 +1,7 @@
 // Ollama native chat transport for the shared local tool loop.
 //
 // Why: Ollama's OpenAI-compatible /v1/chat/completions ignores every way of asking for a context
-// window (measured 2026-10-11 on ollama 0.31.1: options.num_ctx, a top-level num_ctx and extra_body
+// window (measured on ollama 0.31.1: options.num_ctx, a top-level num_ctx and extra_body
 // all left /api/ps at the 32768 default, and a preloaded 8192 window was reloaded at 32768 by the
 // next /v1 request). On a small-VRAM machine that default is 4096, so a ~6k-token prompt is silently
 // truncated. Only the native /api/chat accepts options.num_ctx per request.
@@ -250,7 +250,7 @@ export function openAiToOllamaChatBody(body: Record<string, unknown>, numCtx: nu
     model: body.model,
     messages,
     stream: true,
-    // Never let the server cut the prompt to fit (it keeps the first 4 tokens and drops the rest, measured 2026-10-24 on
+    // Never let the server cut the prompt to fit (it keeps the first 4 tokens and drops the rest, measured on
     // 0.31.1: 9297 -> 2050 tokens, wrong answer). With this it answers 400 exceed_context_size_error instead, which the
     // loop reports as local_context_limit_exceeded. A server that predates the field ignores it; num_ctx still sizes it.
     truncate: false,
@@ -280,7 +280,9 @@ export function ollamaNdjsonToOpenAiSse(upstream: ReadableStream<Uint8Array>): R
       done?: boolean; done_reason?: string; prompt_eval_count?: number; eval_count?: number; error?: string;
     };
     try { event = JSON.parse(line); } catch { return; }
-    if (event.error) { out.error(new Error(event.error)); return; }
+    // A JSON line that is not an object (`null`, a number) is noise, like a non-JSON line; an `error` that is not text still ends the stream.
+    if (!event || typeof event !== "object") return;
+    if (event.error) { out.error(new Error(typeof event.error === "string" ? event.error : "Ollama returned an error")); return; }
     const message = event.message;
     if (message?.thinking) out.enqueue(chunk({ reasoning: message.thinking }, null));
     if (message?.content) out.enqueue(chunk({ content: message.content }, null));

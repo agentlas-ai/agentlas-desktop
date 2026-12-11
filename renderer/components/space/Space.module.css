@@ -1,4 +1,4 @@
-/* Home's Space: panes side by side, each with a tab strip. Colours come from the shared --rd tokens. */
+/* Home's Space (an earlier change): panes side by side, each with a tab strip. Colours come from the shared --rd tokens. */
 .space { height: 100%; min-height: 0; position: relative; overflow: hidden; background: var(--rd-hair, #e8e8e5); }
 .grid { height: 100%; min-height: 0; display: grid; gap: 1px; overflow-x: hidden; overflow-y: auto; }
 .pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--paper, #fcfcfb); }
@@ -13,7 +13,7 @@
 .border::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 1px; background: var(--rd-hair-2, #ccc); }
 .border:hover::after, .border:focus-visible::after, .border[data-dragging="true"]::after { left: 3px; width: 3px; background: var(--rd-ink-3, #777); }
 .border:focus-visible { outline: none; }
-/* workspace-v3-two .grip: a 12x36 white pill with a hairline, in the middle of the line (the line and its hit area are unchanged). */
+/* workspace-v3-two.grip: a 12x36 white pill with a hairline, in the middle of the line (the line and its hit area are unchanged). */
 .grip { position: absolute; left: calc(50% - 6px); top: 50%; width: 12px; height: 36px; margin-top: -18px; display: grid; place-items: center; border: 1px solid var(--paper-edge-strong, #dcdedb); border-radius: 6px; background: var(--paper, #fff); color: var(--muted-deep, #868483); pointer-events: none; }
 .dropLayer { position: absolute; inset: 0; z-index: 5; display: flex; background: rgba(120, 120, 120, .06); }
 .dropZone { display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 650; color: var(--rd-ink, #111); border: 2px dashed transparent; margin: 6px; border-radius: 10px; transition: background .08s; }
@@ -41,6 +41,8 @@
 .notice button { padding: 4px 10px; border: 1px solid var(--rd-hair-2, #ccc); border-radius: 7px; background: var(--rd-surface-2, #f1f1ef); color: var(--rd-ink, #111); font: inherit; font-size: 12px; cursor: pointer; }
 .paneHead { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--rd-hair, #e8e8e5); background: var(--paper, #fcfcfb); }
 .paneKind { flex: 0 0 auto; display: inline-flex; color: var(--ink-soft, #51504e); }
+.agentTag { color: var(--agent-tag-orange, #e8590c); font-size: 12px; font-weight: 650; letter-spacing: 0; line-height: 1; white-space: nowrap; }
+:global(:root[data-theme="dark"]) .agentTag { color: var(--agent-tag-orange, #ff8a3d); }
 .paneFaces { display: inline-flex; }
 .paneFaces > * + * { margin-left: -9px; }
 .paneTitle { min-width: 0; display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--rd-ink, #111); font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
@@ -51,7 +53,7 @@
 .paneIcon:hover { background: var(--rd-surface-2, #eee); color: var(--rd-ink, #111); }
 .paneTitle:focus-visible, .paneIcon:focus-visible { outline: 2px solid var(--rd-ink-3, #777); outline-offset: -2px; }
 
-/* ---- F-D5: a conversation in a pane has one head (the pane's) and one composer shape. Everything below is scoped to .pane, so Finance,
+/* ---- F-D5: a conversation in a pane has one head (the pane's) and one composer shape. Everything below is scoped to.pane, so Finance,
    the personal agent's own screen and Build (none of them inside a pane) keep their own head and composer. ---- */
 .paneSub { flex: 0 0 auto; color: var(--rd-ink-3, #777); font-size: 12.5px; white-space: nowrap; }
 .paneSubButton { border: 0; background: transparent; padding: 4px 6px; border-radius: 7px; font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -95,7 +97,7 @@
 .pane :global(.chat-input-shell[data-pane-composer="true"] .chat-input-send-button),
 .pane :global(.chat-input-shell[data-pane-composer="true"] .chat-input-stop-button) { width: 30px !important; height: 30px !important; min-height: 30px !important; flex: 0 0 30px !important; }
 .pane :global(.chat-input-shell[data-pane-composer="true"] .chat-input-send-button svg) { width: 14px; height: 14px; }
-/* The History pill and the Run-with-HEP caret are not in the picture: New session / Clear history are in the pane's "..." menu, the caret's rows left the "+" menu. */
+/* The History pill and the Run-with-HEP caret are not in the picture: New session / Clear history are in the pane's "..." menu, the caret's rows left the "+" menu (an earlier rule). */
 .pane :global(.chat-input-shell[data-pane-composer="true"] .chat-input-context-control),
 .pane :global(.chat-input-shell[data-pane-composer="true"] .chat-input-hep-caret) { display: none; }
 /* The words under the pill: plain, no border or fill; a quiet fill only while hovered or open. */
@@ -113,7 +115,25 @@
 /* active modes (Plan, Goal): the person can still see and clear what is on - drawn at the left of the words row. */
 .pane :global(.chat-input-shell[data-pane-composer="true"] .chat-input-active-modes) { order: -1; margin-right: auto; }
 
-/* ---- the New chat start screen drawn over a full Space. It covers the WHOLE pane (head included, one head), the covered pane stays mounted and inert underneath. ---- */
+/* ---- F-D6: the New chat start screen drawn over a full Space. It covers the WHOLE pane (head included, one head), the covered pane stays mounted and inert underneath. ---- */
 .cover { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--paper, #fcfcfb); }
-/* The pane under a New chat cover stays mounted but is not drawn, so its own composer and buttons never paint over the start screen. */
+/* The pane under a New chat cover stays mounted but is not drawn: its own composer (z-index 30) and "jump to latest" button (28) used to paint over
+   the cover, so the start screen showed two message boxes and the bottom one hid the project drop-down. The isolated stacking
+   context keeps any descendant z-index under the cover even if one forces itself visible. */
 .pane > [data-covered="true"] { visibility: hidden; isolation: isolate; z-index: 0; }
+
+/* One box like Claude / Codex, the same as a room's composer: text on top, the tool row inside the box —
+   "+" at the left; model, effort and permission, then mic and Send at the right. */
+.pane :global(.chat-input-shell[data-pane-composer="true"]) {
+  --pane-btn-bottom: 8px; --pane-gap: 2px; --pane-meta-h: 32px;
+  padding: 10px 10px 8px !important;
+  border-radius: 20px !important;
+  background: var(--paper) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, var(--paper-edge)), 0 6px 20px rgba(15, 18, 20, 0.06), 0 1px 2px rgba(15, 18, 20, 0.04) !important;
+}
+.pane :global(.chat-input-shell[data-pane-composer="true"]:focus-within) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 22%, var(--paper-edge)), 0 10px 28px rgba(15, 18, 20, 0.09) !important; }
+.pane :global(.chat-input-shell[data-pane-composer="true"] textarea[data-chat-input]),
+.pane :global(.chat-input-shell[data-pane-composer="true"] textarea[data-chat-input]:focus) {
+  min-height: 28px !important; padding: 4px 6px !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important;
+}
+.pane :global(.chat-input-shell[data-pane-composer="true"] .chat-input-toolbar) { padding: 0 80px 0 40px; }

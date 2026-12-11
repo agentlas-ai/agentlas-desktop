@@ -324,8 +324,8 @@ export function RuntimeReadiness() {
         id: "account",
         label: ko ? "Agentlas 계정" : "Agentlas account",
         detail: session?.signedIn
-          ? (session.email || session.name || (ko ? "Agent Cloud와 Hub를 사용할 수 있어요." : "Agent Cloud and Hub are available."))
-          : (ko ? "로컬 실행은 가능하지만 Cloud 저장과 Hub 호출은 제한돼요." : "Local runs work, but Cloud saves and Hub calls are limited."),
+          ? (session.email || session.name || (ko ? "Agent 클라우드와 허브를 사용할 수 있어요." : "Agent Cloud and Hub are available."))
+          : (ko ? "로컬 실행은 가능하지만 클라우드 저장과 허브 호출은 제한돼요." : "Local runs work, but Cloud saves and Hub calls are limited."),
         status: session?.signedIn ? "ready" : "attention",
       },
       {
@@ -377,7 +377,7 @@ export function RuntimeReadiness() {
               : engine.source === "override"
                 ? (ko
                   ? `직접 지정한 경로의 엔진이에요${engine.version ? ` · v${engine.version}` : ""} — 자동으로 업데이트되지 않아요.`
-                  : `Using an engine at a path you set yourself${engine.version ? ` · v${engine.version}` : ""} — it will not update automatically.`)
+                  : `Using an engine at a path you set yourself${engine.version ? ` · v${engine.version}` : ""}: it will not update automatically.`)
               : deep
                 ? (ko ? `점검 통과${engine.version ? ` · v${engine.version}` : ""}` : `Self-check passed${engine.version ? ` · v${engine.version}` : ""}`)
                 : (ko ? `Agentlas OS 엔진 사용 가능${engine.version ? ` · v${engine.version}` : ""}` : `Agentlas OS engine available${engine.version ? ` · v${engine.version}` : ""}`),
@@ -395,11 +395,11 @@ export function RuntimeReadiness() {
         label: "Hub",
         detail: hub?.online
           ? (hub.lastError
-            ? (ko ? "Hub 카탈로그 일부만 확인했어요. 다시 확인해 주세요." : "Only part of the Hub catalog was verified. Recheck the connection.")
+            ? (ko ? "허브 카탈로그 일부만 확인했어요. 다시 확인해 주세요." : "Only part of the Hub catalog was verified. Recheck the connection.")
             : hub.usingFallback
             ? (ko ? "저장된 목록을 사용 중이에요. 호출 전에 연결을 다시 확인해요." : "Using a cached catalog. Connectivity is rechecked before invocation.")
-            : (ko ? "실시간 Hub 카탈로그에 연결됐어요." : "Connected to the live Hub catalog."))
-          : (ko ? "Hub가 오프라인이에요. 로컬 자산은 계속 실행할 수 있어요." : "Hub is offline. Local assets can still run."),
+            : (ko ? "실시간 허브 카탈로그에 연결됐어요." : "Connected to the live Hub catalog."))
+          : (ko ? "허브가 오프라인이에요. 로컬 자산은 계속 실행할 수 있어요." : "Hub is offline. Local assets can still run."),
         status: hub?.online && !hub.usingFallback && !hub.lastError ? "ready" : "attention",
       },
       {

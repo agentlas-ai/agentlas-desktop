@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { IconChevronDown, IconChevronRight } from "@/components/Icon";
+import { OneAgentPortrait } from "./OneAgentPortrait";
 import {
   buildOneSessionTree,
   type OneSessionChildStatus,
@@ -29,7 +30,7 @@ function RoomOpenSignal({ roomChatId, onChange }: { roomChatId: string; onChange
 }
 
 /**
- * Session list with group rooms as parent rows and their members as small child rows (owner 2026-10-16).
+ * Session list with group rooms as parent rows and their members as small child rows.
  * Rows keep their own renderer (renderRow); the tree only adds the nesting, the room toggle and the member rows.
  */
 export function OneSessionTree<Row extends OneSessionTreeRow>({
@@ -143,6 +144,11 @@ export function OneSessionTree<Row extends OneSessionTreeRow>({
                       onClick={() => onOpenMember(child.agentId, roomChatId)}
                       onKeyDown={onChildKeyDown}
                     >
+                      {child.face ? (
+                        <span className={styles.childFace} aria-hidden="true">
+                          <OneAgentPortrait status="quiet" label={child.name} tone={child.face.tone} agent={{ id: child.agentId, seedName: child.face.seedName }} size="small" />
+                        </span>
+                      ) : null}
                       <span className={styles.childName}>{child.name}</span>
                       {statusLabel
                         ? <span className={styles.dot} data-status={child.status} role="img" aria-label={statusLabel} />

@@ -1,4 +1,4 @@
-/* Home's left tree. The rows are the v1.3.139 Work sidebar's (globals.css .project-sidebar-*); this file only holds what that
+/* Home's left tree. The rows are the v1.3.139 Work sidebar's (globals.css.project-sidebar-*); this file only holds what that
    sidebar never had: the Agent Chats / Work Sessions sub-label row, the pin, the drop marker and the "show more" row. */
 .list .subLabel { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; padding-bottom: 3px; padding-left: 24px; }
 .list .subLabel > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -24,20 +24,24 @@
 .list .retry { width: auto; display: inline-flex; align-items: center; padding: 0 var(--agentlas-btn-pad-x-sm); border: 1px solid var(--rd-hair-2); border-radius: 8px; background: var(--rd-surface); color: var(--rd-ink); font: inherit; font-size: 11px; cursor: pointer; }
 .list .retry:hover, .list .retry:focus-visible { background: var(--rd-surface-2); }
 /* Agent chat rows: the One Session row with only the title line (no date, no preview). The faces were 28px (one) and 24px (a group, 9px over each
-   other) and were hard to tell apart: now 36px for one face and 30px for each face of a group, 10px over each other with
+   other) and the owner could not tell what they were: now 36px for one face and 30px for each face of a group, 10px over each other with
    a paper ring between them, in a 50px row (7px + 36px + 7px). The 38px the One list keeps on the right for its delete cross is not kept here. */
-.list .agentRows button[data-plain="true"] { min-height: 50px; padding: 7px 8px; gap: 10px; grid-template-columns: auto minmax(0, 1fr); }
+.list .agentRows button[data-plain="true"] { min-height: 44px; padding: 5px 8px; gap: 10px; grid-template-columns: auto minmax(0, 1fr); }
 .list .agentRows button[data-plain="true"] > :first-child { align-self: center; }
-.list .agentRows button[data-plain="true"] strong { font-size: 13px; font-weight: 650; }
+.list .agentRows button[data-plain="true"] strong { font-size: 13px; font-weight: 500; }
 /* No status dot on these faces (the picture draws none). */
 .list .agentRows button[data-plain="true"] span[data-state] > span[aria-hidden="true"] { display: none; }
-.list .agentRows button[data-plain="true"] > span[data-state] { width: 36px; height: 36px; }
+/* The 40px portrait is scaled as a whole (zoom keeps its own proportions); setting width/height squeezed the face inside it. */
+.list .agentRows button[data-plain="true"] > span[data-state] { zoom: .85; }
 .list .agentRows button[data-plain="true"] > span[data-faces="group"] { position: static; width: auto; height: 30px; display: flex; align-items: center; }
 .list .agentRows button[data-plain="true"] > span[data-faces="group"] > span { position: static; transform: none; width: 30px; height: 30px; margin-left: -10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--paper, #fff); }
 .list .agentRows button[data-plain="true"] > span[data-faces="group"] > span:first-child { margin-left: 0; }
 
-/* Members behind a room: the guide line is a left bar - not drawn (selection and openness never use one). */
-.list .agentRows ul[id^="one-session-members-"] { border-left: 0; margin-left: 46px; padding-left: 0; }
+/* A group room row: an orange [Agent] tag and the room name on one line, the same 34px height as a session row. */
+.list .agentRows button[data-plain="true"]:has(> [class*="sessionAgentTag"]) { min-height: 40px; padding: 5px 8px; gap: 7px; align-items: center; }
+.list .agentRows button[data-plain="true"]:has(> [class*="sessionAgentTag"]) strong { font-size: 13px; font-weight: 500; }
+/* Members behind a room: no guide line; each member row starts under the room's tag, its face at the left. */
+.list .agentRows ul[id^="one-session-members-"] { border-left: 0; margin: 0 0 4px 14px; padding-left: 0; gap: 0; }
 /* What waits for the owner is red (approval / question); an unseen result keeps the neutral attention colour. */
 .list [data-attention-dot="approval"] { background: #d6453d; } /* the picture's red (workspace-v3-two .dot.red); no token holds it */
 /* A long name cuts at the end; the folder icon and the session dot keep their size. */
@@ -56,3 +60,17 @@
 .list button.row[data-active="true"] { color: var(--ink); font-weight: 600; }
 .list .agentRows ul[id^="one-session-members-"] button[data-one-tree-child] { font-size: 12.5px; font-weight: 400; color: var(--ink-soft); }
 .list .agentRows ul[id^="one-session-members-"] button[data-one-tree-child] > span:last-child { width: 7px; height: 7px; }
+
+/* The row's three actions overlay the name's right end on hover or keyboard focus, so a long project name keeps the whole row width otherwise. */
+.list :global(.project-sidebar-project-row) { position: relative; }
+/* The actions fade in over the name's end (a 20px fade, not a hard box), so a cut name never looks like a broken label. */
+.rowActions { position: absolute; top: 0; right: 32px; bottom: 0; display: flex; align-items: center; padding-left: 20px; border-radius: 0 8px 8px 0; background: linear-gradient(to right, transparent, var(--rd-surface-2, var(--paper-2)) 20px); opacity: 0; pointer-events: none; }
+.list :global(.project-sidebar-project-row):hover .rowActions, .list :global(.project-sidebar-project-row):focus-within .rowActions { opacity: 1; pointer-events: auto; }
+.rowActions:last-child { right: 0; }
+
+/* Rows under a project sit one step in from the project's folder icon; a room's chevron moves to the row's right end so faces and the [Agent]
+   tag share one left edge (the chevron at the left stuck out past the project and read as a sibling of it). */
+.list .agentRows { padding-left: 12px; }
+.list .agentRows [data-one-tree-row-body] { order: 1; }
+.list .agentRows button[class*="OneSessionTree_toggle"] { order: 2; flex-basis: 24px; width: 24px; }
+.list .subLabel { padding-left: 28px; }

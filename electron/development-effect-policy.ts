@@ -11,7 +11,7 @@ import { HOST_EXCEPTION_IPC_CODE, HOST_EXCEPTION_OWNER_LINE, isHostExceptionClas
 // Capture only the launch request. The environment cannot grant admission:
 // Main must supply the actual package state and validated install identity.
 const requestedAtLaunch = process.env.AGENTLAS_DEV_NO_EXTERNAL_EFFECTS === "1";
-// Test-only opt-in (owner decision 2026-10-24): so that the first upload of Agentlas Reach can be observed from a PACKAGED app. Only a launch request here;
+// Test-only opt-in: so that the first upload of Agentlas Reach can be observed from a PACKAGED app. Only a launch request here;
 // it grants nothing by itself (see reachQaAdmission).
 const reachQaRequestedAtLaunch = process.env.AGENTLAS_REACH_QA_UPLOAD === "1";
 const reachQaBundlesAtLaunch = (process.env.AGENTLAS_REACH_QA_APPS ?? "").split(",").map((item) => item.trim()).filter(Boolean);
@@ -160,7 +160,6 @@ const DEVELOPMENT_LOCAL_IPC_CHANNELS = new Set([
   "fs:unwatchFile", "oneArtifacts:revokePreview", "site:stopAgentApp", "multimodal:cancelVideo",
   "marketplace:closeProfileView", "telegram:stop", "browser:stopLiveView", "automations:stopRun",
   "appFactory:stopLivePreview", "workLiveView:close", "invoke:cancel", "hephaestus:cancelBuild",
-  "hephaestus:stopStudio",
   "browserAnnotation:stop", "browserUi:stopFind",
   "oneSupervisor:stopTask", "oneSupervisor:stopReply",
   // Local store only: the owner takes a personal agent's room back.
@@ -178,21 +177,33 @@ export function assertDevelopmentIpcAllowed(channel: string, args: readonly unkn
  * Local registration adapter; never replaces Electron's global IPC object.
  * Every Main `handle` registration goes through here, so this is also the one
  * place where "key present with value undefined" becomes "key absent" before
- * any handler or validator sees the arguments (see ./ipc-args-normalize).
+ * any handler or validator sees the arguments (see./ipc-args-normalize).
  */
 /*
- * ★2026-09-23 — Electron 은 핸들러 오류의 message 만 화면으로 넘긴다. 코드 붙은 오류
+ * ★ — Electron 은 핸들러 오류의 message 만 화면으로 넘긴다. 코드 붙은 오류
  *   (OneTeamPreflightError·OneAttachmentError·MobileBridgePairingError·MemoryRevokedError…)의
  *   `.code` 가 전부 사라져 화면의 코드 분기가 영원히 안 탔다. 이 경계 한 자리에서
- *   문자열 code 를 message 접두어로 싣는다(shared/ipc-error-code). 화면은 ipcErrorCode() 로 읽는다.
+ *   문자열 code 를 message 접두어로 싣는다(shared/ipc-error-code). 화면은 ipcErrorCode 로 읽는다.
  *   로그에는 채널과 코드만 남긴다(사용자 내용 없음).
  */
 const REASON_CARRYING_CODES: ReadonlySet<string> = new Set(["one_group_member_unavailable", "agent_chat_read_only"]);
-function codedIpcError(channel: string, error: unknown): unknown {
-  if (!error || typeof error !== "object") return error;
+const NON_ERROR_THROW_CODE = "ipc_handler_threw";
+function safeText(value: unknown): string {
+  try { return typeof value === "string" ? value : value == null ? "" : String(value); } catch { return ""; }
+}
+export function codedIpcError(channel: string, error: unknown): unknown {
+  // A handler that throws something that is not an object (a string, a number, null, undefined) still reaches the window as one
+  // typed Error: the window reads its code with ipcErrorCode, never a bare primitive Electron would stringify.
+  if (!error || typeof error !== "object") {
+    console.warn(`[ipc] non-error throw channel=${channel.slice(0, 96)} type=${error === null ? "null" : typeof error}`);
+    const text = safeText(error).slice(0, 300);
+    const plain = new Error(encodeIpcErrorMessage(NON_ERROR_THROW_CODE, text || HOST_EXCEPTION_OWNER_LINE));
+    Object.defineProperty(plain, "code", { value: NON_ERROR_THROW_CODE, enumerable: true });
+    return plain;
+  }
   const code = (error as { code?: unknown }).code;
   if (!isIpcErrorCode(code)) {
-    // The app's own exception (a TypeError, a ReferenceError ...) never reaches a window as its text, its stack or a path
+    // The app's own exception (a TypeError, a ReferenceError...) never reaches a window as its text, its stack or a path
     //. The class and the channel stay in the log; the window gets one plain line and a stable code.
     if (isHostExceptionClass(error)) {
       console.warn(`[ipc] host exception channel=${channel.slice(0, 96)} class=${(error as Error).name} message=${String((error as Error).message).slice(0, 200)}`);
@@ -200,10 +211,15 @@ function codedIpcError(channel: string, error: unknown): unknown {
       Object.defineProperty(plain, "code", { value: HOST_EXCEPTION_IPC_CODE, enumerable: true });
       return plain;
     }
+    if (!(error instanceof Error)) {
+      const wrapped = new Error(encodeIpcErrorMessage(NON_ERROR_THROW_CODE, safeText((error as { message?: unknown }).message).slice(0, 300) || HOST_EXCEPTION_OWNER_LINE));
+      Object.defineProperty(wrapped, "code", { value: NON_ERROR_THROW_CODE, enumerable: true });
+      return wrapped;
+    }
     return error;
   }
-  const message = error instanceof Error ? error.message : String((error as { message?: unknown }).message ?? "");
-  // Only the refusals whose `.reason` the screen words carry it (desktop 3, Workspace §4.6 #5): the code alone said "cannot join" for six different causes.
+  const message = error instanceof Error ? safeText(error.message) : safeText((error as { message?: unknown }).message);
+  // Only the refusals whose `.reason` the screen words carry it (a review desktop 3, Workspace §4.6 #5): the code alone said "cannot join" for six different causes.
   const reasonOf = (error as { reason?: unknown }).reason;
   const reason = REASON_CARRYING_CODES.has(code) && isIpcErrorCode(reasonOf) ? reasonOf : undefined;
   const encoded = encodeIpcErrorMessage(code, message, reason);

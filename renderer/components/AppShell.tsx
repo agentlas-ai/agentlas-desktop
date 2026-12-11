@@ -67,14 +67,14 @@ function TelegramDialogHost() {
 }
 
 /**
- * 오너가 부르지 않은 창(페이지 투어·에이전트 가져오기)을 저절로 여는가.
- * 오너 2026-09-29 "시트 띄우지말고 …" — 끈다. 각 창은 오너가 여는 길로만 남는다.
+ * 사용자가 부르지 않은 창(페이지 투어·에이전트 가져오기)을 저절로 여는가.
+ * the product rule "시트 띄우지말고 …" — 끈다. 각 창은 사용자가 여는 길로만 남는다.
  */
 const UNINVITED_AUTO_OPEN = false;
 const GUIDE_FAB_HIDDEN_KEY = "agentlas.guideFab.hidden";
 
 // 표시 내용이 같으면 이전 배열 참조를 그대로 돌려줘야 셸이 리렌더되지 않는다.
-// visibleMultimodalJobs()는 호출마다 새 배열을 만들므로 여기서 걸러 준다.
+// visibleMultimodalJobs는 호출마다 새 배열을 만들므로 여기서 걸러 준다.
 function sameJobList(prev: MultimodalJob[], next: MultimodalJob[]): boolean {
   if (prev.length !== next.length) return false;
   for (let i = 0; i < prev.length; i += 1) {
@@ -101,7 +101,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const previousPathname = useRef(pathname);
   const { locale } = useT();
   // 승인 대기 수는 전역 주의 저장소가 센다(폴링·독 배지 포함 — 라우트 트리와 무관하게 돈다).
-  // Dashboard 줄의 수는 오너가 답해야 할 것 전부다: 도구 승인 + 러너 질문 + 브라우저 승인 + 대화 질문(옛 제품 전환기가 세던 집합 그대로, 지금 보는 화면의 것은 뺀다).
+  // Dashboard 줄의 수는 사용자가 답해야 할 것 전부다: 도구 승인 + 러너 질문 + 브라우저 승인 + 대화 질문(옛 제품 전환기가 세던 집합 그대로, 지금 보는 화면의 것은 뺀다).
   const pendingConfirmations = usePendingApprovalCount(pathname);
 
   useLayoutEffect(() => {
@@ -120,7 +120,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener(PROJECT_SETTINGS_EVENT, openProject);
   }, []);
 
-  // navigate() 헬퍼가 hard navigation(window.location) 대신 soft navigation을
+  // navigate 헬퍼가 hard navigation(window.location) 대신 soft navigation을
   // 쓰도록 App Router 인스턴스를 등록한다. static export 셸에서 hard navigation은
   // RSC(.txt) 페이로드를 메인 document로 로드해 화면을 깨뜨린다. (navigation.ts 참고)
   useEffect(() => {
@@ -192,9 +192,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   /*
-   * ★저절로 뜨는 창은 없다 (오너 2026-09-29 "시트 띄우지말고 …").
+   * ★저절로 뜨는 창은 없다.
    *   예전에는 로컬 에이전트가 0개면 "내 에이전트 가져오기" 모달을 세션마다 한 번 저절로
-   *   띄웠다. 이제 이 모달은 오너가 여는 것만 남는다. 페이지 투어도 같은 이유로
+   *   띄웠다. 이제 이 모달은 사용자가 여는 것만 남는다. 페이지 투어도 같은 이유로
    *   저절로 열지 않는다(투어는 도움말 버튼의 "투어 다시 보기"로 연다).
    */
   useEffect(() => {
@@ -295,10 +295,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           }
         }}
       />}
-      <GuideFab
+      {/* No floating help button: it sat over content on every screen (dashboard cards, the last message). "First-run guide" opens the same help. */}
+      {false && <GuideFab
         avoidComposer={pathname === "/workspace" || pathname.startsWith("/workspace/")}
         onReplayTour={replayCurrentPageTour}
-      />
+      />}
     </div>
   );
 }
@@ -449,7 +450,8 @@ function GuideFab({
     setHidden(true);
   }
 
-  if (hidden) return null;
+  // On a chat screen the floating button sat over the last message and the composer at narrow widths; help stays on the other screens.
+  if (hidden || avoidComposer) return null;
 
   return (
     <div
@@ -522,7 +524,7 @@ function GuideFab({
           />
         </div>
       )}
-      {/* "결함 보고" (owner D5): the same preview-then-send path as the AGI chip; nothing leaves without Send. */}
+      {/* "결함 보고": the same preview-then-send path as the AGI chip; nothing leaves without Send. */}
       {bugRequested && <DefectReportDialog open={bugOpen} onClose={() => setBugOpen(false)} draft={null} locale={ko ? "ko" : "en"} />}
       <div style={{ position: "relative", width: 46, height: 46 }}>
         <button
@@ -553,7 +555,7 @@ function GuideFab({
             type="button"
             onClick={hideGuideFab}
             aria-label={ko ? "도움말 버튼 숨기기" : "Hide help button"}
-            title={ko ? "도움말 버튼 숨기기 — 다시 보려면 설정에서" : "Hide help button — re-enable in Settings"}
+            title={ko ? "도움말 버튼 숨기기 — 다시 보려면 설정에서" : "Hide help button: re-enable in Settings"}
             style={{
               position: "absolute",
               top: -7,
@@ -613,7 +615,7 @@ const TOUR_STEPS = [
     title: "Workspace",
     body: "여기서 에이전트에게 채팅으로 일을 시켜요. 처음엔 그냥 메시지만 보내도 충분해요 — 입력창 아래 옵션(클라우드 협업 등)은 익숙해지면 써보면 돼요.",
     bodyEn:
-      "This is where you put your agents to work through chat. At first, just sending a message is enough — the options below the input box (like cloud collaboration) are there for when you get comfortable.",
+      "This is where you put your agents to work through chat. At first, just sending a message is enough. The options below the input box (like cloud collaboration) are there for when you get comfortable.",
   },
   {
     title: "Agent Forge",

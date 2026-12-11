@@ -65,19 +65,19 @@ function editorContent(value: string, baseline: string): string {
 }
 function comparisonReason(reason: string, ko: boolean): string {
   const copy: Record<string, [string, string]> = {
-    cloud_not_linked: ["이 에이전트를 Cloud에 먼저 저장해 주세요.", "Save this agent to Cloud first."],
-    hub_not_linked: ["연결된 Hub 릴리스가 없어요.", "No Hub release is connected."],
+    cloud_not_linked: ["이 에이전트를 클라우드에 먼저 저장해 주세요.", "Save this agent to Cloud first."],
+    hub_not_linked: ["연결된 허브 릴리스가 없어요.", "No Hub release is connected."],
     remote_unavailable: ["원격 상태를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.", "Remote state could not be checked. Verify the connection and refresh."],
     common_ancestor_unverified: ["변경 이력을 확인하지 못했어요. 파일 차이를 검토해 주세요.", "A shared history is unverified. Review the file differences."],
-    public_source_subset: ["Hub가 공개한 파일만 비교했어요. 나머지 파일은 비교할 수 없어요.", "Only source files shared by Hub are compared. Other files remain unknown."],
+    public_source_subset: ["허브가 공개한 파일만 비교했어요. 나머지 파일은 비교할 수 없어요.", "Only source files shared by Hub are compared. Other files remain unknown."],
     verified_sync_base: ["확인된 동기화 기준과 비교했어요.", "Compared with the verified sync baseline."],
     same_tree_different_history: ["파일 내용은 같고 변경 이력은 다릅니다.", "File contents match; revision histories differ."],
     reviewed_public_projection: ["공개용 파일 사본을 검토해요.", "Review the public file copy."],
     public_projection_current: ["현재 공개용 파일 사본과 같아요.", "The public file copy is current."],
     public_release_verified: ["공개 릴리스의 실제 파일을 확인했어요.", "The published release files were verified."],
-    cloud_publish_base_required: ["지금 로컬 버전을 Cloud에 먼저 저장한 뒤 Hub 공개를 검토해 주세요.", "Save the current local version to Cloud before reviewing Hub publication."],
-    source_not_licensed: ["게시자가 소스 공유를 허용하지 않았어요. Hub 원본의 소스 공개 여부를 확인해 주세요.", "The publisher has not shared source files. Check source availability on the Hub release."],
-    publisher_required: ["이 Hub 릴리스의 게시 권한이 없어요. 게시 권한이 있는 에이전트를 선택해 주세요.", "You do not have publishing rights for this Hub release. Choose an agent you can publish."],
+    cloud_publish_base_required: ["지금 로컬 버전을 클라우드에 먼저 저장한 뒤 허브 공개를 검토해 주세요.", "Save the current local version to Cloud before reviewing Hub publication."],
+    source_not_licensed: ["게시자가 소스 공유를 허용하지 않았어요. 허브 원본의 소스 공개 여부를 확인해 주세요.", "The publisher has not shared source files. Check source availability on the Hub release."],
+    publisher_required: ["이 허브 릴리스의 게시 권한이 없어요. 게시 권한이 있는 에이전트를 선택해 주세요.", "You do not have publishing rights for this Hub release. Choose an agent you can publish."],
     sign_in_required: ["Agentlas에 로그인한 뒤 다시 시도해 주세요.", "Sign in to Agentlas, then refresh the remote state."],
     sync_outcome_pending: ["이전 동기화 완료 여부를 알 수 없어요. 원격 상태를 먼저 다시 확인해 주세요.", "The previous sync outcome is unconfirmed. Refresh remote state first."],
   };
@@ -565,7 +565,7 @@ function changeLine(change: AgentWorkspaceChangeSummary, ko: boolean): string {
   const size = ko ? `+${change.addedLines}줄 −${change.removedLines}줄` : `+${change.addedLines} −${change.removedLines} lines`;
   if (change.skill) {
     const what = change.operation === "create" ? (ko ? "새 스킬" : "New skill") : (ko ? "스킬 수정" : "Skill edited");
-    return `${what} “${change.skill.name}” — ${change.skill.description}`;
+    return `${what} “${change.skill.name}”: ${change.skill.description}`;
   }
   if (change.operation === "create") return ko ? `새 파일 ${change.path} (${size})` : `New file ${change.path} (${size})`;
   if (change.operation === "delete") return ko ? `파일 삭제 ${change.path}` : `Deleted ${change.path}`;

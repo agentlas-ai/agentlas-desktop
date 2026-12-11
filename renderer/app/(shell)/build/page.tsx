@@ -76,7 +76,7 @@ type StageState = "pending" | "active" | "done" | "error";
 const OPENCRAB_QUESTION_ID = "opencrab-ontology";
 
 const MODES: { id: Mode; label: string; labelEn: string; desc: string; descEn: string; icon: typeof IconBuilding }[] = [
-  { id: "single", label: "단일 에이전트", labelEn: "Single agent", desc: "혼자 일하는 에이전트 하나 — 기억·기술·스스로 개선", descEn: "A single agent that works on its own — memory, skills, self-improvement", icon: IconWand },
+  { id: "single", label: "단일 에이전트", labelEn: "Single agent", desc: "혼자 일하는 에이전트 하나 — 기억·기술·스스로 개선", descEn: "A single agent that works on its own. Memory, skills, self-improvement", icon: IconWand },
   { id: "team", label: "멀티 에이전트 팀", labelEn: "Multi-agent team", desc: "여러 역할이 함께 일하는 에이전트 팀 (기획·실행·검수)", descEn: "A team of agents that plan, run, and review together", icon: IconUsers },
   { id: "package", label: "기존 에이전트 패키징", labelEn: "Package existing agent", desc: "외부/로컬 에이전트를 Agentlas 아키텍처로 변환·복구", descEn: "Convert/repair an external or local agent into Agentlas", icon: IconBuilding },
 ];
@@ -150,7 +150,7 @@ const BUILD_LOG_VISIBLE_ROWS = 400;
 
 /**
  * The log rows re-render only when the log itself changes. The liveness row beside them is replaced every 2 s, and
- * without this boundary each tick re-rendered every row of a long build (review 2026-10-16 clients-13 / H5).
+ * without this boundary each tick re-rendered every row of a long build (review clients-13 / H5).
  */
 const BuildLogRows = memo(function BuildLogRows({ log, ko }: { log: readonly LogLine[]; ko: boolean }) {
   const hidden = Math.max(0, log.length - BUILD_LOG_VISIBLE_ROWS);
@@ -173,7 +173,7 @@ const BuildLogRows = memo(function BuildLogRows({ log, ko }: { log: readonly Log
 
 function cloudUploadStageLabel(stage: CloudAgentPublishStage, detail: string, ko: boolean): string {
   const labels: Record<CloudAgentPublishStage, [string, string]> = {
-    starting: ["Cloud 저장 준비 중", "Preparing Cloud save"],
+    starting: ["클라우드 저장 준비 중", "Preparing Cloud save"],
     cleaning: ["패키지 정리 중", "Cleaning the package"],
     "routing-card": ["에이전트 역할 정보 확인 중", "Checking agent role metadata"],
     remediating: ["안전하게 자동 수정 중", "Applying safe fixes"],
@@ -184,10 +184,10 @@ function cloudUploadStageLabel(stage: CloudAgentPublishStage, detail: string, ko
     metadata: ["에이전트 정보 정리 중", "Preparing agent metadata"],
     packaging: ["업로드 패키지 생성 중", "Building the upload package"],
     reviewing: ["비공개 저장 조건 확인 중", "Reviewing private-save requirements"],
-    uploading: ["Agent Cloud에 업로드 중", "Uploading to Agent Cloud"],
+    uploading: ["Agent 클라우드에 업로드 중", "Uploading to Agent Cloud"],
     receipt: ["저장 결과 확인 중", "Verifying the save receipt"],
-    done: ["Agent Cloud 저장 완료", "Saved to Agent Cloud"],
-    error: ["Cloud 저장에 문제가 생겼습니다", "Cloud save needs attention"],
+    done: ["클라우드 저장 완료", "Saved to Agent Cloud"],
+    error: ["클라우드 저장에 문제가 생겼습니다", "Cloud save needs attention"],
   };
   const label = labels[stage][ko ? 0 : 1];
   const safeDetail = detail.trim().replace(/\s+/g, " ").slice(0, 120);
@@ -220,7 +220,7 @@ function friendlyHephaestusMessage(raw: string, ko: boolean): string {
   }
   if (lower.includes("quota")) {
     return ko
-      ? "Agent Cloud 저장 한도 때문에 업로드가 멈췄습니다. 요금제의 저장 가능 에이전트 수를 확인하세요."
+      ? "클라우드 저장 한도 때문에 업로드가 멈췄습니다. 요금제의 저장 가능 에이전트 수를 확인하세요."
       : "Upload stopped because the Agent Cloud storage limit was reached. Check your plan's agent capacity.";
   }
   if (lower.includes("credit")) {
@@ -230,7 +230,7 @@ function friendlyHephaestusMessage(raw: string, ko: boolean): string {
   }
   if (lower.includes("unauthorized") || lower.includes("not logged") || lower.includes("sign in") || /\b401\b/.test(lower)) {
     return ko
-      ? "Agentlas 로그인이 필요합니다. 로그인한 뒤 같은 Cloud 선택으로 다시 시도하세요."
+      ? "Agentlas 로그인이 필요합니다. 로그인한 뒤 같은 클라우드 선택으로 다시 시도하세요."
       : "Sign in to Agentlas, then retry the same Cloud choice.";
   }
   if (lower.includes("offline") || lower.includes("network") || lower.includes("enotfound") || lower.includes("fetch failed")) {
@@ -240,7 +240,7 @@ function friendlyHephaestusMessage(raw: string, ko: boolean): string {
   }
   if (lower.includes("conflict") || lower.includes("compare-and-swap") || lower.includes("cas_") || /\b409\b/.test(lower)) {
     return ko
-      ? "Cloud 버전이 다른 기기에서 변경됐습니다. 최신 상태를 확인한 뒤 다시 시도하세요."
+      ? "클라우드 버전이 다른 기기에서 변경됐습니다. 최신 상태를 확인한 뒤 다시 시도하세요."
       : "The Cloud version changed on another device. Refresh it before retrying.";
   }
   if (lower.includes("security") || lower.includes("secret") || lower.includes("blocked")) {
@@ -652,13 +652,13 @@ export default function BuildPage() {
     const target = result?.workspace ?? workspace;
     const scope = result?.readScope ?? workspaceGrant?.scope;
     if (!target || !scope) return;
-    setActionMsg(ko ? "공개 Hub에 제출 중…" : "Submitting to the public Hub…");
+    setActionMsg(ko ? "공개 허브에 제출 중…" : "Submitting to the public Hub…");
     try {
       const res = await ipc()?.hephaestus.publish({ folder: target, scope, visibility: "marketplace", publicSourceConsent });
       const raw = res?.error ?? res?.stderr ?? "";
       setActionMsg(
         res?.ok
-          ? (ko ? "Hub 공개 제출 완료. Hub에서 실제 공개·호출 상태를 확인하세요." : "Submitted to the public Hub. Verify its live publish and call status in Hub.")
+          ? (ko ? "허브 공개 제출 완료. 허브에서 실제 공개·호출 상태를 확인하세요." : "Submitted to the public Hub. Verify its live publish and call status in Hub.")
           : (ko ? "업로드 실패. 파일은 그대로입니다: " : "Upload failed. Files were not changed: ") + friendlyHephaestusMessage(raw, ko),
       );
     } catch (err) {
@@ -681,7 +681,7 @@ export default function BuildPage() {
     cloudUploadInFlightRef.current = choice.id;
     const progressId = window.crypto.randomUUID();
     cloudUploadProgressIdRef.current = progressId;
-    setCloudUploadProgress(ko ? "Cloud 저장 준비 중" : "Preparing Cloud save");
+    setCloudUploadProgress(ko ? "클라우드 저장 준비 중" : "Preparing Cloud save");
     setCloudChoiceError(null);
     try {
       const api = ipc();
@@ -701,10 +701,10 @@ export default function BuildPage() {
         setActionMsg(
           res.registration.localSyncStored === false
             ? ko
-              ? "Agent Cloud에는 저장됐지만, 이 데스크탑에 동기화 기록을 남기지 못했어요. 수정하기 전에 Cloud 최신본을 복원해 주세요."
+              ? "Agent 클라우드에는 저장됐지만, 이 데스크탑에 동기화 기록을 남기지 못했어요. 수정하기 전에 클라우드 최신본을 복원해 주세요."
               : "Saved to Agent Cloud, but this computer could not store the sync receipt. Restore the latest Cloud copy before editing."
             : ko
-              ? "내 Agent Cloud에 비공개 저장했습니다."
+              ? "내 Agent 클라우드에 비공개 저장했습니다."
               : "Saved privately to your Agent Cloud.",
         );
       }
@@ -713,7 +713,7 @@ export default function BuildPage() {
       if (finishBuildCloudSave(choice.id, false)) {
         setCloudChoiceError(
           (ko
-            ? "Cloud에 올리지 못했습니다. 로컬 패키지와 조직도 등록은 그대로 유지됩니다. "
+            ? "클라우드에 올리지 못했습니다. 로컬 패키지와 조직도 등록은 그대로 유지됩니다. "
             : "Could not upload to Cloud. The local package and org-chart registration are unchanged. ")
             + friendlyHephaestusMessage(error instanceof Error ? error.message : String(error), ko),
         );
@@ -1212,7 +1212,7 @@ export default function BuildPage() {
                   {resultHasSecurityAdvisory && (
                     <div role="status" className={styles.fieldNote}>
                       {ko
-                        ? "안전 점검 결과는 참고용입니다. 점검 항목은 계속 볼 수 있고, 설치·Cloud 저장·Hub 공개도 그대로 진행할 수 있습니다."
+                        ? "안전 점검 결과는 참고용입니다. 점검 항목은 계속 볼 수 있고, 설치·클라우드 저장·허브 공개도 그대로 진행할 수 있습니다."
                         : "Safety findings are advisory. Findings and receipts remain visible, and install, Cloud save, and Hub publish can continue."}
                     </div>
                   )}
@@ -1511,7 +1511,7 @@ function VerifyGate({ scan, ko }: { scan: unknown; ko: boolean }) {
             : "The security scan result is unavailable. Work is not blocked; re-run the scan if you want to refresh the advisory."}
         </p>
       ) : p.items.length === 0 ? (
-        <p className="build-verify-note">{ko ? "정적 보안 스캔 통과 — 차단·주의 항목 없음." : "Static security scan passed — no blockers or warnings."}</p>
+        <p className="build-verify-note">{ko ? "정적 보안 스캔 통과 — 차단·주의 항목 없음." : "Static security scan passed: no blockers or warnings."}</p>
       ) : (
         <>
           <p className="build-verify-summary">

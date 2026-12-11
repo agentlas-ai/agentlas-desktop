@@ -7,7 +7,7 @@ function reasonText(reason: string, ko: boolean): string | null {
   if (reason === "no_connectable_server") {
     return ko
       ? "붙일 MCP 서버가 없는 스킬 묶음입니다 — 고장이 아닙니다"
-      : "a skill bundle with no MCP server to attach — not a failure";
+      : "a skill bundle with no MCP server to attach. Not a failure";
   }
   if (reason === "missing_key") return ko ? "API 키 미설정" : "API key not set";
   if (reason === "runtime_incompatible") return ko ? "이 런타임과 호환되지 않음" : "not compatible with this runtime";
@@ -35,7 +35,7 @@ function ReceiptGroup(props: { label: string; items: McpBuildReceiptItem[]; stat
       <span>
         {[...byReason.entries()].map(([reason, names]) => {
           const why = reasonText(reason, props.ko);
-          return why ? `${names.join(", ")} — ${why}` : names.join(", ");
+          return why ? `${names.join(", ")}: ${why}` : names.join(", ");
         }).join(" / ")}
       </span>
     </div>

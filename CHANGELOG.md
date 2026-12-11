@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.27 — 2026-12-12
+
+- Group rooms: a big request becomes a goal with a plan the lead splits into tasks for the members. The members work in rounds, post progress and hand work to each other in the room while they work, keep going without being pushed, and pick up again after the app restarts. A message to the whole room ("everyone") gets an answer from every member.
+- Conversations look like Claude and Codex: answers are plain text without a bubble, your messages are light bubbles on the right, and every composer is one box with its tools inside. Rooms read like a group chat, with each member's own face and name.
+- Sidebar, dashboard, agents, hub, prompts, automation and settings: no cut-off names or states, no overlapping buttons, no floating help button over content, plain Korean wording, and no emoji.
+- Codex runs use your OpenAI document, spreadsheet, presentation and PDF plugins, so decks and workbooks come out as they do in Codex itself.
+- Reliability: a Stop while an agent is starting ends the turn at once, engine and connection errors are explained in plain words in your language, read-only Agentlas status tools no longer stop on approval cards, and Finance starts when a folder above the app's data folder is a link.
+- The retired Startup Founder Studio is removed.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.26 — 2026-12-11
 
 - Usage: every usage bar and number now shows how much is left and gets shorter as you use it ("70% left" instead of "30% used"), in the sidebar, its popup, the AI connections list and its hover details.

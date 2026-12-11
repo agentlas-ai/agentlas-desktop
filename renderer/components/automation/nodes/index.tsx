@@ -181,7 +181,7 @@ export function EvalNode({ data, selected }: NodeProps) {
       title={d.label || d.strings.eval}
       // 무엇을 어떤 기준으로 보는지가 카드에 보여야 한다 — 안 보이면 "검증"이라는
       // 이름만 있고 무엇을 재는지는 열어봐야 안다.
-      subtitle={subject && criteria ? `${subject} — ${criteria}` : (criteria || subject)}
+      subtitle={subject && criteria ? `${subject}: ${criteria}` : (criteria || subject)}
       selected={selected}
       onAiNote={typeof d.onAiNote === "function" ? (d.onAiNote as () => void) : undefined}
       aiHint={d.strings.aiNoteHint}

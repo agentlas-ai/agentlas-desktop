@@ -146,7 +146,7 @@ export function validateWorkflow(graph: WorkflowGraph, locale: "ko" | "en" = "ko
   // 트리거 존재 여부.
   const hasTrigger = graph.nodes.some((n) => n.type === "trigger");
   if (!hasTrigger && graph.nodes.length > 0) {
-    issues.push({ severity: "warning", code: "no-trigger", message: t("시작(트리거) 단계가 없습니다 — \"지금 실행\"으로만 돌릴 수 있습니다.", "No trigger step — this flow runs only when you press Run now.") });
+    issues.push({ severity: "warning", code: "no-trigger", message: t("시작(트리거) 단계가 없습니다 — \"지금 실행\"으로만 돌릴 수 있습니다.", "No trigger step: this flow runs only when you press Run now.") });
   }
 
   // 엣지가 없는 노드 id를 가리키는지.
@@ -260,7 +260,7 @@ export function validateWorkflow(graph: WorkflowGraph, locale: "ko" | "en" = "ko
           variable: ref,
           message: t(
             `"${node.label ?? node.type}"이(가) 실패 사유 {{${ref}}}를 쓰는데, "${sourceId}"에 실패 출구로 나가는 연결이 하나도 없습니다. 그 값은 만들어지지 않습니다.`,
-            `"${node.label ?? node.type}" reads the failure reason {{${ref}}}, but "${sourceId}" has no failure exit wired — that value will never exist.`,
+            `"${node.label ?? node.type}" reads the failure reason {{${ref}}}, but "${sourceId}" has no failure exit wired. That value will never exist.`,
           ),
         });
       }
@@ -289,7 +289,7 @@ export function validateWorkflow(graph: WorkflowGraph, locale: "ko" | "en" = "ko
           + (hasConsumes ? ` 받는 값이 "${cfg.consumes}"이니 그 이름을 적으면 됩니다.` : "")
           + " 채우지 않으면 실행되지 않습니다.",
         `"${node.label ?? node.type}" transform step has no value to pull.`
-          + (hasConsumes ? ` It receives "${cfg.consumes}" — put that name in.` : "")
+          + (hasConsumes ? ` It receives "${cfg.consumes}": put that name in.` : "")
           + " It will not run until this is filled.",
       ),
     });
@@ -340,7 +340,7 @@ export function validateWorkflow(graph: WorkflowGraph, locale: "ko" | "en" = "ko
         edgeId: e.id,
         message: t(
           `"${headNode?.label ?? e.target}"(으)로 되돌아가는 연결에 반복 횟수가 정해져 있지 않습니다. 그 연결을 눌러 최대 반복 횟수를 정해 주세요 — 정하지 않으면 실행되지 않습니다.`,
-          `The connection looping back to "${headNode?.label ?? e.target}" has no iteration limit. Click that connection and set a maximum — it will not run without one.`,
+          `The connection looping back to "${headNode?.label ?? e.target}" has no iteration limit. Click that connection and set a maximum. It will not run without one.`,
         ),
       });
     }

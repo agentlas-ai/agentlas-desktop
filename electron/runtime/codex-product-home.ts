@@ -4,23 +4,23 @@
 // Codex always reads `$CODEX_HOME/AGENTS.override.md` or `$CODEX_HOME/AGENTS.md` as global user
 // instructions — there is no config key, flag or app-server parameter that turns it off (codex-rs
 // codex-home/src/instructions, agents_md.rs: unconditional). Those files are the person's rules for
-// their own coding sessions. In product runs they leaked: on 2026-10-05..06 room agents answered
+// their own coding sessions. In product runs they leaked: on..06 room agents answered
 // 511 of 1,208 replies with a "**[Hope]**" prefix and 247 with a "## Memory Events" envelope, and ran
 // `git status` every turn in the non-git agent folder, all from the owner's ~/.codex/AGENTS.md.
-// Owner decision 2026-10-06: personal coding rules must not drive product agents, for every user.
+// Owner decision: personal coding rules must not drive product agents, for every user.
 //
 // So a product run gets a mirror of the real home in which every entry is a symlink to the original
 // — sign-in (Codex writes auth.json in place, following the link), plugins, hooks and skills stay one and the
 // same — except the two instruction files and the person's command rules (rules/), which are simply absent, config.toml, which is the mirror's own file holding
 // only the allowlisted sign-in, provider and model-default keys of the person's (productCodexConfig), and the session store. Product sessions are Agentlas's own
-// (owner 2026-10-12: "agentlas 세션은 개인 세션과 분리"): the mirrors share one product store for rollouts
+//: the mirrors share one product store for rollouts
 // (codex-product-home/store), and the thread index, logs, prompt history and Codex app state are each mirror's own,
 // so nothing an agent runs appears in the person's Codex app. A thread an older install wrote into the person's home
 // is copied into the product store when it is next resumed (adoptCodexThreadIntoProductStore). Measured on codex-cli 0.160.1: sign-in, plugins and
 // hooks load, a session written through the mirror lands in the real sessions folder and resumes, the
 // mirror gains no files of its own, and the model reports no git rule and no Hope identity.
 //
-// Personal memories, skills and hooks are not mirrored either (owner decision 2026-10-11, all users); One alone
+// Personal memories, skills and hooks are not mirrored either; One alone
 // gets back the ones the person switched on (capabilities/one-capabilities.ts). Measured on
 // codex-cli 0.162.1 through the old mirror, every model request carried the person's Codex memory block
 // (~4,100 tokens of project notes and preferences) and a skills index of the person's own skills; both are the
@@ -32,7 +32,7 @@
 //
 // The mirror is skipped (the run keeps the real home) where it cannot hold: no auth.json to link
 // (keyring sign-in is keyed by the home's path), or the sign-in cannot be linked at all. On Windows without the symlink
-// right a file entry is a recorded hard link or copy instead (mirror-link.ts; Windows audit 2026-10-24, W-03); before
+// right a file entry is a recorded hard link or copy instead (mirror-link.ts; Windows a review-24, W-03); before
 // that every default Windows account ran product codex in the person's own home. A mirror that still cannot hold is
 // reported (product_home_isolation_unavailable), never silent.
 import crypto from "node:crypto";
@@ -48,8 +48,8 @@ export const CODEX_PERSONAL_INSTRUCTION_FILES: ReadonlySet<string> = new Set(["A
 /**
  * The person's command rules ($CODEX_HOME/rules/*.rules); never mirrored, for One neither. Codex auto-approves a command
  * an `allow` rule matches and lists every approved prefix in the model's instructions whenever approval is on-request,
- * which is the policy of every product read/write turn. Measured 2026-10-17 (codex-cli 0.163.0, `codex debug
- * prompt-input`): through the mirror the owner's 13 rules (`railway up`, `flutter build`, ...) were the only
+ * which is the policy of every product read/write turn. Measured (codex-cli 0.163.0, `codex debug
+ * prompt-input`): through the mirror the owner's 13 rules (`railway up`, `flutter build`,...) were the only
  * model-visible difference from a home holding nothing but the sign-in. Agentlas decides approvals for product runs; a
  * prefix a product turn approves stays in the mirror's own rules folder instead of being written into the person's.
  */
@@ -95,7 +95,7 @@ const CODEX_PRODUCT_SESSION_DIRS = ["sessions", "archived_sessions"] as const;
 /**
  * Entries of the person's home that hold their own sessions, history or Codex app state. A product mirror never links
  * them: Codex creates its own thread index, logs and history in the mirror, and rollouts go to the product store.
- * Measured 2026-10-12 (codex-cli 0.162.1): a home with only auth.json linked starts, and a thread whose rollout file
+ * Measured (codex-cli 0.162.1): a home with only auth.json linked starts, and a thread whose rollout file
  * alone was copied into its sessions folder resumes with its memory intact.
  */
 export function isCodexPersonalSessionEntry(name: string): boolean {
@@ -171,14 +171,14 @@ export function bindCodexProductSessionStore(home: string, mirrorRoot = userData
 
 /**
  * The only parts of the person's config.toml a product run gets: what it takes to reach the account's model the way the
- * person's own Codex does. An ALLOWLIST (owner 2026-10-06/10-11: the person's settings never drive product agents). The
+ * person's own Codex does. An ALLOWLIST. The
  * mirror used to copy the whole file minus `[shell_environment_policy]`, so every table a Codex release or the ChatGPT
- * app adds reached product agents until someone noticed (2026-10-17, owner's config through the mirror: `[features]`
+ * app adds reached product agents until someone noticed (, owner's config through the mirror: `[features]`
  * chronicle/multi_agent, 28 `[plugins]` incl. OAuth ones (canva, github, notion), 10 `[mcp_servers]`, `notify` (the
  * ChatGPT app's computer-use client, run after every product turn), `[hooks.state]` trust for personal and plugin hooks,
  * 672 trusted `[projects]` (Codex loads a project's `.codex/config.toml` layer only for a trusted folder), personal
  * `approval_policy`/`sandbox_mode`, and the `set` table of `[shell_environment_policy]`, whose values Codex applies after
- * every exclude: MONGODB_URI and GOOGLE_APPLICATION_CREDENTIALS in a product shell, 2026-10-12).
+ * every exclude: MONGODB_URI and GOOGLE_APPLICATION_CREDENTIALS in a product shell,).
  *
  * Kept, each for one reason:
  *   - sign-in and provider plumbing (without it a custom, enterprise or gateway account cannot authenticate):
@@ -192,10 +192,11 @@ export function bindCodexProductSessionStore(home: string, mirrorRoot = userData
  *     `model`, `model_reasoning_effort`.
  * A selected `profile` is resolved here: its values for the keys above replace the root ones (Codex applies a profile over
  * the root), and nothing else of any profile is carried.
- * Plus the person's telemetry OPT-OUTS, never an opt-in (owner decision 2026-10-17, every product home: a person who
+ * Plus the person's telemetry OPT-OUTS, never an opt-in (the product rule, every product home: a person who
  * turned vendor telemetry off keeps it off in product runs; otherwise the vendor default): `analytics.enabled = false`
  * and `feedback.enabled = false` (PRODUCT_CODEX_OPT_OUTS). `[otel]` (exporters and their endpoints) is never carried.
- * Everything else is left out by construction, including `features`, `plugins`, `marketplaces`, `mcp_servers`,
+ * Plus OpenAI's own office plugins the person switched on (PRODUCT_CODEX_PLUGIN_MARKETPLACES). Everything else is left out
+ * by construction, including `features`, every other `plugins` entry, `marketplaces`, `mcp_servers`,
  * `skills`, `hooks`, `projects`, `notify`, `approval_policy`, `sandbox_mode`, `shell_environment_policy`, instruction
  * keys (`developer_instructions`, `model_instructions_file`, `experimental_*`), `service_tier`, `personality`,
  * `history`/`sqlite_home`/`log_dir`, `model_catalog_json` (read at start-up, and a relative path would resolve against
@@ -212,6 +213,26 @@ export const PRODUCT_CODEX_CONFIG_KEYS: ReadonlySet<string> = new Set([
 export const PRODUCT_CODEX_CONFIG_TABLES: ReadonlySet<string> = new Set(["model_providers"]);
 /** Tables whose `enabled = false` (the person's opt-out of Codex's usage analytics / feedback upload) a product run keeps. */
 export const PRODUCT_CODEX_OPT_OUTS: ReadonlySet<string> = new Set(["analytics", "feedback"]);
+
+/**
+ * OpenAI's own office plugins (the marketplace Codex ships its documents, spreadsheets, presentations and PDF work from).
+ * A person who switched one on in Codex gets it in product runs too: without them a product run made decks and workbooks
+ * with plain scripts while Codex itself used the plugin's skills, so the same model gave a visibly weaker file. These are
+ * the vendor's capability, not the person's own skills or context, so carrying them leaks nothing personal.
+ */
+export const PRODUCT_CODEX_PLUGIN_MARKETPLACES: ReadonlySet<string> = new Set(["openai-primary-runtime"]);
+
+/** `plugins."<id>".enabled = true` when the statement switches on a plugin from a carried marketplace, else null. */
+function codexCarriedPlugin(s: TomlStatement): string | null {
+  if (s.inArrayTable || s.path[0] !== "plugins") return null;
+  const id = s.path[1];
+  const at = typeof id === "string" ? id.lastIndexOf("@") : -1;
+  if (at <= 0 || !PRODUCT_CODEX_PLUGIN_MARKETPLACES.has(id.slice(at + 1))) return null;
+  const value = s.value.trim();
+  if (s.path.length === 3 && s.path[2] === "enabled" && value === "true") return `plugins.${tomlKey(id)}.enabled = true`;
+  if (s.path.length === 2 && /^\{\s*enabled\s*=\s*true\s*\}$/.test(value)) return `plugins.${tomlKey(id)}.enabled = true`;
+  return null;
+}
 
 /** `<table>.enabled = false` when the statement is the person's opt-out of an opt-out table (dotted or inline form), else null. */
 function codexOptOut(s: TomlStatement): string | null {
@@ -233,10 +254,13 @@ export function productCodexConfig(text: string): string {
   }
   const lifted = new Map<string, string>();
   const optOuts = new Set<string>();
+  const plugins = new Set<string>();
   for (const s of statements) {
     const [head] = s.path;
     const optOut = codexOptOut(s);
+    const carried = codexCarriedPlugin(s);
     if (optOut) optOuts.add(optOut);
+    else if (carried) plugins.add(carried);
     else if (s.path.length === 1 && PRODUCT_CODEX_CONFIG_KEYS.has(head)) root.set(head, s.value);
     else if (PRODUCT_CODEX_CONFIG_TABLES.has(head) && !s.inArrayTable) tables.push(`${s.path.map(tomlKey).join(".")} = ${s.value}`);
     else if (profile !== null && s.path.length === 3 && head === "profiles" && s.path[1] === profile && PRODUCT_CODEX_CONFIG_KEYS.has(s.path[2])) {
@@ -244,7 +268,7 @@ export function productCodexConfig(text: string): string {
     }
   }
   for (const [key, value] of lifted) root.set(key, value);
-  const lines = [...[...root].map(([key, value]) => `${tomlKey(key)} = ${value}`), ...tables, ...optOuts];
+  const lines = [...[...root].map(([key, value]) => `${tomlKey(key)} = ${value}`), ...tables, ...optOuts, ...plugins];
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }
 
@@ -579,7 +603,7 @@ export function withCodexProductHome(env: NodeJS.ProcessEnv = process.env, optio
 const adoptedThreads = new Set<string>();
 /**
  * A thread an older install wrote into the person's own sessions folder, copied into the product store before it is
- * resumed from a product mirror (the rollout file alone is enough: measured 2026-10-12, the memory carried over). The
+ * resumed from a product mirror (the rollout file alone is enough: measured, the memory carried over). The
  * person's copy is left where it is. Nothing happens for a home that is not a product mirror or a thread already there.
  */
 export function adoptCodexThreadIntoProductStore(home: string | undefined, threadId: string, mirrorRoot = userDataPath("codex-product-home")): boolean {

@@ -106,6 +106,8 @@ const PROVIDER_SENTENCE: Partial<Record<RunFailureNoticeCause, ProviderSentence>
     en: (name) => `The provider of the model ${name} uses could not take the request right now (an outage or no free capacity), so this step could not finish.` },
   provider_connection: { ko: (name) => `${name}이(가) 쓰는 모델 공급자에 연결하지 못해 이 단계를 마치지 못했습니다.`,
     en: (name) => `The model provider ${name} uses could not be reached, so this step could not finish.` },
+  local_server_unreachable: { ko: (name) => `${name}이(가) 쓰는 로컬 모델 서버(LM Studio 또는 Ollama)가 켜져 있지 않아 이 단계를 마치지 못했습니다.`,
+    en: (name) => `The local model server ${name} uses (LM Studio or Ollama) is not running, so this step could not finish.` },
   runtime_unavailable: { ko: (name) => `${name}에 배정된 모델을 지금 쓸 수 없어 이 단계를 마치지 못했습니다.`,
     en: (name) => `The model assigned to ${name} is not available right now, so this step could not finish.` },
   capacity: { ko: (name) => `${name}의 이 단계 입력이 모델의 입력(컨텍스트) 한도를 넘어 마치지 못했습니다.`,

@@ -8,7 +8,7 @@ import { pickPeerTarget } from "./peer-target-card";
 import { getRuntimeToolPermissionArbiter, toolApprovalRefusal, type RuntimeToolPermissionAsk } from "../runtime/tool-approval";
 
 /*
- * Production wiring of deliver() (Agentlas 2.0 N5/N6). Lazy requires keep this cheap to load from the One team control server.
+ * Production wiring of deliver (Agentlas 2.0 N5/N6). Lazy requires keep this cheap to load from the One team control server.
  * Everything that decides is in deliver.ts; this file only reads the store, asks the approval rule, and calls the receiving side's own path.
  */
 
@@ -60,7 +60,7 @@ function permissionOfChat(chatId: string): "read" | "write" | "full" {
 export const peerIntentId = (chainId: string, toChatId: string, text: string): string =>
   `peer:${createHash("sha256").update(`${chainId}\u0000${toChatId}\u0000${text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 40)}`;
 
-/** The words of the message a card names, short and on one line: the request the card belongs to (the card can outlive the turn that asked). */
+/** The words of the message a card names, short and on one line: the request the card belongs to (batch 9; the card can outlive the turn that asked). */
 export const peerExcerpt = (text: string, max = 60): string => {
   const one = text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
@@ -84,13 +84,13 @@ export function productionDeliverPorts(): DeliverPorts {
     admit: (input) => admitPeerDelivery(getDb(), input),
     async approve(input) {
       // The existing approval rule decides (runtime/host-tool-permission-policy.ts): a first message in a project raises the "sending out" card
-      // with "yes / always allow in this project / no"; a saved "always allow" of this project passes; full access asks nothing but money;
+      // with "yes / always allow in this project / no"; a saved "always allow" of this project passes; full access asks nothing but money (an earlier rule);
       // with nobody to ask (an unattended run) it refuses and says why, exactly as for any other sending tool.
       const arbiter = getRuntimeToolPermissionArbiter();
       if (!arbiter) return "no_one_to_ask";
       const ask: RuntimeToolPermissionAsk = {
         runtime: "one-team", sessionKey: `peer-message:${input.fromChatId}`, tool: "message_send", kind: "other", mutating: true,
-        // The card names WHERE the message goes: the conversation and its project, so a person sees at once that it stays inside this project.
+        // The card names WHERE the message goes: the conversation and its project, so a person sees at once that it stays inside this project (DX8 A1).
         detail: `${peerTargetDetail(input.toTitle, input.toProjectId)}: 「${peerExcerpt(input.text)}」`, permission: input.permission, chatId: input.fromChatId, ...(input.attended ? {} : { unattended: true as const }),
         ...(input.signal ? { signal: input.signal } : {}),
       };
@@ -133,7 +133,7 @@ export function productionDeliverPorts(): DeliverPorts {
 /** The message_send tool's call (the One team control server's `message` operation): the sender is the capability's conversation and run. */
 export async function sendPeerMessage(input: DeliverInput): Promise<DeliverResult> {
   const result = await deliver(input, productionDeliverPorts());
-  // a message the person is told about leaves ONE receipt in the SENDER's conversation, made from this result and never from the model's words.
+  // R1-I1/I2: a message the person is told about leaves ONE receipt in the SENDER's conversation, made from this result and never from the model's words.
   // Retried calls are one row (the id derives from the run, the target and the intent). recordMessageReceipt never throws.
   (require("./turn-receipts") as typeof import("./turn-receipts")).recordMessageReceipt({ fromChatId: input.fromChatId, fromRunId: input.fromRunId, toChatId: input.toChatId,
     text: input.text, intentId: result.ok ? peerIntentId(result.chainId, input.toChatId, input.text) : result.intentId ?? null, result, ...(input.receiptKey ? { receiptKey: input.receiptKey } : {}) }); // eslint-disable-line @typescript-eslint/no-require-imports
@@ -143,13 +143,20 @@ export async function sendPeerMessage(input: DeliverInput): Promise<DeliverResul
 }
 
 /**
- * Whether a conversation is offered the message_send tool (mcp-config.ts). every conversation of a project that is not itself the personal
+ * Whether a conversation is offered the message_send tool (mcp-config.ts). R2 rule 10: every conversation of a project that is not itself the personal
  * agent's, a screen pack's or a Hub-called agent's has it - a project with no other conversation answers a call with the typed `no_peer` refusal instead of
  * a tool that is not there (the model improvised around the missing tool). Any other conversation's tool list is what it always was.
  */
 export function peerMessageToolNames(chatId: string | null | undefined): readonly string[] {
   if (!chatId) return [];
-  try { return offeredPeerTools(peerChatFacts(chatId)); } catch { return []; }
+  try {
+    const facts = peerChatFacts(chatId);
+    const offered = offeredPeerTools(facts);
+    // A member of a group room writes to its ROOM (mid-run progress lines and hand-offs, sendPeerMessageToInner): the room needs no project of its own for that,
+    // so a project-less room's member is offered the tool as well. Never a screen pack's, the personal agent's or a Hub-called agent's.
+    if (offered.length === 0 && facts.exists && facts.memberSession && !facts.pack && !facts.personal && !facts.hubCallOnly) return ["message_send"];
+    return offered;
+  } catch { return []; }
 }
 
 const norm = (value: string): string => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
@@ -178,12 +185,12 @@ const projectNameOf = (projectId: string | null): string => {
 
 /**
  * The tool call: resolves `to` and delivers. The answer is what the model reads.
- * `to` names a conversation only as an id of the sender's project or the whole title of exactly one of them. Anything else (no match, several, a look-alike)
+ * R2 rule 4: `to` names a conversation only as an id of the sender's project or the whole title of exactly one of them. Anything else (no match, several, a look-alike)
  * is NOT settled by the model: the host puts the candidates to the owner on a card (peer-target-card.ts) and the id of the button the owner presses is the target.
  */
 export async function sendPeerMessageTo(input: Omit<DeliverInput, "toChatId"> & { to: string }, deps: PeerSendDeps = {}): Promise<Record<string, unknown>> {
   const out = await sendPeerMessageToInner(input, deps);
-  // A refusal with no resolved target has no conversation id to point at: its receipt points at the run. A refusal from deliver() was already receipted by sendPeerMessage.
+  // A refusal with no resolved target has no conversation id to point at: its receipt points at the run. A refusal from deliver was already receipted by sendPeerMessage.
   if (out.delivered === false && typeof out.code === "string" && ["no_peer", "no_project", "not_found", "ambiguous", "not_picked", "empty"].includes(out.code)) {
     (require("./turn-receipts") as typeof import("./turn-receipts")).recordMessageReceipt({ fromChatId: input.fromChatId, fromRunId: input.fromRunId, toChatId: null, text: input.text, result: { delivered: false, code: out.code }, ...(input.receiptKey ? { receiptKey: input.receiptKey } : {}) }); // eslint-disable-line @typescript-eslint/no-require-imports
   }
@@ -192,8 +199,19 @@ export async function sendPeerMessageTo(input: Omit<DeliverInput, "toChatId"> & 
 
 async function sendPeerMessageToInner(input: Omit<DeliverInput, "toChatId"> & { to: string }, deps: PeerSendDeps = {}): Promise<Record<string, unknown>> {
   const sendOne = deps.send ?? sendPeerMessage;
-  // An empty body is refused BEFORE any card is raised: a person is never asked to pick a conversation for a message that cannot be sent.
+  // An empty body is refused BEFORE any card is raised: a person is never asked to pick a conversation for a message that cannot be sent (L4 D206).
   if (typeof input.text !== "string" || !input.text.trim()) return { delivered: false, code: "empty", message: "the message is empty; nothing was sent" };
+  // A member of a group room writes to its ROOM: `to` is the room (a progress line) or a teammate (a hand-off), never one of the project's other conversations.
+  // Without this the member's own hidden session saw no peer ("no_peer") for as long as one turn ran (E2E: a 27-minute turn that could not post).
+  if (isRoomMemberSession(input.fromChatId)) {
+    const posted = (require("../one/room-lead-runtime") as typeof import("../one/room-lead-runtime")).postLeadRoomMemberLine({ memberChatId: input.fromChatId, text: input.text, to: input.to, permission: input.permission }); // eslint-disable-line @typescript-eslint/no-require-imports
+    if (posted) {
+      return posted.ok
+        ? { delivered: true, to: posted.handedTo.length ? posted.handedTo.join(", ") : "room", kind: "room", queued: posted.handedTo.length > 0,
+          note: posted.handedTo.length ? "posted to the room; the teammate was handed the talk and answers in the room" : "posted to the room" }
+        : { delivered: false, code: posted.code, message: posted.message, ...(posted.candidates ? { candidates: posted.candidates } : {}) };
+    }
+  }
   const facts = peerChatFacts(input.fromChatId);
   if (!facts.projectId) return { delivered: false, code: "no_project", message: "this conversation belongs to no project, so it has no other conversations to write to; nothing was sent" };
   const project = projectNameOf(facts.projectId);
@@ -216,7 +234,7 @@ async function sendPeerMessageToInner(input: Omit<DeliverInput, "toChatId"> & { 
     else if (wanted.length >= 2) { pool = peers.filter((peer) => norm(peer.title).includes(norm(wanted)) || norm(wanted).includes(norm(peer.title)) && norm(peer.title).length >= 2); lookAlikes = true; }
   }
   if (!target) {
-    // Other projects' conversations are not listed (nothing about them is revealed): the id may still name one, and deliver() refuses it plainly.
+    // Other projects' conversations are not listed (nothing about them is revealed): the id may still name one, and deliver refuses it plainly.
     if (/^[0-9a-f-]{20,}$/i.test(wanted)) return delivered(await sendOne({ ...input, toChatId: wanted }));
     if (peers.length === 0) return { delivered: false, code: "no_peer", message: "this project has no other conversation to write to; nothing was sent" };
     const listed = [...pool, ...peers.filter((peer) => !pool.some((one) => one.id === peer.id))].slice(0, 7);
@@ -228,7 +246,7 @@ async function sendPeerMessageToInner(input: Omit<DeliverInput, "toChatId"> & { 
     const picked = await (deps.pick ?? pickPeerTarget)({ fromChatId: input.fromChatId, wanted, candidates: listed, excerpt: peerExcerpt(input.text), ...(project ? { projectName: project } : {}), locale, ...(input.signal ? { signal: input.signal } : {}) });
     input.progress?.({ phase: "working" });
     if (picked.kind === "picked") {
-      // The id came from a button the host offered, from this project's list: deliver() checks the project once more and asks the first-send card as for any message.
+      // The id came from a button the host offered, from this project's list: deliver checks the project once more and asks the first-send card as for any message.
       if (!listed.some((peer) => peer.id === picked.id)) return { delivered: false, code: "not_picked", message: "the picked conversation was not one the host offered; nothing was sent" };
       return delivered(await sendOne({ ...input, toChatId: picked.id }), "owner_card");
     }

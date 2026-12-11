@@ -54,25 +54,25 @@ export function AgentSyncTab({ ko, locale, agentId, parentId, snapshot, comparis
         <h3><IconCloud size={18} />My Cloud</h3>
         {cloudLinked ? <>
           {waitingToSave !== null && waitingToSave > 0 ? <p className={styles.sWarn}><IconAlertTriangle size={14} />{ko ? `미저장 변경 ${waitingToSave}개` : `${waitingToSave} change${waitingToSave === 1 ? "" : "s"} not saved`}</p>
-            : current && target === "cloud" && current.state === "in_sync" ? <p><IconCheck size={13} /> {ko ? "Cloud와 동일" : "Same as Cloud"}</p> : <p>{ko ? "Cloud에 저장됨" : "Saved to Cloud"}</p>}
+            : current && target === "cloud" && current.state === "in_sync" ? <p><IconCheck size={13} /> {ko ? "클라우드와 동일" : "Same as Cloud"}</p> : <p>{ko ? "클라우드에 저장됨" : "Saved to Cloud"}</p>}
           <div className={styles.sBtns}>
             <button type="button" className={styles.btn} disabled={busy} onClick={() => { onTarget("cloud"); onDirection("receive"); }}><IconDownload size={14} />{ko ? "수신" : "Receive"}</button>
             <button type="button" className={styles.btn} disabled={busy} onClick={() => { onTarget("cloud"); onDirection("send"); }}>{ko ? (waitingToSave ? `저장 ${waitingToSave}` : "저장") : (waitingToSave ? `Save ${waitingToSave}` : "Save")}</button></div>
-        </> : <><p className={styles.sWarn} style={{ color: "var(--muted-deep)" }}><IconCloudOff size={14} />{ko ? "Cloud에 아직 저장되지 않았어요" : "Not saved to Cloud yet"}</p>
-          <div className={styles.sBtns}><Link className={styles.btn} href={`/cloud?agent=${encodeURIComponent(parentId || agentId)}`}>{ko ? "Cloud에 처음 저장…" : "First Cloud save…"}</Link></div></>}
+        </> : <><p className={styles.sWarn} style={{ color: "var(--muted-deep)" }}><IconCloudOff size={14} />{ko ? "클라우드에 아직 저장되지 않았어요" : "Not saved to Cloud yet"}</p>
+          <div className={styles.sBtns}><Link className={styles.btn} href={`/cloud?agent=${encodeURIComponent(parentId || agentId)}`}>{ko ? "클라우드에 처음 저장…" : "First Cloud save…"}</Link></div></>}
       </section>
       <section className={styles.sBox} aria-label="Agent Hub">
         <h3><IconGlobe size={18} />Agent Hub</h3>
         <p>{snapshot.hubRef ? (ko ? "게시됨" : "Published") : (ko ? "미게시" : "Not published")}</p>
         <div className={styles.sBtns}>{cloudLinked ? <button type="button" className={styles.btn} disabled={busy} onClick={() => { onTarget("hub"); onDirection("send"); }}><IconSend size={14} />{ko ? "게시…" : "Publish…"}</button>
-          : <span style={{ fontSize: 12.5, color: "var(--muted-deep)" }}>{ko ? "Cloud에 먼저 저장하면 게시할 수 있어요" : "Save to Cloud first to publish"}</span>}</div>
+          : <span style={{ fontSize: 12.5, color: "var(--muted-deep)" }}>{ko ? "클라우드에 먼저 저장하면 게시할 수 있어요" : "Save to Cloud first to publish"}</span>}</div>
         <Link href="/library/agents?view=published" style={{ fontSize: 12.5, color: "var(--muted-deep)", marginTop: 6 }}>{ko ? "내 게시 항목" : "My published assets"}</Link>
       </section>
     </div>
     {current?.reason && <div className={styles.reasonLine} role="status"><IconAlertTriangle size={14} /><span style={{ flex: 1 }}>{comparisonReason}</span>
       {current.reason === "sign_in_required" && <button type="button" className={`${styles.btn} ${styles.btnSmall}`} disabled={busy} onClick={onSignIn}>{ko ? "로그인" : "Sign in"}</button>}
       {(current.reason === "sync_outcome_pending" || current.reason === "remote_unavailable") && <button type="button" className={`${styles.btn} ${styles.btnSmall}`} disabled={loading || busy} onClick={onRefresh}>{ko ? "재확인" : "Check again"}</button>}
-      {current.reason === "cloud_publish_base_required" && <button type="button" className={`${styles.btn} ${styles.btnSmall}`} onClick={() => { onTarget("cloud"); onDirection("send"); }}>{ko ? "Cloud 저장 검토" : "Review Cloud save"}</button>}
+      {current.reason === "cloud_publish_base_required" && <button type="button" className={`${styles.btn} ${styles.btnSmall}`} onClick={() => { onTarget("cloud"); onDirection("send"); }}>{ko ? "클라우드 저장 검토" : "Review Cloud save"}</button>}
     </div>}
     <div className={styles.syncBody}>
       <div className={styles.sChanges}>
@@ -86,13 +86,13 @@ export function AgentSyncTab({ ko, locale, agentId, parentId, snapshot, comparis
         {history.map((revision) => <div className={styles.hRow} key={revision.id}>{operationIcon(revision.operation)}<span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{operationLabel(revision.summary, revision.operation)}</span><small>{shortDateTime(revision.createdAt)}</small></div>)}
       </div>
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
-        {changes.length > 0 ? <AgentWorkspaceDiff fit files={changes} locale={locale} activePath={pathOpen} onPathChange={setPathOpen} beforeLabel={direction === "send" ? `${target === "hub" ? "Hub" : "Cloud"} · ${ko ? "지금" : "Current"}` : `${ko ? "이 데스크탑" : "Local"} · ${ko ? "지금" : "Current"}`} afterLabel={direction === "send" ? (ko ? "전송 후" : "After transfer") : (ko ? "적용 후" : "After local apply")} />
+        {changes.length > 0 ? <AgentWorkspaceDiff fit files={changes} locale={locale} activePath={pathOpen} onPathChange={setPathOpen} beforeLabel={direction === "send" ? `${target === "hub" ? "허브" : "클라우드"} · ${ko ? "지금" : "Current"}` : `${ko ? "이 데스크탑" : "Local"} · ${ko ? "지금" : "Current"}`} afterLabel={direction === "send" ? (ko ? "전송 후" : "After transfer") : (ko ? "적용 후" : "After local apply")} />
           : <div className={styles.empty}><IconFileText size={22} /></div>}
         <div className={styles.noticeLine} style={{ padding: "12px 22px", borderTop: "1px solid var(--paper-edge)", justifyContent: "flex-end", gap: 10 }}>
           <span style={{ flex: 1 }}>{target === "hub" && direction === "send" ? (ko ? "검토한 공개용 파일만 게시해요." : "Only the reviewed public files are published.") : (ko ? "검토한 파일만 동기화해요." : "Only the reviewed files are synced.")}</span>
           {current?.proposalId && <button type="button" className={styles.btn} onClick={() => onOpenProposal(current.proposalId!)}>{ko ? "변경안 검토" : "Review proposal"}</button>}
           <button type="button" className={`${styles.btn} ${styles.btnPri}`} disabled={!canApprove || busy || dirty || (direction === "receive" && !snapshot.writable) || snapshot.activation === "recovery_required"} onClick={onApprove}>
-            {direction === "send" ? (target === "hub" ? (ko ? "승인하고 Hub에 게시" : "Approve · Publish to Hub") : (ko ? "승인하고 Cloud에 저장" : "Approve · Save to Cloud")) : (ko ? "승인하고 이 데스크탑에 적용" : "Approve · Apply locally")}</button>
+            {direction === "send" ? (target === "hub" ? (ko ? "승인하고 허브에 게시" : "Approve · Publish to Hub") : (ko ? "승인하고 클라우드에 저장" : "Approve · Save to Cloud")) : (ko ? "승인하고 이 데스크탑에 적용" : "Approve · Apply locally")}</button>
         </div>
         {dirty && <div className={styles.noticeLine} style={{ paddingBottom: 10 }}>{ko ? "열린 파일 초안을 먼저 변경안으로 저장해 주세요." : "Save the open file draft as a proposal first."}</div>}
       </div>

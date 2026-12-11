@@ -2,7 +2,7 @@
  * The owner's Resume of a Goal, one path for every surface that offers it: the desktop Goal chip (ipc chats:resumeGoal) and
  * the phone's goal sheet (mobile goal control chats.resumeGoal). Before this, only the desktop chip could resume; the phone
  * could pause a Goal and then had no way back (a phone message on a paused Goal runs as an ordinary turn and leaves it
- * paused), which the goal tree audit 2026-10-25 found as a dead end.
+ * paused), which the goal tree a review-25 found as a dead end.
  *
  *  - No recorded grant: the press is the owner's instruction (explicit-goal-authority findOwnerResumeGoalGrant); the fence
  *    moves by exactly the one adoption event. goal_owner_grant_required only when the owner never spoke in the room.
@@ -74,6 +74,12 @@ export async function resumeGoalAsOwner(input: { chatId: string; expectedGoalId:
   dispatcher: GoalOwnerResumeDispatcher): Promise<GoalOwnerResumeOutcome> {
   const { chatId, expectedGoalId } = input;
   if (!expectedGoalId || getChat(chatId)?.goalId !== expectedGoalId) throw new Error("goal_control_binding_changed");
+  // A group room's Goal is driven by the room's own driver (one/room-goal.ts): its chat runs no turn, so the press continues the driver, never a turn of the room chat.
+  const rooms = await import("../one/room-lead-runtime");
+  if (rooms.isRoomDrivenGoalChat(chatId)) {
+    const outcome = rooms.resumeRoomGoalAsOwner(chatId);
+    return outcome === "dispatched" ? "dispatched" : outcome === "no_run" ? "no_run" : "not_stopped";
+  }
   // The press is the owner's instruction to continue THIS Goal (the id above fences it). The version the button was drawn
   // with is advisory: any host event (a sweep re-stamp, usage accounting, a wait note) moves it between the paint and the
   // press, and refusing on that made the Work cockpit answer "press resume once more" for a Goal that was plainly stopped

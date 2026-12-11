@@ -1,4 +1,4 @@
-/* One session list as a tree: rooms are parent rows, their members small child rows (owner 2026-10-16). */
+/* One session list as a tree: rooms are parent rows, their members small child rows. */
 .tree {
   min-width: 0;
   display: grid;
@@ -100,6 +100,28 @@
 .child[data-active="true"] {
   background: var(--paper-3);
   outline: 2px solid transparent;
+}
+
+.child:has(.childFace) {
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  min-height: 38px;
+  padding: 4px 10px 4px 8px;
+  gap: 10px;
+}
+
+/* The member's face, left of its name: 24px, drawn from the 40px small portrait. */
+.childFace {
+  position: relative;
+  width: 30px;
+  height: 30px;
+}
+
+.childFace > * {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  zoom: .75;
 }
 
 .childName {

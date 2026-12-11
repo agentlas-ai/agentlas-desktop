@@ -1,5 +1,5 @@
 // Minimal ACP (Agent Client Protocol) v1 transport: JSON-RPC 2.0 over an agent
-// subprocess' stdio, newline-delimited (PRD 2026-08-15 D-5).
+// subprocess' stdio, newline-delimited (PRD D-5).
 //
 // Deliberately dependency-free. The official @agentclientprotocol/sdk is
 // ESM-only (awkward inside the CJS Electron main bundle) and would have to be
@@ -110,7 +110,7 @@ export class AcpConnection {
     child.on("error", (error) => {try{const code=error&&typeof error==="object"&&!types.isProxy(error)?Object.getOwnPropertyDescriptor(error,"code")?.value:undefined;this.transportDiagnostics.childError(nativeSpawnErrorCode(code));}catch{/* Observation must not block closure. */}finish(null);});
     child.stdout.on("end", () => {try{this.transportDiagnostics.transportEnded("stdout-end");}catch{/* Observation must not block closure. */}finish(child.exitCode);});
     // A write to an agent that has already exited fails asynchronously with EPIPE on stdin. With no listener that error was
-    // uncaught and took the host process down: W7 ca1724ea (2026-10-17), the daemon exited reason=error during the copilot
+    // uncaught and took the host process down: W7 ca1724ea , the daemon exited reason=error during the copilot
     // ACP model probe, and every GUI turn then failed native_gui_activation_prerequisites_missing until it re-attached.
     // ACP lanes, codex app-server (codex-session.ts) and the codex alive session all use this connection. Closed transport.
     child.stdin.on("error", () => {try{this.transportDiagnostics.transportEnded("child-error");}catch{/* Observation must not block closure. */}finish(child.exitCode);});
@@ -129,7 +129,12 @@ export class AcpConnection {
     this.child.stdin!.write(JSON.stringify(obj) + "\n");
   }
 
+  /** One line from the agent. Nothing a line holds (an `id` that is an object, a receiver that throws) may escape: this runs inside the stdout reader. */
   private onLine(line: string): void {
+    try { this.onLineUnguarded(line); } catch { this.noteProtocol("handlerErrors"); }
+  }
+
+  private onLineUnguarded(line: string): void {
     this.noteProtocol("lines");
     const trimmed = line.trim();
     if (!trimmed) return;
@@ -156,13 +161,14 @@ export class AcpConnection {
       else p.resolve(msg.result ?? {});
       return;
     }
-    if (msg.method) {this.noteProtocol("notifications");try{this.handlers.onNotification?.(String(msg.method), msg.params ?? {});}catch(error){this.noteProtocol("handlerErrors");throw error;}}else this.noteProtocol("invalidShape");
+    if (msg.method) {this.noteProtocol("notifications");try{this.handlers.onNotification?.(String(msg.method), msg.params ?? {});}catch{this.noteProtocol("handlerErrors");/* A receiver that throws must not escape this stdout reader: it would end the reader mid-chunk, drop the later lines (the turn's final response) and surface as an uncaught exception in Main. */}}else this.noteProtocol("invalidShape");
   }
 
   private async answer(req: any): Promise<void> {
-    const method = String(req.method);
     let reply: any = { jsonrpc: "2.0", id: req.id };
+    let method = "";
     try {
+      method = typeof req.method === "string" ? req.method : "";
       if (!this.handlers.onRequest) throw new AcpRpcError({ code: -32601, message: `Method not found: ${method}` });
       const result = await this.handlers.onRequest(method, req.params ?? {});
       reply.result = result ?? {};
@@ -256,7 +262,7 @@ function envVarMethodNames(method: Record<string, any>): string[] {
  * `authenticate` with an interactive method is a sign-in: the agent opens the browser on the
  * provider's sign-in page. ACP's default method type is "agent" (the agent runs its own flow), and
  * Grok's only method `grok.com` starts a device-code sign-in every time it is called (Windows test
- * of 1.3.88, 2026-10-23: six accounts.x.ai tabs, each a new code, from model listing and its 1/2/4-minute
+ * of 1.3.88,: six accounts.x.ai tabs, each a new code, from model listing and its 1/2/4-minute
  * retries). Model listing, detection and turns never ask for that: signing in is the Connect action,
  * which runs the CLI's own login command (runtime-connect.ts). So only a method that signs in from
  * values already present qualifies:
@@ -295,7 +301,7 @@ export function isAcpAuthRequired(error: unknown): boolean {
 /**
  * Session modes from a session/new response. Two shapes are in the wild and both
  * are real: the spec's `modes: { currentModeId, availableModes }` and the
- * `configOptions[category=mode]` select (measured 2026-08-18: grok advertises
+ * `configOptions[category=mode]` select (measured: grok advertises
  * neither, gemini/cursor use one of the two). Parsing only — which mode a run
  * should pick is policy and lives in acp.ts.
  */

@@ -137,7 +137,7 @@ async function tickMultimodalJobs(): Promise<void> {
           message:
             currentLocale() === "ko"
               ? "앱을 다시 시작해 작업 연결이 끊겼습니다"
-              : "Lost the job connection — restart the app",
+              : "Lost the job connection: restart the app",
           phase: "failed",
           updatedAtMs: now,
         });

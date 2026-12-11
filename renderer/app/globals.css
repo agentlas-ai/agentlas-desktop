@@ -289,14 +289,14 @@
   --rd-shadow-3: 0 8px 18px -4px rgba(20, 22, 45, 0.08), 0 36px 80px -16px rgba(20, 22, 45, 0.22);
 
   /* ── Color (브랜드 팔레트로 매핑) ───────────────────────── */
-  /* ★ 디자인 색의 정본은 이 블록(과 아래 다크 블록)뿐이다 — 오너 결정 2026-09-05.
+  /* ★ 디자인 색의 정본은 이 블록(과 아래 다크 블록)뿐이다 — 제품 결정.
      renderer 어디에도 색 코드를 직접 쓰지 않는다(npm run gate:colour-tokens 가 막는다).
      토큰은 두 종류: 테마를 따라 뒤집히는 --ink/--paper 계열(종이 위 글자·표면)과,
      어디서든 같은 값인 --black/--white 계열(사용자 말풍선·주 버튼 같은 어두운 물체와 그 위 글자). */
   --ink: #001519;            /* Midnight */
   --ink-soft: #51504e;       /* Eve */
   --paper: #ffffff;          /* 화이트 — 사이드바·챗 등 chrome 표면 */
-  --paper-2: #fcfcfc;        /* neutral near-white — 화이트에 가깝게(오너 2026-09-05) */
+  --paper-2: #fcfcfc;        /* neutral near-white — 화이트에 가깝게 */
   --paper-edge: #eeeeec;     /* 아주 연한 neutral 헤어라인 */
   --paper-3: #f6f6f5;        /* 눌린 상태·보조 패널 표면 */
   --paper-edge-strong: #dcdedb; /* 입력창·카드 테두리 */
@@ -318,8 +318,8 @@
   --warn: #9c8430;           /* 주의(amber-deep) */
   --warn-soft: #fbf5df;
   --info: #5d7a76;           /* 정보(blue-deep) */
-  /* 주의 점 — 화면 밖에서 오너를 기다리는 것(승인·질문·안 본 결과). 팔레트의 blue-deep 은
-     회청록이라 눈에 안 띈다(오너 2026-09-29 "파란동그라미"). 진짜 파랑 하나만 따로 둔다.
+  /* 주의 점 — 화면 밖에서 사용자를 기다리는 것(승인·질문·안 본 결과). 팔레트의 blue-deep 은
+     회청록이라 눈에 안 띈다. 진짜 파랑 하나만 따로 둔다.
      사이드바 바탕(#f6f6f5) 대비 4.1:1, 흰 바탕 4.4:1. */
   --attention: #2a78d6;
   --info-soft: #eaf0ef;
@@ -435,7 +435,7 @@
   --popup-radius: 18px;
   --popup-backdrop: color-mix(in srgb, var(--ink) 24%, transparent);
   --popup-shadow: inset 0 1px 0 var(--white-soft), 0 4px 12px color-mix(in srgb, var(--ink) 7%, transparent), 0 24px 64px -16px color-mix(in srgb, var(--ink) 22%, transparent);
-  /* Popups are plain white (owner 2026-10-12); the 10-09 redesign had tinted them with a green gradient. */
+  /* Popups are plain white; the 10-09 redesign had tinted them with a green gradient. */
   --popup-card-bg: var(--paper);
   --popup-control-bg: linear-gradient(155deg, color-mix(in oklch, var(--green) 18%, var(--paper)), color-mix(in oklch, var(--green) 42%, var(--paper)));
 }
@@ -744,7 +744,7 @@ a:hover {
 }
 
 /*
- * ★그런데 위 규칙은 **인라인 style 을 못 이긴다** (키보드 실측 2026-09-08).
+ * ★그런데 위 규칙은 **인라인 style 을 못 이긴다** (키보드 실측).
  *   이 앱의 입력칸 상당수가 style={{ outline: "none" }} 로 쓰여 있고, 인라인은
  *   어떤 선택자보다 세다 — 그래서 전역 초점 링이 17자리에서 조용히 죽어 있었다.
  *   문서 스튜디오의 제목·본문·도표 메모, 자동화 만들기의 입력칸들이 그랬다.
@@ -753,7 +753,7 @@ a:hover {
  *   감싼 상자가 대신 표시를 내는 곳(작성창 등)은 data-focus-ring="wrapper" 로
  *   빠진다 — 거기는 이미 보이고, 안쪽에 링을 더 그리면 지저분해진다.
  *
- * ★오너 결정 2026-10-04: "입력창 누를 때 테두리 나오게 하지마 — 모든 곳에서".
+ * ★제품 결정: "입력창 누를 때 테두리 나오게 하지마 — 모든 곳에서".
  *   글자를 넣는 칸은 마우스로 눌러도 브라우저가 :focus-visible 로 친다. 그래서 위의 키보드용
  *   링이 클릭할 때마다 작성창 안에 검은 네모로 그려졌다(One 개인 대화 작성창 스크린샷).
  *   글자 입력칸·선택칸과 그 칸을 감싼 검색·작성 상자는 초점이 와도 테두리·링을 그리지 않는다 —
@@ -767,7 +767,7 @@ a:hover {
 
 /*
  * ★마우스를 올려도 **아무 반응이 없는 단추**가 화면마다 수십 개였다
- *   (실제로 hover 시켜 재 봄, 2026-09-08: One 8 / Work 11 / 대시보드 11 / 설정 12).
+ *   (실제로 hover 시켜 재 봄,: One 8 / Work 11 / 대시보드 11 / 설정 12).
  *   전역 button 리셋이 네이티브 hover 를 없앴는데, 그 뒤로 각 화면이 자기 hover 를
  *   따로 쓰지 않으면 그 단추는 그냥 죽은 글자로 보인다. 초점 링과 같은 계열의 구멍이다.
  *
@@ -3114,13 +3114,13 @@ button[data-toggle-state="on"] {
 .project-sidebar-list .project-sidebar-collapse:focus-visible { background: var(--rd-surface-2); color: var(--rd-ink); }
 .project-sidebar-list .project-sidebar-task { min-height: 30px; padding-left: 34px; color: var(--rd-ink-3); font-size: 11px; }
 .project-sidebar-list .project-sidebar-task::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--rd-hair-2); margin-left: -14px; }
-/* 화면 밖에서 오너를 기다리는 대화 — 행 끝의 파란 점(AttentionDot, lib/attention). */
+/* 화면 밖에서 사용자를 기다리는 대화 — 행 끝의 파란 점(AttentionDot, lib/attention). */
 .project-sidebar-list .project-sidebar-task .project-sidebar-task-dot { margin-left: auto; overflow: visible; }
 .project-sidebar-list .project-sidebar-empty { min-height: 74px; justify-content: center; border: 1px dashed var(--rd-hair); color: var(--rd-ink-3); text-align: center; }
 .project-sidebar-rules { margin: 0 12px 8px; min-height: 36px; display: flex; align-items: center; gap: 9px; padding: 7px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink-2); font: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
 .project-sidebar-rules:hover, .project-sidebar-rules:focus-visible { background: var(--rd-surface-2); color: var(--rd-ink); }
 .project-sidebar-rules[data-active="true"] { background: var(--rd-surface-2); color: var(--rd-ink); font-weight: 700; }
-.project-sidebar-foot { padding: 12px; display: grid; gap: 8px; border-top: 1px solid var(--rd-hair); }
+.project-sidebar-foot { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border-top: 1px solid var(--rd-hair); }
 .project-detail-back { min-height: 36px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid var(--rd-hair); border-radius: 9px; background: var(--rd-surface); color: var(--rd-ink-2); font: inherit; font-size: 12px; font-weight: 750; cursor: pointer; }
 .project-detail-back:hover { border-color: var(--rd-hair-2); color: var(--rd-ink); }
 .project-detail-back:focus-visible { border-color: var(--rd-hair-2); background: var(--rd-surface-2); color: var(--rd-ink); }
@@ -3633,12 +3633,12 @@ button[data-toggle-state="off"] {
 /* Web design.md alignment: keep portal body on Agentlas paper/.rd tokens.
    Pinterest refs only inform layout density, not palette. */
 /*
- * ★대시보드 토큰(--dash-*)이 .dashboard-root 안에서만 정의돼 있었다 (실측 2026-09-08).
+ * ★대시보드 토큰(--dash-*)이.dashboard-root 안에서만 정의돼 있었다 (실측).
  *   그런데 그 토큰을 쓰는 부품(모델 고르기 단추 등)은 **다른 화면에서도 쓰인다.**
  *   자동화 새로 만들기 화면에서 재 보니 `border: 1px solid var(--dash-line)` 전체가
  *   무효가 돼 **테두리 굵기 0** — 누를 수 있는 단추가 그냥 글자 한 줄로 보였고,
  *   초점 링(box-shadow)도 같은 이유로 사라져 키보드로 어디 있는지 알 수 없었다.
- *   기본값을 뿌리에 둔다. .dashboard-root 는 그대로 덮어쓴다.
+ *   기본값을 뿌리에 둔다..dashboard-root 는 그대로 덮어쓴다.
  */
 :root {
   --dash-bg: var(--white);
@@ -3674,7 +3674,7 @@ button[data-toggle-state="off"] {
   --dash-shadow: var(--rd-shadow-1);
 }
 
-/* 대시보드 캔버스는 라이트에서 퓨어 화이트. 다크모드는 .rd 다크 배경 유지. */
+/* 대시보드 캔버스는 라이트에서 퓨어 화이트. 다크모드는.rd 다크 배경 유지. */
 :root[data-theme="dark"] .dashboard-root {
   --dash-bg: var(--rd-bg);
 }
@@ -3710,7 +3710,7 @@ button[data-toggle-state="on"] {
   color: var(--rd-accent);
 }
 
-/* Build surface — Agentlas Web design.md: legacy paper body, .rd tokens. */
+/* Build surface — Agentlas Web design.md: legacy paper body,.rd tokens. */
 .build-root {
   position: relative;
   flex: 1;
@@ -6868,6 +6868,7 @@ button[data-toggle-state="on"] {
   line-height: 1.12;
   letter-spacing: 0;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 /* 제목이 소개 페이지로 들어가는 문일 때. button 기본 스타일(가운데 정렬·테두리·
@@ -8385,7 +8386,7 @@ button[data-toggle-state="on"] {
   color: var(--muted-deep);
 }
 /*
- * ★Tab 으로 여기 들어와도 **아무 표시가 안 났다** (키보드 실측 2026-09-08).
+ * ★Tab 으로 여기 들어와도 **아무 표시가 안 났다** (키보드 실측).
  *   input 이 outline:none 이고 감싼 상자에는 :focus-within 이 없었다 — 깜빡이는
  *   커서 말고는 초점이 어디 있는지 알 길이 없다. 채팅 작성창(.chat-input-shell)과
  *   Hub 검색(.hub-borrow-search)은 이미 같은 규칙을 갖고 있다. 모양을 맞춘다.
@@ -8510,7 +8511,7 @@ button[data-toggle-state="on"] {
    * ★ 창 최상단 34px 는 비워 두어야 한다.
    *
    * macOS 는 titleBarStyle "hiddenInset" 이라 본문이 창 꼭대기까지 올라오고, 그 자리에
-   * 신호등 버튼이 떠 있다. 사이드바는 .sidenav-drag 로, 각 화면은 자기 헤더로 그 띠를
+   * 신호등 버튼이 떠 있다. 사이드바는.sidenav-drag 로, 각 화면은 자기 헤더로 그 띠를
    * 비워 둔다. 이 알림만 그 규칙 밖에 있었다 — 본문 맨 위에 끼어들면서 10px 만 띄워서,
    * 신호등과 겹치고 위쪽이 잘려 보였다. 사이드바와 같은 34px 를 앞에 둔다.
    */
@@ -9090,7 +9091,7 @@ button[data-toggle-state="on"] {
  * never steals that canvas width again. */
 @media (max-width: 820px) {
   /* The Work panel is a rail here, never hidden: hiding it left the Work room with no way back (Windows retest 2,
-   * 2026-10-24, 1024x768 at 125 %). Expanded, it is an overlay like the SideNav's. */
+   *, 1024x768 at 125 %). Expanded, it is an overlay like the SideNav's. */
   .project-sidebar[data-compact="true"][data-compact-open="true"] {
     position: fixed;
     inset: 0 auto 0 0;
@@ -9840,7 +9841,7 @@ button[data-toggle-state="on"] {
 }
 .automation-session-ask-options button:hover { border-color: var(--info); color: var(--info); }
 
-/* 말로 고치기 바텀시트 — 캔버스 하단 고정(오너 지시 2026-08-06). 반드시 불투명. */
+/* 말로 고치기 바텀시트 — 캔버스 하단 고정. 반드시 불투명. */
 .automation-flow-bottomsheet {
   position: absolute;
   bottom: 14px;
@@ -9858,7 +9859,7 @@ button[data-toggle-state="on"] {
 }
 
 /* ── 연결(엣지) 설정 패널 — 노드 인스펙터와 같은 자리·같은 격 ──
-   이 클래스들이 없어서 반복 상한 패널이 맨 HTML 스켈레톤으로 떴다(오너 실측 2026-08-08). */
+   이 클래스들이 없어서 반복 상한 패널이 맨 HTML 스켈레톤으로 떴다. */
 .automation-node-panel {
   width: 320px;
   flex-shrink: 0;
@@ -9951,7 +9952,7 @@ button[data-toggle-state="on"] {
 }
 
 /* ── 프로젝트 채팅 빈 화면 + 스트림 컨트롤 ────────────────────────────────
-   실측(2026-08-08): 이 클래스들이 마크업에는 있는데 규칙이 0건이라, 프로젝트
+   실측: 이 클래스들이 마크업에는 있는데 규칙이 0건이라, 프로젝트
    작업 화면 위쪽이 맨 HTML(제목·목록만 있는 스켈레톤)으로 떴다. 그래프
    자동화 패널에서 나왔던 결함과 같은 모양 — 클래스 이름만 있고 스타일이 없는
    블록. 형제 표면을 훑어 같은 계열을 함께 채운다.
@@ -10135,7 +10136,7 @@ button[data-toggle-state="on"] {
 
 /* ── 호스트 고지 행 (agentlas-chat-notice) ────────────────────────────────
    모델의 답이 아니라 **호스트가 하는 말**이라, 말풍선 본문과 다른 표면을 쓴다.
-   실측(2026-08-08): 예전에는 이 문장들이 답변 텍스트에 이어붙거나 대입돼서
+   실측: 예전에는 이 문장들이 답변 텍스트에 이어붙거나 대입돼서
    "에이전트가 그렇게 말했다"로 읽혔다. 심각도는 색이 말하고, 기계 원문은 접힌다.
    ★클래스를 쓰면 규칙도 같이 쓴다 — 규칙 없는 클래스가 스켈레톤 화면을 만든다. */
 .agentlas-chat-notices {
@@ -10296,7 +10297,7 @@ button[data-toggle-state="on"] {
   text-align: left;
 }
 
-/* ★바텀시트는 터미널이다 — 오너 지시(2026-08-09) "바텀시트 전체를 터미널처럼 쓰라고".
+/* ★바텀시트는 터미널이다 — 사용자 지시 "바텀시트 전체를 터미널처럼 쓰라고".
    `.automation-session-panel` 의 `width: 300px` + 오른쪽 테두리는 세션이 **독립 열**이던
    시절의 값이다. 하단 패널로 임베드하면서 그 폭을 안 풀어, 왼쪽 300px 에 글이 갇히고
    오른쪽 절반이 죽은 공간으로 남았다(녹화 실측). 분할 주의 효과(HE.md) 정면 위반 —
@@ -10317,7 +10318,7 @@ button[data-toggle-state="on"] {
   width: 100%;
 }
 
-/* ★하단 탭 바 — VS Code 터미널 탭(오너 지시 2026-08-09).
+/* ★하단 탭 바 — VS Code 터미널 탭.
    대화·로그·상세가 세 자리에 흩어져 같은 실행을 세 번 다르게 설명하던 것을
    한 섹션 세 탭으로 접었다. 한 번에 하나만 보이고, 주의가 필요한 탭은 스스로 부른다. */
 .automation-bottom-tabs {
@@ -10397,7 +10398,7 @@ button[data-toggle-state="on"] {
 /* ★하단 [상세] 탭에 들어가는 패널들 — 팔레트·노드 설정·노드 정보.
    셋 다 오른쪽 열 시절의 고정폭(260/320/300)과 왼쪽 테두리를 그대로 갖고 있어서,
    전폭 바텀시트 안에서 왼쪽 3분의 1만 쓰고 나머지는 빈칸이었다
-   (오너 지적 2026-08-09: "오른쪽은 왜 빈칸임?"). 폭은 패널이 정한다. */
+. 폭은 패널이 정한다. */
 .automation-embedded-panel {
   width: 100%;
   min-width: 0;
@@ -10507,9 +10508,9 @@ button[data-toggle-state="on"] {
   font-size: 1.05em;
 }
 
-/* ── 묻는 카드(ask card) 토큰 — 오너 지시 2026-08-24 ──────────────────────
+/* ── 묻는 카드(ask card) 토큰 — 사용자 지시 ──────────────────────
  * 승인이든 질문이든 "사람에게 무언가 고르게 하는 자리"는 앱 어디서나 같은
- * 모양이어야 한다. 아래 값은 오너가 준 참조 화면을 픽셀로 재서 넣은 것이다
+ * 모양이어야 한다. 아래 값은 사용자가 준 참조 화면을 픽셀로 재서 넣은 것이다
  * ("사진이랑 1픽셀도 다르지 않게"). 측정 근거는 docs/DESIGN-ASK-CARD.md.
  */
 :root {
@@ -10545,9 +10546,9 @@ button[data-toggle-state="on"] {
   --ask-index-size: 26px;
   --ask-index-bg: #f3f3f3;
   --ask-index-bg-active: #e8e8e8;
-  /* 보조 글자는 어느 상태 배경(카드 흰색·호버·고른 보기)에서도 4.5:1 이상이다(WCAG AA). 오너 참조 화면에서 잰 옛 값은
+  /* 보조 글자는 어느 상태 배경(카드 흰색·호버·고른 보기)에서도 4.5:1 이상이다(WCAG AA). 사용자 참조 화면에서 잰 옛 값은
    * #888889(카드 3.54:1, 고른 보기 3.0:1)·#8d8e8f(3.28:1, 비활성 보내기 단추 2.78:1)·#6b7176(번호 4.45:1)이라 작은 글자가 읽히지 않았다
-   * (F42 실앱 측정 2026-10-21: 라이트 글자 14개 중 9개 미달). 같은 계열에서 한 단계만 짙게 했다. */
+   * (F42 실앱 측정: 라이트 글자 14개 중 9개 미달). 같은 계열에서 한 단계만 짙게 했다. */
   --ask-index-ink: #5f656a;
   --ask-index-gap: 11px;
 
@@ -10566,7 +10567,7 @@ button[data-toggle-state="on"] {
   --ask-footer-size: 12px;
   --ask-skip-ink: #4a5054;
   --ask-skip-line: #e2e4e5;
-  /* 키보드 초점 한 줄(1px) — 두 줄 검정 테두리 대신(오너 2026-09-27). */
+  /* 키보드 초점 한 줄(1px) — 두 줄 검정 테두리 대신. */
   --ask-focus-ring: #9b9fa3;
 
   /* 카드 높이 상한 — 보기가 많아도 대화 영역을 눌러 버리지 않는다. 넘치면 보기 목록만 스크롤한다. */
@@ -10575,11 +10576,11 @@ button[data-toggle-state="on"] {
   --ask-selected-ring: color-mix(in srgb, var(--ask-title-ink) 58%, transparent);
   /* "기타"(직접 입력) 줄의 점선 윤곽. */
   --ask-other-line: color-mix(in srgb, var(--ask-title-ink) 20%, transparent);
-  /* 보낼 수 있는 상태의 주 단추 — 어두운 알약(오너 2026-09-27 "검은 알약"). */
+  /* 보낼 수 있는 상태의 주 단추 — 어두운 알약. */
   --ask-primary-bg: var(--black);
   --ask-primary-ink: var(--white);
 
-  /* Claude Code 카드 구조(2026-10-24): 머리 줄 · 줄 구분선 · 왼쪽 표식 · 단추 · 키캡 · 상태 칩. */
+  /* Claude Code 카드 구조: 머리 줄 · 줄 구분선 · 왼쪽 표식 · 단추 · 키캡 · 상태 칩. */
   --ask-head-bg: var(--paper-3);
   --ask-head-pad-y: 12px;
   --ask-row-pad-x: 16px;
@@ -10610,7 +10611,7 @@ button[data-toggle-state="on"] {
 }
 
 /* 어두운 테마 — 위 값은 밝은 종이 위에 고정한 글자색(#191a1c 등)이라 어두운 카드(--paper #131419) 위에서는 보이지
- * 않았다(2026-10-20 실측: 보기 글자 rgb(25,26,28) 대 카드 rgb(19,20,25)). 같은 이름을 테마 토큰으로 다시 매긴다.
+ * 않았다( 실측: 보기 글자 rgb(25,26,28) 대 카드 rgb(19,20,25)). 같은 이름을 테마 토큰으로 다시 매긴다.
  * 주 단추는 어두운 카드 위에서 어두운 알약이 묻히므로 밝은 알약으로 뒤집는다. */
 :root[data-theme="dark"] {
   --ask-title-ink: var(--ink);
@@ -10634,7 +10635,7 @@ button[data-toggle-state="on"] {
   --ask-status-bg: color-mix(in srgb, var(--rd-warn) 12%, transparent);
 }
 
-/* ── 팝업 크기 체계 — 오너 결정 2026-08-24 ────────────────────────────────
+/* ── 팝업 크기 체계 — 제품 결정 ────────────────────────────────
  * 팝업1이 가장 큰 것, 팝업2는 그 가로의 70%, 팝업3은 50%.
  * 내용이 적은 창이 화면을 다 먹지 않게 하는 유일한 기준이다
  * (실측: 도구 창이 size="full" 로 화면 전체를 먹고 내용은 위 30%뿐이었다).
@@ -10656,7 +10657,7 @@ button[data-toggle-state="on"] {
   }
 }
 
-/* ── 보고서 문서 토큰 — 오너 지시 2026-08-24 ──────────────────────────────
+/* ── 보고서 문서 토큰 — 사용자 지시 ──────────────────────────────
  * 시카고/서브스택 계열의 "읽는 문서". 대화 거품과 다른 활자 위계를 갖는다.
  * 규격 문서: docs/DESIGN-DOCUMENT-CARD.md
  */
@@ -10724,3 +10725,13 @@ button[data-toggle-state="on"] {
     outline-offset: -2px;
   }
 }
+
+/* Sidebar top rows like Claude's: "New chat" and "Dashboard" are plain rows (icon + words, left-aligned), not an outlined button. */
+.project-sidebar:not([data-collapsed="true"]) .project-sidebar-new { margin: 0 12px 16px; min-height: 36px; justify-content: flex-start; gap: 9px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink); font-weight: 550; }
+.project-sidebar:not([data-collapsed="true"]) .project-sidebar-new:hover, .project-sidebar:not([data-collapsed="true"]) .project-sidebar-new:focus-visible { background: var(--rd-surface-2); }
+.project-sidebar:not([data-collapsed="true"]) .project-sidebar-dashboard { margin: 0 12px 0; min-height: 36px; font-weight: 550; color: var(--rd-ink); }
+/* A side-menu sub item never underlines (it is a menu row, not a link in text). */
+.sidenav-subitem, .sidenav-subitem:hover, .sidenav-subitem:focus-visible { text-decoration: none; }
+/* Chips carry words (무료 호출, 호출 전용 · 내려받기 불가), not code: the UI font, not the monospace one that spread Korean apart. */
+.rd .chip { font-family: inherit; }
+.sidenav-item, .sidenav-item:hover, .sidenav-item:focus-visible { text-decoration: none; }

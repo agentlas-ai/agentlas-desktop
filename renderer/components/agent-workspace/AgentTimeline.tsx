@@ -79,7 +79,7 @@ export function AgentTimeline({ agentId, name, seedName, slug, ko, snapshot, mem
       return <Post seedName={seedName} key={item.id} agentId={agentId} name={name} slug={slug} at={whenLabel(item.at, ko, now)} tag={ko ? "진화" : "Evolved"} tagIcon={<IconTrendUp size={14} />}>
         <p className={styles.tText}>{ko ? "새 스킬을 추가했어요: " : "New skill added: "}<b>{skill}</b>.</p>
         <div className={styles.fileRow}><span className={styles.chip}><IconFileText size={13} />{file}</span>
-          {snapshot?.cloudId && <span className={styles.chip}><IconCloud size={13} />{ko ? "Cloud에 있음" : "In Cloud"}</span>}
+          {snapshot?.cloudId && <span className={styles.chip}><IconCloud size={13} />{ko ? "클라우드에 있음" : "In Cloud"}</span>}
           {canWrite && parent && <button type="button" className={`${styles.btn} ${styles.btnSmall}`} disabled={busy} onClick={() => onUndo(parent)}>{ko ? "추가 취소" : "Undo"}</button>}</div>
       </Post>;
     }
@@ -107,7 +107,7 @@ export function AgentTimeline({ agentId, name, seedName, slug, ko, snapshot, mem
           {skill && proposal.skillPromotion && (proposal.skillPromotion.redactedCount > 0 || proposal.skillPromotion.mayLeaveThisComputer) ? <>
             <div className={styles.cardMain} style={{ background: "var(--paper-3)", borderRadius: 10, padding: "10px 14px" }}><b>{skill.name}</b><small>{skill.description}{runs ? ` · ${ko ? `${runs}회 실행` : `Worked ${runs} times`}` : ""}</small></div>
             <HiddenItemsLine promotion={proposal.skillPromotion} ko={ko} />
-            {proposal.skillPromotion.mayLeaveThisComputer && <div className={styles.cloudNote}><IconCloud size={16} />{ko ? "스킬이 내 Cloud와 다른 데스크탑으로 전송될 수 있어요" : "Skills can go to My Cloud and your other computers"}</div>}
+            {proposal.skillPromotion.mayLeaveThisComputer && <div className={styles.cloudNote}><IconCloud size={16} />{ko ? "스킬이 내 클라우드와 다른 데스크탑으로 전송될 수 있어요" : "Skills can go to My Cloud and your other computers"}</div>}
             <div className={styles.cardActs} style={{ justifyContent: "flex-end" }}>
               <button type="button" className={styles.btn} disabled={busy || !canWrite} onClick={() => onDismiss(proposal)}>{ko ? "무시" : "Dismiss"}</button>
               <button type="button" className={`${styles.btn} ${styles.btnPri}`} disabled={busy || !canWrite} onClick={() => onAddSkill(proposal)}><IconCheck size={14} />{ko ? "스킬 추가" : "Add skill"}</button></div>
