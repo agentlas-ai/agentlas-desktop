@@ -1,6 +1,6 @@
 // The one usage meter (feature registry "usage-meter"). Every screen that shows AI usage draws it HERE: the sidebar, its popup, the
-// dashboard rows, the key banner, the build screen, the room's limit line. The number is the percent USED and nothing else (decision: no credit count,
-// no "remaining / allowance"). Words come from lib/usage-copy.ts. The root carries data-feature/data-impl so a screen test can prove that no second
+// dashboard rows, the key banner, the build screen, the room's limit line. The bar and the number show the percent LEFT and empty as it is spent;
+// there is no credit count. Words come from lib/usage-copy.ts. The root carries data-feature/data-impl so a screen test can prove that no second
 // implementation draws usage text (scripts/test-r3-g2-g3-one-implementation.cjs and the V2 app test).
 "use client";
 import type { CSSProperties, ReactNode } from "react";
@@ -55,7 +55,7 @@ export interface UsageMeterProps {
 function Bar({ model, ko, label, width, height = 4, flex = false }: { model: ReturnType<typeof usageMeterModel>; ko: boolean; label: string; width: number | string; height?: number; flex?: boolean }) {
   return (
     <span
-      role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={model.percent ?? 0} aria-valuetext={model.valueText}
+      role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={model.percent === null ? 0 : 100 - model.percent} aria-valuetext={model.valueText}
       data-tone={model.tone}
       style={{ display: "block", ...(flex ? { flex: 1, minWidth: 24 } : { width }), height, margin: typeof width === "number" ? "0 auto" : 0, borderRadius: 999, background: "var(--fill-2, rgba(0,0,0,0.08))", overflow: "hidden" }}
     >
@@ -88,7 +88,7 @@ export function UsageMeter(props: UsageMeterProps) {
           <span style={{ color: "var(--muted-deep)" }}>{label}</span>
           <strong data-testid="usage-percent" style={{ fontVariantNumeric: "tabular-nums" }}>{model.text}</strong>
         </div>
-        {model.percent !== null && <progress aria-label={label} max={100} value={model.percent} style={{ width: "100%", height: 6, accentColor: "var(--accent)" }} />}
+        {model.percent !== null && <progress aria-label={label} max={100} value={100 - model.percent} style={{ width: "100%", height: 6, accentColor: "var(--accent)" }} />}
         {children}
       </div>
     );

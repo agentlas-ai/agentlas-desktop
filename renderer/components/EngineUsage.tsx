@@ -450,7 +450,8 @@ export function EngineUsage() {
   function usageText(w: UsageWindow): string {
     const isLocalTokens = w.unit === "tokens" && w.used != null && Math.round(w.usedPercent) === 0;
     if (isLocalTokens) return `${formatTokens(w.used ?? 0)} ${ko ? "토큰" : "tok"}`;
-    const pct = `${Math.max(0, Math.min(100, Math.round(w.usedPercent)))}%`;
+    const left = 100 - Math.max(0, Math.min(100, Math.round(w.usedPercent)));
+    const pct = ko ? `${left}% 남음` : `${left}% left`;
     const reset = formatReset(w.resetAt, ko);
     return reset ? `${pct} · ${ko ? `${reset} 뒤 초기화` : `resets in ${reset}`}` : pct;
   }
@@ -505,7 +506,7 @@ export function EngineUsage() {
     const best = connected && !problem && !isApi && !installedNotSignedIn ? mostUsed(subscriptionWindows) : null;
     const tipParts = [
       runtimeVersionText(runtimeVersionFor(e)),
-      ...subscriptionWindows.map((w) => `${windowLabel(w, ko)} ${Math.round(w.usedPercent)}%${w.resetAt ? ` · ${formatReset(w.resetAt, ko)}` : ""}`),
+      ...subscriptionWindows.map((w) => `${windowLabel(w, ko)} ${100 - Math.max(0, Math.min(100, Math.round(w.usedPercent)))}% ${ko ? "남음" : "left"}${w.resetAt ? ` · ${formatReset(w.resetAt, ko)}` : ""}`),
       u ? `${ko ? "마지막 확인" : "Last checked"} ${new Date(u.fetchedAt).toLocaleString(ko ? "ko-KR" : "en-US")}` : "",
     ].filter(Boolean);
     const dotTone = problem || installedNotSignedIn || refused ? "warn" : connected ? "ok" : "idle";
@@ -518,7 +519,7 @@ export function EngineUsage() {
     else if (best) {
       const pct = Math.max(0, Math.min(100, Math.round(best.usedPercent)));
       // The one meter: the same bar, percent and tones as the sidebar. `usageText` is the row's own words beside it (a window's percent and reset).
-      mid = <UsageMeter variant="row" ko={ko} percent={best.usedPercent} label={`${windowLabel(best, ko)} ${ko ? "사용량" : "usage"}`} detail={usageText(best)} className={s.cmid} numClassName={s.num} title={tipParts.join("\n")} />;
+      mid = <UsageMeter variant="row" ko={ko} percent={best.usedPercent} label={`${windowLabel(best, ko)} ${ko ? "남은 사용량" : "usage left"}`} detail={usageText(best)} className={s.cmid} numClassName={s.num} title={tipParts.join("\n")} />;
     } else if (connected) mid = <span className={s.cstate} title={tipParts.join(" · ")}>{statusText(e, u)}</span>;
     else mid = <span className={s.cstate}>{pick(ko, e.auth === "cli" ? COPY.notInstalled : COPY.notSetUp)}</span>;
     const act = refused ? (
@@ -581,9 +582,9 @@ export function EngineUsage() {
   }
 
   const creditsKnown = credits?.authenticated === true && typeof credits.remainingCredits === "number";
-  // AI usage is one measure, in percent USED, in every place. Credit numbers are internal: with no percent to show, the row says so in words.
+  // AI usage is one measure: callers pass the percent USED and every meter shows what is LEFT. Credit numbers are internal: with no percent to show, the row says so in words.
   const creditsUsedPercent = creditsKnown ? usedPercentOf(credits?.usage, credits?.remainingCredits, credits?.limitCredits ?? credits?.planCreditLimit) : null;
-  const creditsUsedDetail = creditsUsedPercent === null ? undefined : credits?.usage ? usageLine(credits.usage, ko) : ko ? `사용량 ${creditsUsedPercent}%` : `Usage ${creditsUsedPercent}%`;
+  const creditsUsedDetail = creditsUsedPercent === null ? undefined : credits?.usage ? usageLine(credits.usage, ko) : ko ? `${100 - creditsUsedPercent}% 남음` : `${100 - creditsUsedPercent}% left`;
   const unconnectedApi = apiEngines.filter((e) => !isConnected(e));
   const connectedApi = apiEngines.filter((e) => isConnected(e));
   // A key "needs a look" when its runtime says the stored key could not be read back (keychain unavailable / read failed): it is in the count, never silently "not set".

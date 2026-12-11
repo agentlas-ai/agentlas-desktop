@@ -358,3 +358,6 @@ scripts/local/
 *.secrets.*
 .claude/
 .codex/
+
+# Rust addon staged by scripts/build-agentlas-core.cjs (built per platform on its own runner; never committed)
+/build-resources/native/agentlas-core/

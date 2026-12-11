@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentlasHomeDir } from "../agents/home";
+import { rustCall, rustMode } from "../rust-core/gate";
 
 /**
  * Keep this adapter byte-for-byte compatible with
@@ -783,11 +784,45 @@ function hangulBeyondModel(text: string): boolean {
   return true;
 }
 
-/** Calibrated late fusion: lexical and local-vector evidence remain independently auditable. */
+/** Most numbers (embedding values) one shadow or Rust call carries across the addon boundary; larger candidate sets stay on the TypeScript path. */
+const RUST_RANK_MAX_NUMBERS = 120_000;
+
+/** Calibrated late fusion: lexical and local-vector evidence remain independently auditable.
+ * Rust twin: agentlas-core memory-recall `desktop::rank_hybrid_local`, behind AGENTLAS_RUST_RECALL (off | shadow | on; shadow by default).
+ * The query vector and the model identity still come from this file; Rust ranks. */
 export function rankHybridLocal<T extends HybridRankable>(
   query: string,
   items: readonly T[],
   _rrfK = 60,
+): HybridRanked<T>[] {
+  return rustCall("recall", "rankHybridLocal", () => rankHybridLocalTs(query, items), (core) => {
+    hangulBeyondModel(query); // keeps the one-time "no Hangul vocabulary" warning the TypeScript path gives
+    const queryEmbedding = autoLocalEmbedding(query);
+    const descriptor = verifiedModelDescriptor();
+    const model = queryEmbedding.model === MODEL2VEC_HYBRID_NAME ? { model2vec: { reads_hangul: descriptor ? Boolean(descriptor.supportsHangul) : true } } : "hashing";
+    const ranked = JSON.parse(core.rankHybridLocal(JSON.stringify({
+      query, query_vector: queryEmbedding.vector, model,
+      items: items.map((item) => ({ id: item.id, text: item.text, embedding: item.embedding, prior: item.prior, altText: item.altText, altEmbedding: item.altEmbedding, tier: item.tier, createdAt: item.createdAt })),
+    }))) as { index: number; score: number; lexicalScore: number; vectorScore: number; semanticEligible: boolean }[];
+    return ranked.map((entry) => ({ item: items[entry.index], score: entry.score, lexicalScore: entry.lexicalScore, vectorScore: entry.vectorScore, semanticEligible: entry.semanticEligible }));
+  }, {
+    eligible: rustMode("recall") !== "off" && embeddingNumbers(items) <= RUST_RANK_MAX_NUMBERS,
+    // the order and the four numbers by their exact bits; the payload (`item`) is the same object on both paths
+    digest: (ranked) => ranked.map((r) => `${r.item.id}|${r.score}|${r.lexicalScore}|${r.vectorScore}|${r.semanticEligible ? 1 : 0}`).join("\n"),
+    equal: (a, b) => a.length === b.length && a.every((r, i) => r.item === b[i].item && Object.is(r.score, b[i].score) && Object.is(r.lexicalScore, b[i].lexicalScore)
+      && Object.is(r.vectorScore, b[i].vectorScore) && r.semanticEligible === b[i].semanticEligible),
+  });
+}
+
+function embeddingNumbers(items: readonly HybridRankable[]): number {
+  let numbers = 0;
+  for (const item of items) numbers += (item.embedding?.length ?? 0) + (item.altEmbedding?.length ?? 0);
+  return numbers;
+}
+
+function rankHybridLocalTs<T extends HybridRankable>(
+  query: string,
+  items: readonly T[],
 ): HybridRanked<T>[] {
   const queryEmbedding = autoLocalEmbedding(query);
   const queryVector = queryEmbedding.vector;

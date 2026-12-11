@@ -599,6 +599,8 @@ export interface OnboardingCopy {
   prefsSaved: string;
   prefsAdded: (text: string) => string;
   prefsSkipped: string;
+  /** The Claude Code / Codex work import was skipped: it is offered again from the first-run guide in Settings. */
+  importSkipped: string;
   prefsFailed: string;
   seedFailed: string;
   mailChecking: string;
@@ -712,6 +714,7 @@ const KO: OnboardingCopy = {
   prefsSaved: "저장했어요.",
   prefsAdded: (text) => `"${text}"를 성격과 말투에 더했어요.`,
   prefsSkipped: "알겠어요. 설정에서 언제든 적을 수 있어요.",
+  importSkipped: "알겠어요. 예전 작업은 설정의 처음 사용 안내를 다시 열면 언제든 가져올 수 있어요.",
   prefsFailed: "저장하지 못했어요. 다시 시도해 주세요.",
   seedFailed: "실행 모델을 배정하지 못했어요. 연결과 모델을 확인하거나 나중에 설정에서 해 주세요.",
   mailChecking: "마지막으로 에이전트 메일함을 확인할게요.",
@@ -825,6 +828,7 @@ const EN: OnboardingCopy = {
   prefsSaved: "Saved.",
   prefsAdded: (text) => `Added "${text}" to personality and tone.`,
   prefsSkipped: "Okay. You can write these in Settings any time.",
+  importSkipped: "Okay. You can bring your earlier work in any time by opening the first-run guide again in Settings.",
   prefsFailed: "Could not save. Please try again.",
   seedFailed: "I couldn't assign the execution models. Check the connection and model, or do it later in Settings.",
   mailChecking: "Last, I'll check your agent's mailbox.",

@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { rustCall } from "../rust-core/gate";
 
 import { stripAgentControlBlocks } from "../../shared/agent-control-blocks";
 import { flattenAskFences } from "../../shared/ask-fence-flatten";
@@ -123,7 +124,21 @@ export function mobileBridgeDecisionTextCurrent(value: string): boolean {
   return sanitizeMobileBridgeText(value, Buffer.byteLength(value, "utf8") + 64) === value;
 }
 
+/** Longest text (UTF-16 units) handed to the Rust twin: its ECMAScript regex engine is a recursive matcher, so very long text stays on this path. */
+const RUST_SANITIZE_MAX_UNITS = 65_536;
+
+/** Rust twin: agentlas-core desktop-bridge `sanitize::sanitize_text`, behind AGENTLAS_RUST_BRIDGE (off | shadow | on; shadow by default,
+ * compared on the first 256 calls and then one in 16). Text crosses as UTF-16, so a lone surrogate arrives as the TypeScript path sees it. */
 export function sanitizeMobileBridgeText(value: string, maxBytes: number): string {
+  return rustCall("bridge", "sanitizeMobileBridgeText", () => sanitizeMobileBridgeTextTs(value, maxBytes), (core) => core.bridgeSanitizeText(value, maxBytes), {
+    eligible: typeof value === "string" && value.length <= RUST_SANITIZE_MAX_UNITS && typeof maxBytes === "number",
+    sample: { always: 256, every: 16 },
+    equal: (a, b) => a === b,
+    digest: (text) => text,
+  });
+}
+
+function sanitizeMobileBridgeTextTs(value: string, maxBytes: number): string {
   const safe = maskLocalPathsForRemote(maskPrivateKeyBlocks(repairMobileBridgeUtf16(value)
     .replace(DATA_URL_RE, "[redacted-data-url]"), "[redacted-secret]")
     .replace(SECRET_RE, "[redacted-secret]"));

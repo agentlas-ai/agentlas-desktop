@@ -835,7 +835,7 @@ export function OnboardingChatCore({ plan, settled, onStepDone, onFinish, onDism
       await say(text().importFound(discovery.totalSessions, discovery.totalFolders, Math.min(FOLDER_PAGE, rows.length)));
       if (discovery.totalFolders > rows.length) await say(text().importCapNote(discovery.totalFolders));
       const answer = await ask("folders", { id: nid(), kind: "folders", answered: null }, folderChoices(lng()));
-      if (later(answer)) { await say(text().laterOk); return "skipped"; }
+      if (later(answer)) { await say(text().importSkipped); return "skipped"; }
       const keys = [...selectedRef.current];
       const stop = busyLine(text().importWorking);
       let result: Awaited<ReturnType<typeof ext.importFolders>> | null = null;

@@ -11,6 +11,7 @@
 // folding never blocks a turn, and the model is never told it summarised: an extract says so, a model summary is labelled untrusted.
 //
 // No electron import, no module-level store require: the daemon, the tests and the runners share this file.
+import { rustCall } from "../rust-core/gate";
 import { createHash } from "node:crypto";
 import type { ChatHistoryEntry } from "../../shared/types";
 import { estimateTransportTokens } from "./compact";
@@ -182,8 +183,18 @@ export function coldCacheEvidence(input: SessionBudgetInput): "observed" | "pred
   return null;
 }
 
-/** Turn-boundary decision for a native thread (callers run it between turns, never inside a tool-call group). Pure. */
+/** Turn-boundary decision for a native thread (callers run it between turns, never inside a tool-call group). Pure.
+ * Rust twin: agentlas-core context-harness `decide_session_budget`, behind AGENTLAS_RUST_CONTEXT (off | shadow | on; shadow by default). */
 export function decideSessionBudget(input: SessionBudgetInput): SessionBudgetDecision {
+  return rustCall("context", "decideSessionBudget", () => decideSessionBudgetTs(input), (core) => {
+    const code = core.contextDecideSessionBudget(input.kind, input.lastInputTokens, input.lastCachedInputTokens, input.windowTokens, input.turnsOnThread,
+      input.compactions, input.idleMs, Boolean(input.prefixChanged), Boolean(input.processRestarted));
+    if (code === "keep") return { rotate: false };
+    const [reason, cold] = code.split(":");
+    return (cold ? { rotate: true, reason, cold } : { rotate: true, reason }) as SessionBudgetDecision;
+  });
+}
+function decideSessionBudgetTs(input: SessionBudgetInput): SessionBudgetDecision {
   if ((input.compactions ?? 0) >= IS_ROTATE_AFTER_COMPACTIONS) return { rotate: true, reason: "session_compaction" };
   const turns = input.turnsOnThread ?? null;
   if (turns !== null && turns < IS_MIN_TURNS_PER_THREAD) return { rotate: false };

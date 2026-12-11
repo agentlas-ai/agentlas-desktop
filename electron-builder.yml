@@ -172,6 +172,12 @@ extraResources:
   # the Windows shell. Runtime code refuses to fall back to system browsers.
   - from: build-resources/browser-runtime
     to: browser-runtime
+  # Rust addon (agentlas-core, crates/agentlas-core-node), one file per platform: scripts/build-agentlas-core.cjs stages
+  # build-resources/native/agentlas-core/<os>-<arch>/agentlas-core.node on each platform's own runner (os = mac|win|linux, arch = arm64|x64).
+  # electron/rust-core/loader.ts reads <resources>/native/agentlas-core/agentlas-core.node. A platform without the staged file ships
+  # without the addon and runs the TypeScript path (nothing fails). Top level for the same reason as the Node runtime above.
+  - from: build-resources/native/agentlas-core/${os}-${arch}
+    to: native/agentlas-core
   - from: dist/embedded-core
     to: Hephaestus
     filter:

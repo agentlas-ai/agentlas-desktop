@@ -28,15 +28,15 @@ export function usedPercentOf(usage: Pick<HubUsage, "usedPercent"> | undefined |
 
 /** "usage 42% · resets Monday 9:00 AM" — month/trial say so instead of "week". */
 export function usageLine(usage: HubUsage, ko: boolean): string {
-  const pct = `${usage.usedPercent}%`;
+  const left = `${Math.max(0, 100 - Math.min(100, usage.usedPercent))}%`;
   const when = formatUsageReset(usage, ko);
   if (usage.kind === "week") {
-    return ko ? `사용량 ${pct}${when ? ` · ${when}에 초기화` : ""}` : `Usage ${pct}${when ? ` · resets ${when}` : ""}`;
+    return ko ? `남은 사용량 ${left}${when ? ` · ${when}에 초기화` : ""}` : `${left} left${when ? ` · resets ${when}` : ""}`;
   }
   if (usage.kind === "trial") {
-    return ko ? `체험 사용량 ${pct}${when ? ` · ${when}까지` : ""}` : `Trial usage ${pct}${when ? ` · until ${when}` : ""}`;
+    return ko ? `남은 체험 사용량 ${left}${when ? ` · ${when}까지` : ""}` : `${left} of the trial left${when ? ` · until ${when}` : ""}`;
   }
-  return ko ? `이번 달 사용량 ${pct}${when ? ` · ${when}에 초기화` : ""}` : `This month's usage ${pct}${when ? ` · resets ${when}` : ""}`;
+  return ko ? `이번 달 남은 사용량 ${left}${when ? ` · ${when}에 초기화` : ""}` : `${left} left this month${when ? ` · resets ${when}` : ""}`;
 }
 
 export function usageExhaustedLine(usage: HubUsage, ko: boolean): string | null {
@@ -146,7 +146,7 @@ export interface UsageMeterModel {
   text: string;
   /** Bar fill in percent of the track: a used bar never rounds to invisible (0 stays 0, 1..2 shows 3). */
   fill: number;
-  /** Screen-reader sentence ("42% used"), undefined when unknown. */
+  /** Screen-reader sentence ("58% left"), undefined when unknown. */
   valueText: string | undefined;
 }
 
@@ -161,12 +161,14 @@ export function usageToneOf(percent: number | null): UsageTone {
 /** The meter's numbers from ONE percent. Any raw value is clamped here, so no caller can draw 140% or -3%. */
 export function usageMeterModel(percent: number | null | undefined, ko: boolean): UsageMeterModel {
   const value = typeof percent === "number" && Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null;
+  // The bar and the words show what is LEFT and empty as it is spent; `percent` stays the share used (tone, callers).
+  const left = value === null ? null : 100 - value;
   return {
     percent: value,
     tone: usageToneOf(value),
-    text: value === null ? usageUnavailableText(ko) : `${value}%`,
-    fill: value === null ? 0 : Math.max(value > 0 ? 3 : 0, value),
-    valueText: value === null ? undefined : ko ? `${value}% 사용` : `${value}% used`,
+    text: left === null ? usageUnavailableText(ko) : ko ? `${left}% 남음` : `${left}% left`,
+    fill: left === null ? 0 : Math.max(left > 0 ? 3 : 0, left),
+    valueText: left === null ? undefined : ko ? `${left}% 남음` : `${left}% left`,
   };
 }
 

@@ -3726,9 +3726,9 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
             ? firstError(requiredString(update, "id", 128), requiredText(update, "content", MOBILE_BRIDGE_ONE_PRINCIPLE_MAX))
             : "updatePrinciple accepts only id and content",
         optionalString(params, "removePrincipleId", 128),
-        params.displayName !== undefined && String(params.displayName).trim().length === 0 ? "displayName must not be blank" : null,
-        params.role !== undefined && String(params.role).trim().length === 0 ? "role must not be blank" : null,
-        params.addPrinciple !== undefined && String(params.addPrinciple).trim().length === 0 ? "addPrinciple must not be blank" : null,
+        typeof params.displayName === "string" && params.displayName.trim().length === 0 ? "displayName must not be blank" : null,
+        typeof params.role === "string" && params.role.trim().length === 0 ? "role must not be blank" : null,
+        typeof params.addPrinciple === "string" && params.addPrinciple.trim().length === 0 ? "addPrinciple must not be blank" : null,
       );
     }
     // Empty-parameter methods returned above. Keep this fail-closed fallback so
@@ -3829,7 +3829,14 @@ export function parseMobileBridgeRequest(input: unknown): MobileBridgeRequestPar
   if (!isRecord(input.params)) {
     return { ok: false, error: mobileBridgeFailure(id, "invalid_params", "params must be an object") };
   }
-  const paramsError = validateParams(input.method, input.params);
+  // A validator must never throw on phone input (a crafted value used to escape the socket listener in Main);
+  // anything it cannot read is an invalid parameter, not an exception.
+  let paramsError: string | null;
+  try {
+    paramsError = validateParams(input.method, input.params);
+  } catch {
+    paramsError = "params could not be read";
+  }
   if (paramsError) {
     return { ok: false, error: mobileBridgeFailure(id, "invalid_params", paramsError) };
   }

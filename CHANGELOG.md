@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.26 — 2026-12-11
+
+- Usage: every usage bar and number now shows how much is left and gets shorter as you use it ("70% left" instead of "30% used"), in the sidebar, its popup, the AI connections list and its hover details.
+- Onboarding: skipping the import of earlier Claude Code and Codex work now says where to bring it in later.
+- Phone: a malformed request from the phone can no longer stop the desktop's phone connection from answering.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.25 — 2026-12-08
 
 - Phone hand-offs: files a Work made on your Desktop, Documents or Downloads during the run and named in its answer now come to the phone with the result, so you can open them there (the originals stay where they are).
