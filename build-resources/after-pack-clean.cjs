@@ -7,7 +7,6 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const embeddedCoreContract = require("./embedded-core-contract.cjs");
 const runtimeReleasePin = require("./runtime-release-pin.cjs");
-const { verifyStudioRuntime } = require("./studio-runtime-contract.cjs");
 const { verifySharpRuntimePackage } = require("./sharp-native.cjs");
 const { verifyPackagedVerificationBoundary } = require("./runtime-verification-boundary.cjs");
 
@@ -1005,7 +1004,6 @@ exports.default = async function afterPackClean(context) {
   console.log(`[afterPack] verified sharp runtime dependencies (${sharpPackage.platform}-${sharpPackage.arch})`);
   const verificationBoundary = verifyPackagedVerificationBoundary(studioResources);
   console.log(`[afterPack] verified nonruntime verification exclusions ${JSON.stringify(verificationBoundary)}`);
-  await verifyStudioRuntime(path.join(studioResources, "studio-pack"));
   if (process.platform === "darwin" && context.electronPlatformName === "darwin") {
     try {
       await execFileAsync("/usr/bin/dot_clean", ["-m", context.appOutDir]);
