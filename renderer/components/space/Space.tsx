@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ipc } from "@/lib/ipc";
 import { useT } from "@/lib/i18n";
 import { homeBridge, rowDisplayName, type HomeTreeParticipant } from "@/lib/home-tree";
@@ -151,11 +151,17 @@ const PaneBody = memo(function PaneBody({ tab, paneId, entry, focused, locale, o
   const [held, setHeld] = useState<{ chatId: string; text: string } | null>(null);
   useEffect(() => { const text = takeFirstMessage(tab.chatId); if (text) setHeld({ chatId: tab.chatId, text }); }, [tab.chatId]);
   const firstMessage = held && held.chatId === tab.chatId ? held.text : null;
+  const start = useNewChatStart();
+  const paneGeneration = useRef(0);
+  useLayoutEffect(() => () => { paneGeneration.current++; }, [tab.chatId, paneId, focused, start]);
   const onNewSession = useCallback(async () => {
+    const generation = paneGeneration.current;
     const api = ipc();
     const chat = api ? await api.chats.get(tab.chatId) : null;
-    if (!api || !chat) throw new Error("chat_unavailable");
+    if (generation !== paneGeneration.current) return;
+    if (!api || !chat || chat.id !== tab.chatId) throw new Error("chat_unavailable");
     const created = await api.chats.create({ agentId: chat.agentId, projectId: chat.projectId, firmId: chat.firmId, continueFromChatId: chat.id });
+    if (generation !== paneGeneration.current) return;
     if (!created?.id || created.id === chat.id || created.agentId !== chat.agentId || (created.projectId ?? null) !== (chat.projectId ?? null) || (created.firmId ?? null) !== (chat.firmId ?? null)) throw new Error("chat_create_receipt_mismatch");
     openChatInSpace({ chatId: created.id, kind: "work" }, "replace-pane", paneId);
   }, [tab.chatId, paneId]);

@@ -92,6 +92,28 @@ export function interleaveTurn(
   return { parts, tail: text.slice(cursor) };
 }
 
+/** Keep the current words in view while work continues. Earlier prose may
+ * move into the activity disclosure only at an actual tool boundary. A snap
+ * forward across code or an unfinished sentence must never hide new text. */
+export function liveWorkText(turn: InterleavedTurn | null, text: string, shown: string) {
+  if (!turn || text.trim() !== shown.trim()) return null;
+  const last = text.trimEnd().length;
+  let end = 0;
+  let at = 0;
+  for (const part of turn.parts) {
+    if (part.kind === "text") {
+      end += part.text.length;
+      continue;
+    }
+    if (end > 0 && end < last && part.items.some(item =>
+      item.kind === "tool" && item.textAt === end)) at = end;
+  }
+  if (!at) return null;
+  // Preserve indentation in code blocks and nested lists.
+  const current = text.slice(at).replace(/^(?:[ \t]*\r?\n)+/, "");
+  return { progress: text.slice(0, at).trim(), current };
+}
+
 /** A state holding only one group's rows: the turn-level plan and verdict belong to the first and last group. */
 export function groupState(
   state: OneActivityState,

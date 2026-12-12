@@ -702,6 +702,7 @@ export function OneTurnWork({
   retryDisabled = false,
   onInspectWorker,
   hostNotes,
+  progressNotes,
   showPlan = true,
 }: {
   state: OneActivityState;
@@ -747,6 +748,8 @@ export function OneTurnWork({
   onInspectWorker?: (group: OneWorkerWorkGroup) => void;
   /** Quiet host status chat lines about this run (durable marker runId), folded into its one quiet line. */
   hostNotes?: OneTurnHostNote[];
+  /** Commentary belonging to a completed answer, revealed with its steps. */
+  progressNotes?: ReactNode;
   /** False when the caller draws the turn's plan card once itself (a turn split into several work groups). */
   showPlan?: boolean;
 }) {
@@ -810,7 +813,7 @@ export function OneTurnWork({
   // Attribution must not hide real tool actions behind the worker button.
   // Only the worker lifecycle cell is represented exclusively by that button.
   const inlineCells = useMemo(() => visibleCells.filter((cell) => !cell.agentId || cell.kind !== "agent"), [visibleCells]);
-  const hasRows = visibleCells.length > 0 || (hostNotes?.length ?? 0) > 0;
+  const hasRows = visibleCells.length > 0 || (hostNotes?.length ?? 0) > 0 || Boolean(progressNotes);
   // App info notes fold into one quiet line at the first note's place; warnings,
   // failures and live retry/queue states keep their own rows.
   const quietNotes = useMemo(() => inlineCells.filter(isQuietHostNote), [inlineCells]);
@@ -906,7 +909,9 @@ export function OneTurnWork({
           className={styles.summary}
           onClick={() => setExpanded((current) => !current)}
           aria-expanded={expanded}
-          aria-label={active ? undefined : (ko ? "과정 접기/펼치기" : "Toggle steps")}
+          aria-label={active
+            ? `${headline} · ${ko ? (expanded ? "과정 접기" : "과정 펼치기") : (expanded ? "Hide steps" : "Show steps")}`
+            : (ko ? "과정 접기/펼치기" : "Toggle steps")}
           data-terminal={active ? undefined : terminalState}
         >
           {summaryContent}
@@ -925,6 +930,7 @@ export function OneTurnWork({
           {workerGroups.map((group) => <WorkerWorkCard key={group.agentId} group={group} active={active} locale={locale} onInspectWorker={onInspectWorker} />)}
         </div>
       )}
+      {expanded && progressNotes}
       {expanded && (inlineCells.length > 0 || (hostNotes?.length ?? 0) > 0) && (
         <div className={styles.rows} data-nested="true" data-one-work-rows="true">
           {inlineCells.map((cell) => (isQuietHostNote(cell)

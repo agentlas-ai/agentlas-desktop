@@ -67,6 +67,8 @@ export interface PluralWorkPorts {
   runningRows(): string[];
   /** What the ended job's own end says (null while it has none readable). */
   outcomeOf(commandId: string): PluralEnd | null;
+  /** A Work still open in the queue but parked where only this desktop can move it on (a website sign-in): its end goes out now. Optional (older wiring: none). */
+  parkedEndOf?(commandId: string): PluralEnd | null;
   /** The reply the supervisor gave to left words (a message command): pending while it is being made, `done` with its text, `ended` when it failed or was stopped. null = unknown. Optional: a process without it reports no blocked replies. */
   /** Direct sends of the phone's cloud face (managed host only) answered in the last `sinceMs`: [{ commandId, words, text }] whose reply opened with the SITE:BLOCKED marker. Optional. */
   directBlockedOf?(sinceMs: number): Array<{ commandId: string; words: string; text: string }>;
@@ -278,7 +280,12 @@ export function createPluralWorkReceiver(ports: PluralWorkPorts) {
       if (!placed && !unplaced.has(a.qid)) { unplaced.add(a.qid); while (unplaced.size > PLURAL_UNPLACED_MAX) unplaced.delete(unplaced.values().next().value as string); log(`answer ${a.qid} from the row is not applied yet`); }
     }
     if (readStep > 0) void (async () => { await ports.sleep(PLURAL_RETRY.firstMs * 2 ** (readStep - 1)); if (!stopped) ports.readAgain(); })();
-    if (!TERMINAL.has(job.phase)) { await reportProgress(commandId); return; }                          // still going (or waiting its turn): where it stands, at most every two minutes
+    if (!TERMINAL.has(job.phase)) {
+      // parked on a sign-in only this desktop can give: the row ends now with that cause, instead of "running" for ever
+      const parked = ports.parkedEndOf?.(commandId);
+      if (parked) { await finishRow(commandId, parked); return; }
+      await reportProgress(commandId); return;                                                           // still going (or waiting its turn): where it stands, at most every two minutes
+    }
     const end = ports.outcomeOf(commandId);
     if (end) await finishRow(commandId, end);
   }

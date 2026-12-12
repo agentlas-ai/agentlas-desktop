@@ -5,6 +5,7 @@ import { agentDisplayName } from "@shared/agent-display-name";
 import type { AgentAppearance } from "@shared/agent-appearance";
 import { shortenLocalPaths } from "@/lib/local-path-redact";
 import { MessageActions } from "./MessageActions";
+import { completedAnswer } from "@/lib/completed-answer";
 import { displayMessageReply, type MessageReply } from "@/lib/message-reply";
 import type { GoalResultPresentation } from "../../shared/goal-result";
 import { VisualChatScope } from "@/lib/visual-artifacts";
@@ -54,7 +55,7 @@ import { approvalClosedRowIds, placeApprovalRecords } from "@/lib/approval-recor
 import { useSettledApprovals } from "@/lib/use-settled-approvals";
 import type { ChatFileItem } from "@/lib/chat-files";
 import { OneTurnWork, TurnPlanCard } from "./one/OneTurnWork";
-import { groupState, interleaveTurn } from "@/lib/one-work-segments";
+import { groupState, interleaveTurn, liveWorkText } from "@/lib/one-work-segments";
 import type { OneWorkerWorkGroup } from "@/lib/one-turn-work";
 import { webSourcesOfActivity, type OneActivityItem, type OneActivityState } from "@/lib/one-activity";
 import { mergeWebSources, webSourcesFromTool, type WebSource } from "@shared/web-search/web-sources";
@@ -780,7 +781,7 @@ export function ChatStream({
         {historyStart === 0 && <ApprovalRecordLines records={approvalSlots.before} ctx={approvalCtx} />}
         {visibleMessages.map((m, index) => approvalClosedIds.has(m.id) ? null : (
           <Fragment key={m.continuation ? m.id : m.intellectUiMessageId ?? m.id}>
-          <MessageActions key={m.continuation ? m.id : m.intellectUiMessageId ?? m.id} messageId={m.continuationSourceMessageId ?? m.id} author={m.role === "user" ? (locale === "ko" ? "나" : "You") : agentName} text={displayMessageReply(m.role === "user" ? m.text : userFacingAssistantMessageText(m), locale)} locale={locale} onReply={onReply}>
+          <MessageActions key={m.continuation ? m.id : m.intellectUiMessageId ?? m.id} messageId={m.continuationSourceMessageId ?? m.id} author={m.role === "user" ? (locale === "ko" ? "나" : "You") : agentName} text={displayMessageReply(m.role === "user" ? m.text : answerForActions(m), locale)} locale={locale} onReply={onReply}>
           <div
             id={messageDomId(m.id)}
             tabIndex={-1}
@@ -1394,7 +1395,10 @@ const Bubble = memo(function Bubble({
   // summary가 있으면 One과 같은 투명 활동 타임라인으로 남긴다.
   const displayText = financePresentAnswerText(message.continuationMarkdownText ?? userFacingAssistantMessageText(message), message.steps);
   const hasInlineUi = hasIntellectUiFence(displayText);
-  const displayMessage = displayText === message.text ? message : { ...message, text: displayText };
+  const split = !hasInlineUi ? completedAnswer(message, displayText) : null;
+  const actionText = split?.answer ?? displayText;
+  const displayMessage = displayText === message.text && message.answerStart === split?.offset
+    ? message : { ...message, text: displayText, answerStart: split?.offset };
   const hasCanonicalActivity = workActivities.some(({ state }) => (
     state.items.length > 0
     || state.artifacts.length > 0
@@ -1406,9 +1410,12 @@ const Bubble = memo(function Bubble({
     isParallelWorkMessage(message)
     || (message.steps ?? []).some((step) => step.reasoning === true || step.kind === "tool")
   )));
-  // The offsets were measured against the streamed text, so they are only used on exactly that text (not a rewritten or Finance-trimmed one).
-  const interleavedTurn = showWorkActivity && !hasInlineUi && displayText === message.text ? interleaved : null;
-  const bodyText = interleavedTurn ? interleavedTurn.tail : displayText;
+  const live = showWorkActivity && message.busy && !hasInlineUi && !message.continuation && !message.continuationFrozen
+    ? liveWorkText(interleaved, message.text, displayText) : null;
+  const progress = split?.progress ?? live?.progress;
+  // Keep the original layout if no reliable fold exists. Rewritten prose cannot use stream offsets.
+  const interleavedTurn = showWorkActivity && !progress && !hasInlineUi && displayText === message.text ? interleaved : null;
+  const bodyText = live?.current ?? (interleavedTurn ? interleavedTurn.tail : actionText);
   const markdownTextProps = { onOpenArtifact, onOpenMedia, onOpenLinkedFile, mediaBasePaths };
   return (
     <div className="agentlas-chat-turn" data-work-run-unbound={message.unboundRun ? "true" : undefined} style={{ display: "flex", gap: 0, alignSelf: "stretch", width: "100%", maxWidth: "var(--chat-turn-max-width, 740px)", minWidth: 0 }}>
@@ -1456,6 +1463,11 @@ const Bubble = memo(function Bubble({
           <OneTurnWork
             key={`work:${runId}`}
             state={state}
+            progressNotes={progress && index === workActivities.length - 1 ? (
+              <div data-answer-progress="true" style={{ borderInlineStart: "2px solid var(--fill-2)", paddingInlineStart: 14, marginBlock: 8, color: "var(--muted-deep)", fontSize: 13 }}>
+                <Markdown text={progress} messageId={message.id + ":progress"} {...markdownTextProps} />
+              </div>
+            ) : null}
             artifactScope={artifactChatId ? { chatId: artifactChatId, runId } : undefined}
             busy={Boolean(message.busy && index === workActivities.length - 1)}
             startedAt={message.startedAt ?? null}
@@ -1586,9 +1598,9 @@ const Bubble = memo(function Bubble({
         {displayText && !message.busy && (
           <div className="agentlas-msg-actions" style={{ display: "flex", gap: 4, marginTop: 6 }}>
             <span className="agentlas-msg-sources"><WebSourcesButton sources={answerSources} locale={locale === "ko" ? "ko" : "en"} /></span>
-            <CopyMessageButton text={withoutEmptyCommentShells(displayText)} />
-            <SpeakMessageButton text={withoutEmptyCommentShells(displayText)} />
-            <OpenAsDocumentButton text={withoutEmptyCommentShells(displayText)} />
+            <CopyMessageButton text={withoutEmptyCommentShells(actionText)} />
+            <SpeakMessageButton text={withoutEmptyCommentShells(actionText)} />
+            <OpenAsDocumentButton text={withoutEmptyCommentShells(actionText)} />
           </div>
         )}
       </div>
@@ -2410,6 +2422,11 @@ function isInternalRuntimeStatus(text: string): boolean {
 // time. Weak keys release old conversations; validate values too because older
 // transcript callers can update a message object in place.
 const assistantTextCache = new WeakMap<StreamMessage, { source: string; streaming: boolean; text: string }>();
+function answerForActions(message: StreamMessage): string {
+  const text = userFacingAssistantMessageText(message);
+  if (!message.answerStart || hasIntellectUiFence(text)) return text;
+  return completedAnswer(message, text)?.answer ?? text;
+}
 function userFacingAssistantMessageText(message: StreamMessage): string {
   const streaming = Boolean(message.streaming);
   const cached = assistantTextCache.get(message);

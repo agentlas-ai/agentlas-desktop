@@ -1,6 +1,7 @@
 "use client";
 import { writeAppUiPreference, subscribeAppUiPreference } from "@/lib/app-ui-preferences";
 import { MessageReplyPreview } from "./MessageActions";
+import { workMode } from "@/lib/work-commands";
 import { WaitingRetryStop } from "./WaitingRetryStop";
 import { alertPopup, confirmPopup } from "@/lib/popup";
 import { clearableMessageCount, clearHistoryConfirmWords, schedulesOfConversation } from "@/lib/clear-history-confirm";
@@ -15,7 +16,7 @@ import { parseWebSources } from "@shared/web-search/web-sources";
 import { selectionForRuntime } from "@shared/runtime-selection";
 import { chipRuntimeFor, observedRunDiffersFromRequest, type ObservedComposerRun } from "@/lib/one-runtime-chip";
 import { chatSelectionSendBlocked, sendWhenChatSelectionSettles } from "@/lib/chat-selection-send-guard";
-import { OneRuntimeChips } from "@/components/one/OneRuntimeChips";
+import { OneRuntimeChips, type ModelPicker } from "@/components/one/OneRuntimeChips";
 import { isInterruptedPartial, isLivePartialCommitBoundary, markInterruptedPartial } from "@shared/interrupted-partial";
 import { subscribeOrderedRunEvents } from "@/lib/ordered-run-events";
 import { createFrameBatcher, isLiveStreamTick, type FrameBatcher } from "@/lib/frame-coalescer";
@@ -49,7 +50,7 @@ import { WorkChatDraftContext } from "@/lib/work-chat-draft";
 export { WorkChatDraftContext, type WorkChatDraftRequest } from "@/lib/work-chat-draft";
 import { useRouter, useSearchParams } from "next/navigation";
 import { grantForPastedImage, ipc, ipcEvents } from "@/lib/ipc";
-import { readOneFollowupOutbox, saveOneFollowupIntent, removeOneFollowupIntent, pauseOneFollowupOutbox, type OneFollowupIntent } from "@/lib/one-followup-outbox";
+import { readOneFollowupOutbox, saveOneFollowupIntent, removeOneFollowupIntent, pauseOneFollowupOutbox, pauseOneFollowupIntent, type OneFollowupIntent } from "@/lib/one-followup-outbox";
 import { patchFirstSend, planFirstSendResume, readFirstSends, removeFirstSend, saveFirstSend, type FirstSendEntry } from "@/lib/one-first-send-outbox";
 import type {
   Chat,
@@ -185,11 +186,12 @@ const liveWorkFirstSendIds = new Set<string>();
 /** Saved first sends this renderer already looked at once after opening their chat. */
 const resumedWorkFirstSendIds = new Set<string>();
 const workFollowupPumps = new Map<string, Promise<void>>();
-type WorkFollowupDeliveryOptions = { automatic?: boolean; stopEpoch?: number; canDeliver?: () => boolean };
+type WorkFollowupDeliveryOptions = { automatic?: boolean; stopEpoch?: number; canDeliver?: () => boolean; firstWithoutCopy?: boolean };
 function workFollowupMayDeliver(intent: OneFollowupIntent, options: WorkFollowupDeliveryOptions, stopEpoch: number): boolean {
   if ((workFollowupStopEpochs.get(intent.chatId) ?? 0) !== stopEpoch || options.canDeliver?.() === false) return false;
   if (!options.automatic) return true;
   if (workFollowupAutoBlockedChats.has(intent.chatId)) return false;
+  if (options.firstWithoutCopy) return !intent.autoDeliveryPaused;
   try {
     const stored = readOneFollowupOutbox(window.localStorage, intent.chatId).find(item => item.intentId === intent.intentId);
     return !!stored && !stored.autoDeliveryPaused;
@@ -215,6 +217,11 @@ async function deliverWorkFollowupIntent(api: NonNullable<ReturnType<typeof ipc>
       if (!receipt) {
         // Stop can arrive while the receipt read or an earlier FIFO item awaits.
         if (!workFollowupMayDeliver(intent, options, stopEpoch)) return null;
+        // For saved photos, lifecycle changes may query the receipt but must not re-send
+        // the gesture when a disconnected Main temporarily answers with no receipt.
+        if (intent.request.fileGroupId && !options.firstWithoutCopy) {
+          pauseOneFollowupIntent(window.localStorage, intent.chatId, intent.intentId);
+        }
         try { receipt = await api.invoke.steer(intent.request, intent.intentId); }
         catch { receipt = await api.invoke.steerReceipt({ chatId: intent.chatId, intentId: intent.intentId }).catch(() => null); }
       }
@@ -2717,6 +2724,11 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       catch { /* Main accepted it; a local cleanup failure cannot undo that receipt. */ }
     }
     if (!isCurrentChat() || intent.chatId !== chatId) return accepted;
+    const ownedNotice = workFollowupNoticeRef.current;
+    if (accepted && ownedNotice?.intentId === intent.intentId) {
+      workFollowupNoticeRef.current = null;
+      setSessionNotice(current => current === ownedNotice.text ? null : current);
+    }
     if (["held", "failed", "cancelled"].includes(receipt?.status ?? "")) workFollowupReviewIdsRef.current.add(intent.intentId);
     const item = steerQueueRef.current.find(item => item.intentId === intent.intentId);
     if (item) item.acknowledged = accepted;
@@ -2731,12 +2743,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     const receipt = api ? await deliverWorkFollowupIntent(api, intent, options) : null;
     const accepted = applyWorkFollowupReceipt(intent, receipt);
     if (isCurrentChat() && intent.chatId === chatId) {
-      if (accepted) {
-        const ownedNotice = workFollowupNoticeRef.current;
-        if (ownedNotice?.intentId === intent.intentId) {
-          workFollowupNoticeRef.current = null;
-          setSessionNotice(current => current === ownedNotice.text ? null : current);
-        }
+      if (!accepted && !receipt && intent.request.fileGroupId && !intent.autoDeliveryPaused) {
+        const notice = locale === "ko" ? "첨부 전달 여부를 확인 중입니다. 다시 보내지 않았습니다." : "Checking delivery of the attachments. The message was not resent.";
+        workFollowupNoticeRef.current = { intentId: intent.intentId, text: notice };
+        setSessionNotice(notice);
       } else if (receipt && ["held", "failed", "cancelled"].includes(receipt.status ?? "")) {
         // Three different facts, three sentences: the owner's own Stop is a stop, not a failure; a held direction was saved but its delivery
         // was not confirmed (so it is never sent twice); only a failed one "could not run".
@@ -3225,6 +3235,16 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     restorePreferredRightPanelWidth();
     writeRightPanelPreference(false, rightPanelTab);
   }, [restorePreferredRightPanelWidth, rightPanelTab]);
+  // Shrinking the window below the width where the rail lies over the transcript (TaskSidePanel.module.css, 760px) used to leave an
+  // open rail on top of the conversation, hiding half of every line. The rail folds at that moment; the
+  // stored preference is kept, and a rail the person opens while the window is narrow still lies over the chat as asked.
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
+    const narrow = window.matchMedia("(max-width: 760px)");
+    const fold = (event: MediaQueryListEvent) => { if (event.matches) setRightPanelOpen(false); };
+    narrow.addEventListener("change", fold);
+    return () => narrow.removeEventListener("change", fold);
+  }, []);
   const openWorkspaceFilePreview = useCallback(async (preview: WorkspaceFilePreview, presentation: "open" | "observe" = "open") => {
     if (!isCurrentChat()) return;
     const requestChatId = chatId;
@@ -4595,7 +4615,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         const rightPanelPreference = readRightPanelPreference();
         if (rightPanelPreference?.open && rightPanelPreference.tab !== "panel") {
           // A pane the person is not working in stays closed: restoring the stored "open" in every pane at once is the same all-panes-open bug.
-          if (followsPanelPreferenceRef.current) {
+          // A narrow window does not restore it either: there the rail would lie over the conversation (see the fold effect above).
+          const narrowWindow = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
+          if (followsPanelPreferenceRef.current && !narrowWindow) {
             setRightPanelTab(rightPanelPreference.tab);
             setRightPanelOpen(true);
           }
@@ -5187,6 +5209,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       }
       let attachedChatFiles: ChatFileItem[] | undefined;
       let boundUserPrompt = userPrompt;
+      let fileGroupId: string | undefined;
       if (opts?.files?.length) {
         const bridge = chatFilesBridge();
         if (!bridge) {
@@ -5197,6 +5220,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         }
         try {
           const snapshot = await bridge.snapshot({ chatId: chat.id, files: opts.files });
+          fileGroupId = snapshot.groupId;
           attachedChatFiles = snapshot.files.map((file) => chatFileItem(file, "user-attachment"));
           hydratedChatFileGroupsRef.current.set(snapshot.groupId, attachedChatFiles);
           boundUserPrompt = appendChatFileMarker(userPrompt, snapshot.groupId);
@@ -5272,6 +5296,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         clientIntentId: runId,
         chatId: chat.id,
         userPrompt: invocationPrompt,
+        fileGroupId,
         images,
         locale,
         permissions: opts?.permissions ?? DEFAULT_PERMISSION,
@@ -5517,6 +5542,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
             chatId: chat.id,
             userPrompt: invocationPrompt,
             steeringMode: "queue",
+            fileGroupId,
             images,
             locale,
             permissions: opts?.permissions ?? DEFAULT_PERMISSION,
@@ -5729,9 +5755,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   // 취소하지 않는다. Main이 현재 턴의 terminal settlement를 확인한 뒤 같은 세션의
   // 다음 run으로 순서대로 시작한다.
   const submitOrQueue = useCallback(
-    (text: string, opts?: (typeof steerQueueRef)["current"][number]["opts"], onAccepted?: () => void) => {
+    (text: string, opts?: (typeof steerQueueRef)["current"][number]["opts"], onAccepted?: () => void, onPrepared?: (ready: boolean) => void) => {
       if (busy) {
-        if (!chat) return;
+        if (!chat) { onPrepared?.(false); return; }
         const intentId = uid();
         const followupStopEpoch = workFollowupStopEpochs.get(chat.id) ?? 0;
         const frozenOpts = opts ? JSON.parse(JSON.stringify(opts)) as typeof opts : undefined;
@@ -5742,18 +5768,17 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           id: optimisticMessageId, role: "user", text, clientIntentId: intentId,
           imageDataUrls: frozenOpts?.images?.map(image => `data:${image.mediaType};base64,${image.data}`),
         }]);
+        let prepared = false;
         void prepareWorkFollowup(chat.id, async () => {
           let boundText = text;
           let attachedChatFiles: ChatFileItem[] | undefined;
+          let fileGroupId: string | undefined;
           if (frozenOpts?.files?.length) {
             const bridge = chatFilesBridge();
             if (!bridge) throw new Error(locale === "ko" ? "Desktop 파일 연결을 사용할 수 없습니다." : "The Desktop file bridge is unavailable.");
-            // A file connection that blinks once (Main busy with another write) is asked again before the follow-up is given back.
-            let snapshot: Awaited<ReturnType<typeof bridge.snapshot>> | undefined;
-            for (let attempt = 0; snapshot === undefined; attempt += 1) {
-              try { snapshot = await bridge.snapshot({ chatId: chat.id, files: frozenOpts.files }); }
-              catch (cause) { if (attempt >= 2) throw cause; await new Promise<void>(resolve => setTimeout(resolve, 300 * (attempt + 1))); }
-            }
+            // Each successful snapshot creates a new group. A lost reply cannot safely be replayed.
+            const snapshot = await bridge.snapshot({ chatId: chat.id, files: frozenOpts.files });
+            fileGroupId = snapshot.groupId;
             attachedChatFiles = snapshot.files.map((file) => chatFileItem(file, "user-attachment"));
             if (isCurrentChat()) hydratedChatFileGroupsRef.current.set(snapshot.groupId, attachedChatFiles);
             boundText = appendChatFileMarker(text, snapshot.groupId);
@@ -5765,6 +5790,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
             chatId: chat.id,
             userPrompt: boundText,
             steeringMode: "queue",
+            fileGroupId,
             images: frozenOpts?.images,
             locale,
             permissions: frozenOpts?.permissions ?? DEFAULT_PERMISSION,
@@ -5783,12 +5809,27 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           };
           // The renderer's own copy is a safety net for a lost IPC answer; Main's durable steer queue is the record. A browser store that is full
           // or refuses the write (quota, 64 undelivered follow-ups) no longer gives the owner's follow-up back as "could not be saved": it is sent.
-          try { saveOneFollowupIntent(window.localStorage, intent); refreshWorkFollowupDrafts(); } catch { /* sent without the renderer copy */ }
+          let firstWithoutCopy = false;
+          try { saveOneFollowupIntent(window.localStorage, intent); }
+          catch { firstWithoutCopy = true; }
+          if (!firstWithoutCopy) refreshWorkFollowupDrafts();
           // Local preservation also preserves the reply selection's exact text.
+          prepared = true;
+          onPrepared?.(true);
           onAccepted?.();
-          await dispatchWorkFollowup(intent, { automatic: true, stopEpoch: followupStopEpoch });
+          await dispatchWorkFollowup(intent, { automatic: true, stopEpoch: followupStopEpoch, firstWithoutCopy });
         }).catch(() => {
           if (!isCurrentChat()) return;
+          if (prepared) {
+            setSessionNotice(locale === "ko" ? "추가 지시가 전달됐는지 확인 중입니다. 다시 전송하지 않았습니다." : "Delivery is unconfirmed. The follow-up was not sent again.");
+            return;
+          }
+          if (onPrepared) {
+            onPrepared(false);
+            setMessages(current => current.filter(message => message.id !== optimisticMessageId));
+            setSessionNotice(locale === "ko" ? "첨부를 저장할 수 없어 전송하지 않았습니다. 작성창에 원문과 첨부를 남겨 두었습니다." : "Attachments could not be saved. Your draft and attachments are still in the composer.");
+            return;
+          }
           setComposerPrefill(text);
           setSessionNotice(locale === "ko"
             ? `추가 지시를 저장하지 못해 전달하지 않았습니다. 원문과 이미지는 대화에 유지했습니다. 저장 공간과 파일 연결을 확인해 주세요.${frozenOpts?.files?.length ? " 파일 첨부는 다시 선택해 주세요." : ""}`
@@ -6583,10 +6624,12 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     })();
   }, [chatId, isCurrentChat, locale]);
 
+  const [modelPicker, setModelPicker] = useState<ModelPicker | null>(null);
+  const creatingSession = useRef<string | null>(null);
   const handleSessionAction = useCallback(
     (action: "new" | "clear") => {
       const api = ipc();
-      if (!chat) return;
+      if (!chat || !isCurrentChat() || creatingSession.current === chat.id) return;
       if (!api) {
         setSessionNotice(locale === "ko"
           ? "Desktop에 연결되지 않아 세션 작업을 수행하지 못했습니다. 현재 대화는 그대로 유지됩니다."
@@ -6630,14 +6673,16 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           });
         })();
       } else {
-        if (externalChatId !== undefined) {
-          if (!onNewSession) { setSessionNotice(locale === "ko" ? "새 대화를 여는 경로가 연결되지 않았습니다." : "The new conversation action is unavailable."); return; }
-          void Promise.resolve().then(onNewSession).catch(() => { if (isCurrentChat()) setSessionNotice(locale === "ko" ? "새 대화를 만들지 못했습니다. 현재 대화는 유지됩니다." : "Could not create a conversation. This conversation is unchanged."); });
-          return;
-        }
-        void api.chats
-          .create({ agentId: chat.agentId, projectId: chat.projectId, firmId: chat.firmId, continueFromChatId: chat.id })
-          .then((created) => {
+        creatingSession.current = chat.id;
+        void (async () => {
+          try {
+            if (externalChatId !== undefined) {
+              if (!onNewSession) { setSessionNotice(locale === "ko" ? "새 대화를 여는 경로가 연결되지 않았습니다." : "The new conversation action is unavailable."); return; }
+              await onNewSession();
+              return;
+            }
+            const created = await api.chats.create({ agentId: chat.agentId, projectId: chat.projectId, firmId: chat.firmId, continueFromChatId: chat.id });
+            if (!isCurrentChat()) return;
             if (
               !created?.id
               || created.id === chat.id
@@ -6649,12 +6694,14 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
             }
             setSessionNotice(null);
             router.push(`/workspace/task?id=${created.id}`);
-          })
-          .catch(() => {
-            setSessionNotice(locale === "ko"
-              ? "새 대화를 만들지 못했습니다. 현재 대화는 그대로 유지됩니다. 연결을 확인한 뒤 다시 시도해 주세요."
-              : "A new conversation was not created. This conversation is unchanged. Check the connection and try again.");
-          });
+          } catch {
+            if (isCurrentChat()) setSessionNotice(locale === "ko"
+              ? "새 대화를 확인하지 못했습니다. 다시 시도하기 전에 대화 목록을 확인해 주세요."
+              : "Could not confirm the new conversation. Check the conversation list before trying again.");
+          } finally {
+            if (creatingSession.current === chat.id) creatingSession.current = null;
+          }
+        })();
       }
     },
     [busy, chat, locale, router, externalChatId, onNewSession, isCurrentChat],
@@ -6721,7 +6768,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     if (!startPrompt || !chat || !agent || startPromptSentRef.current === chatId) return;
     if (messages.length > 0) return;
     startPromptSentRef.current = chatId;
-    void send(startPrompt, { permissions: "write" });
+    void send(startPrompt, { permissions: "write", ...workMode(startPrompt) });
   }, [startPrompt, chat, agent, chatId, messages.length, send]);
 
   useEffect(
@@ -7009,6 +7056,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       sessionRouting?: boolean;
       stormbreakerMode?: boolean;
     },
+    onPrepared?: (ready: boolean) => void,
   ) => {
     const submittedReply = messageReply;
     submitOrQueue(composeMessageReply(text, submittedReply), {
@@ -7021,7 +7069,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       taskForceTargets: opts?.taskForceTargets,
       sessionRouting: opts?.sessionRouting,
       stormbreakerMode: opts?.stormbreakerMode,
-    }, () => setMessageReply(current => current === submittedReply ? null : current));
+    }, () => setMessageReply(current => current === submittedReply ? null : current), onPrepared);
   }, [submitOrQueue, messageReply]);
   const handleToggleGoal = useCallback(() => {
     if (!chat) return;
@@ -8048,7 +8096,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         <WaitingRetryStop chatId={chat.id} locale={locale === "ko" ? "ko" : "en"} live={busy} maxWidth={WORK_COMPOSER_WIDTH_PX}
           onWithdrawn={(words) => setComposerPrefill((current) => [current ?? "", ...words].filter((text) => text.trim()).join("\n"))} />
         <ChatInput
-          runtimeControls={<OneRuntimeChips key={chat.id} chatId={chat.id} locale={locale === "ko" ? "ko" : "en"} disabled={busy || !agent} onObservedRun={setObservedRun} onSelectionConfirmed={(updated) => {
+          commandRuntimeKind={chat.runtimeSelection?.kind}
+          onOpenModel={modelPicker?.open}
+          runtimeControls={<OneRuntimeChips modelPickerRef={setModelPicker} key={chat.id} chatId={chat.id} locale={locale === "ko" ? "ko" : "en"} disabled={busy || !agent} onObservedRun={setObservedRun} onSelectionConfirmed={(updated) => {
             if (isCurrentChat() && updated.id === chatId) setChat(current => isCurrentChat() && updated.id === chatId ? updated : current);
           }} />}
           onSend={handleChatInputSend}

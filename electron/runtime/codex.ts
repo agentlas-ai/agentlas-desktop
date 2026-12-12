@@ -59,7 +59,8 @@ import { tStatus } from "./status-i18n";
 import { agentRunCwd, detachedSpawnOpts, firstExistingCli, killCliTree, probeCliVersion, spawnCli, trackRunChild, writeStdin } from "./exec";
 import { nativeCliCandidates } from "./native-cli";
 import { observeCliExecutableIdentity } from "./cli-executable-identity";
-import { stageCliImageAttachments } from "./image-attachments";
+import { stageCliImageAttachments, type StagedCliImage } from "./image-attachments";
+import { codexImageArgs, codexTurnInput } from "./codex-image-input";
 import { inferInlineImageMime, parseMcpResult } from "../../shared/mcp-result-rendering";
 import { saveBrowserCaptureArtifact } from "../media/capture-artifacts";
 import {
@@ -1798,6 +1799,7 @@ interface ResidentTurnOutcome {
  */
 async function runCodexResidentTurn(input: {
   bin: string;
+  images: readonly StagedCliImage[];
   req: RunnerRequest;
   events: RunnerEvents;
   chatId: string;
@@ -3180,7 +3182,7 @@ async function runCodexResidentTurn(input: {
     const turnPrompt = hostTurn ? hostTurn.text : promptText;
     const turnParams: Record<string, unknown> = {
       threadId: session.threadId,
-      input: [{ type: "text", text: turnPrompt }],
+      input: codexTurnInput(turnPrompt, hostTurn ? [] : input.images),
       cwd,
       // Reassert sticky policy on every turn. A resident thread can survive a
       // permission/reviewer change, and inheriting its previous values would
@@ -3632,7 +3634,8 @@ export const runCodex: Runner = async (
   if (req.minimalObservation && !req.untrustedNoTools) return runCodexMinimalObservation(bin, req, events, observeNativeFile);
 
   const stagedImages = await stageCliImageAttachments(req);
-  let runReq = stagedImages.images.length > 0 ? { ...req, userPrompt: stagedImages.userPrompt } : req;
+  // Images travel as native input. The path-reading guide is for text-only adapters.
+  let runReq = req;
   const runtimeSessionOwnerId = runReq.runtimeSessionOwnerId ?? runReq.agentId;
   const isolateRuntimeSessionOwner = runReq.runtimeSessionOwnerId != null;
 
@@ -3894,6 +3897,7 @@ export const runCodex: Runner = async (
     try {
       attempt = await runCodexResidentTurn({
         bin,
+        images: stagedImages.images,
         req: runReq,
         events,
         chatId: runReq.chatId,
@@ -3949,7 +3953,8 @@ export const runCodex: Runner = async (
   }
   const schemaArgs = schemaFile ? ["--output-schema", schemaFile] : [];
   const execLedgerFacts = execFallback ? { transportFallback: codexExecFallbackLedgerValue(execFallback) } : {};
-  const execResumeArgsFor = (threadId: string): string[] => [
+  const imageArgs = stagedImages.images.length ? codexImageArgs(stagedImages.images, runReq.cwd ?? agentRunCwd()) : [];
+  const execResumeArgsFor = (threadId: string, ownerTurn = false): string[] => [
     "exec",
     ...approvalArgs,
     "resume",
@@ -3965,6 +3970,7 @@ export const runCodex: Runner = async (
     ...mcpArgs,
     ...modelArgs,
     ...schemaArgs,
+    ...(ownerTurn ? imageArgs : []),
     threadId,
     "-",
   ];
@@ -4041,7 +4047,7 @@ export const runCodex: Runner = async (
   // RESUME: 새 user 턴만 stdin으로 — 시스템 프롬프트/히스토리는 세션이 이미 갖고 있다.
   // Resume reasserts the same permission boundary as the first turn.
   execResume: if (canResume && !freshReason) {
-    const args = execResumeArgsFor(resumeSessionId!);
+    const args = execResumeArgsFor(resumeSessionId!, true);
     // gap-replay — 이 세션이 마지막으로 본 이후 다른 경로(스웜/다른 러너)로 진행된 턴을 메운다.
     // 호출자가 세션 수명을 직접 관리하는 runtimeSessionId(Build 등)에는 적용하지 않는다.
     const gapContext = !runReq.runtimeSessionId && storedSessionId && existing
@@ -4187,6 +4193,7 @@ export const runCodex: Runner = async (
     ...mcpArgs,
     ...modelArgs,
     ...schemaArgs,
+    ...imageArgs,
     "-",
   ];
   const created = await continueExecCut(await runCodexProcess(bin, createArgs, buildPrompt(runReq), runReq, events,

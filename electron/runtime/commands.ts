@@ -95,7 +95,7 @@ function scanSkillDirs(baseDir: string, source: RuntimeCommand["source"], out: R
  */
 export function listRuntimeCommands(): RuntimeCommand[] {
   const home = os.homedir();
-  const out: RuntimeCommand[] = [];
+  const catalogs: RuntimeCommand[][] = [];
   for (const kind of COMMAND_SURFACE_RUNTIMES) {
     // RuntimeCommand.source 는 명령 표면이 실재하는 런타임들의 부분집합이다.
     // 서술자에 표면이 새로 생겼는데 source 유니온이 못 배우면, 조용히 빼는 대신 소리낸다.
@@ -104,19 +104,29 @@ export function listRuntimeCommands(): RuntimeCommand[] {
       continue;
     }
     const source = kind as RuntimeCommand["source"];
+    const out: RuntimeCommand[] = [];
     for (const surface of RUNTIME_CAPABILITIES[kind].commandSurfaces) {
       const baseDir = path.join(home, ...surface.segments);
       if (surface.layout === "skill-dirs") scanSkillDirs(baseDir, source, out);
       else scan(baseDir, ".md", source, out);
     }
-  }
-  const seen = new Set<string>();
-  return out
-    .filter((c) => {
-      const k = `${c.source}${c.name}`;
-      if (seen.has(k)) return false;
-      seen.add(k);
+    const seen = new Set<string>();
+    catalogs.push(out.filter(({ name }) => {
+      if (seen.has(name)) return false;
+      seen.add(name);
       return true;
-    })
-    .slice(0, MAX);
+    }));
+  }
+  const all = catalogs.flat();
+  if (all.length <= MAX) return all;
+  // Desktop and mobile share this catalog. Split the bounded
+  // response across sources so a large first catalog cannot hide later ones.
+  const rows: RuntimeCommand[] = [];
+  for (let index = 0; index < MAX; index++) {
+    for (const catalog of catalogs) {
+      if (catalog[index]) rows.push(catalog[index]);
+      if (rows.length === MAX) return rows;
+    }
+  }
+  return rows;
 }

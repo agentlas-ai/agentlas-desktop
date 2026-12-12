@@ -18,6 +18,8 @@ import { OneVoiceInputHelp } from "./one/OneVoiceInputHelp";
 import { ContextBreakdown } from "./ContextBreakdown";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useSlashPicker } from "./composer/SlashPicker";
+import { needsArguments, unavailableLocalCommand, workMode } from "@/lib/work-commands";
 import type {
   ImageAttachment,
   HubAgentBookmark,
@@ -206,7 +208,7 @@ function readChatComposerDraft(chatId: string | null): ChatComposerDraftCache {
   const cached = chatComposerDraftCache.get(chatId);
   if (cached) return cached;
 
-  // Local storage, not session storage: a window closed to the tray and opened again must still hold the unsent words.
+  // Local storage, not session storage: a window closed to the tray and opened again must still hold the unsent words (DX7-B B4).
   const input = readComposerDraft(`${CHAT_COMPOSER_DRAFT_STORAGE_PREFIX}${chatId}`, "input");
   const restored = { input, stagedSteering: null };
   chatComposerDraftCache.set(chatId, restored);
@@ -319,6 +321,8 @@ function ChatInputComponent({
   onSelectModel,
   onSelectEffort,
   runtimeControls,
+  onOpenModel,
+  commandRuntimeKind,
   tokensUsage,
   activeAgentId,
   activeProjectId,
@@ -348,7 +352,7 @@ function ChatInputComponent({
   placeholder,
   projectOrchestration = false,
 }: {
-  onSend: (text: string, opts?: SendOptions) => void;
+  onSend: (text: string, opts?: SendOptions, onPrepared?: (ready: boolean) => void) => void;
   /** Button-only session actions. They are never represented as chat commands. */
   onSessionAction?: (action: "new" | "clear") => void;
   /** 추천 토글 ON 시 보내기 전에 라우터 미리보기를 요청 — 정규화된 추천을 반환(없으면 null). */
@@ -386,6 +390,8 @@ function ChatInputComponent({
   onSelectEffort?: (id: string) => void;
   /** The chat-scoped cross-provider picker; supplied by the native Work surface. */
   runtimeControls?: ReactNode;
+  onOpenModel?: () => void;
+  commandRuntimeKind?: RuntimeStatus["kind"];
   /** 화면에 복원된 대화 기록의 논리 토큰 추정치. 물리 모델 창 점유율이 아니다. */
   tokensUsage?: { current: number };
   /** 실행 모드 토글 노출 여부(division 챗은 숨김). + 메뉴에 "계속 라이브로"·"스웜"을 넣는다. */
@@ -463,6 +469,10 @@ function ChatInputComponent({
   const [images, setImages] = useState<PreviewedImage[]>([]);
   // 비이미지 첨부 — 내용 업로드가 아니라 경로 참조(capability). 파일·폴더·영상 공통.
   const [fileGrants, setFileGrants] = useState<ChatFileDraft[]>([]);
+  const preparingFiles = useRef<symbol | null>(null);
+  const [savingFiles, setSavingFiles] = useState(false);
+  const fileReads = useRef<Promise<void> | null>(null);
+  const [readingFiles, setReadingFiles] = useState(false);
   // Thumbnails of picked pictures/videos, keyed by grant token (never sent; the draft itself goes to Main as before).
   const [filePreviews, setFilePreviews] = useState<ReadonlyMap<string, string>>(() => new Map());
   useEffect(() => {
@@ -525,7 +535,7 @@ function ChatInputComponent({
     else setGoalMode(next);
   };
   // 다중선택·지속 모드 토글(에이전트 찾기/Stormbreaker). 전송해도 유지된다.
-  // "▾ HEP로 실행": a choice applies to the one message it sends and leaves nothing behind (no chip, no standing mode).
+  // "▾ HEP로 실행" (): a choice applies to the one message it sends and leaves nothing behind (no chip, no standing mode).
   const hepOnceRef = useRef<HepToggleId | null>(null);
   const heldHepRef = useRef<HepToggleId | null>(null);
   // Stormbreaker를 처음 켤 때 뜨는 비용/시간 경고 버블. dismiss하면 다시 안 뜸.
@@ -542,7 +552,7 @@ function ChatInputComponent({
   // write는 cwd 파일 편집만 허용(셸·외부 자동호출은 차단)이라 안전한 기본값.
   const [permissions, setPermissions] = useState<PermissionLevel>("write");
   const permissionLabel = `${t(`chatinput.perm.${permissions}` as `chatinput.perm.${PermissionLevel}`)}${alwaysApproval.enabled ? (locale === "ko" ? " · 항상 승인" : " · Always approve") : ""}`;
-  // a write run on an AI nothing confines (kimi, cursor, antigravity on Windows) says so in the chip's title and aria-label; the visible label stays the permission.
+  // R2-I5: a write run on an AI nothing confines (kimi, cursor, antigravity on Windows) says so in the chip's title and aria-label; the visible label stays the permission.
   const unconfinedWriteLine = unconfinedWriteWarning(runtime, permissions, platformOfNavigator(typeof navigator === "undefined" ? "" : navigator.platform), locale === "ko" ? "ko" : "en");
   const permissionTitle = `${locale === "ko" ? "권한" : "Permissions"}: ${permissionLabel}${unconfinedWriteLine ? ` · ${unconfinedWriteLine}` : ""}`;
   // 컨텍스트는 진단 지표가 아니라 다음 행동(새 세션/비우기)으로 바로 이어져야 한다.
@@ -589,6 +599,13 @@ function ChatInputComponent({
   useEffect(() => {
     if (activeChatIdRef.current === activeChatId) return;
     activeChatIdRef.current = activeChatId;
+    preparingFiles.current = null;
+    setSavingFiles(false);
+    fileReads.current = null;
+    setReadingFiles(false);
+    setFileGrants([]);
+    setImages([]);
+    setPastedTexts([]);
     heldSubmitCancelRef.current?.(); heldSubmitCancelRef.current = null;
     const restored = readChatComposerDraft(activeChatId);
     setInputState(restored.input);
@@ -648,22 +665,31 @@ function ChatInputComponent({
 
   // busy는 제외 — 실행 중에도 Enter/전송 버튼으로 steering 메시지를 보낼 수 있다. 부모가
   // 큐에 쌓아 현재 턴 뒤에 전달한다. 중지 요청 뒤에만 새 지시를 잠시 막아 의도를 충돌시키지 않는다.
+  const hasPayload = Boolean(images.length || fileGrants.length || pastedTexts.length || turnCalls.length);
+  const local = ["/permissions", ...(tokensUsage ? ["/context"] : []),
+    ...(onOpenModel && !busy ? ["/model"] : []),
+    ...(onSessionAction && !hasPayload && !busy ? ["/new", "/clear"] : [])];
+  const slash = useSlashPicker(textareaRef, input, setInput, locale === "ko", commandRuntimeKind ?? runtime?.kind, !disabled && !activeLayer, true, local);
+  const command = input.trim();
+  const unavailable = unavailableLocalCommand(command, local);
   const nothingToSend =
-    !input.trim() && images.length === 0 && fileGrants.length === 0 && pastedTexts.length === 0;
+    savingFiles || unavailable || needsArguments(input) || (!input.trim() && images.length === 0 && fileGrants.length === 0 && pastedTexts.length === 0);
   const composerActionText = withAttachmentContext(input.trim());
   const composerAppRoute = parseAppSlashRoute(composerActionText);
   const navigationOnly = Boolean(composerAppRoute && !composerAppRoute.request)
     || /(^|\s)@plugin-make\b/i.test(composerActionText);
   // A second direction is never blocked behind the first: each one is saved and queued on its own (TaskCockpit submitOrQueue). Only the owner's
   // own Stop blocks sending while the run settles.
-  const submitDisabled = nothingToSend || disabled || (Boolean(submitBlockedReason) && !navigationOnly) || (busy && stopRequested);
+  const submitDisabled = readingFiles || nothingToSend || disabled || (Boolean(submitBlockedReason) && !navigationOnly) || (busy && stopRequested);
   /*
-   * ★보내기가 회색인데 **왜인지 알 길이 없었다** (마우스 실측).
+   * ★보내기가 회색인데 **왜인지 알 길이 없었다** (마우스 실측 ).
    *   "아무것도 안 썼다" 는 보면 알지만, 나머지 세 사유는 화면에 아무 말도 없다:
    *   작성창이 잠긴 상태, 중지 요청 중, 이미 보낼 지시가 대기 중.
    *   회색 단추는 그 자체로 막다른 길이라 사유를 붙인다.
    */
-  const submitDisabledReason = !submitDisabled || nothingToSend
+  const submitDisabledReason = readingFiles
+    ? (locale === "ko" ? "첨부를 준비하고 있습니다." : "Preparing attachments.")
+    : !submitDisabled || nothingToSend
     ? null
     : submitBlockedReason && !navigationOnly
       ? submitBlockedReason
@@ -677,7 +703,25 @@ function ChatInputComponent({
     : "";
 
   // ── 파일 첨부 ──────────────────────────────────────────
-  async function addFiles(files: FileList | File[]) {
+  function addFiles(files: FileList | File[]) {
+    // A paste can finish after the next paste or after Enter. Copy the live FileList now.
+    const batch = Array.from(files);
+    const chatId = activeChatIdRef.current;
+    setReadingFiles(true);
+    const pending = (fileReads.current ?? Promise.resolve()).then(async () => {
+      if (activeChatIdRef.current === chatId) await readFiles(batch, chatId);
+    }).catch(() => {
+      if (activeChatIdRef.current === chatId) setAttachmentError(locale === "ko" ? "첨부를 읽지 못했습니다." : "Could not read the attachment.");
+    }).finally(() => {
+      if (fileReads.current === pending) {
+        fileReads.current = null;
+        setReadingFiles(false);
+      }
+    });
+    fileReads.current = pending;
+  }
+
+  async function readFiles(files: File[], sourceChat: string | null) {
     // No count or size limit: every picture, video and file keeps its original bytes as a file of the
     // conversation (Main's exact-file grant); a model gets a fitted copy (electron/runtime/model-image-budget.ts).
     const accepted: PreviewedImage[] = [];
@@ -717,8 +761,18 @@ function ChatInputComponent({
         errors.push(t("chatinput.image_read_failed", { name: file.name }));
       }
     }
+    if (sourceChat !== activeChatIdRef.current) {
+      for (const [, url] of previews) URL.revokeObjectURL(url);
+      return;
+    }
     if (accepted.length > 0) setImages((arr) => [...arr, ...accepted]);
-    if (grantedFiles.length > 0) setFileGrants((arr) => [...arr, ...grantedFiles]);
+    if (grantedFiles.length > 0) setFileGrants((arr) => {
+      // Main rejects an entire snapshot containing the same path twice.
+      // Re-selecting a file refreshes its grant, even after a failed send.
+      const selected = new Map(arr.map(item => [item.grant.path, item]));
+      for (const item of grantedFiles) selected.set(item.grant.path, item);
+      return [...selected.values()];
+    });
     if (previews.length > 0) setFilePreviews((current) => new Map([...current, ...previews]));
     if (rejected.length > 0) {
       errors.push(`${rejected.join(", ")} — ${locale === "ko" ? "첨부하지 못했습니다" : "could not attach"}`);
@@ -812,7 +866,7 @@ function ChatInputComponent({
     if (!fillOnly) {
       if (opt.target) {
         // The picked name stays in the words as well as in the turn's call list: a group room reads WHO a sentence is for from the name in it, and
-        // with the name cut out ("는 12월 공지 초안…") the agent it named never got its task.
+        // with the name cut out ("는 12월 공지 초안…") the agent it named never got its task (Group L3 D3-36, DX7-B B10).
         // One rule for "what picking does to the words" (lib/composer-agent-pick.ts); this composer lists its picks as chips (turnCalls), so it only ever ADDS here.
         setInput(pickAgent(input, [], { id: opt.key, name: opt.replacement.replace(/^@/, "") }, { at: { start: trigger.startIndex, end: caret, query: trigger.query }, mode: "add" }).text.trimStart());
         setTrigger(null);
@@ -849,6 +903,7 @@ function ChatInputComponent({
       files: fileGrants.length > 0 ? fileGrants.map((item) => ({ ...item, grant: { ...item.grant } })) : undefined,
       planMode: planMode || undefined,
       goalMode: effectiveGoalMode || undefined,
+      ...workMode(input),
       permissions,
       appsGenerateMode: appsGenerateMode || undefined,
       taskForceTargets: turnCalls.length ? turnCalls.map((call) => call.target) : undefined,
@@ -875,7 +930,16 @@ function ChatInputComponent({
     return canSubmit ? canSubmit() === false : Boolean(submitBlockedReason);
   }
   function submit() {
-    if (nothingToSend || disabled || (busy && stopRequested)) return;
+    if (fileReads.current || readingFiles || preparingFiles.current || nothingToSend || disabled || (busy && stopRequested)) return;
+    if (local.includes(command)) {
+      setInput("");
+      if (command === "/permissions") setPermOpen(true);
+      else if (command === "/context") setContextMenuOpen(true);
+      else if (command === "/model") onOpenModel?.();
+      // Slash commands start a fresh context. Only the explicit history action may erase messages.
+      else if (command === "/new" || command === "/clear") onSessionAction?.("new");
+      return;
+    }
     // A send that waits for the model pick keeps its one-shot HEP choice until the held send runs.
     if (!skipHoldRef.current) heldHepRef.current = hepOnceRef.current;
     else { hepOnceRef.current = heldHepRef.current; heldHepRef.current = null; }
@@ -884,7 +948,7 @@ function ChatInputComponent({
      * 앱 슬래시 명령(/site, /document-studio …).
      *
      * 명령 목록과 파서는 처음부터 다 있었는데 부르는 곳이 없어서, 치면 그냥
-     * 평범한 문장으로 모델에 갔다(a review-25: parseAppSlashRoute 호출부
+     * 평범한 문장으로 모델에 갔다(감사 parseAppSlashRoute 호출부
      * 0건, ChatInput 이 넘겨받은 apps 를 한 번도 읽지 않음). 명령을 치면 그 앱을
      * 여는 요청으로 바꿔 보낸다.
      */
@@ -897,7 +961,7 @@ function ChatInputComponent({
         onSend(buildAppRoutePrompt(appRoute, locale === "en" ? "en" : "ko"), currentSendOptions());
       } else {
         // 명령만 쳤으면 그 앱을 연다. 이 길이 없어서 창업 스튜디오 화면(511줄)은
-        // 도달하는 문이 아예 없었다(a review-25).
+        // 도달하는 문이 아예 없었다(감사 ).
         router.push(appRoute.app.route);
       }
       return;
@@ -924,6 +988,26 @@ function ChatInputComponent({
       return;
     }
     if (busy) {
+      if (fileGrants.length) {
+        // Keep the originals and their object URLs until Main has pinned the
+        // files. A rejected snapshot never creates a text-only resend.
+        const attempt = Symbol();
+        preparingFiles.current = attempt;
+        setSavingFiles(true);
+        onSend(text, currentSendOptions(), ready => {
+          if (preparingFiles.current !== attempt) return;
+          preparingFiles.current = null;
+          setSavingFiles(false);
+          if (!ready) return;
+          setInput(current => current === input ? "" : current);
+          setFileGrants(current => current.filter(item => !fileGrants.includes(item)));
+          setImages(current => current.filter(item => !images.includes(item)));
+          setPastedTexts(current => current.filter(item => !pastedTexts.includes(item)));
+          setTurnCalls(current => current.filter(item => !turnCalls.includes(item)));
+          setTrigger(null);
+        });
+        return;
+      }
       // Codex-shaped steering: the round send control immediately queues the
       // next instruction. Main preserves the active model turn.
       onSend(text, currentSendOptions());
@@ -1627,7 +1711,7 @@ function ChatInputComponent({
           </div>
         )}
 
-        {/* 첨부: 사진·영상은 썸네일, 그 밖의 파일은 아이콘+이름 타일 — 한 줄 가로 띠, 각각 × (media-carousel) */}
+        {/* 첨부: 사진·영상은 썸네일, 그 밖의 파일은 아이콘+이름 타일 — 한 줄 가로 띠, 각각 × (media-carousel ) */}
         {(images.length > 0 || fileGrants.length > 0) && (
           <MediaStrip
             variant="composer"
@@ -1677,15 +1761,20 @@ function ChatInputComponent({
         </div> : null}
 
         {/* 텍스트 영역 */}
+        {slash.menu}
         <textarea
           ref={textareaRef}
+          {...slash.bindings}
           data-chat-input="true"
+          readOnly={savingFiles}
+          aria-busy={readingFiles || savingFiles}
           aria-label={locale === "ko" ? "채팅 입력" : "Chat message"}
           value={input}
           onChange={onInputChange}
           onCompositionUpdate={composerEnter.onCompositionUpdate}
           onCompositionEnd={composerEnter.onCompositionEnd}
           onKeyDown={(e) => {
+            if (slash.handleKey(e)) return;
             // 한글 등 IME 조합 중에는 어떤 단축키도 가로채지 않는다 — 조합 중 Enter는 글자 확정,
             // Esc는 조합 취소다. 가로채면 한글 입력 중 조기 전송 / 실행 정지가 오발동한다.
             // 단, 한글 음절을 확정하는 Enter 는 확정 직후 전송한다(자동완성이 떠 있지 않을 때).
@@ -1718,7 +1807,7 @@ function ChatInputComponent({
               }
               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
                 // 여기까지 왔다는 것은 목록에 후보가 있다는 뜻이고(위 가드),
-                // selectedAutocompleteOption 은 아무것도 안 골랐어도 첫 후보로 떨어진다.
+                // selectedAutocompleteOption() 은 아무것도 안 골랐어도 첫 후보로 떨어진다.
                 // 그래서 Enter 는 늘 무언가를 고른다 — 삼켜지는 경우는 없다.
                 e.preventDefault();
                 const opt = selectedAutocompleteOption();
@@ -2226,7 +2315,7 @@ export function ComposerGoalBar({
     if (reason === "app_closed") return locale === "ko" ? "앱이 종료되어 멈춤" : "Stopped when the app closed";
     if (reason === "crash_recovery") return locale === "ko" ? "이전 실행 중단을 감지해 멈춤" : "Stopped after recovering an interrupted run";
     if (reason === "budget" || reason.startsWith("budget_")) return locale === "ko" ? "정해 둔 예산·횟수를 다 써서 멈춤 — 새 목표로 이어가 주세요" : "Stopped after using the set budget. Continue as a new goal";
-    // 원장이 실제로 적는 정지 사유( 실측: 셋 다 "작업이 멈췄습니다"로만 보였다).
+    // 원장이 실제로 적는 정지 사유.
     if (reason === "stall_window_exhausted") return locale === "ko" ? "같은 결과가 세 번 반복돼 멈춤 — 무엇이 막혔는지 알려 주면 이어갑니다" : "Stopped after the same result three times. Tell me what is blocking and I will continue";
     if (reason === "goal_wait_deadline") return locale === "ko" ? "기다리던 조건이 기한 안에 오지 않아 멈춤 — 다시 보내면 이어갑니다" : "Stopped because the awaited condition did not arrive in time. Send again to continue";
     if (reason === "goal_wait_ongoing_authority_required") return locale === "ko"

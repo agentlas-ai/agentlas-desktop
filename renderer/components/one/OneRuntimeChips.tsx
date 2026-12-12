@@ -4,7 +4,7 @@
 // (OneComposerControls) and chip style (OneShell.module.css composerChip, data-one-composer-trigger).
 // The chip reads and writes the conversation's durable pin; it is what every turn of that conversation runs
 // (renderer/lib/one-runtime-chip.ts, electron/runtime/room-chip-runtime.ts).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { IconAlertTriangle, IconChevronDown, IconRoute, IconSparkles } from "@/components/Icon";
 import { runtimeModelDisplayLabel, runtimeModelFallbackLabel } from "@/components/dashboard/RuntimeModelPicker";
 import { ipc, ipcEvents } from "@/lib/ipc";
@@ -24,7 +24,10 @@ import styles from "./OneShell.module.css";
 const NO_ALWAYS_APPROVAL = { enabled: false, available: false, pending: false, failed: false, toggle: async () => undefined };
 const noop = () => undefined;
 
+export type ModelPicker = { open: () => void };
+
 export function OneRuntimeChips({
+  modelPickerRef,
   chatId,
   locale,
   disabled = false,
@@ -33,6 +36,7 @@ export function OneRuntimeChips({
   onObservedRun,
 }: {
   chatId: string | null;
+  modelPickerRef?: Ref<ModelPicker | null>;
   locale: "ko" | "en";
   disabled?: boolean;
   /** A Work draft chooses only its next request; it never reads or writes a conversation pin. */
@@ -269,7 +273,10 @@ export function OneRuntimeChips({
   }, [chatId, runtime, draft, draftSelection, disabled, onSelectionConfirmed, locale]);
 
   // Nothing until this conversation's pin is read: a default label first would claim a model the turn may not run.
-  if (!draft && (!chatId || pin?.chatId !== chatId)) return null;
+  const ready = draft || Boolean(chatId && pin?.chatId === chatId);
+  const canPickModel = ready && !disabled && models.length > 0;
+  useImperativeHandle(modelPickerRef, () => canPickModel ? { open: () => setMenu("model") } : null, [canPickModel, chatId]);
+  if (!ready) return null;
   // 선택이 비어 있으면 실제로 돌 모델 이름을 보인다 — "기본값" 문구는 없다.
   const requestedModelLabel = runtime
     ? runtimeModelDisplayLabel(runtime, locale, models.filter((model) => sameRuntimeIdentity(model.runtime, runtime)))

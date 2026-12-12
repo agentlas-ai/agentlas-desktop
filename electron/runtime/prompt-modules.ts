@@ -271,6 +271,28 @@ registerPromptModule({
   render: (ctx) => ctx.pluginTurnGuidance?.trim() || null,
 });
 
+/**
+ * Today's date in the person's own time zone. Codex and the other runtimes get no date of their own, so a turn that asked for
+ * "today" answered a made-up day. Day precision only, so the
+ * line stays the same all day and the cached prefix above it is kept.
+ */
+export function todayLine(now: Date = new Date()): string {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" }).formatToParts(now);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const offsetMinutes = -now.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMinutes);
+  const offset = `${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+  return `date: ${part("year")}-${part("month")}-${part("day")} ${part("weekday")}, time zone ${zone} (UTC${offset})`;
+}
+
+registerPromptModule({
+  id: "turn.date", revision: 1, kind: "core", layer: "S2", profiles: ["ordinary", "restricted"],
+  stability: "turn-context", changeTriggers: ["clock"], order: -10,
+  render: () => todayLine(),
+});
+
 registerPromptModule({
   id: "boundary.judgment", revision: 1, kind: "core", layer: "S1", profiles: ["host-judgment"],
   stability: "configuration", changeTriggers: ["release", "profile", "permission"], order: 0,

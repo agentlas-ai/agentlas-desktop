@@ -116,6 +116,39 @@ export function storeEndOf(db: Database.Database): (commandId: string) => Plural
   };
 }
 /**
+ * A row's Work parked on a website sign-in in this desktop's browser (its chat's newest login-wait record is open). The parked run
+ * resumes only after someone signs in on this desktop, which the sender on the phone cannot do, so the row is ended now with the
+ * real cause in its text; a later resume reports as a late end. Before, the job stayed "held" and the phone's "1 running task"
+ * never ended.
+ * why "error" and not "no_runner": the phone words no_runner as "AI model sign-in needed", which this is not.
+ */
+/** The end of a Work that is not ended in the queue but parked where only this desktop can move it on (see signInHeldEnd); null = none. */
+export function storeParkedEndOf(db: Database.Database): (commandId: string) => PluralEnd | null {
+  return (commandId) => {
+    try {
+      const job = db.prepare("SELECT phase, chat_id FROM one_supervisor_work_jobs WHERE command_id=?").get(commandId) as { phase: string; chat_id: string } | undefined;
+      return job?.phase === "held" ? signInHeldEnd(db, job.chat_id) : null;
+    } catch { return null; }
+  };
+}
+export function signInHeldEnd(db: Database.Database, chatId: string): PluralEnd | null {
+  try {
+    const wait = db.prepare(`SELECT run_id, json_extract(payload_json,'$.wait.state') AS state FROM run_events WHERE chat_id=? AND kind='invocation_browser_login_wait' ORDER BY rowid DESC LIMIT 1`)
+      .get(chatId) as { run_id: string; state: string | null } | undefined;
+    if (!wait || (wait.state !== "waiting" && wait.state !== "claimed")) return null;
+    const siteRow = db.prepare(`SELECT json_extract(payload_json,'$.site') AS site FROM run_events WHERE run_id=? AND kind='browser_login_recovery' ORDER BY seq DESC LIMIT 1`)
+      .get(wait.run_id) as { site?: unknown } | undefined;
+    const site = typeof siteRow?.site === "string" && /^[a-z0-9.-]{1,253}$/i.test(siteRow.site) ? siteRow.site : null;
+    const owner = db.prepare(`SELECT text FROM chat_messages WHERE chat_id=? AND role='user' ORDER BY rowid DESC LIMIT 1`).get(chatId) as { text?: string } | undefined;
+    const ko = /[가-힣]/.test(String(owner?.text ?? ""));
+    const text = ko
+      ? `${site ? `데스크탑 브라우저에서 ${site} 로그인이 필요해` : "데스크탑 브라우저에서 로그인이 필요해"} 이 일을 멈췄어요. 데스크탑에서 로그인하면 그 자리에서 이어서 합니다.`
+      : `${site ? `The desktop browser needs a sign-in to ${site}, so` : "The desktop browser needs a sign-in, so"} this task stopped. Sign in on the desktop and it continues from there.`;
+    return { state: "failed", why: "error", started: true, text };
+  } catch { return null; }
+}
+
+/**
  * The line that says this Work's run moved to another AI (the run's own "runtime-fallback-attempt" notice, written by mcp/client.ts
  * when the chosen runtime refused for its limit, a sign-in or no answer), in the run's own locale. null = the run never moved or the
  * notice cannot be read. Read from typed notice details, never from the notice's prose.
@@ -317,6 +350,7 @@ export function startPluralWorkIntake(deps: PluralIntakeDeps): { stop(): void; r
     ready: target.ready,
     jobOf: (id) => storeJobOf(db())(id),
     outcomeOf: (id) => storeEndOf(db())(id),
+    parkedEndOf: (id) => storeParkedEndOf(db())(id),
     replyOf: (id) => storeReplyOf(db())(id),
     directBlockedOf: (sinceMs) => storeDirectBlockedOf(db())(sinceMs),
     progressOf: (id) => storeProgressOf(db())(id),
@@ -379,7 +413,7 @@ export function startPluralWorkHost(deps: PluralHostDeps): { stop(): void; recei
     post: realPluralPort(hostId, deps),
     sleep: (ms) => new Promise<void>((resolve) => { const timer = setTimeout(resolve, ms); timer.unref?.(); }),
     readAgain: () => undefined, ready: () => false,
-    jobOf: (id) => storeJobOf(deps.db)(id), outcomeOf: (id) => storeEndOf(deps.db)(id), runningRows: () => storeRunningRows(deps.db), answerLocal: async () => false,
+    jobOf: (id) => storeJobOf(deps.db)(id), outcomeOf: (id) => storeEndOf(deps.db)(id), parkedEndOf: (id) => storeParkedEndOf(deps.db)(id), runningRows: () => storeRunningRows(deps.db), answerLocal: async () => false,
     startWork: async () => { throw new Error("host_half_does_not_start"); }, sendMessage: async () => { throw new Error("host_half_does_not_place"); }, stopWork: async () => "none",
     ...(deps.log ? { log: (line: string) => deps.log!(`[plural-work] ${line}`) } : {}),
   });

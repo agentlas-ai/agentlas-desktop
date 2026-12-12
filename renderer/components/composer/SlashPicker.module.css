@@ -1,0 +1,27 @@
+.menu {
+  position: fixed;
+  z-index: 1200;
+  overflow: auto;
+  scroll-padding-block: 5px;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: 15px;
+  border: 1px solid var(--paper-edge, #d9d9d7);
+  background: var(--paper, white);
+  color: var(--ink, #222);
+  box-shadow: 0 4px 24px #00000014, 0 1px 4px #00000009;
+}
+.menu [role=option] {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 19px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.menu [aria-selected=true] { background: var(--paper-3, #eeeeeb); }
+.menu strong { font-weight: 600; overflow-wrap: anywhere; min-width: 25%; max-width: 52%; }
+.menu span { color: var(--muted-deep, #626460); font-size: 12px; overflow-wrap: anywhere; }

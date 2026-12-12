@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.30 — 2026-12-12
+
+- A task sent from your phone that stops at a website sign-in on the desktop now ends on the phone with the site named, instead of staying "running".
+- Also included: photos you add in Work reach Codex as images, queued attachments stay until they are sent, /new and /clear keep the earlier Work history and /model opens the model picker, Work commands are easy to find again, large command lists no longer hide other AI tools, earlier progress lines fold while the latest output stays visible, every run knows today's date, and a narrow window no longer leaves the side panel over the conversation.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.29 — 2026-12-12
 
 - Codex keeps answering while a task waits for a website sign-in. Before, a few sign-in waits made the app treat Codex as failing, so later turns moved to another model.

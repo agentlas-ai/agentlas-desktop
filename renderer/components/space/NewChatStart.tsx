@@ -7,6 +7,8 @@ import { useT } from "@/lib/i18n";
 import { listFailureText } from "@/lib/workspace-list-copy";
 import { readViewData, writeViewData } from "@/lib/view-data-cache";
 import { holdFirstMessage } from "@/lib/new-chat-start";
+import { needsArguments, unavailableLocalCommand } from "@/lib/work-commands";
+import { useSlashPicker } from "../composer/SlashPicker";
 import { openProjectSettings } from "@/lib/project-settings";
 import { isCallOnlyHubAgent } from "@shared/call-only-agent";
 import { runtimeSelectionReceiptMatches } from "@shared/runtime-selection-receipt";
@@ -15,7 +17,7 @@ import { pickableAgents, toggleSelection } from "../NewAgentChatDialog";
 import { IconArrowUp, IconCheck, IconPlus, IconChevronDown, IconCode, IconFolder, IconGithub, IconSearch, IconUsers } from "../Icon";
 import { OneVoiceInputHelp } from "../one/OneVoiceInputHelp";
 import { OneAgentPortrait } from "../one/OneAgentPortrait";
-import { OneRuntimeChips } from "../one/OneRuntimeChips";
+import { OneRuntimeChips, type ModelPicker } from "../one/OneRuntimeChips";
 import { OneBottomSheet } from "../one/OneBottomSheet";
 import { PopupAction } from "../Popup";
 import { startCopy, type SpaceLocale } from "./copy";
@@ -74,6 +76,11 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
     setMenu("project");
   };
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const work = selected.length === 0;
+  const [modelPicker, setModelPicker] = useState<ModelPicker | null>(null);
+  const local = modelPicker ? ["/model"] : [];
+  const blockedCommand = work && (needsArguments(text) || unavailableLocalCommand(text, local));
+  const slash = useSlashPicker(inputRef, text, setText, locale === "ko", pickedRuntime?.kind, work && !busy && !menu, false, local);
   const attempt = useRef(0);
 
   // The project the caller wants follows the caller (a new "+" on another project row), but never overrides a pick the person made here.
@@ -119,7 +126,13 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
   const start = useCallback(async () => {
     const message = text.trim();
     const api = ipc();
-    if (!api || !message || busy) return;
+    if (!message || busy || blockedCommand) return;
+    if (selected.length === 0 && message === "/model" && modelPicker) {
+      setText("");
+      modelPicker.open();
+      return;
+    }
+    if (!api) return;
     const mine = ++attempt.current;
     setBusy(true); setError(null);
     let madeProject: string | null = null;
@@ -165,7 +178,7 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
       setBusy(false);
       setError(copy.failed(listFailureText(cause, locale)));
     }
-  }, [text, busy, projectId, makeEmpty, selected, pickedRuntime, onStarted, copy, locale]);
+  }, [text, busy, blockedCommand, modelPicker, projectId, makeEmpty, selected, pickedRuntime, onStarted, copy, locale]);
 
   const addEnvironment = async () => {
     const api = ipc();
@@ -195,7 +208,8 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
               </div>
             ) : null}
           </div>
-          <textarea ref={inputRef} className={styles.input} value={text} rows={1} placeholder={copy.composer} aria-label={copy.title} disabled={busy} data-new-chat-input="true" autoFocus
+          {slash.menu}
+          <textarea ref={inputRef} {...slash.bindings} className={styles.input} value={text} rows={1} placeholder={work ? copy.composer : copy.title} aria-label={copy.title} disabled={busy} data-new-chat-input="true" autoFocus
             onChange={(event) => { setText(event.target.value); if (fileNote) setFileNote(false); }}
             onPaste={(event) => {
               // This box starts the chat and carries words only. A file copied from Explorer / Finder / a file manager used to vanish without a word
@@ -205,11 +219,11 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
               if (clipboard.files.length > 0 || Array.from(clipboard.items).some((item) => item.kind === "file")) { event.preventDefault(); setFileNote(true); }
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (slash.handleKey(event) || event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void start(); }
             }} />
           <span className={styles.voice} data-new-chat-voice="true"><OneVoiceInputHelp locale={locale} composerRef={inputRef} disabled={busy} surface="work" /></span>
-          <button type="button" className={styles.send} aria-label={copy.send} title={copy.send} disabled={busy || !text.trim()} data-new-chat-send="true" onClick={() => void start()}><IconArrowUp size={20} strokeWidth={2} /></button>
+          <button type="button" className={styles.send} aria-label={copy.send} title={copy.send} disabled={busy || !text.trim() || blockedCommand} data-new-chat-send="true" onClick={() => void start()}><IconArrowUp size={20} strokeWidth={2} /></button>
         </div>
         <div className={styles.row}>
           <div className={styles.drops} data-start-menu-area="true">
@@ -286,7 +300,7 @@ export function NewChatStart({ projectId: wanted, onStarted }: {
             </div>
           </div>
           <div className={styles.trail} data-start-words="true">
-            <OneRuntimeChips chatId={null} locale={locale} disabled={busy} draftSelection={{ value: pickedRuntime, onChange: setPickedRuntime }} />
+            <OneRuntimeChips modelPickerRef={setModelPicker} chatId={null} locale={locale} disabled={busy} draftSelection={{ value: pickedRuntime, onChange: setPickedRuntime }} />
           </div>
         </div>
         {busy ? <p className={styles.status} role="status">{copy.working}</p> : null}
