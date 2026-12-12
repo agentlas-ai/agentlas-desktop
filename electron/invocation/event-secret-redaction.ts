@@ -16,6 +16,13 @@ const AUTH_SCHEME_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=:-]{4,}/gi;
 const SECRET_FLAG_RE =
   /(^|[\s"'=:,\[{(])(--(?:cookie|session|session-id|authorization|proxy-authorization))(?:=|\s+)(?:\\?["'][\s\S]*?\\?["']|[^\s,"'}\]]+)/gim;
 const URL_USERINFO_RE = /\bhttps?:\/\/[^\s/@:]+(?::[^\s/@]*)?@/gi;
+// A command run with a secret in its environment (`OPS_DASHBOARD_PASSWORD=… npm run …`, `export API_TOKEN=…`) showed the
+// value on the run line, in the transcript and on the phone. Upper-case environment names only,
+// so prose and code identifiers are left alone; the name stays, the value goes.
+const ENV_SECRET_ASSIGNMENT_RE =
+  /(^|[\s;&|(`"'])((?:export\s+)?(?=[A-Z])[A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|KEY|CREDENTIALS?|AUTH)[A-Z0-9_]*)=(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s;&|)`"']+)/g;
+const SECRET_VALUE_FLAG_RE =
+  /(^|[\s"'=:,\[{(])(--(?:password|passwd|token|api-key|apikey|secret|client-secret|access-key|private-key))(?:=|\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,"'}\]]+)/gim;
 // Provider errors sometimes echo only a key's prefix and suffix. Scrub the
 // entire fragment before the ordinary full-key rule can leave the suffix.
 const MASKED_PROVIDER_KEY_RE = /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{2,}(?:\*{2,}|\.{3,}|…)+[A-Za-z0-9_-]*/gi;
@@ -32,7 +39,9 @@ export function redactOperationalSecrets(value: string): string {
     })
     .replace(AUTH_SCHEME_RE, (match) => `${match.split(/\s+/, 1)[0]} ${REDACTED}`)
     .replace(SECRET_FLAG_RE, (_match, prefix: string, flag: string) => `${prefix}${flag} ${REDACTED}`)
-    .replace(URL_USERINFO_RE, (match) => `${match.slice(0, match.indexOf("//") + 2)}${REDACTED}@`);
+    .replace(URL_USERINFO_RE, (match) => `${match.slice(0, match.indexOf("//") + 2)}${REDACTED}@`)
+    .replace(ENV_SECRET_ASSIGNMENT_RE, (_match, prefix: string, name: string) => `${prefix}${name}=${REDACTED}`)
+    .replace(SECRET_VALUE_FLAG_RE, (_match, prefix: string, flag: string) => `${prefix}${flag} ${REDACTED}`);
 }
 
 export function redactMcpInvocationEventSecrets(event: McpInvocationEvent): McpInvocationEvent {

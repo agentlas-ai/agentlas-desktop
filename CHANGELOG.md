@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.29 — 2026-12-12
+
+- Codex keeps answering while a task waits for a website sign-in. Before, a few sign-in waits made the app treat Codex as failing, so later turns moved to another model.
+- A goal waiting for your sign-in on a website stays waiting until you sign in, instead of restarting every few minutes and asking again.
+- When the Claude Code conversation to continue is missing, the turn starts in a fresh session instead of failing.
+- Status lines follow the language you write in, and the sign-in line names the site that needs it. The same notice no longer appears twice.
+- Also included: the chat screen follows Claude's Code tab with a plan card and folded work lines, two pasted images with the same name both send, the Goal chip opens the goal, secrets in a command's environment are hidden from run lines, and no blank panels or doubled answers.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.28 — 2026-12-12
 
 - Old team structures: deleting several pre-2.0 teams at once no longer freezes the app. Members are cleaned up two at a time, and the window stays responsive while it works.

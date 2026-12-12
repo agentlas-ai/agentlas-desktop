@@ -2179,6 +2179,8 @@ export function recordMcpInvocationEvent(runId: string, req: McpInvocationReques
     noticeI18n: ev.notice?.i18n,
     noticeLevel: ev.notice?.level,
     textLen: ev.textLen ?? ev.text?.length,
+    // Where in the streamed answer this work event happened (Main-stamped, main agent only): the reloaded timeline interleaves from it.
+    textAt: Number.isSafeInteger(ev.textAt) && (ev.textAt as number) >= 0 ? ev.textAt : undefined,
     tokens: ev.tokens,
     // Keep exact runner usage as numeric ledger fields. Generic object payloads
     // are stringified by safePayload, which would make budget settlement unknown.

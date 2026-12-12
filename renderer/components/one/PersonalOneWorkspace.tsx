@@ -25,11 +25,10 @@ import { mapInlineVisualProse } from "@shared/inline-visual";
 import { InlineUiInstances, useInlineUiInstances, inlineUiForReply } from "@/components/UiInstances";
 import { AnswerCardsForTurns } from "@/components/AnswerCards";
 import { IntellectUiActions } from "@/lib/intellect-ui-actions";
-import { IconArrowUp, IconBrain, IconCheck, IconChevronRight, IconClose, IconMoreHorizontal, IconExpand, IconFileUp, IconLayers, IconMail, IconPanelRight, IconPlus, IconPuzzle, IconSidebar, IconRefresh, IconSettings } from "@/components/Icon";
+import { IconArrowUp, IconBrain, IconCheck, IconChevronRight, IconClose, IconMoreHorizontal, IconExpand, IconFileUp, IconHome, IconLayers, IconPanelRight, IconPlus, IconPuzzle, IconSidebar, IconRefresh, IconSettings } from "@/components/Icon";
 import type { OneSupervisorSnapshot, SupervisorCommandReceipt, SupervisorTask, SupervisorDelegation, SupervisorReplyTurn } from "../../../shared/one-supervisor";
 import { ONE_BUBBLE_COLORS, type OneBubbleColor, type OneProfile } from "../../../shared/one-profile";
 import { stripAgentControlBlocks, stripAgentIdentityBadges, stripAgentRoutingBanners } from "../../../shared/agent-control-blocks";
-import { ProductModeMenu } from "./ProductModeMenu";
 import { OneBottomSheet } from "./OneBottomSheet";
 import { OneSecurityFeatures } from "./OneSecurityFeatures";
 import { PopupDetails } from "@/components/Popup";
@@ -569,7 +568,6 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
     void Promise.all(groups.map(async group=>{const files=await bridge.listGroup({chatId:snapshot.conversationChatId,groupId:group});if(disposed)return;loadedGroups.current.add(group);setMessageFiles(prior=>({...prior,[group]:files.map(file=>chatFileItem(file,"user-attachment"))}));}));
     return()=>{disposed=true;};
   },[historyScope,visibleGroups]);
-  const navigateRail=(mode:"organisation"|"sessions"|"mail")=>{try{window.localStorage.setItem("agentlas.one.railMode",mode);}catch{}router.push("/one");};
   const showReceipt=(value:SupervisorCommandReceipt)=>setReceipt(value);
   const write=async(method:SupervisorWrite,input:Record<string,unknown>)=>{
     if(!outbox.current){
@@ -717,9 +715,9 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   const settingsOwnerEpoch=settingsEpoch.current;
   return <div ref={workspaceRoot} className={styles.root} data-personal-one-workspace="true" data-detached={detached} data-layout={viewportWidth>=860?"workbench":"companion"} onDragOver={event=>{if(event.dataTransfer.types.includes("Files")){event.preventDefault();event.dataTransfer.dropEffect="copy";}}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();void pickAttachments(Array.from(event.dataTransfer.files));}}} style={{"--personal-bubble":bubbleHex(snapshot?.bubbleColor)} as CSSProperties}>
     {!detached&&<aside id="personal-one-navigation" className={styles.navigation} data-collapsed={navCollapsed} hidden={navCollapsed||settingsSection!==null} aria-label={copy("One 탐색","One navigation")}>
-      <div className="titlebar-drag" style={{height:28}}/><ProductModeMenu current="one" locale={ko?"ko":"en"}/>
+      <div className="titlebar-drag" style={{height:28}}/><div className={styles.navigationLinks} style={{marginTop:0}}><button type="button" data-personal-back-home="true" onClick={()=>void openMain("/dashboard")}><IconHome size={16}/>{copy("대시보드","Dashboard")}</button></div>
       <button className={styles.personalEntry} data-personal-one-entry="true" aria-current="page"><OneAgentPortrait label={name} status="quiet" size="small" tone={snapshot?.avatarIcon ?? "character:orange-dino"} revision={snapshot?.profileVersion}/><span className={styles.personalIdentity}><strong>{name}</strong><small>{copy("개인 에이전트","Personal agent")}</small></span></button>
-      <div className={styles.navigationLinks}><button onClick={()=>navigateRail("mail")}><IconMail size={16}/>{copy("에이전트 메일","Agent mail")}</button><button onClick={()=>void appearance()}><IconSettings size={16}/>{copy("이름과 말풍선","Name and bubbles")}</button><button onClick={()=>void openMemory()}><IconBrain size={16}/>{copy("메모리","Memory")}</button><button type="button" data-one-capabilities-entry="true" onClick={openCapabilityCatalog}><IconPuzzle size={16}/>{copy("능력","Capabilities")}</button><button onClick={()=>setHistoryOpen(true)}>{copy("개인 에이전트와 지난 대화","Previous conversations with the personal agent")}</button></div>
+      <div className={styles.navigationLinks}><button onClick={()=>void appearance()}><IconSettings size={16}/>{copy("이름과 말풍선","Name and bubbles")}</button><button onClick={()=>void openMemory()}><IconBrain size={16}/>{copy("메모리","Memory")}</button><button type="button" data-one-capabilities-entry="true" onClick={openCapabilityCatalog}><IconPuzzle size={16}/>{copy("능력","Capabilities")}</button><button onClick={()=>setHistoryOpen(true)}>{copy("개인 에이전트와 지난 대화","Previous conversations with the personal agent")}</button></div>
       <p className={styles.localLabel}>{copy("이 데스크탑에서 실행","Runs on this computer")}</p>
     </aside>}
     <main className={styles.conversation} hidden={settingsSection!==null}>
@@ -953,11 +951,10 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
     <OneFrontNotice controller={front} locale={ko?"ko":"en"}/>
     <OneBottomSheet open={historyOpen} onClose={()=>setHistoryOpen(false)} closeLabel={copy('이전 대화 닫기','Close previous conversations')} ariaLabel={copy('개인 에이전트와 지난 대화','Previous conversations with the personal agent')} title={copy('개인 에이전트와 지난 대화','Previous conversations with the personal agent')} icon={<IconLayers size={20} />} size="compact">
       <div className={styles.appearance}>
-        {snapshot?.legacyHistory?.linked.map(source=><button className={styles.historyItem} key={source.chatId} onClick={()=>void openMain('/one?chat='+encodeURIComponent(source.chatId))}><IconLayers size={18}/><span>{source.title}<small>{source.messageCount} {copy('메시지','messages')}</small></span><IconChevronRight size={16}/></button>)}
+        {snapshot?.legacyHistory?.linked.map(source=><button className={styles.historyItem} key={source.chatId} onClick={()=>void openMain('/workspace/task?id='+encodeURIComponent(source.chatId))}><IconLayers size={18}/><span>{source.title}<small>{source.messageCount} {copy('메시지','messages')}</small></span><IconChevronRight size={16}/></button>)}
         {!!snapshot?.legacyHistory?.heldCount&&<PopupDetails label={copy(`이전 대화 ${snapshot.legacyHistory.heldCount}개 보존`,`Preserved ${snapshot.legacyHistory.heldCount} conversations`)}><p>{copy('소유자 정보가 없는 대화는 통합을 보류하며 기존 세션에서 확인할 수 있습니다.','Conversations without ownership records remain in their original sessions while integration is held.')}</p></PopupDetails>}
         {!snapshot?.legacyHistory?.heldCount&&!snapshot?.legacyHistory?.linked.length&&<p>{copy('확인된 이전 1:1 대화가 없습니다.','No previous one-to-one conversations have been confirmed.')}</p>}
         {snapshot?.legacyHistory?.limitReached&&<p>{copy('이전 대화가 많아 추가 이관 검사가 필요합니다.','Additional migration inventory is needed for older conversations.')}</p>}
-        <button onClick={()=>detached?void openMain("/one"):navigateRail('sessions')}>{copy('기존 세션 열기','Open original sessions')}</button>
       </div>
     </OneBottomSheet>
   </div>;

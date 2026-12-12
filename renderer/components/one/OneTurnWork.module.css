@@ -10,19 +10,23 @@
  * Exact worker identities form compact disclosures; individual tool details
  * remain inside their worker. Owner-only activity keeps the quiet text column.
  */
-.work {
+.work,
+.plan {
   --work-ink: var(--ink);
-  --work-muted: var(--muted-deep);
-  --work-faint: var(--muted-deep);
+  /* Claude's work text is a mid gray (#666 on white): the theme's secondary ink, softened toward its muted one so dark mode follows. */
+  --work-muted: color-mix(in srgb, var(--ink-soft) 70%, var(--muted-deep));
+  --work-faint: color-mix(in srgb, var(--ink-soft) 70%, var(--muted-deep));
   --work-line: var(--paper-edge);
   --work-fail: var(--danger);
   --work-ok: var(--ok);
   --work-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+.work {
   width: 100%;
-  max-width: min(820px, 100%);
-  margin: 4px 0 12px;
+  max-width: 100%;
+  margin: 6px 0 12px;
   color: var(--work-ink);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
 }
 /* A run that left no answer text ends the turn here; the 12px kept for the answer only widened the gap to the next turn. */
@@ -30,30 +34,29 @@
 
 /* ── the one line (running and settled) ───────────────────────────────── */
 .summary {
-  width: calc(100% + 16px);
-  min-height: 30px;
-  margin-inline: -8px;
+  width: 100%;
+  min-height: 32px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 8px;
+  padding: 3px 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--work-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
   min-width: 0;
 }
 button.summary { cursor: pointer; }
-button.summary:hover { background: var(--paper-2); }
+button.summary:hover { background: transparent; }
 button.summary:hover .summaryText { color: var(--work-ink); }
 .summary:focus-visible { outline: 2px solid rgba(96, 122, 54, 0.35); outline-offset: 1px; }
 
 .summaryMark {
-  width: 18px;
+  width: 14px;
   height: 18px;
   flex: 0 0 auto;
   display: inline-grid;
@@ -83,7 +86,15 @@ button.summary:hover .summaryText { color: var(--work-ink); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.liveText { font-size: 13.5px; font-weight: 500; }
+.liveText { font-size: 14px; font-weight: 400; }
+
+/* Claude's working mark: two small orange dots that take turns. */
+.dots { display: inline-flex; gap: 4px; align-items: center; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: #cc7352; opacity: 0.45; }
+.dots[data-live="true"] i { animation: oneWorkDots 1.2s ease-in-out infinite; }
+.dots[data-live="true"] i:nth-child(2) { animation-delay: 0.3s; }
+@keyframes oneWorkDots { 0%, 100% { opacity: 0.3; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { .dots[data-live="true"] i { animation: none; opacity: 1; } }
 
 .summaryModel {
   flex: 0 1 auto;
@@ -93,7 +104,7 @@ button.summary:hover .summaryText { color: var(--work-ink); }
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--work-faint);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .summaryAlert {
@@ -109,7 +120,7 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 .summaryElapsed {
   flex: 0 0 auto;
   color: var(--work-faint);
-  font-size: 12px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -124,48 +135,41 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 }
 .summary[aria-expanded="true"] .summaryChevron { transform: rotate(0deg); }
 
-/* ── the runtime's own checklist ──────────────────────────────────────── */
+/* ── the runtime's own checklist: Claude's plan card ───────────────────── */
 .plan {
-  display: grid;
-  gap: 2px;
-  margin: 2px 0 6px;
-  padding: 8px 12px;
-  border: 1px solid var(--paper-edge);
-  border-radius: 10px;
-  list-style: none;
   min-width: 0;
+  margin: 8px 0 14px;
+  padding: 14px 12px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--paper-edge);
+  border-radius: 12px;
 }
+.planTitle {
+  margin: 0 0 6px 2px;
+  color: var(--work-faint);
+  font-size: 12px;
+  line-height: 18px;
+}
+.planList { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .planStep {
   min-width: 0;
-  min-height: 24px;
+  min-height: 30px;
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-columns: 16px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 0 2px;
   color: var(--work-muted);
-  font-size: 13px;
+  font-size: 14px;
 }
-.planStep[data-status="in_progress"] { color: var(--work-ink); font-weight: 550; }
+.planStep[data-status="in_progress"] { color: var(--work-ink); }
 .planText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.planMark {
-  width: 13px;
-  height: 13px;
-  justify-self: center;
-  box-sizing: border-box;
-  display: inline-grid;
-  place-items: center;
-  border: 1.5px solid var(--paper-edge-strong);
-  border-radius: 50%;
-  color: var(--work-muted);
-}
-.planMark[data-status="completed"] { border-color: transparent; }
-.planMark[data-status="in_progress"] { border-color: var(--work-ink); border-right-color: transparent; }
-.planMark[data-live="true"] { animation: oneWorkSpin 0.9s linear infinite; }
-@keyframes oneWorkSpin { to { transform: rotate(360deg); } }
+.planMark { width: 16px; height: 16px; display: block; color: var(--work-muted); }
+.planMark[data-status="in_progress"] { color: var(--work-ink); }
+.planMark[data-status="pending"] { color: var(--work-faint); }
 
 @media (prefers-reduced-motion: reduce) {
-  .pulse[data-live="true"],
-  .planMark[data-live="true"] { animation: none; }
+  .pulse[data-live="true"] { animation: none; }
 }
 
 /* Left→right light sweep. The gradient is wider than the box so the bright
@@ -199,8 +203,17 @@ button.summary:hover .summaryText { color: var(--work-ink); }
   gap: 2px;
   padding: 6px 0 7px 2px;
 }
-/* Opened rows sit under the one line they belong to (Claude Code nesting). */
-.rows[data-nested="true"] { padding-left: 14px; }
+/* Opened rows are ONE bordered, rounded container; its rows are cut by 1px lines (Claude's opened work). */
+.rows[data-nested="true"] {
+  gap: 0;
+  margin: 4px 0 4px;
+  padding: 0;
+  border: 1px solid var(--paper-edge);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.rows[data-nested="true"] > .row + .row { border-top: 1px solid var(--paper-edge); }
+.rowsModel { padding: 8px 14px; border-top: 1px solid var(--paper-edge); color: var(--work-faint); font-size: 12px; }
 
 .work[data-state="settled"] .rows {
   max-height: min(56vh, 620px);
@@ -212,12 +225,13 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 
 .rowHead {
   width: 100%;
-  min-height: 30px;
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  min-height: 42px;
+  box-sizing: border-box;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 1px 0;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px 14px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -231,6 +245,7 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 .rowHead:focus-visible { outline: 2px solid rgba(96, 122, 54, 0.35); outline-offset: 2px; border-radius: 4px; }
 
 .rowMark {
+  flex: 0 0 auto;
   width: 18px;
   height: 18px;
   margin-top: 0;
@@ -243,6 +258,7 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 
 .rowText {
   min-width: 0;
+  flex: 0 1 auto;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -260,8 +276,8 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 .rowText > * { min-width: 0; max-width: 100%; }
 
 .rowText strong {
-  color: var(--work-ink);
-  font-weight: 590;
+  color: var(--work-muted);
+  font-weight: 400;
 }
 
 .rowChevron {
@@ -271,10 +287,11 @@ button.summary:hover .summaryText { color: var(--work-ink); }
   color: var(--work-faint);
   transition: transform 140ms ease;
 }
-.row[data-open="true"] .rowChevron { transform: rotate(180deg); }
+.rowChevron { flex: 0 0 auto; transform: rotate(-90deg); }
+.row[data-open="true"] .rowChevron { transform: rotate(0deg); }
 
 .rowBody {
-  padding: 7px 0 14px;
+  padding: 0 14px 14px;
 }
 
 .object,
@@ -356,51 +373,51 @@ button.summary:hover .summaryText { color: var(--work-ink); }
   overflow-wrap: anywhere;
 }
 
-.commandPanel {
-  overflow: hidden;
+.commandPanel { display: grid; gap: 8px; min-width: 0; }
+
+/* A monospace block and its copy button: the command (`$ ...`) and its output are two of these. */
+.codeBlock {
+  position: relative;
+  min-width: 0;
   border: 1px solid var(--paper-3);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--paper-2);
-  color: var(--muted-deep);
 }
-
-.commandPanelHeader {
-  min-height: 35px;
-  display: flex;
-  align-items: center;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--paper-3);
-  color: var(--muted-deep);
-  font-size: 12px;
-  font-weight: 620;
-}
-
-.commandPanelLabel {
-  padding: 8px 12px 0;
-  color: var(--work-faint);
-  font-size: 11px;
-  font-weight: 620;
-}
-
-.commandOutput {
+.codeText {
   max-height: 260px;
   overflow: auto;
   margin: 0;
-  padding: 16px 17px;
-  color: var(--muted-deep);
+  padding: 11px 42px 11px 13px;
+  color: var(--ink);
   font-family: var(--work-mono);
-  font-size: 11.5px;
-  line-height: 1.68;
+  font-size: 12.5px;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.codeBlock[data-kind="output"] .codeText { color: var(--muted-deep); }
+.copyButton {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--work-faint);
+  cursor: pointer;
+}
+.copyButton:hover { background: var(--paper-3); color: var(--work-ink); }
+.copyButton:focus-visible { outline: 2px solid rgba(96, 122, 54, 0.35); outline-offset: 1px; }
 
 .commandPanelFooter {
-  min-height: 32px;
+  min-height: 24px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 0 12px;
   color: var(--muted-deep);
   font-size: 11px;
 }

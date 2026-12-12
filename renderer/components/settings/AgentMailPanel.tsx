@@ -5,7 +5,6 @@
 // mail settings are edited in One's edit window. Every number comes from the
 // web server's entitlement.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import { ipc } from "@/lib/ipc";
 import { tFor, type Locale } from "@/lib/i18n";
 import type { AgentMailEntitlement, AgentMailMailbox, AgentMailStatus } from "@shared/agent-mail";
@@ -18,11 +17,9 @@ import { useOnePersonaName } from "@/lib/one-persona-name";
 import styles from "./AgentMailPanel.module.css";
 
 /** Same key OneShell reads for the rail tab it opens on. */
-const ONE_RAIL_MODE_KEY = "agentlas.one.railMode";
 
 export function AgentMailPanel({ locale }: { locale: string }) {
   const lang: Locale = locale === "ko" ? "ko" : "en";
-  const router = useRouter();
   const api = ipc()?.agentMail;
   const [loaded, setLoaded] = useState(false);
   const [entitlement, setEntitlement] = useState<AgentMailEntitlement | null>(null);
@@ -57,10 +54,6 @@ export function AgentMailPanel({ locale }: { locale: string }) {
     return { pct, text: tFor(lang, "one.mail.settings.usage", { used: entitlement.usedThisMonth.toLocaleString(), limit: entitlement.monthlyRecipientLimit.toLocaleString(), reset }) };
   }, [entitlement, lang]);
 
-  const openOneMailbox = () => {
-    try { window.localStorage.setItem(ONE_RAIL_MODE_KEY, "mail"); } catch { /* One still opens */ }
-    router.push("/one");
-  };
 
   if (!api || !loaded) return null;
   const active = mailbox?.status === "active";
@@ -97,12 +90,6 @@ export function AgentMailPanel({ locale }: { locale: string }) {
             ) : mailbox ? (
               <p className={styles.muted}>{tFor(lang, "one.mail.compose.no_send_plan")}</p>
             ) : null}
-            <p className={styles.muted}>{tFor(lang, "one.mail.settings.moved")}</p>
-            <div className={styles.row}>
-              <button type="button" className={styles.button} onClick={openOneMailbox} data-agent-mail-open-one>
-                {tFor(lang, "one.mail.settings.open_mailbox")}
-              </button>
-            </div>
           </>
         )}
         {error && offerKind === "active" ? <p className={styles.error} role="alert">{mailErrorText(lang, error)}</p> : null}

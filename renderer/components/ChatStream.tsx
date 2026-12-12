@@ -53,7 +53,8 @@ import { turnFilesOfActivity, type TurnFile } from "@/lib/turn-files";
 import { approvalClosedRowIds, placeApprovalRecords } from "@/lib/approval-record-lines";
 import { useSettledApprovals } from "@/lib/use-settled-approvals";
 import type { ChatFileItem } from "@/lib/chat-files";
-import { OneTurnWork } from "./one/OneTurnWork";
+import { OneTurnWork, TurnPlanCard } from "./one/OneTurnWork";
+import { groupState, interleaveTurn } from "@/lib/one-work-segments";
 import type { OneWorkerWorkGroup } from "@/lib/one-turn-work";
 import { webSourcesOfActivity, type OneActivityItem, type OneActivityState } from "@/lib/one-activity";
 import { mergeWebSources, webSourcesFromTool, type WebSource } from "@shared/web-search/web-sources";
@@ -1261,6 +1262,14 @@ const Bubble = memo(function Bubble({
     return runs.map(({ runId, state }) => ({ runId, state: { ...state, items: state.items.filter((item) =>
       item.kind !== "notice" || !ladderCards.has(item.message ?? "")) } }));
   }, [message.activityRuns, message.id, message.notices, message.runId, workActivity]);
+  // The turn in the order it happened (Main stamps each work row with how much answer existed when it began): the model's progress
+  // sentences sit between its work groups. Null whenever the offsets do not fit the shown text; the turn then draws work first, answer below.
+  const interleaved = useMemo(() => {
+    if (message.role !== "agent" || workActivities.length !== 1 || !message.text) return null;
+    const { state } = workActivities[0]!;
+    const answerChars = message.busy ? undefined : state.items.find((item) => item.id === "answer:stream")?.answerChars;
+    return interleaveTurn(state.items, message.text, answerChars);
+  }, [message.role, message.text, message.busy, workActivities]);
   // AK: the files this answer made or changed (typed write / edit calls of its run), once it has finished.
   const turnFiles = useMemo(() => (message.role === "agent" && !message.busy && !message.streaming
     ? (turnFilesOverride ?? turnFilesOfActivity(workActivities.map(({ state }) => state), locale === "ko" ? "ko" : "en", workspaceRootForRun)) : []),
@@ -1397,6 +1406,10 @@ const Bubble = memo(function Bubble({
     isParallelWorkMessage(message)
     || (message.steps ?? []).some((step) => step.reasoning === true || step.kind === "tool")
   )));
+  // The offsets were measured against the streamed text, so they are only used on exactly that text (not a rewritten or Finance-trimmed one).
+  const interleavedTurn = showWorkActivity && !hasInlineUi && displayText === message.text ? interleaved : null;
+  const bodyText = interleavedTurn ? interleavedTurn.tail : displayText;
+  const markdownTextProps = { onOpenArtifact, onOpenMedia, onOpenLinkedFile, mediaBasePaths };
   return (
     <div className="agentlas-chat-turn" data-work-run-unbound={message.unboundRun ? "true" : undefined} style={{ display: "flex", gap: 0, alignSelf: "stretch", width: "100%", maxWidth: "var(--chat-turn-max-width, 740px)", minWidth: 0 }}>
       <div className="agentlas-chat-avatar" style={{ position: "relative", flexShrink: 0 }}>
@@ -1412,7 +1425,34 @@ const Bubble = memo(function Bubble({
         {message.chatFiles && message.chatFiles.length > 0 && onOpenChatFile && (
           <ChatFileCards files={message.chatFiles} locale={locale === "ko" ? "ko" : "en"} onOpen={onOpenChatFile} />
         )}
-        {showWorkActivity && workActivities.map(({ runId, state }, index) => (
+        {interleavedTurn && (() => {
+          const { runId, state } = workActivities[0]!;
+          const lastWork = interleavedTurn.parts.map((part) => part.kind).lastIndexOf("work");
+          return (
+            <div data-turn-interleaved="true">
+              <TurnPlanCard entries={state.plan?.entries ?? []} active={Boolean(message.busy)} locale={locale === "ko" ? "ko" : "en"} />
+              {interleavedTurn.parts.map((part, index) => part.kind === "text" ? (
+                <div key={part.key} data-turn-commentary="true" style={{ color: "var(--ink)", fontSize: 14, lineHeight: 1.65, margin: "10px 0" }}>
+                  <Markdown text={part.text.trim()} messageId={`${message.id}:${part.key}`} {...markdownTextProps} />
+                </div>
+              ) : (
+                <OneTurnWork
+                  key={part.key}
+                  state={groupState(state, part.items, { first: index === 0, last: index === lastWork })}
+                  showPlan={false}
+                  artifactScope={artifactChatId && index === lastWork ? { chatId: artifactChatId, runId } : undefined}
+                  busy={Boolean(message.busy && index === lastWork)}
+                  startedAt={message.startedAt ?? null}
+                  locale={locale === "ko" ? "ko" : "en"}
+                  workspacePath={workspaceRootForRun ?? null}
+                  onInspectWorker={onInspectWorker && index === lastWork && (message.activityRuns?.some((run) => run.runId === runId) || message.runId === runId)
+                    ? (group) => onInspectWorker(runId, group) : undefined}
+                />
+              ))}
+            </div>
+          );
+        })()}
+        {showWorkActivity && !interleavedTurn && workActivities.map(({ runId, state }, index) => (
           <OneTurnWork
             key={`work:${runId}`}
             state={state}
@@ -1440,9 +1480,9 @@ const Bubble = memo(function Bubble({
         {hasInlineUi && <StreamingMarkdown text={displayText} messageId={message.continuation ? message.id : message.intellectUiMessageId ?? message.id} growing={Boolean(message.streaming)}
           onOpenArtifact={onOpenArtifact} onOpenMedia={onOpenMedia}
           onOpenLinkedFile={onOpenLinkedFile} mediaBasePaths={mediaBasePaths} />}
-        {showWorkActivity && displayText && message.busy && !hasInlineUi && (
+        {showWorkActivity && bodyText.trim() && message.busy && !hasInlineUi && (
           <LiveOutputPanel
-            text={displayText}
+            text={bodyText}
             streaming={message.streaming}
             onOpenArtifact={onOpenArtifact}
             onOpenMedia={onOpenMedia}
@@ -1451,7 +1491,7 @@ const Bubble = memo(function Bubble({
             mediaBasePaths={mediaBasePaths}
           />
         )}
-        {showWorkActivity && displayText && !message.busy && !hasInlineUi && (
+        {showWorkActivity && bodyText.trim() && !message.busy && !hasInlineUi && (
           <div
             style={{
               color: "var(--ink)",
@@ -1461,7 +1501,7 @@ const Bubble = memo(function Bubble({
             }}
           >
             <Markdown
-              text={displayText}
+              text={interleavedTurn ? bodyText.trim() : bodyText}
               messageId={message.id}
               onOpenArtifact={onOpenArtifact}
               onOpenMedia={onOpenMedia}

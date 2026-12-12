@@ -1180,6 +1180,12 @@ function claudeBackgroundOrigin(ev: ClaudeStreamEvent): boolean {
  * session_held_by_background, cwd_unavailable, temp_dir_unusable, worktree_resume_refused, org_*, proxy_invalid,
  * cli_version_too_old,...). Nothing ran: num_turns is 0 and no model request was made.
  */
+/** Startup codes the Claude Code CLI writes when the session named by --resume is not on disk (claude 2.x stream-json result). */
+const CLAUDE_RESUME_TARGET_GONE_CODES: ReadonlySet<string> = new Set(["resume_target_not_found"]);
+export function claudeResumeTargetGone(code: string | undefined): boolean {
+  return !!code && CLAUDE_RESUME_TARGET_GONE_CODES.has(code);
+}
+
 export function claudeStartupRefusal(ev: Record<string, unknown>): string | undefined {
   if (ev.type !== "result" || ev.is_error !== true || ev.num_turns !== 0 || ev.parent_tool_use_id || ev.isSidechain === true) return undefined;
   return claudeProviderCode(ev.startup_failure_reason);
@@ -3004,7 +3010,10 @@ const runClaudeTurn = async (
         // refusal, never a missing conversation: the stored binding stays (flow audit AD-2). Only a zero-turn error with
         // no typed cause keeps the measured "No conversation found" meaning.
         const startupRefusal = claudeStartupRefusal(ev as unknown as Record<string, unknown>);
-        if (startupRefusal) startupFailureReason = startupRefusal;
+        // The CLI's own typed code for a --resume target that does not exist is the missing conversation itself: the binding is
+        // dropped and the turn starts fresh below. Kept as a refusal, every next attempt resumed the same missing session.
+        if (startupRefusal && resumeSessionId && claudeResumeTargetGone(startupRefusal)) resumedConversationMissing = true;
+        else if (startupRefusal) startupFailureReason = startupRefusal;
         else if (resumeSessionId && ev.is_error === true && resultShape.subtype === "error_during_execution"
           && resultShape.num_turns === 0) resumedConversationMissing = true;
         if (!ev.parent_tool_use_id && ev.isSidechain !== true && !completedResult && resultFactsEmitted < 8) {

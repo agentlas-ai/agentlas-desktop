@@ -310,7 +310,8 @@ export function decideOwnerFailure(input: OwnerFailureInput): OwnerFailureDecisi
   }
   // An active Goal in this room carries the work on at its next turn: the line says that instead of asking the owner to resend.
   // Desktop R part 2: a confirmed memory kill names the computer's memory instead of "an app-side problem" (the plan and what the app does are unchanged).
-  const memory = isOutOfMemoryFailure(input.facts.runtimeFailure);
+  // Otherwise a known internal code names its real cause in the line (shared/owner-failure-class.ts INTERNAL_CAUSE_OPENINGS).
+  const memory: boolean | string | null = isOutOfMemoryFailure(input.facts.runtimeFailure) || (input.facts.code ?? null);
   const say = (plan: InternalFailurePlan, reason: string): OwnerFailureDecision => {
     const worded: InternalFailurePlan = input.goalCarries && input.ownerTurn && (plan === "uncertain" || plan === "exhausted" || plan === "repeated" || plan === "manual" || plan === "checking") ? "goal" : plan;
     return { verdict, action: "say", plan: worded, line: internalFailureOwnerLine(input.locale, worded, memory), defect: true, reason };

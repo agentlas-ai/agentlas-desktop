@@ -1,4 +1,5 @@
 import { registerNativeApprovalChildSignal } from "../runtime/native-approval-provenance";
+import { OWNER_LOGIN_HOST_PAUSE } from "../runtime/runner-pre-dispatch";
 import type { LoginPrerequisiteRef, LoginRecoveryOutcome } from "./login-recovery";
 
 export type { LoginPrerequisiteRef } from "./login-recovery";
@@ -32,7 +33,8 @@ export function createBrowserLoginPrerequisite(input: {
   let primary: LoginPrerequisiteRef | undefined;
   let sealed = false;
   let quiesced = false;
-  const reason = new Error("browser_login_required");
+  // The host paused this turn for the user's sign-in: a typed marker (runner-pre-dispatch.ts hostPausedForOwner), not a provider failure.
+  const reason = Object.assign(new Error("browser_login_required"), { code: "browser_login_required", hostPause: OWNER_LOGIN_HOST_PAUSE });
   const cancel = (): void => {
     if (!owner.signal.aborted) owner.abort(input.signal?.reason ?? new Error("browser_login_wait_closed"));
     if (!execution.signal.aborted) execution.abort(owner.signal.reason);

@@ -7848,13 +7848,9 @@ async function runMcpInvocationInContext(
             }),
           });
         }
-        sink({
-          kind: "tool-use",
-          status: locale === "ko"
-            ? "선택한 모델이 이 요청을 받지 못해 다음 모델로 이어갑니다."
-            : "The selected model did not take this request; continuing on the next model.",
-          activity: { code: "recovery_retry" },
-        });
+        // The move was just told to the user by the notice above (one line, both languages). The activity code alone marks the
+        // retry for the timeline; a status sentence here reached the phone as a second line saying the same thing.
+        sink({ kind: "tool-use", activity: { code: "recovery_retry" } });
         active = fallback;
         picked = fallbackPicked;
         sameRuntimeRetries = 0;

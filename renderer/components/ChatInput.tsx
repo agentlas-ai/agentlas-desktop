@@ -17,6 +17,7 @@ import { PopupSteps } from "./Popup";
 import { OneVoiceInputHelp } from "./one/OneVoiceInputHelp";
 import { ContextBreakdown } from "./ContextBreakdown";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type {
   ImageAttachment,
   HubAgentBookmark,
@@ -563,6 +564,12 @@ function ChatInputComponent({
   useToolbarFit(toolbarRef);
   // Drawn in a Workspace pane (F-D5): the pane's one composer shape and its one placeholder. Outside a pane this is null and nothing below changes.
   const workspacePane = useWorkspacePane();
+  // Claude's composer is one rounded row (+, the text, mic, send); the model / effort / permission line sits under it, outside the box,
+  // right-aligned. The chips keep living in the toolbar's React tree (state, menus, fitting) and are only drawn into this dock.
+  // A split-pane composer keeps its own compact layout.
+  const [chipDock, setChipDock] = useState<HTMLElement | null>(null);
+  const dockChips = !workspacePane;
+  const dock = (node: ReactNode) => (dockChips && chipDock ? createPortal(node, chipDock) : node);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const dragDepthRef = useRef(0);
   const lastActiveAgentIdRef = useRef<string | null | undefined>(undefined);
@@ -1794,7 +1801,7 @@ function ChatInputComponent({
         {/* 하단 툴바 */}
         <div className="chat-input-toolbar" ref={toolbarRef}>
           <div className="chat-input-tools-left" data-fit-box>
-            {runtimeControls}
+            {dock(runtimeControls)}
             {/* + 메뉴 */}
             <button
               type="button"
@@ -1814,6 +1821,7 @@ function ChatInputComponent({
               <IconPlus size={15} />
             </button>
 
+            {dock(<>
             {/* 활성 실행 모드는 하나의 상태 그룹으로 묶는다. 설정은 + 메뉴에서 찾고,
                 이곳에서는 현재 켜진 모드를 확인하거나 바로 끌 수 있다. */}
             {(showModeToggles && !projectOrchestration && (continuousMode || swarmMode)) && (
@@ -1908,10 +1916,12 @@ function ChatInputComponent({
                   <IconChevronDown size={11} style={{ opacity: 0.6, flexShrink: 0 }} />
                 </button>
               )}
+            </>)}
 
           </div>
 
           <div className="chat-input-tools-right" data-fit-box style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {dock(<>
             {/* 컨텍스트 지표는 "Runtime" 상태표가 아니라 세션 전환/정리 진입점이다. */}
             {tokensUsage && (
               <div className="chat-input-context-control" style={{ flexShrink: 0 }}>
@@ -2003,21 +2013,36 @@ function ChatInputComponent({
                   </button>
                 )}
                 {effectiveGoalMode && (
-                  <button
-                    className="chat-input-chip"
-                    data-fit-chip="mode"
-                    // controlled(영속 goal)일 때 이 ×는 단순 off가 아니라 명시적 목표 종료다.
-                    onClick={() => toggleGoalMode(false)}
-                    title={t("chatinput.goal_mode")}
-                    aria-label={t("chatinput.goal_mode")}
-                    style={activeModeChipStyle}
-                  >
-                    <IconTarget size={12} />
-                    <span className="chat-input-chip-label" data-fit-label>{t("chatinput.goal_mode")}</span><IconClose size={10} />
-                  </button>
+                  // Pressing the chip itself used to end the goal. The chip now opens the
+                  // goal panel; only the × ends it (for a saved goal that is an explicit end, not a plain off).
+                  <span className="chat-input-chip" data-fit-chip="mode" data-goal-chip="true" style={{ ...activeModeChipStyle, padding: 0, gap: 0 }}>
+                    <button
+                      type="button"
+                      data-goal-chip-open="true"
+                      onClick={() => { requestGoalPanelOpen(activeChatId); }}
+                      title={t("chatinput.goal_mode")}
+                      aria-label={t("chatinput.goal_mode")}
+                      style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, height: "100%", padding: "0 3px 0 8px", border: 0, background: "transparent", color: "inherit", font: "inherit", cursor: "pointer" }}
+                    >
+                      <IconTarget size={12} />
+                      <span className="chat-input-chip-label" data-fit-label>{t("chatinput.goal_mode")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-goal-chip-end="true"
+                      onClick={() => toggleGoalMode(false)}
+                      title={locale === "ko" ? "목표 끄기" : "Turn off goal"}
+                      aria-label={locale === "ko" ? "목표 끄기" : "Turn off goal"}
+                      style={{ display: "inline-grid", placeItems: "center", width: 20, height: "100%", padding: "0 6px 0 2px", border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}
+                    >
+                      <IconClose size={10} />
+                    </button>
+                  </span>
                 )}
               </div>
             )}
+
+            </>)}
 
             {/* 실행 중에는 Stop을 하나만 유지하고, 원형 버튼은 추가 지시(steering) 전송에 쓴다. */}
             {(() => {
@@ -2121,6 +2146,7 @@ function ChatInputComponent({
           </div>
         </div>
       </div>
+      {dockChips && <div className="chat-input-chip-dock" ref={setChipDock} data-chat-chip-dock="true" />}
     </footer>
   );
 }

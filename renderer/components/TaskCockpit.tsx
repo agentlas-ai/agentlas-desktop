@@ -295,7 +295,7 @@ import { KeyStatusBanner } from "@/components/KeyStatusBanner";
 import { hubBookmarkIdentityKey, onHubBookmarkChange } from "@/lib/hub-bookmark-events";
 import { onAgentRosterChange } from "@/lib/agent-roster-events";
 import { OneSuggestionReviewHandoffBanner } from "@/components/one/OneSuggestionReviewHandoff";
-import { isBrowserDocumentUrl, TaskSidePanel, taskBrowserUrl, type OneLiveAppPreview } from "@/components/workspace/TaskSidePanel";
+import { isBrowserDocumentUrl, RAIL_OPEN_BROWSER_EVENT, TaskSidePanel, taskBrowserUrl, type OneLiveAppPreview } from "@/components/workspace/TaskSidePanel";
 import type { OneWorkerWorkGroup } from "@/lib/one-turn-work";
 import type { OneWorkerPanelSelection, OneWorkerPanelRun } from "@/lib/one-worker-panel";
 import oneActivityStyles from "@/components/workspace/TaskSidePanel.module.css";
@@ -1067,7 +1067,17 @@ function WorkRailResult({
     // HTTP(S) pages belong in the shared Browser tab. A local file is still a
     // file result and falls through to the explicit unsupported-file surface.
     const target = preview.browserUrl || preview.fileUrl;
-    if (isBrowserDocumentUrl(target)) return null;
+    if (isBrowserDocumentUrl(target)) {
+      // Result cannot draw a web page (a local preview sends X-Frame-Options: DENY too); say where it is and open it there.
+      return (
+        <div role="status" data-result-web-page="true" style={{ display: "grid", gap: 10, placeItems: "start", padding: 18, color: "var(--muted-deep)", fontSize: 12.5, lineHeight: 1.6 }}>
+          <span>{locale === "ko" ? `${target} 은(는) 브라우저 탭에서 열립니다.` : `${target} opens in the Browser tab.`}</span>
+          <button type="button" className="btn" onClick={() => window.dispatchEvent(new CustomEvent(RAIL_OPEN_BROWSER_EVENT))}>
+            {locale === "ko" ? "브라우저 탭에서 열기" : "Open in the Browser tab"}
+          </button>
+        </div>
+      );
+    }
   }
   if (isCodeArtifactName(preview.name) && preview.content) {
     return <CodeIdeViewer path={preview.path} name={preview.name} locale={locale} initialContent={preview.content} fill />;
@@ -5541,7 +5551,13 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
             streamTicksRef.current?.flush();
             transcriptRevisionRef.current += 1;
             if (liveRunId) {
-              setMessages((m) => m.map((msg) => msg.id === placeholderId ? { ...msg, runId: liveRunId } : msg));
+              // A message sent while the run works joins that same run. The answer block already on screen for it would then
+              // be drawn twice: the old one frozen, the new one replaying the same run (two
+              // identical answers after two messages in a row). The run keeps one block: this placeholder, below the newest
+              // message, which replays everything the run has said so far.
+              setMessages((m) => m
+                .filter((msg) => msg.id === placeholderId || msg.role !== "agent" || msg.runId !== liveRunId)
+                .map((msg) => msg.id === placeholderId ? { ...msg, runId: liveRunId } : msg));
               runIdRef.current = liveRunId;
               lastRunIdRef.current = liveRunId;
               subscribeRun(liveRunId, placeholderId);
@@ -7009,6 +7025,8 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   }, [submitOrQueue, messageReply]);
   const handleToggleGoal = useCallback(() => {
     if (!chat) return;
+    // "pending" is the screen's placeholder while the goal is being created; ending it would ask Main to delete a goal that does not exist yet.
+    if (chat.goalId === "pending") return;
     if (chat.goalId) {
       void ipc()?.chats.deleteGoal(chat.id, chat.goalId).then((updated) => {
         if (updated) setChat(updated);

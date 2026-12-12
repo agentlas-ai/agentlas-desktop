@@ -6,7 +6,7 @@ import { runtimeAccountFingerprint } from "./runtime-account";
 import { currentRunPriority } from "./run-priority";
 import type { Runner, RunnerRequest, RunnerResult } from "./runner";
 import { carryProviderUsageRefusal } from "./runner";
-import { runnerRefusedBeforeDispatch, runnerResultRefusedBeforeDispatch } from "./runner-pre-dispatch";
+import { hostPausedForOwner, runnerRefusedBeforeDispatch, runnerResultRefusedBeforeDispatch } from "./runner-pre-dispatch";
 import { parseRetryHint } from "./runtime-cooldown";
 import type { RuntimeStatus } from "../../shared/types";
 import { withRuntimeRetryObservation } from "./retry-observation";
@@ -59,7 +59,12 @@ function ownerMayProbe(req: RunnerRequest): boolean {
  * the owner saw as a failure: a phone answer (not_runnable, Thread Marketing), a team's planning call that carries no
  * agent-context binding (binding_missing, X Marketing), and the same for any Goal state no rule here had foreseen.
  */
+let goalOverride: ((req: RunnerRequest) => RetryGoal | undefined) | null = null;
+/** Test seam: the Goal a call counts against, without building a whole room. */
+export function __testSetDurableRetryGoal(fn: ((req: RunnerRequest) => RetryGoal | undefined) | null): void { goalOverride = fn; }
+
 function goal(req: RunnerRequest): RetryGoal | undefined {
+  if (goalOverride) return goalOverride(req);
   try {
     if (!req.agentContext || !req.chatId) return undefined;
     const { agentContextHostBinding } = require("./agent-context") as typeof import("./agent-context");
@@ -204,10 +209,14 @@ export function withDurableRuntimeRetry(runner: Runner, selected: Selection,
     } catch (error) {
       // A thrown refusal the runner typed as pre-dispatch (turnDelivery "not-dispatched") reached no provider. Any other
       // throw (abort mid-call, transport error) has unknown delivery, so the attempt stays spent.
-      if (observedGeneration === undefined && runnerRefusedBeforeDispatch(error)) refundReservation();
+      if (observedGeneration === undefined && (runnerRefusedBeforeDispatch(error) || hostPausedForOwner(req.signal))) refundReservation();
       throw error;
     }
-    if (result.failure) {
+    if (hostPausedForOwner(req.signal) && observedGeneration === undefined) {
+      // The host stopped this turn to wait for the user's sign-in. The provider did not fail: the attempt is given back and
+      // nothing is recorded against the runtime or the Goal.
+      refundReservation();
+    } else if (result.failure) {
       // A local admission refusal did not spend a provider attempt. In particular, a fresh
       // invocation never replenishes the existing pass retry allowance by re-reading a wait.
       if (result.failure.providerCode !== "runtime_retry_not_before"

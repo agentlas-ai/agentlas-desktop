@@ -877,6 +877,27 @@ export function commandWorkLabel(cells: readonly OneWorkCell[], locale: "ko" | "
   const ran = runs.length - refused;
   const ko = locale === "ko";
   if (ran === 0) return ko ? `명령 ${refused}개 · 승인되지 않아 실행 안 함` : `${refused} command${refused === 1 ? "" : "s"} not run: not approved`;
-  const head = ko ? `명령 ${ran}개 실행함` : `Ran ${ran} command${ran === 1 ? "" : "s"}`;
+  // Claude's own settled line reads "실행됨 명령 5개" (past participle first, then what and how many).
+  const head = ko ? `실행됨 명령 ${ran}개` : `Ran ${ran} command${ran === 1 ? "" : "s"}`;
   return refused > 0 ? `${head}${ko ? ` · ${refused}개는 승인되지 않아 실행 안 함` : ` · ${refused} not run: not approved`}` : head;
+}
+
+/**
+ * The folded line of one work group: what the group did, in counts of typed cells ("실행됨 명령 5개, 수정됨 파일 2개").
+ * Null when the group only thought (the caller says how long it worked instead).
+ */
+export function workSummaryLabel(cells: readonly OneWorkCell[], locale: "ko" | "en"): string | null {
+  const ko = locale === "ko";
+  const parts: string[] = [];
+  const commands = commandWorkLabel(cells, locale);
+  if (commands) parts.push(commands);
+  const edited = cells.reduce((count, cell) => count + (cell.kind === "edit" ? Math.max(1, cell.files.length) : 0), 0);
+  if (edited > 0) parts.push(ko ? `수정됨 파일 ${edited}개` : `Edited ${edited} file${edited === 1 ? "" : "s"}`);
+  const explored = cells.reduce((count, cell) => count + (cell.kind === "explore" ? Math.max(1, cell.entries.length) : 0), 0);
+  if (explored > 0) parts.push(ko ? `탐색됨 항목 ${explored}개` : `Explored ${explored} item${explored === 1 ? "" : "s"}`);
+  const web = cells.filter((cell) => cell.kind === "web_search" || cell.kind === "fetch").length;
+  if (web > 0) parts.push(ko ? `웹 조회 ${web}건` : `${web} web lookup${web === 1 ? "" : "s"}`);
+  const calls = cells.filter((cell) => cell.kind === "call").length;
+  if (calls > 0) parts.push(ko ? `사용됨 도구 ${calls}개` : `Used ${calls} tool${calls === 1 ? "" : "s"}`);
+  return parts.length > 0 ? parts.join(", ") : null;
 }

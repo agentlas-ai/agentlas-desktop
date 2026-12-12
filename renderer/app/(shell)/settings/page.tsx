@@ -696,7 +696,7 @@ export default function SettingsPage() {
             data-settings-whats-new
             onClick={() => {
               requestWhatsNewReplay();
-              navigate("/one");
+              navigate("/one?personal=1");
             }}
             style={{
               flex: "0 0 auto",

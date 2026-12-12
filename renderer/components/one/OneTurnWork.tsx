@@ -32,7 +32,7 @@ import {
   groupOneWorkerWork,
   isOneOrchestratorGroup,
   isQuietHostNote,
-  commandWorkLabel,
+  workSummaryLabel,
   runWasRefused,
   recoveredFailedCellIds,
   workerModelLabel,
@@ -98,6 +98,32 @@ function ThoughtBody({ text }: { text: string }) {
   );
 }
 
+/** A monospace block with its copy button, the pair Claude draws for a command and for its output. */
+function CodeBlock({ text, prefix = "", locale, kind }: { text: string; prefix?: string; locale: "ko" | "en"; kind: "command" | "output" }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    }).catch(() => undefined);
+  };
+  const label = copied ? (locale === "ko" ? "복사됨" : "Copied") : (locale === "ko" ? "복사" : "Copy");
+  return (
+    <div className={styles.codeBlock} data-kind={kind}>
+      <pre className={styles.codeText}>{prefix}{text}</pre>
+      <button type="button" className={styles.copyButton} onClick={copy} aria-label={label} title={label}>
+        {copied
+          ? <IconCheck size={14} strokeWidth={1.8} />
+          : (
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="5.4" y="5.4" width="8" height="8" rx="1.8" /><path d="M10.6 5.2V4.2a1.8 1.8 0 0 0-1.8-1.8H4.2a1.8 1.8 0 0 0-1.8 1.8v4.6a1.8 1.8 0 0 0 1.8 1.8h1" />
+            </svg>
+          )}
+      </button>
+    </div>
+  );
+}
+
 function ExpandableRow({
   cell,
   head,
@@ -122,9 +148,12 @@ function ExpandableRow({
         disabled={!expandable}
         title={expandable ? (locale === "ko" ? "자세히" : "Details") : undefined}
       >
-        <span className={styles.rowMark} data-status={cell.status} aria-hidden="true">
-          <CellIcon cell={cell} />
-        </span>
+        {/* Claude's rows carry no leading icon: the label, then its chevron. Only a failure keeps its mark. */}
+        {cell.status === "failed" && (
+          <span className={styles.rowMark} data-status={cell.status} aria-hidden="true">
+            <CellIcon cell={cell} />
+          </span>
+        )}
         <span className={running ? `${styles.rowText} ${styles.shimmer}` : styles.rowText}>
           {/* 단톡 실행에서는 이 행을 누가 했는지가 곧 내용이다 (G-4). */}
           {cell.agent && <span className={styles.muted} data-cell-agent="true">{cell.agent} ·</span>}
@@ -343,20 +372,14 @@ function WorkRow({ cell, locale }: { cell: OneWorkCell; locale: "ko" | "en" }) {
         >
           {(cell.command || cell.output) ? (
             <div className={styles.commandPanel} data-status={cell.status}>
-              <div className={styles.commandPanelHeader}>
-                <span>Shell</span>
-              </div>
-              {cell.command && <>
-                <div className={styles.commandPanelLabel}>{locale === "ko" ? "명령" : "Command"}</div>
-                <pre className={styles.commandOutput}>{cell.command}</pre>
-              </>}
-              {cell.output && <>
-                <div className={styles.commandPanelLabel}>{locale === "ko" ? "결과" : "Output"}</div>
-                <pre className={styles.commandOutput}>{cell.output}</pre>
-              </>}
-              <div className={styles.commandPanelFooter}>
-                <ShellResultFooter cell={cell} locale={locale} />
-              </div>
+              {/* Claude: the command is one monospace block (`$ command`) and its output a second one, each with its own copy button. */}
+              {cell.command && <CodeBlock text={cell.command} prefix="$ " locale={locale} kind="command" />}
+              {cell.output && <CodeBlock text={cell.output} locale={locale} kind="output" />}
+              {(runWasRefused(cell) || shellExecutionOutcome(cell) === "failed" || shellExecutionOutcome(cell) === "cancelled") && (
+                <div className={styles.commandPanelFooter}>
+                  <ShellResultFooter cell={cell} locale={locale} />
+                </div>
+              )}
             </div>
           ) : undefined}
         </ExpandableRow>
@@ -573,9 +596,34 @@ export function OneWorkerWorkDetails({ group, locale }: { group: OneWorkerWorkGr
   </div>;
 }
 
+/** Claude's plan marks: a filled check for done, a circle holding three dots for the step in progress, a dashed circle for pending. */
+function PlanMark({ status, live }: { status: InvocationPlanEntry["status"]; live: boolean }) {
+  if (status === "completed") {
+    return (
+      <svg className={styles.planMark} data-status="completed" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="7" fill="currentColor" />
+        <path d="M4.9 8.2l2.1 2.1 4.1-4.3" fill="none" stroke="var(--paper)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (status === "in_progress") {
+    return (
+      <svg className={styles.planMark} data-status="in_progress" data-live={live ? "true" : undefined} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <circle cx="5" cy="8" r="0.95" fill="currentColor" /><circle cx="8" cy="8" r="0.95" fill="currentColor" /><circle cx="11" cy="8" r="0.95" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg className={styles.planMark} data-status="pending" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2.1 1.9" />
+    </svg>
+  );
+}
+
 /**
- * The runtime's own checklist: one row per step, ○ pending, a spinner on the step in progress, ✓ done.
- * Drawn only from a typed plan event; a settled run keeps the last state without animating.
+ * The runtime's own checklist as Claude draws it: one bordered card, a small title, one row per step (filled check done,
+ * three-dot circle in progress, dashed circle pending). Drawn only from a typed plan event; a settled run keeps its last state.
  */
 function PlanChecklist({ entries, active, locale }: {
   entries: readonly InvocationPlanEntry[];
@@ -587,20 +635,30 @@ function PlanChecklist({ entries, active, locale }: {
   const statusWord = (status: InvocationPlanEntry["status"]) => status === "completed"
     ? (ko ? "완료" : "done") : status === "in_progress" ? (ko ? "진행 중" : "in progress") : (ko ? "대기" : "pending");
   return (
-    <ol className={styles.plan} data-one-plan="true" data-done={done} data-total={entries.length}
+    <section className={styles.plan} data-one-plan="true" data-done={done} data-total={entries.length}
       aria-label={ko ? `작업 단계 ${done}/${entries.length}` : `Steps ${done} of ${entries.length}`}>
-      {entries.map((entry, index) => (
-        <li key={`${entry.id ?? index}:${entry.text}`} className={styles.planStep} data-status={entry.status}
-          aria-label={`${entry.text} · ${statusWord(entry.status)}`} title={entry.text}>
-          <span className={styles.planMark} data-status={entry.status}
-            data-live={active && entry.status === "in_progress" ? "true" : undefined} aria-hidden="true">
-            {entry.status === "completed" && <IconCheck size={12} strokeWidth={2.2} />}
-          </span>
-          <span className={styles.planText}>{entry.text}</span>
-        </li>
-      ))}
-    </ol>
+      <div className={styles.planTitle}>{ko ? "플랜" : "Plan"}</div>
+      <ol className={styles.planList}>
+        {entries.map((entry, index) => (
+          <li key={`${entry.id ?? index}:${entry.text}`} className={styles.planStep} data-status={entry.status}
+            aria-label={`${entry.text} · ${statusWord(entry.status)}`} title={entry.text}>
+            <PlanMark status={entry.status} live={active} />
+            <span className={styles.planText}>{entry.text}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
+}
+
+/** The turn's plan drawn once, for a turn that is split into several work groups. */
+export function TurnPlanCard({ entries, active, locale }: {
+  entries: readonly InvocationPlanEntry[];
+  active: boolean;
+  locale: "ko" | "en";
+}) {
+  if (entries.length === 0) return null;
+  return <PlanChecklist entries={entries} active={active} locale={locale} />;
 }
 
 /** A failure or an owner wait the folded line must not hide (typed level / failure code only). */
@@ -644,6 +702,7 @@ export function OneTurnWork({
   retryDisabled = false,
   onInspectWorker,
   hostNotes,
+  showPlan = true,
 }: {
   state: OneActivityState;
   artifactScope?: { chatId: string; runId: string };
@@ -688,6 +747,8 @@ export function OneTurnWork({
   onInspectWorker?: (group: OneWorkerWorkGroup) => void;
   /** Quiet host status chat lines about this run (durable marker runId), folded into its one quiet line. */
   hostNotes?: OneTurnHostNote[];
+  /** False when the caller draws the turn's plan card once itself (a turn split into several work groups). */
+  showPlan?: boolean;
 }) {
   const ko = locale === "ko";
   const presentation = useMemo(() => buildOneWorkPresentation(state, locale, workspacePath), [state, locale, workspacePath]);
@@ -775,38 +836,36 @@ export function OneTurnWork({
   const terminal = presentation.terminal;
   const hostStop = !active && !steeringInterrupted && hostStopCause ? invocationHostStopCopy(hostStopCause, locale) : null;
   const failed = !active && !steeringInterrupted && !hostStop && !recovered && (terminal === "failed" || terminal === "cancelled");
-  // Claude 처럼 접힌 줄이 "무엇을" 했는지 먼저 말한다(레퍼런스 "명령 2개 실행함 ›") — 명령이 있던 턴은
-  // 명령 개수 + 걸린 시간, 없으면 지금처럼 걸린 시간만. 개수는 실제로 돈 명령 행(run 칸)만 센다.
-  const commandCount = visibleCells.filter((cell) => cell.kind === "run").length;
-  const commandLabel = commandWorkLabel(visibleCells, locale);
-  const elapsedLabel = settledMs != null ? formatWorkElapsed(settledMs, locale) : null;
-  const planDone = planEntries.filter((entry) => entry.status === "completed").length;
-  const workedFor = hasPlan
-    ? (ko ? `${planDone}/${planEntries.length}단계 완료` : `${planDone}/${planEntries.length} steps done`)
-    : commandLabel
-      ? commandLabel
-      : settledMs != null
-        ? (ko ? `${formatWorkElapsed(settledMs, locale)} 동안 작업` : `Worked for ${formatWorkElapsed(settledMs, locale)}`)
-        : (ko ? "작업" : "Work");
-  // "N초 동안 작업" already says how long; every other line carries the time beside it.
-  const summaryElapsed = active ? formatWorkElapsed(liveElapsedMs, locale)
-    : loginWaiting || (!hasPlan && commandCount === 0) ? null : elapsedLabel;
-  const expandable = hasRows || (hasPlan && !active);
+  // The plan is its own card now, so the folded line always says what was done (Claude: "실행됨 명령 5개").
+  const doneLabel = workSummaryLabel(visibleCells, locale);
+  // A group that only thought (no command, edit or lookup) says so, with the time it thought when the ledger measured it.
+  const thoughtOnly = visibleCells.length > 0 && visibleCells.every((cell) => cell.kind === "thought");
+  const thoughtMs = visibleCells.reduce((sum, cell) => sum + (cell.kind === "thought" ? cell.durationMs ?? 0 : 0), 0);
+  const workedFor = doneLabel
+    ?? (thoughtOnly && settledMs == null
+      ? (thoughtMs >= 1_000 ? (ko ? `${formatWorkElapsed(thoughtMs, locale)} 동안 생각함` : `Thought for ${formatWorkElapsed(thoughtMs, locale)}`) : (ko ? "생각함" : "Thought"))
+      : null)
+    ?? (settledMs != null
+      ? (ko ? `${formatWorkElapsed(settledMs, locale)} 동안 작업` : `Worked for ${formatWorkElapsed(settledMs, locale)}`)
+      : (ko ? "작업" : "Work"));
+  // Only the line of a run that is still working carries a clock; a settled line is just what was done.
+  const summaryElapsed = active ? formatWorkElapsed(liveElapsedMs, locale) : null;
+  const expandable = hasRows;
   const terminalState = loginWaiting ? "waiting_input" : steeringInterrupted ? "steered" : recovered ? "recovered" : terminal ?? "completed";
   const summaryContent = (
     <>
-      <span className={styles.summaryMark} data-state={active ? "running" : terminalState} aria-hidden="true">
-        {/* A check only for a run that typed its own completion; stopped or unanswered runs keep a quiet dot. */}
-        {failed && terminal === "failed" ? <IconAlertTriangle size={13} strokeWidth={1.7} />
-          : !active && !loginWaiting && terminal === "completed" && !steeringInterrupted && !interrupted ? <IconCheck size={13} strokeWidth={1.7} />
-            : <span className={styles.pulse} data-live={active ? "true" : undefined} />}
-      </span>
-      <span className={active ? `${styles.liveText} ${styles.shimmer}` : styles.summaryText}
+      {/* Claude's line: two small orange dots while it works; a settled line has no mark, only a failure keeps its warning. */}
+      {(active || (failed && terminal === "failed")) && (
+        <span className={styles.summaryMark} data-state={active ? "running" : terminalState} aria-hidden="true">
+          {active
+            ? <span className={styles.dots} data-live="true"><i /><i /></span>
+            : <IconAlertTriangle size={13} strokeWidth={1.7} />}
+        </span>
+      )}
+      <span className={active ? styles.liveText : styles.summaryText}
         {...(active ? { role: "status", "aria-live": "polite" as const } : {})}>
         {active ? headline : loginWaiting ? (ko ? "로그인 대기" : "Waiting for sign-in") : workedFor}
       </span>
-      {/* 표시=실행 (C-D-1): 이 턴이 실제로 돈 모델을 실행 기록 표면에 남긴다. */}
-      {!active && presentation.model && <span className={styles.summaryModel} data-run-model="true">{presentation.model}</span>}
       {failedStepCount > 0 && (
         <span className={styles.summaryAlert} data-failed-steps={failedStepCount}
           title={ko ? `실패한 단계 ${failedStepCount}개` : `${failedStepCount} failed ${failedStepCount === 1 ? "step" : "steps"}`}>
@@ -839,8 +898,8 @@ export function OneTurnWork({
       data-has-plan={hasPlan ? "true" : undefined}
       aria-busy={active}
     >
-      {/* While it runs, the runtime's own checklist stays in view above its one-line "doing now" (Claude Code). */}
-      {active && hasPlan && <PlanChecklist entries={planEntries} active locale={locale} />}
+      {/* The runtime's own checklist is a card above the line (Claude Code), running or settled. */}
+      {showPlan && hasPlan && <PlanChecklist entries={planEntries} active={active} locale={locale} />}
       {expandable ? (
         <button
           type="button"
@@ -861,18 +920,19 @@ export function OneTurnWork({
           {toolchainSources.map((source) => <ToolchainSourceChip key={`${source.kind}:${source.toolchainId}:${source.version ?? ""}`} source={source} locale={locale} />)}
         </div>
       )}
-      {!active && expanded && hasPlan && <PlanChecklist entries={planEntries} active={false} locale={locale} />}
       {(active || expanded) && workerGroups.length > 0 && (
         <div className={styles.workerList} aria-label={ko ? "작업자별 활동" : "Activity by worker"}>
           {workerGroups.map((group) => <WorkerWorkCard key={group.agentId} group={group} active={active} locale={locale} onInspectWorker={onInspectWorker} />)}
         </div>
       )}
       {expanded && (inlineCells.length > 0 || (hostNotes?.length ?? 0) > 0) && (
-        <div className={styles.rows} data-nested="true">
+        <div className={styles.rows} data-nested="true" data-one-work-rows="true">
           {inlineCells.map((cell) => (isQuietHostNote(cell)
             ? cell.id === firstQuietNote ? <HostNotesRow key="host-notes" cells={quietNotes} notes={hostNotes} locale={locale} /> : null
             : <WorkRow key={cell.id} cell={cell} locale={locale} />))}
           {!firstQuietNote && (hostNotes?.length ?? 0) > 0 && <HostNotesRow key="host-notes" cells={[]} notes={hostNotes} locale={locale} />}
+          {/* 표시=실행 (C-D-1): the model this turn really ran with stays on the record, as the last quiet line of the opened rows. */}
+          {!active && presentation.model && <div className={styles.rowsModel} data-run-model="true">{presentation.model}</div>}
         </div>
       )}
       {/* Folded, a failure or a pending approval still shows as its own row. */}

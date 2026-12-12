@@ -604,9 +604,12 @@ function settleOrphanAttempts(run: LongRunRecord, now = Date.now()): number {
   return settled;
 }
 
-function browserLoginWaitOpen(chatId: string): boolean {
+export function browserLoginWaitOpen(chatId: string): boolean {
   try {
-    const row = getDb().prepare("SELECT json_extract(payload_json, '$.wait.state') AS state FROM run_events WHERE chat_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1")
+    // The newest record of the room, across runs: seq counts within one run, so "ORDER BY seq" let an older run's "cancelled"
+    // (seq 90) outrank the newest run's "waiting" (seq 88). The sweep then resumed the Goal while its sign-in card was still open,
+    // the resume cancelled the wait and hit the same wall, every 1-4 minutes. rowid is insertion order.
+    const row = getDb().prepare("SELECT json_extract(payload_json, '$.wait.state') AS state FROM run_events WHERE chat_id = ? AND kind = ? ORDER BY rowid DESC LIMIT 1")
       .get(chatId, INVOCATION_BROWSER_LOGIN_WAIT_EVENT) as { state: string | null } | undefined;
     return row?.state === "waiting" || row?.state === "claimed";
   } catch { return true; /* an unreadable journal proves nothing: leave the attempt alone */ }

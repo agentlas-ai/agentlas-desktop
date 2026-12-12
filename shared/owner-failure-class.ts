@@ -260,12 +260,24 @@ export function isOutOfMemoryFailure(runtimeFailure: OwnerFailureFacts["runtimeF
  * `memory`: the cause is a confirmed memory kill. Then the one blame of the line changes - "an app-side problem" becomes the computer's memory - and nothing else
  * (what the app did about it, and what is asked of the owner, stay the plan's own words). Only the two known openings are replaced; any other line is unchanged.
  */
-export function internalFailureOwnerLine(locale: "ko" | "en", plan: InternalFailurePlan, memory = false): string {
+export function internalFailureOwnerLine(locale: "ko" | "en", plan: InternalFailurePlan, memoryOrCause: boolean | string | null = false): string {
   const line = OWNER_LINES[locale === "ko" ? "ko" : "en"][plan];
-  if (!memory) return line;
-  const swap = memoryOpening(locale);
-  return line.startsWith(swap.app) ? `${swap.memory}${line.slice(swap.app.length)}` : line;
+  const opening = memoryOrCause === true ? memoryOpening(locale).memory
+    : typeof memoryOrCause === "string" ? INTERNAL_CAUSE_OPENINGS[memoryOrCause]?.[locale === "ko" ? "ko" : "en"] : undefined;
+  if (!opening) return line;
+  const app = memoryOpening(locale).app;
+  return line.startsWith(app) ? `${opening}${line.slice(app.length)}` : line;
 }
+
+/**
+ * The real cause, in plain words, for an internal failure whose machine code is known: it replaces the vague opening "an app-side
+ * problem" (same swap as the memory kill). A code not listed keeps the general opening. Each entry ends where the plan's own words go on.
+ */
+const INTERNAL_CAUSE_OPENINGS: Readonly<Record<string, { ko: string; en: string }>> = {
+  resume_target_not_found: { ko: "이어 갈 이전 대화 기록을 모델 프로그램이 찾지 못해 ", en: "The model program could not find the earlier conversation it was asked to continue, which " },
+  runtime_protocol_unrecognized: { ko: "모델 프로그램이 앱이 읽을 수 없는 형식으로 답해 ", en: "The model program answered in a form the app could not read, which " },
+  runtime_retry_budget_exhausted: { ko: "선택한 모델이 이 목표에서 여러 번 실패해 잠시 쉬는 중이라 ", en: "The selected model failed several times on this Goal and is resting, which " },
+};
 /** The one blame this swap changes: the line's own opening and its memory opening. Held here so the replacement and the test read the same two strings. */
 function memoryOpening(locale: "ko" | "en"): { app: string; memory: string } {
   return locale === "ko" ? { app: "앱 안쪽 문제로 ", memory: "컴퓨터의 메모리가 부족해 " } : { app: "An app-side problem ", memory: "The computer ran out of memory, which " };

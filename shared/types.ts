@@ -5286,6 +5286,13 @@ export interface McpInvocationEvent {
   delta?: string;
   /** 델타 적용 후 전체 텍스트 길이 — 렌더러가 누적 결과를 검증해 어긋나면 재동기화한다. */
   textLen?: number;
+  /**
+   * Main-stamped on a main-agent (no agentId) `tool-use` / `reasoning` event: how many UTF-16 units of the run's streamed answer
+   * existed when the event arrived (`record.partialText.length`). The renderer cuts the displayed answer at these offsets to put the
+   * model's progress sentences between its work groups, in the order they happened. Optional: older runs and teammates carry none,
+   * and a reader must fall back to "work first, answer below" when the offsets do not fit the text it shows.
+   */
+  textAt?: number;
   error?: { code: string; message: string; runtimeFailure?: InvocationRuntimeFailure;
     /** Present only when the failed attempt provably sent nothing to a provider (RuntimeTurnDelivery in runtime/runner.ts):
      *  a definite non-execution, never an unknown effect. Optional; older readers ignore it. */

@@ -88,6 +88,9 @@ import { LiveDocumentRailPanel, useLiveDocuments } from "../live-document/LiveDo
 import { WorkbookView } from "./WorkbookView";
 
 type OutputSectionKey = AppOutputSection;
+/** A rail view that cannot draw what it was given asks for the Browser view with this window event. */
+export const RAIL_OPEN_BROWSER_EVENT = "agentlas:rail-open-browser";
+
 type OutputRailView = "worker" | "result" | "activity" | "terminal" | "browser" | "screen" | "automation" | "goal" | "artifacts" | "document";
 
 const RAIL_DISMISSALS_KEY = "agentlas.output.dismissed-tabs.v1";
@@ -1668,9 +1671,18 @@ function TaskSidePanelContent({
     handledResultOpenRef.current = request;
     setActiveChatFileTabId(null);
     setOpenedArtifact(null);
-    reopenRailTab("result");
-    setRailView("result");
-  }, [resultOpenRequest, reopenRailTab]);
+    // A web address (a local preview such as http://127.0.0.1:3101) opens in the Browser view. Result never draws an http
+    // page, so it stayed blank.
+    const view = resultBrowserUrl ? "browser" : "result";
+    reopenRailTab(view);
+    setRailView(view);
+  }, [resultOpenRequest, reopenRailTab, resultBrowserUrl]);
+  // A view that cannot draw a web page (Result) asks for the Browser view instead of staying blank.
+  useEffect(() => {
+    const open = () => { reopenRailTab("browser"); setRailView("browser"); };
+    window.addEventListener(RAIL_OPEN_BROWSER_EVENT, open);
+    return () => window.removeEventListener(RAIL_OPEN_BROWSER_EVENT, open);
+  }, [reopenRailTab]);
   // Owner 2026-10-13 (Yotube vs Thread Marketing): an open panel with no view drew a blank 300px column beside the
   // chat. With nothing to show it takes no space; it reappears as soon as a view, file or worker opens.
   const empty = openTabs.length === 0 && chatFileTabs.length === 0 && !workerSelection && !result;
@@ -1885,12 +1897,12 @@ function TaskSidePanelContent({
       <div className={styles.artifactContentStack}>
       <div
         className={styles.artifactList}
-
+        data-empty-label={locale === "ko" ? "아직 이 칸에 보여 줄 것이 없습니다. 작업이 결과를 만들면 여기에 나타납니다." : "Nothing to show here yet. Results appear here as the work produces them."}
       >
         {railView === "worker" && workerKey && workerSelection && <OneWorkerPanel
           key={workerKey} selection={workerSelection} run={workerRun ?? null} locale={locale} onBack={closeWorkerTab}
         />}
-        {railView === "result" && (activeChatFile || openedArtifact || result || boundImages.length > 0) && <div className={styles.resultView}>
+        {railView === "result" && (activeChatFile || openedArtifact || result || boundImages.length > 0) && <div className={styles.resultView} data-empty-label={locale === "ko" ? "아직 보여 줄 결과가 없습니다. 작업이 파일이나 화면을 만들면 여기에 나타납니다." : "No result to show yet. Files and screens the work makes appear here."}>
           {activeChatFile && <ChatFileOpenViewer
             file={activeChatFile}
             locale={locale}

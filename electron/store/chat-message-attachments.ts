@@ -441,6 +441,26 @@ function directoryManifest(rootPath: string): { entries: Array<{ path: string; s
   return { entries, files, size: total, sha256: createHash("sha256").update(digestInput, "utf8").digest("hex") };
 }
 
+/**
+ * Two attachments with the same name are two attachments, not an error. Pasting two screenshots hands over `image.png` twice, and the
+ * whole send used to fail with a collision. The later one is stored as `name (2).ext`, the way the phone upload already names it.
+ */
+function uniqueChatFileName(name: string, taken: Set<string>): string {
+  const key = (value: string) => value.normalize("NFKC").toLocaleLowerCase("en-US");
+  let chosen = name;
+  if (taken.has(key(name))) {
+    const extension = path.extname(name), stem = name.slice(0, name.length - extension.length);
+    let n = 2;
+    do {
+      const suffix = ` (${n})${extension}`;
+      chosen = `${stem.slice(0, Math.max(1, 180 - suffix.length))}${suffix}`;
+      n += 1;
+    } while (taken.has(key(chosen)));
+  }
+  taken.add(key(chosen));
+  return chosen;
+}
+
 export function persistChatFileSnapshot(input: ChatFileSnapshotInput): { groupId: string; files: StoredChatFile[] } {
   if (!input || typeof input !== "object" || typeof input.chatId !== "string" || !input.chatId || input.chatId.length > 256 || !Array.isArray(input.files)) {
     throw new ChatFileSnapshotError("invalid", "Invalid chat file snapshot request.");
@@ -467,10 +487,7 @@ export function persistChatFileSnapshot(input: ChatFileSnapshotInput): { groupId
     if (Buffer.byteLength(sourcePath, "utf8") > MAX_RELATIVE_PATH_BYTES * 4) throw new ChatFileSnapshotError("path_too_long", "The selected attachment path is too long.");
     if (seenPaths.has(sourcePath)) throw new ChatFileSnapshotError("collision", `The same attachment was selected twice: ${path.basename(sourcePath)}`);
     seenPaths.add(sourcePath);
-    const name = safeChatFileName(item.name || path.basename(sourcePath), `attachment-${index + 1}`);
-    const foldedName = name.normalize("NFKC").toLocaleLowerCase("en-US");
-    if (seenNames.has(foldedName)) throw new ChatFileSnapshotError("collision", `Two attachments have the same displayed name: ${name}`);
-    seenNames.add(foldedName);
+    const name = uniqueChatFileName(safeChatFileName(item.name || path.basename(sourcePath), `attachment-${index + 1}`), seenNames);
     if (item.kind === "directory") {
       const manifest = directoryManifest(sourcePath);
       totalBytes += manifest.size;
@@ -537,11 +554,9 @@ function persistChatFileUploads(input: { chatId: string; groupId?: string; files
   const names = new Set<string>();
   const declared = input.files.map(file => {
     if (typeof file.name !== "string" || safeChatFileName(file.name, "attachment") !== file.name || typeof file.read !== "function") throw new ChatFileSnapshotError("invalid", "Invalid mobile attachment metadata.");
-    const folded = file.name.normalize("NFKC").toLocaleLowerCase("en-US");
-    if (names.has(folded)) throw new ChatFileSnapshotError("collision", "Two attachments have the same displayed name.");
-    names.add(folded);
-    if (file.size !== undefined) assertChatFileStorable(file.name, file.size);
-    return { id: randomUUID(), name: file.name, mediaType: canonicalChatFileType(file.name), read: file.read };
+    const name = uniqueChatFileName(file.name, names);
+    if (file.size !== undefined) assertChatFileStorable(name, file.size);
+    return { id: randomUUID(), name, mediaType: canonicalChatFileType(name), read: file.read };
   });
   const groupId = input.groupId ?? randomUUID(), createdAt = new Date().toISOString();
   if (!CHAT_FILE_ID_RE.test(groupId)) throw new ChatFileSnapshotError("invalid", "Invalid attachment group identity.");

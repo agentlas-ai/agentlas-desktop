@@ -92,6 +92,12 @@ export interface OneActivityItem {
   /** Characters of the streamed answer so far — only on the live `answer:stream` result row. */
   answerChars?: number;
   /**
+   * Tool and reasoning rows of the main agent: how many characters of the streamed answer existed when this row began (Main stamps it on
+   * the event). The answer text is cut at these offsets so the model's progress sentences sit between its work groups
+   * (lib/one-work-segments.ts). Absent on older runs and on teammates; a reader then draws the work first and the answer below.
+   */
+  textAt?: number;
+  /**
    * Reasoning rows only: the model's own summary/thought text for this span
    * (Codex reasoning-summary headline, Claude thinking block, ACP thought chunk).
    * Streams in through `reasoning.delta`; the `end` event may replace it with
@@ -671,6 +677,11 @@ function mergeVerifiedSurfaceArtifacts(
  * One activity is a projection of the structured runtime protocol only.
  * Free-form status strings never choose a stage or become progress copy.
  */
+/** A Main-stamped answer offset: a non-negative safe integer (anything else is no offset). */
+function validTextAt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export function reduceOneActivity(state: OneActivityState, event: McpInvocationEvent): OneActivityState {
   return reduceOneActivityInternal(state, event);
 }
@@ -768,6 +779,7 @@ function reduceOneActivityInternal(
       status: "running",
       observedAt,
       ...(event.agentName?.trim() ? { agentName: event.agentName.trim() } : {}),
+      ...(validTextAt(event.textAt) ? { textAt: event.textAt } : {}),
     }, replay);
     activeReasoningId = id;
   } else if (event.kind === "reasoning" && event.reasoning?.phase === "delta") {
@@ -776,7 +788,7 @@ function reduceOneActivityInternal(
     let id = activeReasoningId;
     if (!id) {
       id = `reasoning:${sequence}`;
-      items = upsertItem(items, { id, kind: "reasoning", status: "running", observedAt }, replay);
+      items = upsertItem(items, { id, kind: "reasoning", status: "running", observedAt, ...(validTextAt(event.textAt) ? { textAt: event.textAt } : {}) }, replay);
       activeReasoningId = id;
     }
     const chunk = typeof event.reasoning.text === "string" ? event.reasoning.text : "";
@@ -812,6 +824,7 @@ function reduceOneActivityInternal(
         status: "completed",
         observedAt,
         completedAt: observedAt,
+        ...(validTextAt(event.textAt) ? { textAt: event.textAt } : {}),
         text: fullText,
         ...(typeof event.reasoning?.durationMs === "number"
           ? { durationMs: Math.max(0, event.reasoning.durationMs) }
@@ -917,6 +930,8 @@ function reduceOneActivityInternal(
       ...(event.model || event.runtimeSelection?.model ? { model: event.model || event.runtimeSelection?.model } : existing?.model ? { model: existing.model } : {}),
       ...(event.agentName?.trim() ? { agentName: event.agentName.trim() } : existing?.agentName ? { agentName: existing.agentName } : {}),
       ...(event.role?.trim() ? { role: event.role.trim() } : {}),
+      // The offset is where the call began: a completion arrives later, with a longer answer behind it, and never moves the row.
+      ...(validTextAt(existing?.textAt) ? { textAt: existing.textAt } : validTextAt(event.textAt) ? { textAt: event.textAt } : {}),
       // A completion event often repeats the tool without its arguments. A
       // spread copies `args: undefined` over the start event's real args and
       // the live row loses its command until the ledger replays it — keep
@@ -1417,6 +1432,7 @@ function replayLedger(
           ...(oneArtifacts ? { oneArtifacts } : {}),
           ...(delegateTo ? { delegateTo } : {}),
           ...(agentMessage ? { agentMessage } : {}),
+          ...(validTextAt(Number(payload.textAt)) && payload.textAt != null ? { textAt: Number(payload.textAt) } : {}),
         }, row.ts);
         continue;
       }
@@ -1465,6 +1481,7 @@ function replayLedger(
               : {}),
             ...(phase === "end" && reasoningText ? { text: reasoningText } : {}),
           },
+          ...(validTextAt(Number(payload.textAt)) && payload.textAt != null ? { textAt: Number(payload.textAt) } : {}),
         }, row.ts);
       }
       continue;

@@ -10092,6 +10092,9 @@ button[data-toggle-state="on"] {
    from its own composer (the source shows the same overlap on every OS). */
 .chat-input-shell[data-pane-composer="true"]:has(.chat-input-stop-button) .chat-input-send-button { right: 52px !important; }
 .chat-input-shell[data-pane-composer="true"]:has(.chat-input-stop-button) .chat-input-voice > * { right: 94px !important; }
+/* While a run goes the corner holds three buttons (mic 94, send 52, stop 10), but the chip row still kept only 80px clear, so the mic sat on
+   the permission chip. The row keeps 130px clear then. Attribute twice to beat Space.module.css's own padding. */
+.chat-input-shell[data-pane-composer="true"][data-pane-composer="true"]:has(.chat-input-stop-button) .chat-input-toolbar { padding-right: 130px !important; }
 /* The attribute twice: Space.module.css sets this padding with the same specificity and !important, so a tie went to whichever sheet came last (Windows 2.0.6: the placeholder still ran ~10px under the mic). */
 .chat-input-shell[data-pane-composer="true"]:has(.chat-input-stop-button) textarea[data-chat-input][data-chat-input] { padding-right: 134px !important; }
 /* Bottom-right corner, not the middle: in a narrow pane a long message fills the width and a centred button sat on its text. */
@@ -10735,3 +10738,76 @@ button[data-toggle-state="on"] {
 /* Chips carry words (무료 호출, 호출 전용 · 내려받기 불가), not code: the UI font, not the monospace one that spread Korean apart. */
 .rd .chip { font-family: inherit; }
 .sidenav-item, .sidenav-item:hover, .sidenav-item:focus-visible { text-decoration: none; }
+
+/* ── Claude's composer ─────────────────────────────────────
+   One rounded box in a single row: "+" at the left, the text, then stop / mic / send at the right. The model, effort and permission chips
+   are drawn in a quiet line UNDER the box, outside it, right-aligned (ChatInput portals them into .chat-input-chip-dock; their state and menus
+   stay where they were). A growing draft keeps "+" and the send buttons on the last line. A split-pane composer keeps its own layout. */
+.chat-input-shell:not([data-pane-composer="true"]) {
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: flex-end !important;
+  gap: 0 4px !important;
+  padding: 5px 10px 5px 8px !important;
+  border-radius: 23px !important;
+  min-height: 46px;
+  box-sizing: border-box;
+}
+/* Everything that is not part of the row (attachments, notices, the goal tab, errors) takes its own full line above it. */
+.chat-input-shell:not([data-pane-composer="true"]) > * { flex: 0 0 100%; order: -2; min-width: 0; }
+.chat-input-shell:not([data-pane-composer="true"]) > [data-chat-input],
+.chat-input-shell:not([data-pane-composer="true"]) > .chat-input-toolbar { order: 0; }
+.chat-input-shell:not([data-pane-composer="true"]) > textarea[data-chat-input] {
+  flex: 1 1 0;
+  order: 1;
+  align-self: center;
+  width: auto !important;
+  padding: 7px 4px !important;
+  min-height: 24px !important;
+}
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-toolbar,
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-tools-left,
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-tools-right { display: contents !important; }
+.chat-input-shell:not([data-pane-composer="true"]) [data-popover-trigger="plus"] { order: 0; flex: 0 0 auto; align-self: center; border: 0 !important; background: transparent !important; box-shadow: none !important; width: 34px !important; height: 34px !important; border-radius: 50% !important; }
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-stop-button { order: 2; flex: 0 0 auto; align-self: center; width: 34px !important; height: 34px !important; }
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-voice { order: 3; flex: 0 0 auto; align-self: center; display: inline-flex; }
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-voice button { width: 34px !important; height: 34px !important; }
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-hep-caret { order: 4; flex: 0 0 auto; align-self: center; }
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-send-button { order: 5; flex: 0 0 auto; align-self: center; width: 34px !important; height: 34px !important; box-shadow: none !important; }
+.chat-input-chip-dock {
+  width: min(100%, 740px);
+  margin: 6px auto 0;
+  padding: 0 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 14px;
+  color: var(--muted-deep);
+  font-size: 13px;
+}
+.chat-input-chip-dock:empty { display: none; }
+.chat-input-chip-dock button,
+.chat-input-chip-dock .chat-input-chip {
+  height: 26px !important;
+  min-width: 0;
+  padding: 0 2px !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--muted-deep) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  cursor: pointer;
+}
+.chat-input-chip-dock button:hover { color: var(--ink) !important; }
+.chat-input-chip-dock button svg { display: none; }
+.chat-input-chip-dock .chat-input-context-control { display: inline-flex; }
+
+/* The dock reads model, then permission, then the context meter (Claude: "Opus 5.5 중간   권한 무시   ○"). */
+.chat-input-chip-dock > [data-popover-trigger="permission"] { order: 2; }
+.chat-input-chip-dock > .chat-input-context-control { order: 3; }
+/* Claude's stop mark is a plain dark square with no button chrome. */
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-stop-button { border: 0 !important; background: transparent !important; box-shadow: none !important; }
+.chat-input-shell:not([data-pane-composer="true"]) .chat-input-stop-button > span { background: currentColor; border-radius: 2.5px !important; }

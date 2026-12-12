@@ -1,4 +1,5 @@
 import { isAutoMessageGoalId } from "../../shared/auto-goal";
+import { ownerRoomLocale } from "./owner-room-locale";
 import { isLeadRoomChat, isMarkedLeadRoom, roomOwnerPermission, routeLeadRoomOwnerMessage, routeLeadRoomPeerMessage } from "../one/room-lead-runtime";
 import { assertAgentChatWritable } from "../one/personal-agent-rooms";
 import { generatedVideoAccountKey } from "./generated-video-receipts";
@@ -533,6 +534,17 @@ function noProjectSessionFolder(chat: { id: string; projectId?: string | null; a
 function nextObservableSequence(record: RunRecord): number {
   record.observableStepSequence += 1;
   return record.observableStepSequence;
+}
+
+/**
+ * Where in the run's streamed answer a main-agent work event happened: `partialText.length` at the moment the event arrives. Every
+ * runtime flushes its pending answer text before it reports a tool call (codex `emitPartial(true)`, claude-code `emitPartial(true)`),
+ * so the length already counts the sentence the model wrote just before the call. The renderer cuts the saved answer at these offsets
+ * to interleave progress sentences and work groups (OneActivityItem.textAt). Teammate events (agentId) keep their own stream and carry none.
+ */
+function stampTextAt(record: Pick<RunRecord, "partialText">, event: McpInvocationEvent): McpInvocationEvent {
+  if (event.agentId || (event.kind !== "tool-use" && event.kind !== "reasoning")) return event;
+  return { ...event, textAt: record.partialText.length };
 }
 
 /**
@@ -3977,6 +3989,7 @@ export class InvocationService {
     } else if (deferredRelays) oneProfileContext = [oneProfileContext, deferredRelays.block].filter(Boolean).join("\n\n");
     const runReq: OneInvocationRequest = {
       ...invocationRequest,
+      locale: ownerRoomLocale(invocationRequest),
       runId,
       // The resident judge decides "conversation vs task" by meaning: the async
       // invoke paths warm the judgment cache (prejudgeOneRequestIntent) and this
@@ -5571,11 +5584,11 @@ export class InvocationService {
         }
 
         const observableStepSequence = nextObservableSequence(record);
-        event = {
+        event = stampTextAt(record, {
           ...event,
           sequence: observableStepSequence,
           observedAt: new Date().toISOString(),
-        };
+        });
         const durableTextForVerification = event.durableTextForVerification;
         const durableMessageId = event.durableAssistantMessageIdForVerification;
         if (!event.agentId && (durableMessageId || (event.kind === "partial" && event.durableMessageId))) {
@@ -6452,13 +6465,24 @@ export class InvocationService {
           terminalObserved = true;
           taskMaterialized = Boolean(canonicalTask);
           persistRecoverableAssistantPartial();
-          const message = !automaticResume ? (pickLocale(runReq) === "ko"
-            ? "로그인이 필요해 이 작업을 기다리고 있어요. 로그인 후 원래 작업 화면에서 계속해 주세요."
-            : "This task is waiting for sign-in. After login, continue from the original task surface.") : pickLocale(runReq) === "ko"
-            ? "로그인이 필요해 이 작업을 기다리고 있어요. 로그인 확인 후 남은 단계를 이어갑니다."
-            : "This task is waiting for sign-in. After login is verified, the remaining steps can continue.";
+          // Which sign-in: the site the browser met the wall on (its own login-recovery record of this run), never a guess.
+          // Without it the user read "waiting for sign-in" as their AI account.
+          let loginSite: string | null = null;
+          try {
+            const row = getDb().prepare("SELECT json_extract(payload_json,'$.site') AS site FROM run_events WHERE run_id=? AND kind='browser_login_recovery' ORDER BY seq DESC LIMIT 1")
+              .get(runId) as { site?: unknown } | undefined;
+            loginSite = typeof row?.site === "string" && /^[a-z0-9.-]{1,253}$/i.test(row.site) ? row.site : null;
+          } catch { loginSite = null; }
+          const ko = pickLocale(runReq) === "ko";
+          const what = loginSite ? (ko ? `브라우저에서 ${loginSite} 로그인이 필요해` : `The browser needs a sign-in to ${loginSite}, so`) : (ko ? "로그인이 필요해" : "A sign-in is needed, so");
+          const message = !automaticResume ? (ko
+            ? `${what} 이 작업을 기다리고 있어요. 로그인 후 원래 작업 화면에서 계속해 주세요.`
+            : `${what} this task is waiting. After login, continue from the original task surface.`) : ko
+            ? `${what} 이 작업을 기다리고 있어요. 로그인이 확인되면 남은 단계를 이어갑니다.`
+            : `${what} this task is waiting. After login is verified, the remaining steps can continue.`;
           appendChatMessage(chat.id, "assistant", message, { hostNotice: { purpose: "host-status", runId, status: "needs-owner" } });
-          this.publishRunEvent(record, { runId, chatId: chat.id, event: { kind: "notice", notice: { code: "browser-login-wait", level: "info", message } } });
+          // The bubble above is the one line the user reads; a notice event with the same sentence showed on the phone as a
+          // second copy right under it. Nothing reads this notice's code, so it is not published.
           if (handle.runtimeQuiesced && automaticResume) record.browserLoginWait.unsubscribe = handle.onRestored(() => {
             void Promise.resolve(record.completion).then(() => record.mainLifetime
               ? record.mainLifetime.afterSettled(() => this.resumeParkedBrowserLoginWait(runId))
@@ -9003,13 +9027,13 @@ export class InvocationService {
       signalAborted: record.controller.signal.aborted,
       abortReason: record.controller.signal.reason,
     }) : null;
-    const event: McpInvocationEvent = {
+    const event: McpInvocationEvent = stampTextAt(record, {
       ...input,
       ...(input.kind === "error" && input.error && disposition?.errorCode
         ? { error: { ...input.error, code: disposition.errorCode } } : {}),
       sequence: nextObservableSequence(record),
       observedAt: new Date().toISOString(),
-    };
+    });
     recordMcpInvocationEvent(runId, record.request, event, { requireDurable: true, hostControl });
     if (disposition) {
       recordRunEvent({ runId, chatId: record.chatId, agentId: record.actualAgentId,
