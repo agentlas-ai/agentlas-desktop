@@ -306,7 +306,7 @@ export function convertLegacyStructure(id: string, type: LegacyStructureType, de
 export async function deleteLegacyStructure(id: string, type: LegacyStructureType): Promise<LegacyDeleteResult> {
   const plan = planFor(type, id);
   const agents = readAgents();
-  const { captureAgentRemovalContext, finishAgentRemoval } = await import("../harness/settings-agent-ops");
+  const { captureAgentRemovalContext, finishAgentRemovals } = await import("../harness/settings-agent-ops");
   const { uninstallAgent } = await import("../mcp/registry");
   const { removeFirmFromRoster } = await import("../store/firms");
 
@@ -319,7 +319,8 @@ export async function deleteLegacyStructure(id: string, type: LegacyStructureTyp
   const removable = [...ownedIds].filter((agentId) => { const agent = agents.get(agentId); return Boolean(agent) && agent!.builtin !== 1; });
 
   // Each one is read BEFORE its rows go, then goes through the same follow-up as a single agent (memory, checkpoints, model assignment, rooms, folder rule).
-  const contexts = (await Promise.all(removable.map((agentId) => captureAgentRemovalContext(agentId)))).filter((ctx): ctx is NonNullable<typeof ctx> => Boolean(ctx));
+  const contexts: Array<NonNullable<Awaited<ReturnType<typeof captureAgentRemovalContext>>>> = [];
+  for (const agentId of removable) { const ctx = await captureAgentRemovalContext(agentId); if (ctx) contexts.push(ctx); }
   const removed = new Set<string>();
   const retained: string[] = [];
   if (plan.type === "firm") {
@@ -333,7 +334,7 @@ export async function deleteLegacyStructure(id: string, type: LegacyStructureTyp
   for (const agentId of rest) {
     try { uninstallAgent(agentId); removed.add(agentId); } catch { retained.push(agentId); } // a member shared with another installed firm stays
   }
-  const finished = await Promise.all(contexts.filter((ctx) => removed.has(ctx.id)).map((ctx) => finishAgentRemoval(ctx, { removeSource: true })));
+  const finished = await finishAgentRemovals(contexts.filter((ctx) => removed.has(ctx.id)), { removeSource: true });
   const decisions = readDecisions();
   decisions[keyOf(plan.type, plan.id)] = { type: plan.type, outcome: "deleted", at: new Date().toISOString() };
   setMeta(DECISIONS_KEY, JSON.stringify(decisions));

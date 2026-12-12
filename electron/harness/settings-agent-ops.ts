@@ -254,6 +254,26 @@ export async function finishAgentRemoval(ctx: AgentRemovalContext, options?: Age
 }
 
 /**
+ * The follow-up for many removed agents at once (a team's members, old pre-2.0 structures). Each finishAgentRemoval starts an engine child
+ * process and writes the memory root; starting them all together froze the app when a structure had dozens of members.
+ * At most `limit` run at a time, and the event loop gets a turn between them. Results keep the input order.
+ */
+export const AGENT_REMOVAL_CONCURRENCY = 2;
+export async function finishAgentRemovals(contexts: readonly AgentRemovalContext[], options?: AgentUninstallOptions, limit = AGENT_REMOVAL_CONCURRENCY): Promise<Array<Awaited<ReturnType<typeof finishAgentRemoval>>>> {
+  const results: Array<Awaited<ReturnType<typeof finishAgentRemoval>>> = new Array(contexts.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < contexts.length) {
+      const index = next++;
+      results[index] = await finishAgentRemoval(contexts[index], options);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, contexts.length)) }, lane));
+  return results;
+}
+
+/**
  * The folder half of an agent removal. Always: the account's memory store inside the folder goes (the engine does the same when it answers; deleting a file twice is nothing), the account's copies kept in
  * `.agentlas-local/absorbed-*` go (the engine does not know them and the folder merge would revive them — #2), then the folder rule below (app-made folders to the OS Trash, an owner's
  * registered folder only loses this agent's marker). When the engine did not finish (`engine` is anything but `forgotten`) the desktop also empties the root's rows and turn records of the agent itself.

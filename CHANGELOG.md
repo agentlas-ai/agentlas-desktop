@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.28 — 2026-12-12
+
+- Old team structures: deleting several pre-2.0 teams at once no longer freezes the app. Members are cleaned up two at a time, and the window stays responsive while it works.
+- Dashboard: "Waiting for you" moves to the bottom of the page at full width, so usage is visible first. Each question is one short line with where it came from, how long it has waited and a small Respond button.
+- Engine: the app ships Agentlas OS 1.2.102.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.27 — 2026-12-12
 
 - Group rooms: a big request becomes a goal with a plan the lead splits into tasks for the members. The members work in rounds, post progress and hand work to each other in the room while they work, keep going without being pushed, and pick up again after the app restarts. A message to the whole room ("everyone") gets an answer from every member.

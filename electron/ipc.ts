@@ -4217,15 +4217,15 @@ export function registerIpcHandlers(): void {
     const memberIds = [...new Set([firm.ceoAgentId, ...firm.orgChart.map((node) => node.agentId)].filter(Boolean))];
     // Each member is read BEFORE the rows go, then goes through the same follow-up as a single agent (memory, checkpoints, model
     // assignment, group rooms, the folder rule) — a team's members are agents like any other.
-    const { captureAgentRemovalContext, finishAgentRemoval } = await import("./harness/settings-agent-ops");
+    const { captureAgentRemovalContext, finishAgentRemovals } = await import("./harness/settings-agent-ops");
     const contexts = options?.removeMembers ? await Promise.all(memberIds.map((agentId) => captureAgentRemovalContext(agentId))) : [];
     const result = options?.removeMembers
       ? removeFirmFromRoster(id)
       : (uninstallFirm(id), { removedAgentIds: [], retainedAgentIds: [] });
     let sourceMovedToTrash = false;
     const removed = new Set(result.removedAgentIds);
-    const finished = await Promise.all(contexts.filter((ctx): ctx is NonNullable<typeof ctx> => Boolean(ctx) && removed.has(ctx!.id))
-      .map((ctx) => finishAgentRemoval(ctx, { removeSource: Boolean(options?.removeSource) })));
+    const finished = await finishAgentRemovals(contexts.filter((ctx): ctx is NonNullable<typeof ctx> => Boolean(ctx) && removed.has(ctx!.id)),
+      { removeSource: Boolean(options?.removeSource) });
     sourceMovedToTrash = finished.length > 0 && finished.every((entry) => entry.sourceMovedToTrash);
     return {
       removed: true,

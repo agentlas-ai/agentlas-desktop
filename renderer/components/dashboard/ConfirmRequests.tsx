@@ -92,28 +92,18 @@ export function ConfirmRequests() {
           <button type="button" onClick={() => void load()} className={s.open}>{pick(ko, COPY.retry)}</button>
         </div>
       )}
+      {/* One line per question: the question cut to one line, then where it came from and how long it has waited, then a small Respond.
+          The full question and who asks sit in the row's tooltip; the answer itself happens in the chat. */}
       {(items ?? []).map((it) => (
-        <div key={it.chatId} className={s.inboxRow} data-pending-chat-id={it.chatId}>
+        <div key={it.chatId} className={s.inboxRow} data-pending-chat-id={it.chatId}
+          title={`${it.question}\n${pick(ko, COPY.requester)}: ${it.requesterLabel} · ${pick(ko, COPY.notAuthorized)}`}>
           <div className={s.inboxCopy}>
-            <div>{it.question}</div>
-            <small>
+            <span className={s.inboxQuestion}>{it.question}</span>
+            <small className={s.inboxMeta}>
               {confirmationKindLabel(it.question, ko)}
               {it.chatTitle || pick(ko, COPY.chat)}
-              {it.optionCount > 0 ? ` · ${it.optionCount}${ko ? "개 선택지" : " options"}` : ""}
-              {it.createdAt ? ` · ${stallLabel(it.createdAt, ko)}` : ""}
             </small>
-            {/* The four lines that used to sit open under every question (who asks, that it is not authorized, the action the question already says, that scope and credit are
-                undeclared, when) are one fold: the row is the question, the chat it came from and how long it has waited. */}
-            <details className={s.detail}>
-              <summary>{ko ? "자세히" : "Details"}</summary>
-              <span>{pick(ko, COPY.requester)}: {it.requesterLabel} · {pick(ko, COPY.notAuthorized)}</span>
-              <span>{pick(ko, COPY.scopeUndeclared)}</span>
-              {it.createdAt && (
-                <time dateTime={it.createdAt}>
-                  {pick(ko, COPY.requested)}: {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(it.createdAt))}
-                </time>
-              )}
-            </details>
+            {it.createdAt && <small className={s.inboxAge}>{stallLabel(it.createdAt, ko)}</small>}
           </div>
           <button type="button" onClick={() => void openConfirmation(it)} className={s.open}>{ko ? "답하기" : "Respond"}</button>
         </div>
@@ -121,8 +111,8 @@ export function ConfirmRequests() {
       {extra.map((entry, index) => (
         <div key={`${entry.chatId ?? entry.href ?? "orphan"}:${index}`} className={s.inboxRow} data-pending-entry="true">
           <div className={s.inboxCopy}>
-            <div>{entry.label || pick(ko, COPY.chat)}</div>
-            <small>{attentionLabel({ approvals: entry.approvals, results: 0 }, ko ? "ko" : "en")}</small>
+            <span className={s.inboxQuestion}>{entry.label || pick(ko, COPY.chat)}</span>
+            <small className={s.inboxMeta}>{attentionLabel({ approvals: entry.approvals, results: 0 }, ko ? "ko" : "en")}</small>
           </div>
           <button type="button" onClick={() => void openAttentionEntry(entry)} className={s.open}>{pick(ko, COPY.open)}</button>
         </div>

@@ -182,6 +182,7 @@ async function attemptPending(entry: PendingEntry): Promise<{ keep: PendingEntry
  * 지운 에이전트의 흔적을 정리한다. 던지지 않는다 — 삭제는 이미 끝났고, 못 끝낸 것은 목록에 남겨 다음 기회에 다시 한다.
  * `callOnly` : 허브에서 부르기만 한 에이전트(로컬 폴더·기억 없음).
  */
+let backgroundRetry: Promise<unknown> | null = null;
 export async function forgetAgentTraces(agentId: string, options: { callOnly?: boolean; aliases?: string[] } = {}): Promise<ForgetOutcome> {
   // 루트 이동 뒤 보존된 이전 루트에도 이 에이전트의 폴더 사본이 있다(Agentlas 2.0 #3): 새 쪽에서 지워진 에이전트의 옛 사본은 이 정리가 함께 지운다. 보존본이 없으면 저널 파일 하나를 읽고 끝난다.
   if (!options.callOnly) { try { await (await import("./root-move")).retireRetainedRootAfterErase(); } catch { /* 이 프로세스에는 에이전트 루트 모듈이 없다 */ } }
@@ -210,7 +211,10 @@ export async function forgetAgentTraces(agentId: string, options: { callOnly?: b
     });
   }
   // 다음 삭제는 신호다: 이전에 끝내지 못한 다른 에이전트도 한 번 더 시도한다(삭제 응답은 기다리지 않는다).
-  void retryPendingAgentForgets({ except: agentId }).catch(() => undefined);
+  // 여러 명을 한꺼번에 지울 때(옛 팀 하나에 수십 명) 삭제마다 재시도를 또 걸면 엔진 프로세스가 줄줄이 쌓인다 — 이미 돌고 있으면 그 한 번으로 충분하다.
+  if (!backgroundRetry) {
+    backgroundRetry = retryPendingAgentForgets({ except: agentId }).catch(() => undefined).finally(() => { backgroundRetry = null; });
+  }
   return { checkpointRows, engine: state, left, ...(leftReasons ? { leftReasons } : {}) };
 }
 
