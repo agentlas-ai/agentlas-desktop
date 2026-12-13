@@ -709,6 +709,8 @@
 }
 
 .workspace {
+  --one-composer-width: var(--chat-column-width, 740px);
+  --one-chat-inset: var(--chat-column-inset, 16px);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -950,6 +952,16 @@
   display: grid;
 }
 
+.activeTranscript {
+  container-type: inline-size;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--paper);
+}
+
 .scroll {
   width: 100%;
   flex: 1 1 0;
@@ -958,38 +970,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding: 56px 0 180px;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
   background: var(--paper);
-}
-
-.scrollToLatestButton {
-  position: absolute;
-  z-index: 28;
-  left: 50%;
-  bottom: calc(var(--one-composer-dock-height, 166px) + 12px);
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  transform: translateX(-50%);
-  border: 1px solid var(--paper-edge);
-  border-radius: 50%;
-  background: var(--paper-raised, var(--paper));
-  box-shadow: var(--shadow-2, 0 6px 18px rgba(15, 18, 20, .16));
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.scrollToLatestButton:hover,
-.scrollToLatestButton:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--paper-edge));
-  color: var(--accent-strong, var(--accent));
-}
-
-.scrollToLatestButton:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .homeContent,
@@ -1954,14 +1936,12 @@
 }
 
 .composerDock {
-  /* The composer, the strip above it and the words under it share the message column's 760px edges. */
-  --one-composer-width: 760px;
   box-sizing: border-box;
   position: relative;
   z-index: 30;
   flex: 0 0 auto;
   width: 100%;
-  padding: 12px 28px 16px;
+  padding: 12px var(--one-chat-inset) 16px;
   pointer-events: none;
   background: var(--paper);
   border-top: 1px solid var(--paper-edge);
@@ -2293,11 +2273,13 @@
 .composerPopover {
   position: fixed;
   z-index: 110;
-  left: var(--one-composer-popover-left, 24px);
-  bottom: var(--one-composer-popover-bottom, 156px);
-  width: var(--one-composer-popover-width, min(390px, calc(100vw - 48px)));
-  max-height: var(--one-composer-popover-max-height, min(420px, calc(100vh - 190px)));
-  overflow: hidden;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: min(540px, var(--menu-space-y, calc(100vh - 20px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--paper-edge);
   border-radius: 12px;
   background: var(--paper);
@@ -2312,16 +2294,14 @@
   grid-template-columns: 22px minmax(0, 1fr) auto;
 }
 .composerPopover[data-one-composer-popover="plus"] .composerPopoverList {
-  max-height: calc(var(--one-composer-popover-max-height, 540px) - 12px);
+  flex: none;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 .composerPopover[data-one-composer-popover="plus"] .composerPluginList {
   min-height: 0;
   flex: 0 1 auto;
 }
-.composerPopover[data-one-composer-popover="effort"] { max-height: min(var(--one-composer-popover-max-height, 360px), 360px); }
 
 .composerPopoverHeader {
   min-height: 43px;
@@ -2373,7 +2353,8 @@
   scrollbar-width: thin;
 }
 .composerPopoverScroll {
-  max-height: min(330px, calc(100vh - 285px));
+  min-height: 0;
+  flex: 1 1 auto;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px;
@@ -2519,10 +2500,8 @@
   scrollbar-width: none;
 }
 .composerTools::-webkit-scrollbar { display: none; }
-/* 접는 순서는 덜 중요한 것부터(Work 작성창과 같다) — 1 작업량 → 2 권한 → 3 모델 이름 → 4 여백·단추 폭 → 5 마지막 보루(칩 묶음만
-   옆으로 밀기). 글자를 접은 칩은 아이콘 하나가 되고, 이름은 aria-label·title 에 남는다. 폭 문턱(@container 500px)은 칩이 몇 개
-   켜졌는지, 모델 이름이 얼마나 긴지("Running … · Next request …") 몰라서 문턱 위에서 줄이 꺾였다 — 실제로 넘치는지를 잰다. */
-.composerTools[data-fit~="1"] .composerChip[data-one-composer-trigger="effort"],
+/* Hide the effort first, then collapse permission and model to their icons. */
+.composerTools[data-fit~="1"] .composerChip[data-one-composer-trigger="model"] small { display: none; }
 .composerTools[data-fit~="2"] .composerChip[data-one-composer-trigger="permission"],
 .composerTools[data-fit~="3"] .composerChip[data-one-composer-trigger="model"] {
   width: 34px;
@@ -2530,8 +2509,6 @@
   gap: 0;
   padding: 0;
 }
-.composerTools[data-fit~="1"] .composerChip[data-one-composer-trigger="effort"] span,
-.composerTools[data-fit~="1"] .composerChip[data-one-composer-trigger="effort"] > svg:last-child,
 .composerTools[data-fit~="2"] .composerChip[data-one-composer-trigger="permission"] span,
 .composerTools[data-fit~="2"] .composerChip[data-one-composer-trigger="permission"] > svg:last-child,
 .composerTools[data-fit~="3"] .composerChip[data-one-composer-trigger="model"] span,
@@ -3056,12 +3033,11 @@
   .briefingBody { font-size: 14px; }
   .taskHeader { margin-top: -38px; }
   .taskHeaderActions .ghostButton { display: none; }
-  .composerDock { padding: 14px 10px 12px; }
+  .composerDock { padding-block: 14px 12px; }
   .composer { min-height: 110px; border-radius: 18px; }
   .composerPopover {
-    max-height: min(62vh, 470px);
+    max-height: min(62vh, 470px, var(--menu-space-y, 100vh));
   }
-  .composerPopoverScroll { max-height: min(52vh, 380px); }
   .composerChip span { max-width: 108px; }
   .attachmentDropOverlay { bottom: 10px; width: calc(100% - 20px); }
   .messageBody { max-width: 94%; }
@@ -3541,7 +3517,7 @@
 /* Conversation fidelity: compact neutral bubbles with Markdown hierarchy
    preserved inside the bubble instead of one oversized document column. */
 .body[data-task-active="true"] .threadContent {
-  width: min(760px, calc(100% - 56px));
+  width: min(var(--one-composer-width), calc(100cqi - 2 * var(--one-chat-inset)));
   padding-top: 82px;
 }
 
@@ -3550,7 +3526,7 @@
 }
 
 .body[data-task-active="true"] .messageBody {
-  max-width: min(640px, 88%);
+  max-width: 100%;
   font-size: 13.5px;
   line-height: 1.58;
 }
@@ -3776,8 +3752,7 @@
   .homeChatHeader { padding-left: 112px; }
   .homeChatHeader small,
   .homeChatHeader > button span { display: none; }
-  .body[data-task-active="true"] .threadContent { width: calc(100% - 28px); padding-top: 76px; }
-  .body[data-task-active="true"] .messageBody { max-width: 94%; }
+  .body[data-task-active="true"] .threadContent { padding-top: 76px; }
   .message[data-role="assistant"] {
     grid-template-columns: 32px minmax(0, 1fr);
     column-gap: 8px;
@@ -3974,12 +3949,6 @@
 .splitStage[data-panes="4"] {
   grid-template-columns: var(--split-col) 1fr;
   grid-template-rows: var(--split-row) 1fr;
-}
-
-.splitStage[data-split="true"] > .scroll {
-  min-width: 0;
-  min-height: 0;
-  height: auto;
 }
 
 /* 모서리 손잡이 — 네 칸이 만나는 점. 끌면 가로·세로 비율이 함께 움직인다. */
@@ -4812,26 +4781,25 @@
 .shell[data-embed="true"] .windowBar:not(:has(small[data-one-session-unavailable], small[data-one-dissolved-badge], small[data-one-empty-seat-badge])) { display: none; }
 .shell[data-embed="true"] .windowBar { min-height: 0; height: auto; padding-block: 6px; }
 .shell[data-embed="true"] .composer {
-  --pane-meta-h: 28px; --pane-gap: 8px; --pane-pill-h: 44px;
-  --pane-btn-bottom: calc(var(--pane-meta-h) + var(--pane-gap) + (var(--pane-pill-h) - 30px) / 2);
-  position: relative; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
-  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto var(--pane-meta-h); grid-template-areas: "input" "tools"; row-gap: var(--pane-gap);
+  position: relative; min-height: 0; border: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(32px, auto);
+  grid-template-areas: "input input" "tools actions";
+  gap: 2px 4px;
 }
-.shell[data-embed="true"] .composer textarea {
-  box-sizing: border-box; min-height: var(--pane-pill-h); padding: 11px 92px 11px 48px; border-radius: 24px; background: var(--paper);
-  --pill-rest: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, var(--paper-edge)); box-shadow: var(--pill-rest), 0 8px 24px rgba(15, 18, 20, 0.07), 0 1px 2px rgba(15, 18, 20, 0.05);
+.shell[data-embed="true"] .composer textarea { box-sizing: border-box; }
+.shell[data-embed="true"] .composerTools { justify-content: flex-start; gap: 4px; }
+.shell[data-embed="true"] .attachmentButton[data-one-composer-trigger="plus"] {
+  margin-right: auto; width: 30px; min-width: 30px; min-height: 30px; height: 30px;
 }
-.shell[data-embed="true"] .composer textarea:focus { box-shadow: var(--pill-rest), 0 12px 32px rgba(15, 18, 20, 0.1); }
-.shell[data-embed="true"] .composerTools { justify-content: flex-end; gap: 10px; min-height: var(--pane-meta-h); }
-.shell[data-embed="true"] .attachmentButton[data-one-composer-trigger="plus"] { position: absolute; left: 10px; bottom: var(--pane-btn-bottom); width: 30px; min-width: 30px; min-height: 30px; height: 30px; z-index: 1; }
-.shell[data-embed="true"] .composerActions { position: absolute; right: 10px; bottom: var(--pane-btn-bottom); z-index: 1; }
-.shell[data-embed="true"] .composerChip[data-one-composer-trigger] { min-height: 26px; height: 26px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; font-weight: 500; gap: 4px; }
-.shell[data-embed="true"] .composerChip[data-one-composer-trigger] > svg { display: none; }
+.shell[data-embed="true"] .composerActions { align-self: center; }
+.shell[data-embed="true"] .composerChip[data-one-composer-trigger]:not(:where([data-one-composer-trigger="model"])) { min-height: 26px; height: 26px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; font-weight: 500; gap: 4px; }
+.shell[data-embed="true"] .composerChip[data-one-composer-trigger]:not(:where([data-one-composer-trigger="model"])) > svg { display: none; }
 /* The picture's composer has the three words under the pill and nothing after them: the bolt and layers icons of the full One view are not drawn in a pane (workspace-v3-two). */
 .shell[data-embed="true"] .composerQuickMode { display: none; }
 .shell[data-embed="true"] .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.shell[data-embed="true"] .composerChip[data-one-composer-trigger]:hover,
-.shell[data-embed="true"] .composerChip[data-one-composer-trigger][aria-expanded="true"] { background: var(--paper-3); color: var(--ink); }
+.shell[data-embed="true"] .composerChip[data-one-composer-trigger]:not(:where([data-one-composer-trigger="model"])):hover,
+.shell[data-embed="true"] .composerChip[data-one-composer-trigger]:not(:where([data-one-composer-trigger="model"]))[aria-expanded="true"] { background: var(--paper-3); color: var(--ink); }
 
 /* The strip above a room's composer: same width and side edges as the composer, spaced like the pill under it, Stop at the far end. */
 .splitPaneNote[data-room-pane-working] {
@@ -4849,9 +4817,6 @@
   pointer-events: auto;
 }
 .splitPaneNote[data-room-pane-working] .splitPaneRailToggle { margin-left: auto; }
-/* Model, effort and permission words under the pill end where the pill's rounded end does, not at its very edge. */
-.shell[data-embed="true"] .composerTools { padding-inline: 12px; }
-
 /* Who is doing what: one line per working member under the strip, on the strip's own edges. */
 .splitPaneLines {
   box-sizing: border-box;
@@ -4923,8 +4888,6 @@
 
 /* Composer as one box (Claude / Codex): the text on top, a tool row inside the same box — "+" at the left, model and permission next to Send at the right. */
 .shell[data-embed="true"] .composer {
-  --pane-meta-h: 32px; --pane-gap: 2px;
-  --pane-btn-bottom: 8px;
   padding: 10px 10px 8px;
   border-radius: 20px;
   background: var(--paper);
@@ -4935,7 +4898,11 @@
 .shell[data-embed="true"] .composer textarea:focus {
   min-height: 28px; padding: 4px 6px; border-radius: 0; background: transparent; box-shadow: none;
 }
-.shell[data-embed="true"] .composerTools { justify-content: flex-end; padding-inline: 40px 46px; }
-/* Running: the mic and the Stop button both sit at the right end, so the words keep clear of both. */
-.shell[data-embed="true"] .composer:has(.composerActions > :nth-child(2)) .composerTools { padding-right: 88px; }
+.composerTools .composerChip[data-one-composer-trigger] span { max-width: none; }
+.shell[data-embed="true"] .composerTools[data-fit~="2"] [data-one-composer-trigger="permission"],
+.shell[data-embed="true"] .composerTools[data-fit~="3"] [data-one-composer-trigger="model"] {
+  padding: 0; gap: 0; flex-basis: 30px;
+}
+.shell[data-embed="true"] .composerTools[data-fit~="2"] [data-one-composer-trigger="permission"] > svg:first-child,
+.shell[data-embed="true"] .composerTools[data-fit~="3"] [data-one-composer-trigger="model"] > svg:first-child { display: block; }
 .shell[data-embed="true"] .composerDock { border-top: 0; }

@@ -4,6 +4,7 @@ import { effortLabel, effortOptions } from "@/lib/effort-label";
 import { ipc, ipcEvents } from "@/lib/ipc";
 import { useT } from "@/lib/i18n";
 import { invalidateViewData, loadViewData, readViewData, writeViewData } from "@/lib/view-data-cache";
+import { API_GATEWAYS, isApiGatewayBackend } from "@shared/api-gateways";
 import type {
   RuntimeRole,
   RuntimeRolePoolState,
@@ -137,7 +138,8 @@ function selectionKey(selection: RuntimeSelection): string {
 
 function runtimeLabel(runtime: RuntimeStatus): string {
   if (runtime.kind === "byok") {
-    return `${BACKEND_LABEL[runtime.backend] ?? runtime.backend} API`;
+    const label = isApiGatewayBackend(runtime.backend) ? API_GATEWAYS[runtime.backend].label : BACKEND_LABEL[runtime.backend] ?? runtime.backend;
+    return `${label} API`;
   }
   // kind "acp" carries the agent's own name (RuntimeStatus.label).
   return runtime.label ?? RUNTIME_LABEL[runtime.kind] ?? runtime.kind;

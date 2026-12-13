@@ -3,6 +3,7 @@
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--rd-ink); font: inherit; }
 .list { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; }
 .row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink); text-align: left; cursor: pointer; font: inherit; }
+.row > [data-state] { grid-template-rows: minmax(0, 1fr); }
 .row:hover:not(:disabled) { background: var(--rd-surface-2); }
 .row[data-checked="true"] { background: var(--rd-surface-2); }
 .row:disabled { opacity: 0.5; cursor: default; }

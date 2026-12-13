@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentlasIpc, ChatContinuitySnapshot, ChatGoalContext, GoalResumeConfirmation, GoalResumeReview, GoalRuntimeSelectionReceipt } from "../../../shared/types";
 import { goalObjectiveDisplay, goalObjectiveText } from "../../../shared/auto-goal";
 import { confirmGoalResumeReview } from "../../../shared/goal-resume-review";
@@ -298,17 +298,7 @@ export function goalObservationFresh(view: Pick<GoalView, "observedAt" | "contex
   return Boolean(view.observedAt && view.context && view.errorKind !== "observation");
 }
 
-/** A queued Goal model change is visible until the durable handoff reports
- * `applied`, or the latest confirmed run already used the requested model. */
-export function goalModelChangePending(input: {
-  ongoing: boolean; handoff: GoalRuntimeSelectionReceipt | null; lastConfirmedModel?: string | null;
-}): boolean {
-  const { handoff } = input;
-  if (!input.ongoing || !handoff || handoff.state === "applied") return false;
-  return !(handoff.requested.model && input.lastConfirmedModel === handoff.requested.model);
-}
-
-export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStopped, lastConfirmedModel, helpContent, handoffRequestKey, registerRetryUnfinished }: {
+export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStopped, helpContent, handoffRequestKey, registerRetryUnfinished }: {
   chatId: string; locale: "ko" | "en"; isCurrent: () => boolean; onDeleted: () => void;
   /** Called after Main accepted pause or delete; directions queued behind the run were dropped with it. */
   onStopped?: () => void;
@@ -321,13 +311,10 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
 }) {
   const [view, setView] = useState<GoalView>({ goalId: null, context: null, continuity: null, handoff: null, observedAt: null, pending: null, error: null, errorKind: null, refreshing: false, review: null });
   const [helpOpen, setHelpOpen] = useState(false);
-  const [modelNoteOpen, setModelNoteOpen] = useState(false);
-  const modelChipRef = useRef<HTMLButtonElement>(null);
-  const modelNoteId = useId();
   const rootRef = useRef<HTMLElement>(null);
   const [helpPlacement, setHelpPlacement] = useState<"above" | "below">("above");
   useLayoutEffect(() => {
-    if (!helpOpen && !modelNoteOpen) return;
+    if (!helpOpen) return;
     const place = () => {
       const rect = rootRef.current?.getBoundingClientRect();
       if (rect) setHelpPlacement(rect.top < Math.min(360, window.innerHeight / 2) ? "below" : "above");
@@ -336,7 +323,7 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
-  }, [helpOpen, modelNoteOpen]);
+  }, [helpOpen]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const callbacks = useRef({ isCurrent, onDeleted, onStopped });
@@ -391,24 +378,10 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
     } });
   }, [chatId, view.goalId, registerRetryUnfinished]);
   // The composer's acknowledgement is not a Goal observation: re-read the
-  // durable handoff so the pending chip reflects Main, not the click.
+  // durable handoff when the selection changes.
   useEffect(() => {
     if (handoffRequestKey) void session.current?.refresh();
   }, [handoffRequestKey]);
-  useEffect(() => {
-    if (!modelNoteOpen) return;
-    const onPointer = (event: PointerEvent) => {
-      if (rootRef.current && event.target instanceof Node && !rootRef.current.contains(event.target)) setModelNoteOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setModelNoteOpen(false);
-      modelChipRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onPointer); document.removeEventListener("keydown", onKey); };
-  }, [modelNoteOpen]);
   useEffect(() => {
     if (view.review) setHelpOpen(false);
   }, [view.review?.version]);
@@ -514,8 +487,7 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
     : surface.state === "failed" ? (ko ? "실패" : "Failed")
     : surface.state === "cancelled" ? (ko ? "종료" : "Stopped")
     : (ko ? "상태 확인 중" : "Checking status");
-  const modelPending = goalModelChangePending({ ongoing, handoff: view.handoff, lastConfirmedModel });
-  const pendingModel = view.handoff?.requested.model ?? view.handoff?.requested.kind ?? null;
+
   const review = view.review;
   // Capture origin with the rendered review: a background refresh may clear the
   // live view before a click from that previous render reaches this callback.
@@ -544,15 +516,6 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
       <IconTarget size={13} />
       <strong>{ongoing ? (ko ? "지속 목표" : "Ongoing goal") : (ko ? "목표" : "Goal")}</strong>
       <span className={styles.label} title={label} role="status">{shortStatus}</span>
-      {modelPending && <button type="button" ref={modelChipRef} className={styles.modelChip} data-goal-model-pending="true"
-        aria-expanded={modelNoteOpen} aria-controls={modelNoteId} aria-describedby={modelNoteOpen ? modelNoteId : undefined}
-        aria-label={ko ? "모델 변경 대기 — 설명 보기" : "Model change pending: show details"}
-        onClick={() => { setHelpOpen(false); setModelNoteOpen((open) => !open); }}
-        onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) { setHelpOpen(false); setModelNoteOpen(true); } }}
-        onBlur={(event) => { if (!(event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget))) setModelNoteOpen(false); }}>
-        <span className={styles.modelSpinner} aria-hidden="true" />
-        <span className={styles.modelChipText}>{ko ? "모델 변경 대기" : "Model change pending"}</span>
-      </button>}
       {pausable && <button type="button" aria-label={ko ? "목표 일시정지" : "Pause goal"}
         onClick={() => { void session.current?.act("pause"); }}>{ko ? "일시정지" : "Pause"}</button>}
       {resumable && <button type="button" disabled={view.pending === "resume" || !view.context?.version}
@@ -567,7 +530,7 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
           : needsOngoingConfirmation && ongoing ? (ko ? "지속 목표 확인 후 재개" : "Confirm ongoing goal")
           : needsOngoingConfirmation ? (ko ? "목표 검토 후 재개" : "Review goal before resuming")
           : ko ? "재개" : "Resume"}</button>}
-      {/* 편집 = 오른쪽 "목표" 탭(목표 전용 패널, 오너 2026-09-28). 패널이 없는 화면에서만 예전 편집기. */}
+      {/* */}
       <button type="button" disabled={view.pending !== null} aria-label={ko ? "목표 편집" : "Edit goal"} data-goal-chip-edit="true"
         title={ko ? "목표 패널에서 편집" : "Edit in the goal panel"}
         onClick={() => { if (!requestGoalPanelOpen(chatId)) { setDraft(goalObjectiveText(view.context?.objective ?? "")); setEditing(true); } }}><IconEdit size={13} /></button>
@@ -575,18 +538,13 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
         title={ko ? "목표를 삭제합니다. 대화와 작업 파일은 유지됩니다" : "Delete the goal; keep the conversation and files"}
         onClick={() => { void session.current?.act("delete"); }}><IconTrash size={13} /></button>
       <button type="button" className={styles.helpButton} aria-label={ko ? "목표 상태 도움말" : "Goal status help"}
-        aria-haspopup="dialog" aria-expanded={helpOpen} onClick={() => { setModelNoteOpen(false); setHelpOpen((open) => !open); }}>?</button>
+        aria-haspopup="dialog" aria-expanded={helpOpen} onClick={() => { setHelpOpen((open) => !open); }}>?</button>
     </div>}
     {view.goalId && (() => {
       // When the host will next start a turn for this Goal and who asked for that time (wake-arbiter).
       const wake = goalNextWakeOf(view.context);
       return wake ? <p className={styles.nextWake} data-goal-next-wake={wake.requestedBy}>{goalNextWakeLabel(wake, locale)}</p> : null;
     })()}
-    {modelPending && modelNoteOpen && <div id={modelNoteId} className={styles.help} data-placement={helpPlacement} role="tooltip" data-goal-model-note="true">
-      <p><strong>{ko ? "모델 변경 대기 중" : "Model change pending"}</strong>{pendingModel ? ` · ${pendingModel}` : ""}</p>
-      <div className={styles.modelTimeline}><span>{ko ? "현재 실행" : "Current run"}<strong>{ko ? "기존 모델" : "Current model"}</strong></span><b aria-hidden="true">→</b><span>{ko ? "다음 안전한 실행" : "Next safe run"}<strong>{pendingModel || (ko ? "새 모델" : "New model")}</strong></span></div>
-      <details className={styles.helpMore}><summary>{ko ? "자동화 적용 범위" : "Automation scope"}</summary><p>{ko ? "이 목표가 만든 자동화도 다음 실행부터 적용됩니다. 직접 모델을 지정한 자동화는 유지됩니다." : "Automations created by this Goal follow from their next run. Explicit automation model choices stay unchanged."}</p></details>
-    </div>}
     {helpOpen && <div className={styles.help} data-placement={helpPlacement} role="dialog" data-goal-help="true" aria-label={ko ? "목표 상태 설명" : "Goal status explained"}>
       <p>{label}</p>
       <GoalPlanSummary plan={goalPlanOf(view.context)} locale={locale} />
@@ -598,8 +556,6 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
         <summary>{ko ? "자세히" : "More"}</summary>
         {view.continuity && <GoalStrategyStatus continuity={view.continuity} surface={surface} locale={locale} />}
         {helpContent}
-        {view.handoff && <p>{ko ? "다음 실행 모델" : "Next-run model"}: {view.handoff.effective?.model ?? view.handoff.requested.model ?? view.handoff.requested.kind}</p>}
-        {lastConfirmedModel && <p>{ko ? "최근 실행 모델" : "Last run model"}: {lastConfirmedModel}</p>}
       </details>
     </div>}
     {review && <div className={styles.review} role="region" data-goal-review={review.blocker ?? "ready"}

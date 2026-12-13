@@ -4,28 +4,23 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ipc, ipcEvents } from "@/lib/ipc";
 import { useRunningChats } from "@/lib/running-chats";
-import { navigate } from "@/lib/navigation";
 import { openProjectSettings } from "@/lib/project-settings";
 import { useAppUiPreference } from "@/lib/app-ui-preferences";
 import { useChatAttention } from "@/lib/attention";
 import { taskTitleForDisplay } from "@/lib/task-title";
 import { invalidateViewDataForStoreChange, loadViewData, readViewData } from "@/lib/view-data-cache";
 import {
-  activeChatIdOf, classifyStoreChange, COLLAPSE_BY_DEFAULT_ABOVE, groupHomeRows, homeBridge, homeRowHref, patchHomeRows, recallHomeSnapshot,
-  rememberHomeSnapshot, retryDelayMs, reuseRows, rowDisplayName, type HomeTreeParticipant, type HomeTreeRow,
+  activeChatIdOf, classifyStoreChange, COLLAPSE_BY_DEFAULT_ABOVE, groupHomeRows, homeBridge, patchHomeRows, recallHomeSnapshot,
+  rememberHomeSnapshot, retryDelayMs, reuseRows, rowDisplayName, type HomeTreeRow,
 } from "@/lib/home-tree";
 import type { Project } from "@/lib/types";
-import { requestHomeLines, lineFingerprint, useHomeLine } from "@/lib/home-lines";
-import { agentChatFaces, agentChatItem, memberChildren, menuTreeRows, type MenuTreeRow } from "@/lib/home-tree-adapter";
 import { confirmPopup, alertPopup } from "@/lib/popup";
 import { listCopy, listFailureText } from "@/lib/workspace-list-copy";
 import { requestNewChat } from "@/lib/new-chat-request";
-import type { OneOrgMember } from "@shared/one-org";
 import { AttentionDot } from "./AttentionDot";
 import { RenameChatDialog } from "./RenameChatDialog";
 import { NewAgentChatDialog } from "./NewAgentChatDialog";
-import { ConversationListButton, briefingSourceName } from "./one/ConversationListButton";
-import { OneSessionTree } from "./one/OneSessionTree";
+import { briefingSourceName } from "./one/ConversationListButton";
 import { IconArrowUp, IconChevronDown, IconChevronRight, IconEdit, IconFolder, IconInbox, IconPanelRight, IconPlus, IconSettings, IconTrash, IconUsers } from "./Icon";
 import { PinIcon } from "./space/PinIcon";
 import { SpaceMenu, type SpaceMenuItem } from "./space/SpaceMenu";
@@ -35,19 +30,15 @@ import { groupKeyOf, moveBefore, moveToTop, pruneListState, sortRowsForGroup, to
 import styles from "./HomeTree.module.css";
 
 /*
- * Home's left tree (Agentlas 2.0 an earlier change, F-D3): projects → Agent Chats / Work Sessions, then No Project (workspace-v3-two). A project row
- * is folder + name, "+" (a new chat in that project), settings, fold. AGENT CHATS rows are the One Session list's own rows
- * (ConversationListButton + OneSessionTree - overlapped faces, members behind the arrow) but name only: no date, no preview; a Work
- * session is a dot and its title, no runner name. The right-click menu is Open / Open in a new pane / Move to top / Pin / Rename / Delete.
- * It READS rows that already exist (Main's home:* channels); the only thing it can make is the one-to-one a clicked member opens
- * (home:openMember), in the room's own project. A row opens as a tab in Space.
+ * Each project has a single list. A room opens by chat id, just like a Work session.
+ * Members are shown in the pane header and do not create child conversations.
  *
  * Cost: one full read on mount; after that a store change that names an id re-reads only that id's row (home:rowsByIds),
  * coalesced for 120 ms and one request at a time. Changes without an id, and project / org changes, fold into one full read
  * at most every 2 s.
  */
 const GROUP_PAGE = 12;
-/** A read that has not answered by now is a failed read: one that never answers must not hold every later read behind it (a review F-D3). */
+/* */
 const READ_TIMEOUT_MS = 20_000;
 const PATCH_DELAY_MS = 120;
 const FULL_MIN_GAP_MS = 2_000;
@@ -231,7 +222,7 @@ const Row = memo(function Row({ row, running, locale, active, pinned, open, drop
         }
       }}
       onDragStart={(event) => handlers.onDragStart(row, event)} onDragOver={(event) => handlers.onDragOver(row, event)} onDrop={(event) => handlers.onDrop(row, event)}>
-      <span>{title}</span>
+      <span>{row.kind !== "work" ? <span className={styles.agentTag}>[Agents] </span> : null}{title}</span>
       {running ? <span role="img" aria-label={listCopy(locale).running} className={styles.running} /> : null}
       {pinned ? <span role="img" aria-label={copy.pinned} className={styles.pin}><PinIcon size={11} /></span> : null}
       <AttentionDot counts={counts} locale={locale} className="project-sidebar-task-dot" />
@@ -242,72 +233,17 @@ const Row = memo(function Row({ row, running, locale, active, pinned, open, drop
 interface ListContext {
   locale: Locale; activeId: string | null; running: ReadonlySet<string>; pinned: ReadonlySet<string>; openInSpace: ReadonlySet<string>;
   dropMark: { id: string; side: "before" | "after" } | null; handlers: RowHandlers;
-  org: ReadonlyMap<string, OneOrgMember> | null;
-  members: ReadonlyMap<string, HomeTreeParticipant[] | "loading" | "failed">;
-  onRoomOpenChange: (roomChatId: string, open: boolean) => void;
-  onOpenMember: (agentId: string, roomChatId: string) => void;
-  onRemove: (chatId: string) => Promise<void>;
 }
 
-/** One AGENT CHATS row: the One Session list's row, name only, plus what the menu adds (drag, right-click menu, pin mark). */
-const MenuChatRow = memo(function MenuChatRow({ treeRow, active, pinned, open, running, dropMark, ctx }: {
-  treeRow: MenuTreeRow; active: boolean; pinned: boolean; open: boolean; running: boolean; dropMark: "before" | "after" | null; ctx: ListContext;
-}) {
-  const { row } = treeRow;
-  const { locale, handlers, org } = ctx;
-  const ko = locale === "ko";
-  const line = useHomeLine(row.id);
-  const item = agentChatItem(row, line, listCopy(locale).newChat, locale);
-  const faces = agentChatFaces(row, line, org, locale);
-  return (
-    <ConversationListButton item={item} active={active} locale={locale} onOpen={() => handlers.onOpen(row)} onRemove={ctx.onRemove}
-      running={running} member={faces.member} groupMembers={faces.groupMembers} showOne={false} plain hideDelete
-      trailing={pinned ? <span role="img" aria-label={spaceCopy(locale).pinned} className={styles.pin}><PinIcon size={11} /></span> : undefined}
-      buttonProps={{
-        draggable: true,
-        "data-chat-id": row.id, "data-row-kind": row.kind,
-        "data-open": open ? "true" : undefined, "data-pinned": pinned ? "true" : undefined, "data-running": running ? "true" : undefined, "data-drop": dropMark ?? undefined,
-        onDragStart: (event) => handlers.onDragStart(row, event), onDragOver: (event) => handlers.onDragOver(row, event), onDrop: (event) => handlers.onDrop(row, event),
-        onContextMenu: (event) => { event.preventDefault(); handlers.onMenu(row, event.clientX, event.clientY, event.currentTarget); },
-        onKeyDown: (event) => {
-          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-            event.preventDefault();
-            const box = event.currentTarget.getBoundingClientRect();
-            handlers.onMenu(row, box.left + 24, box.bottom, event.currentTarget);
-          }
-        },
-      }} />
-  );
-});
-
-function GroupList({ label, rows, kind, ctx }: { label: string; rows: HomeTreeRow[]; kind: "agent" | "work"; ctx: ListContext }) {
+function GroupList({ label, rows, ctx }: { label: string; rows: HomeTreeRow[]; ctx: ListContext }) {
   const { locale } = ctx;
   const copy = listCopy(locale);
   const [shown, setShown] = useState(GROUP_PAGE);
   const visible = rows.slice(0, shown);
-  // The preview-less faces of the agent rows in view are read once per row state (lib/home-lines). A Work row draws nothing from a line any more
-  // (no runner name), so a Work group asks for none.
-  const visibleKey = kind === "agent" ? visible.map((row) => `${row.id}|${lineFingerprint(row)}`).join(";") : "";
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (kind === "agent") requestHomeLines(visible); }, [visibleKey]);
-  const treeRows = menuTreeRows(visible);
   if (!rows.length) return null;
-  const childrenFor = (roomChatId: string) => {
-    const list = ctx.members.get(roomChatId);
-    return list === undefined || list === "loading" ? "loading" as const : list === "failed" ? list : memberChildren(roomChatId, list, ctx.org, ctx.running.has(roomChatId), locale);
-  };
   return (
     <div role="group" aria-label={label}>
-      {/* The agent-chat rows carry their own marks ([Agent], faces): no "Agent chats" heading line above them. */}
-      {kind === "work" ? <div className={`project-sidebar-label ${styles.subLabel}`}><span>{label}</span></div> : null}
-      {kind === "agent" ? (
-        <div className={styles.agentRows} data-sidebar-rows="one">
-          <OneSessionTree rows={treeRows} taskforces={NO_TASKFORCES} runningChatIds={ctx.running} activeChatId={ctx.activeId} activeMemberAgentId={null} locale={locale}
-            onOpenMember={ctx.onOpenMember} childrenFor={childrenFor} onRoomOpenChange={ctx.onRoomOpenChange}
-            renderRow={(treeRow) => <MenuChatRow key={treeRow.key} treeRow={treeRow as MenuTreeRow} ctx={ctx} active={treeRow.row.id === ctx.activeId} pinned={ctx.pinned.has(treeRow.row.id)}
-              open={ctx.openInSpace.has(treeRow.row.id)} running={ctx.running.has(treeRow.row.id)} dropMark={ctx.dropMark?.id === treeRow.row.id ? ctx.dropMark.side : null} />} />
-        </div>
-      ) : visible.map((row) => (
+      {visible.map((row) => (
         <Row key={row.id} row={row} running={ctx.running.has(row.id)} locale={locale} active={row.id === ctx.activeId} pinned={ctx.pinned.has(row.id)} open={ctx.openInSpace.has(row.id)}
           dropMark={ctx.dropMark?.id === row.id ? ctx.dropMark.side : null} handlers={ctx.handlers} />
       ))}
@@ -318,7 +254,6 @@ function GroupList({ label, rows, kind, ctx }: { label: string; rows: HomeTreeRo
   );
 }
 
-const NO_TASKFORCES: readonly { chatId: string; memberAgentIds: string[] }[] = [];
 
 export function HomeTree({ locale }: { locale: Locale }) {
   const ko = locale === "ko";
@@ -329,12 +264,6 @@ export function HomeTree({ locale }: { locale: Locale }) {
   const { rows, truncated, failed, ready, projects, retrying, bridgeMissing, reload } = useHomeRows();
   const running = useRunningChats();
   const [collapsed, setCollapsed] = useAppUiPreference("projectCollapsed");
-  // Rooms that are open right now (OneSessionTree tells us), the members read for them, and the organisation that gives the member dots.
-  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set());
-  const [participants, setParticipants] = useState<ReadonlyMap<string, HomeTreeParticipant[] | "loading" | "failed">>(() => new Map());
-  const [org, setOrg] = useState<ReadonlyMap<string, OneOrgMember> | null>(null);
-  const [memberError, setMemberError] = useState<string | null>(null);
-  const loadedFor = useRef(new Map<string, string>());
   const spaceFocus = useFocusedSpaceChatId();
   // On Home the row that shows is the focused pane's chat; elsewhere the address says it.
   const activeId = pathname.replace(/\/+$/, "") === "/workspace" ? spaceFocus : activeChatIdOf(pathname, params);
@@ -346,7 +275,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
   const [menu, setMenu] = useState<{ x: number; y: number; row: HomeTreeRow; anchor: HTMLElement } | null>(null);
   const [renaming, setRenaming] = useState<{ chatId: string; current: string } | null>(null);
   // The agent-chat dialog (one agent = a one-to-one, two or more = a group room) for the project whose row asked; the only way a person makes a group room.
-  const [agentChatFor, setAgentChatFor] = useState<{ projectId: string; projectName: string } | null>(null);
+  const [agentChatFor, setAgentChatFor] = useState<{ projectId: string | null; projectName: string | null } | null>(null);
   const [dropMark, setDropMark] = useState<{ id: string; side: "before" | "after" } | null>(null);
   const dragRef = useRef<ChatDragPayload | null>(null);
   const groupIdsRef = useRef(new Map<string, string[]>());
@@ -357,7 +286,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
   const spaceRef = (row: HomeTreeRow) => ({ chatId: row.id, kind: (row.kind === "work" ? "work" : "room") as "work" | "room" });
   // A row opens in Space (a tab in the focused pane; one already open is only brought forward) - never a second copy.
   const onOpen = useCallback((row: HomeTreeRow) => { openChatInSpace(spaceRef(row), "replace-pane"); }, []);
-  const rowGroupKey = (row: HomeTreeRow) => groupKeyOf(projects.some((project) => project.id === row.projectId) ? row.projectId : null, row.kind);
+  const rowGroupKey = (row: HomeTreeRow) => groupKeyOf(projects.some((project) => project.id === row.projectId) ? row.projectId : null);
   const handlers = useMemo<RowHandlers>(() => ({
     onOpen,
     onMenu: (row, x, y, anchor) => setMenu({ x, y, row, anchor }),
@@ -415,62 +344,8 @@ export function HomeTree({ locale }: { locale: Locale }) {
     return () => { cancelled = true; };
   }, [rows, ready, failed, truncated, pinned, order]);
   const rowById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
-  const loadParticipants = useCallback((row: HomeTreeRow) => {
-    const bridge = homeBridge();
-    const stamp = `${row.updatedAt}:${row.memberCount}`;
-    if (!bridge || loadedFor.current.get(row.id) === stamp) return;
-    loadedFor.current.set(row.id, stamp);
-    setParticipants((previous) => new Map(previous).set(row.id, "loading"));
-    bridge.participants(row.id)
-      .then((list) => setParticipants((previous) => new Map(previous).set(row.id, list)))
-      .catch(() => { loadedFor.current.delete(row.id); setParticipants((previous) => new Map(previous).set(row.id, "failed")); });
-  }, []);
-  // A room that opens reads its members; one that closes forgets them (and its stamp), so a closed room costs nothing.
   const rowByIdRef = useRef(rowById);
   rowByIdRef.current = rowById;
-  const onRoomOpenChange = useCallback((roomChatId: string, open: boolean) => {
-    setOpenRows((previous) => {
-      if (previous.has(roomChatId) === open) return previous;
-      const next = new Set(previous);
-      if (open) next.add(roomChatId); else next.delete(roomChatId);
-      return next;
-    });
-    if (open) { const row = rowByIdRef.current.get(roomChatId); if (row) loadParticipants(row); return; }
-    loadedFor.current.delete(roomChatId);
-    setParticipants((previous) => { if (!previous.has(roomChatId)) return previous; const next = new Map(previous); next.delete(roomChatId); return next; });
-  }, [loadParticipants]);
-  // An open room whose member list changed reads again.
-  useEffect(() => {
-    for (const roomChatId of openRows) { const row = rowById.get(roomChatId); if (row?.kind === "group") loadParticipants(row); }
-  }, [rowById, openRows, loadParticipants]);
-  // The organisation (member dots) is read when the first room opens, and again on its own store signal - never on a timer.
-  const orgWanted = openRows.size > 0;
-  useEffect(() => {
-    if (!orgWanted) return;
-    const api = ipc();
-    if (!api?.oneOrg?.get) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const read = () => { api.oneOrg.get().then((state) => { if (!cancelled) setOrg(new Map(state.members.map((member) => [member.installedAgentId, member]))); }).catch(() => undefined); };
-    read();
-    const off = ipcEvents()?.onStoreChanged?.((change) => { if (change.entity === "one-org" && !timer) timer = setTimeout(() => { timer = null; read(); }, 500); });
-    return () => { cancelled = true; if (timer) clearTimeout(timer); off?.(); };
-  }, [orgWanted]);
-  // A member under an open room opens that member's one-to-one in the room's own project (Main finds it, or makes it).
-  // A refusal says so and reads the list again: the member list on screen was out of date.
-  const onOpenMember = useCallback((agentId: string, roomChatId: string) => {
-    setMemberError(null);
-    const bridge = homeBridge();
-    if (!bridge?.openMember) { setMemberError(copy.cannotOpenHere); return; }
-    bridge.openMember({ roomChatId, agentId })
-      .then((made) => openChatInSpace({ chatId: made.chatId, kind: "room" }, "replace-pane"))
-      .catch((cause) => {
-        const said = listFailureText(cause, locale);
-        setMemberError(`${said}${/[.!?。]$/.test(said) ? "" : "."} ${copy.memberOpenFailed}`);
-        loadedFor.current.delete(roomChatId);
-        reload();
-      });
-  }, [copy, locale, reload]);
   const onRemove = useCallback(async (chatId: string) => {
     const api = ipc();
     if (!api?.chats?.remove) return;
@@ -485,9 +360,9 @@ export function HomeTree({ locale }: { locale: Locale }) {
     try { await api.chats.remove(chatId); }
     catch (cause) { await alertPopup(listFailureText(cause, locale), { locale, tone: "warning" }); }
   }, [running, ko, locale, copy]);
+  const onRename = (row: HomeTreeRow) => setRenaming({ chatId: row.id, current: row.title.trim() === "New chat" ? "" : row.title.trim() });
   const listContext: ListContext = {
-    locale, activeId, running, pinned: pinnedSet, openInSpace: openSet, dropMark, handlers, org, members: participants,
-    onRoomOpenChange, onOpenMember, onRemove,
+    locale, activeId, running, pinned: pinnedSet, openInSpace: openSet, dropMark, handlers,
   };
 
   // Many projects start closed (design C §3.3); the project on screen and any the person opened or closed keep their state.
@@ -497,27 +372,20 @@ export function HomeTree({ locale }: { locale: Locale }) {
   const section = (projectId: string | null, group: (typeof groups)[number]) => {
     const key = projectId ?? NONE_KEY;
     const project = projectId ? projectById.get(projectId) : null;
-    const count = group.agentChats.length + group.workSessions.length;
+    const count = group.rows.length;
     if (projectId === null && count === 0) return null;
     // Projects and "No project" fold; a folded one shows only its row.
     const isCollapsed = isCollapsedKey(key);
-    const chatKey = groupKeyOf(projectId, "solo"), workKey = groupKeyOf(projectId, "work");
-    const agentChats = sortRowsForGroup(group.agentChats, pinned, order[chatKey]);
-    const workSessions = sortRowsForGroup(group.workSessions, pinned, order[workKey]);
-    groupIdsRef.current.set(chatKey, agentChats.map((row) => row.id));
-    groupIdsRef.current.set(workKey, workSessions.map((row) => row.id));
+    const projectKey = groupKeyOf(projectId);
+    const sorted = sortRowsForGroup(group.rows, pinned, order[projectKey]);
+    groupIdsRef.current.set(projectKey, sorted.map((row) => row.id));
     const name = project?.name ?? copy.noProject;
     const fold = count > 0 ? (
       <button type="button" className="project-sidebar-collapse" onClick={() => toggleCollapsed(key)} aria-expanded={!isCollapsed}
         aria-label={isCollapsed ? copy.expandFor(name) : copy.collapseFor(name)}>
         {isCollapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}</button>
     ) : null;
-    const lists = (
-      <>
-        <GroupList label={copy.agentChats} kind="agent" rows={agentChats} ctx={listContext} />
-        <GroupList label={copy.workSessions} kind="work" rows={workSessions} ctx={listContext} />
-      </>
-    );
+    const lists = <GroupList label={name} rows={sorted} ctx={listContext} />;
     if (projectId === null) {
       return (
         <div className="project-sidebar-project" key={key} data-home-project="none" data-unassigned-work="true">
@@ -534,7 +402,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
     return (
       <div className="project-sidebar-project" key={key} data-home-project={projectId}>
         <div className="project-sidebar-project-row" data-folded={isCollapsed ? "true" : undefined}>
-          {/* A project has no page of its own: its row folds the chats under it, or - with none yet - starts the first one in it. */}
+          {/* */}
           <button type="button" className="project-sidebar-project-link" data-home-project-link={projectId} title={name} aria-expanded={count > 0 ? !isCollapsed : undefined}
             onClick={() => { if (count > 0) toggleCollapsed(key); else requestNewChat({ projectId, projectName: name }); }}>
             <IconFolder size={15} /><span>{name}</span>
@@ -572,7 +440,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
     <>
       {menu ? <SpaceMenu x={menu.x} y={menu.y} label={copy.rowMenu} returnFocus={menu.anchor} onClose={() => setMenu(null)}
         items={rowMenuItems(menu.row, locale, pinnedSet.has(menu.row.id), rowGroupKey(menu.row), spaceRef(menu.row), onOpen, {
-          rename: () => setRenaming({ chatId: menu.row.id, current: menu.row.title.trim() === "New chat" ? "" : menu.row.title.trim() }),
+          rename: () => onRename(menu.row),
           remove: () => { void onRemove(menu.row.id); },
         })} /> : null}
       {renaming ? <RenameChatDialog chatId={renaming.chatId} current={renaming.current} locale={locale} onClose={() => setRenaming(null)} /> : null}
@@ -585,7 +453,6 @@ export function HomeTree({ locale }: { locale: Locale }) {
         {projectGroups.map((group) => section(group.projectId, group))}
         {section(null, noProject)}
         {truncated ? <div className={styles.note}>{copy.truncated}</div> : null}
-        {memberError ? <div className={styles.note} role="alert">{memberError}</div> : null}
         {note}
         {ready && !failed && projects.length === 0 && rows.length === 0
           ? <button type="button" className="project-sidebar-empty" onClick={() => openProjectSettings()}>{copy.emptyFirst}</button> : null}

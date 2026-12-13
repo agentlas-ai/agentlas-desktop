@@ -1,0 +1,85 @@
+.popup:global(.dashboard-runtime-model-picker-popover) {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--popup-card-bg);
+  border-radius: var(--popup-radius);
+  box-shadow: var(--popup-shadow);
+}
+
+.filters {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 4px 4px 8px;
+}
+
+.filters input,
+.filters select {
+  min-width: 0;
+  padding: 8px;
+  color: var(--dash-ink);
+  background: var(--paper);
+  border: 1px solid var(--paper-edge-strong);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.filters input { flex: 1; }
+.filters select { max-width: 44%; }
+
+.filters input:focus-visible,
+.filters select:focus-visible {
+  outline: 2px solid var(--dash-teal-2);
+  outline-offset: -2px;
+}
+
+.list:global(.dashboard-runtime-model-picker-list) {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.group + .group { margin-top: 5px; }
+
+.groupLabel {
+  padding: 6px 10px 4px;
+  color: var(--dash-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.option[data-active="true"] {
+  outline: 1px solid var(--dash-teal-2);
+  outline-offset: -1px;
+}
+
+.option .optionCopy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 6px;
+}
+
+.optionCopy strong { grid-column: 1; }
+.optionCopy em { grid-column: 2; grid-row: 1; }
+
+.option .optionCopy strong,
+.option .optionCopy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.option .optionCopy small {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-width: none;
+}
+
+.empty {
+  padding: 10px;
+  color: var(--dash-muted);
+  font-size: 12px;
+}

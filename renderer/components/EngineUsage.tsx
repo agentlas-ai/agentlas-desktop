@@ -3,7 +3,7 @@
 //     "42% · resets in 3h", or the state in words (Sign in again / Not set up / a usage error), and the one action (Sign in / Set up / Try again).
 //     A CLI that gives no usage numbers gets no bar: nothing is drawn that was not read.
 //   - Local models: one row (a loaded model, a detected local runtime, or Off / Set up).
-//   - API keys: the connected ones as rows ("Key billed"); the others behind "Show API keys".
+//   - API providers: the featured gateways and expandable direct connections.
 //   - AI credits (the same read as the sidebar balance) and the "Use automatically" switch (credits after a subscription limit).
 // Reads: usage on a signal (runtime change, a run settling, the window coming back), never an idle timer; credits and the local model on the same signals.
 "use client";
@@ -13,7 +13,7 @@ import { UsageMeter } from "@/components/usage/UsageMeter";
 import { ipc, ipcEvents } from "@/lib/ipc";
 import { useT } from "@/lib/i18n";
 import { navigate } from "@/lib/navigation";
-import { loadViewData, readViewData, writeViewData } from "@/lib/view-data-cache";
+import { invalidateViewData, loadViewData, readViewData, writeViewData } from "@/lib/view-data-cache";
 import { IconAlertTriangle, IconCircleDollar, IconCpu, IconKey, IconRefresh } from "@/components/Icon";
 import { COPY, pick } from "@/components/dashboard/dashboard-copy";
 import s from "@/components/dashboard/Dashboard.module.css";
@@ -22,6 +22,7 @@ import { RUNTIME_CHIPS, RuntimeConnectPopup, connectCopy, useRuntimeAuth, type R
 import { manualSetupFor, manualSetupShellLabel, manualSetupText, setupOsFromNavigator, type ManualSetupRuntime } from "@shared/runtime-manual-setup";
 import { engineConnection, type EngineConnectionState } from "@shared/runtime-connection";
 import { isPaidOverageUsageWindow, isSupportedProviderUsageWindow } from "@shared/runtime-quota";
+import { API_GATEWAYS, API_GATEWAY_BACKENDS, isApiGatewayBackend } from "@shared/api-gateways";
 import type { ByokBackend } from "@shared/models";
 import type {
   CliRuntimeVersionStatus,
@@ -42,6 +43,8 @@ const USAGE_STALE_MS = 15_000;
 // without a push unless the update succeeded. Only then the card looks again, this often and at most this many times.
 const UPDATE_FOLLOW_UP_MS = 15_000;
 const UPDATE_FOLLOW_UP_MAX = 20;
+const ACCOUNT_RUNTIMES = ["claude-code", "codex"] as const;
+type AccountRuntime = typeof ACCOUNT_RUNTIMES[number];
 type EngineAuth = "cli" | "apikey" | "local";
 interface EngineDef {
   id: string; // usage provider id와 일치(구독형)
@@ -67,6 +70,10 @@ interface EngineDef {
 }
 
 const ENGINES: EngineDef[] = [
+  ...API_GATEWAY_BACKENDS.map((backend): EngineDef => ({
+    id: backend, label: API_GATEWAYS[backend].label, auth: "apikey", apiBackend: backend,
+    keyEnv: API_GATEWAYS[backend].keyEnv, logoSrc: "/brand/agentlas-mark.png", logoAlt: "",
+  })),
   { id: "claude-code", label: "Claude Code", auth: "cli", cliKind: "claude-code", retryProviderId: "claude-code", logoSrc: "/brand/llm/claude.svg", logoAlt: "Claude" },
   { id: "codex", label: "Codex", auth: "cli", cliKind: "codex", retryProviderId: "codex", logoSrc: "/brand/llm/openai.svg", logoAlt: "OpenAI" },
   { id: "antigravity", label: "Antigravity", auth: "cli", cliKind: "antigravity", logoSrc: "/brand/llm/googlegemini.svg", logoAlt: "Antigravity" },
@@ -83,7 +90,6 @@ const ENGINES: EngineDef[] = [
   { id: "upstage-api", label: "(API) Upstage", auth: "apikey", apiBackend: "upstage", keyEnv: "UPSTAGE_API_KEY", logoSrc: "/brand/agentlas-mark.png", logoAlt: "Upstage" },
   { id: "custom-api", label: "(API) Custom", auth: "apikey", apiBackend: "custom", keyEnv: "CUSTOM_API_KEY", logoSrc: "/brand/agentlas-mark.png", logoAlt: "Custom API" },
   { id: "kimi", label: "Kimi Code", auth: "cli", cliKind: "kimi", logoSrc: "/brand/llm/kimi.svg", logoAlt: "Kimi Code" },
-  // 실행되는 런타임과 이 목록은 반드시 같아야 한다. cursor와
   // Copilot CLI는 실제로 실행되는데 여기 없어서 대시보드에서 연결할 길이 없었다.
   { id: "cursor", label: "Cursor", auth: "cli", detectKind: "cursor", manualSetup: "cursor", logoSrc: "/brand/llm/cursor.svg", logoAlt: "Cursor" },
   { id: "github-copilot-cli", label: "GitHub Copilot", auth: "cli", acpAgentId: "github-copilot-cli", manualSetup: "github-copilot-cli", logoSrc: "/brand/llm/githubcopilot.svg", logoAlt: "GitHub Copilot" },
@@ -107,7 +113,6 @@ function windowLabel(w: UsageWindow, ko: boolean): string {
 function formatReset(resetAt: number | null | undefined, ko: boolean): string {
   if (!resetAt) return "";
   const diff = resetAt - Date.now();
-  // Owner: "2% · 3m", "2% · 7d" — the unit letter is enough, no "resets in" words.
   // The Korean picture (desktop-impl-gaps-1-ko B) spells the unit: "3시간 뒤 초기화".
   if (diff <= 0) return ko ? "0분" : "0m";
   const mins = Math.round(diff / 60_000);
@@ -137,14 +142,36 @@ export function EngineUsage() {
     (readViewData<EnvVarMeta[]>("dashboard.env")?.value ?? []).filter((entry) => entry.hasValue).map((entry) => entry.key),
   ));
   const [busy, setBusy] = useState<string | null>(null);
-  const [connectSpec, setConnectSpec] = useState<RuntimeChipSpec | null>(null);
+  const [connect, setConnect] = useState<{ spec: RuntimeChipSpec; switchAccount: boolean } | null>(null);
   const { probes: runtimeAuth, refresh: refreshAuth } = useRuntimeAuth();
+  const [accounts, setAccounts] = useState<Partial<Record<AccountRuntime, string | null>>>({});
+  const accountRequests = useRef({ "claude-code": 0, codex: 0 });
+
+  const loadAccount = useCallback(async (kind: AccountRuntime, force = false) => {
+    const runtime = ipc()?.runtime;
+    if (!runtime?.accountIdentity) return;
+    const request = ++accountRequests.current[kind];
+    const result = await runtime.accountIdentity(kind, force).catch(() => null);
+    if (accountRequests.current[kind] !== request) return;
+    const identity = result?.state === "signed-in" ? result.identity : null;
+    setAccounts((previous) => ({ ...previous, [kind]: identity?.email || identity?.id || null }));
+  }, []);
+
+  const claudeAuthCheckedAt = runtimeAuth["claude-code"]?.checkedAt;
+  const codexAuthCheckedAt = runtimeAuth.codex?.checkedAt;
+  useEffect(() => { if (claudeAuthCheckedAt) void loadAccount("claude-code"); }, [claudeAuthCheckedAt, loadAccount]);
+  useEffect(() => { if (codexAuthCheckedAt) void loadAccount("codex"); }, [codexAuthCheckedAt, loadAccount]);
+  useEffect(() => {
+    const pending = accountRequests.current;
+    return () => { for (const kind of ACCOUNT_RUNTIMES) pending[kind]++; };
+  }, []);
   const [usageLoadError, setUsageLoadError] = useState(false);
   const [creditPreferencePending, setCreditPreferencePending] = useState(false);
   const [creditPreferenceError, setCreditPreferenceError] = useState(false);
   const [notice, setNotice] = useState<{ id: string; text: string; command?: string; commandLabel?: string; note?: string } | null>(null);
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [keyVal, setKeyVal] = useState("");
+  const [keyError, setKeyError] = useState(false);
   const usageRequestGen = useRef(0);
   const usageReadAt = useRef(0);
   const updateFollowUps = useRef(0);
@@ -174,25 +201,28 @@ export function EngineUsage() {
   }, []);
 
   const [connectionsLoadError, setConnectionsLoadError] = useState(false);
+  const connectionRequest = useRef(0);
 
   const loadConnections = useCallback(async (force = false) => {
     const api = ipc();
     if (!api) return;
+    const request = ++connectionRequest.current;
     try {
       const [rt, env] = await Promise.all([
         loadViewData("dashboard.runtimes", () => api.runtime.detect(force), { maxAgeMs: 300_000, force }),
         loadViewData("dashboard.env", () => api.env.list(), { maxAgeMs: 15_000, force }),
       ]);
+      if (connectionRequest.current !== request) return;
       setRuntimes(rt);
       setEnvKeys(new Set(env.filter((e: EnvVarMeta) => e.hasValue).map((e) => e.key)));
       setConnectionsLoadError(false);
     } catch {
       /*
        * ★조용히 삼키면 연결 목록이 통째로 사라진 채 아무 말이 없다
-       *   (읽기 실패 실측: 대시보드에서 "1/7 · 지휘" 가 소리 없이 없어졌다).
+       *   (읽기 실패 실측 2026-09-08: 대시보드에서 "1/7 · 지휘" 가 소리 없이 없어졌다).
        *   연결이 없는 것과 못 읽은 것은 사용자에게 완전히 다른 사실이다.
        */
-      setConnectionsLoadError(true);
+      if (connectionRequest.current === request) setConnectionsLoadError(true);
     }
   }, []);
 
@@ -275,8 +305,9 @@ export function EngineUsage() {
   // showing "limit reached" past the reset. A reset already in the past schedules nothing.
   useEffect(() => {
     const now = Date.now();
-    const resets = (snap?.providers ?? []).flatMap((provider) => provider.windows ?? [])
-      .map((usageWindow) => usageWindow.resetAt ?? 0).filter((at) => at > now);
+    const resets = (snap?.providers ?? []).flatMap((provider) => [
+      provider.nextResetAt ?? 0, ...provider.windows.map((usageWindow) => usageWindow.resetAt ?? 0),
+    ]).filter((at) => at > now);
     if (resets.length === 0) return;
     const wait = Math.min(Math.max(USAGE_STALE_MS, Math.min(...resets) - now + 5_000), 2_147_000_000);
     const timer = window.setTimeout(() => {
@@ -354,7 +385,7 @@ export function EngineUsage() {
     return !!e.keyEnv && envKeys.has(e.keyEnv);
   }
 
-  async function connectCli(e: EngineDef) {
+  async function connectCli(e: EngineDef, switchAccount = false) {
     const api = ipc();
     if (!api || busy) return;
     if (e.manualSetup) {
@@ -375,7 +406,7 @@ export function EngineUsage() {
     const spec = RUNTIME_CHIPS.find((chip) => chip.kind === e.cliKind);
     if (spec) {
       setNotice(null);
-      setConnectSpec(spec);
+      setConnect({ spec, switchAccount });
     }
   }
 
@@ -393,12 +424,15 @@ export function EngineUsage() {
     const api = ipc();
     if (!api || !e.keyEnv || !keyVal.trim() || busy) return;
     setBusy(e.id);
+    setKeyError(false);
     try {
       if (e.apiBackend) await api.secrets.saveApiKey(e.apiBackend, keyVal.trim());
       else await api.env.set(e.keyEnv, keyVal.trim());
       setKeyFor(null);
       setKeyVal("");
       await loadConnections(true);
+    } catch {
+      setKeyError(true);
     } finally {
       setBusy(null);
     }
@@ -428,7 +462,12 @@ export function EngineUsage() {
       }
       return ko ? "조회 실패" : "fetch failed";
     }
-    if (u?.status === "no_quota") return ko ? "연결됨 · 사용량 곧" : "connected · usage soon";
+    if (u?.status === "no_quota") {
+      const reset = u.nextResetAt && u.nextResetAt > Date.now() ? formatReset(u.nextResetAt, ko) : "";
+      return reset
+        ? ko ? `사용률 미제공 · ${reset} 뒤 초기화` : `No percentage · resets in ${reset}`
+        : ko ? "연결됨 · 사용률 미제공" : "Connected · no percentage reported";
+    }
     // 서버 리밋 조회가 잠시 막혀 로컬 로그로 표시 중(status=ok, error 마커) — 정직하게 알린다.
     if (u?.error === "local_estimate") return ko ? "연결됨 · 로컬 추정" : "connected · local estimate";
     if (u?.stale) {
@@ -457,6 +496,7 @@ export function EngineUsage() {
   }
 
   const [apiOpen, setApiOpen] = useState(false);
+  const [cliOpen, setCliOpen] = useState(false);
   const [localSnap, setLocalSnap] = useState<LocalModelHubSnapshot | null>(null);
   const [credits, setCredits] = useState<HubCreditBalance | null>(() => readViewData<HubCreditBalance>("shell.credit-balance")?.value ?? null);
   const [creditsFailed, setCreditsFailed] = useState(false);
@@ -488,10 +528,16 @@ export function EngineUsage() {
 
   const cliEngines = ENGINES.filter((e) => e.auth === "cli");
   const apiEngines = ENGINES.filter((e) => e.auth === "apikey");
-  const rowLabel = (e: EngineDef) => (e.auth === "apikey" ? `${e.label.replace(/^\(API\)\s*/, "")} API` : e.label);
+  const rowLabel = (e: EngineDef) => e.label.replace(/^\(API\)\s*/, "");
 
   const renderRow = (e: EngineDef) => {
     const u = usageFor(e.id);
+    const probeKind = e.cliKind ?? e.detectKind;
+    const probe = probeKind ? runtimeAuth[probeKind] : undefined;
+    const accountKind = probeKind === "claude-code" || probeKind === "codex" ? probeKind : null;
+    const account = probe?.state === "signed-in"
+      ? accountKind ? accounts[accountKind] : probe.account
+      : null;
     const visibleWindows = u?.windows.filter((window) => isSupportedProviderUsageWindow(window, e.id)) ?? [];
     const subscriptionWindows = visibleWindows.filter((window) => !isPaidOverageUsageWindow(window, e.id));
     const connected = isConnected(e);
@@ -517,36 +563,42 @@ export function EngineUsage() {
     else if (refused) mid = <span className={s.cstate} data-tone="warn" title={pick(ko, COPY.accessRefusedTip)}><IconAlertTriangle size={14} />{pick(ko, COPY.accessRefused)}</span>;
     else if (installedNotSignedIn) mid = <span className={s.cstate} data-tone="warn"><IconAlertTriangle size={14} />{pick(ko, conn === "unverified" ? COPY.statusUnknown : COPY.signInAgain)}</span>;
     else if (best) {
-      const pct = Math.max(0, Math.min(100, Math.round(best.usedPercent)));
-      // The one meter: the same bar, percent and tones as the sidebar. `usageText` is the row's own words beside it (a window's percent and reset).
+        // The one meter (R3-G3): the same bar, percent and tones as the sidebar. `usageText` is the row's own words beside it (a window's percent and reset).
       mid = <UsageMeter variant="row" ko={ko} percent={best.usedPercent} label={`${windowLabel(best, ko)} ${ko ? "남은 사용량" : "usage left"}`} detail={usageText(best)} className={s.cmid} numClassName={s.num} title={tipParts.join("\n")} />;
     } else if (connected) mid = <span className={s.cstate} title={tipParts.join(" · ")}>{statusText(e, u)}</span>;
     else mid = <span className={s.cstate}>{pick(ko, e.auth === "cli" ? COPY.notInstalled : COPY.notSetUp)}</span>;
+    const switchButton = accountKind && probe?.state === "signed-in" && ipc()?.runtime.accountIdentity ? (
+      <button type="button" className={s.cact} disabled={busy !== null || connect !== null}
+        aria-label={ko ? `${rowLabel(e)} 계정 전환` : `Switch ${rowLabel(e)} account`}
+        onClick={() => void connectCli(e, true)}>{pick(ko, COPY.switchAccount)}</button>
+    ) : null;
     const act = refused ? (
       <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => { setBusy(e.id); void loadConnections(true).finally(() => setBusy(null)); }}>{pick(ko, COPY.checkAgain)}</button>
     ) : retryableError ? (
       <span className={s.cacts}>
-        <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => { if (e.retryProviderId) void retryProviderUsage(e.retryProviderId); }}>{pick(ko, COPY.retry)}</button>
-        {e.auth === "cli" && <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => void connectCli(e)}>{busy === e.id ? pick(ko, COPY.connecting) : pick(ko, COPY.signIn)}</button>}
+        <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => { if (e.retryProviderId) void retryProviderUsage(e.retryProviderId); else void loadUsage(true); }}>{pick(ko, COPY.retry)}</button>
+        {e.auth === "cli" && !switchButton && <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => void connectCli(e)}>{busy === e.id ? pick(ko, COPY.connecting) : pick(ko, COPY.signIn)}</button>}
       </span>
     ) : !connected || installedNotSignedIn ? (
       <button type="button" className={s.cact} disabled={busy === e.id} onClick={setUpAction}>
         {busy === e.id ? pick(ko, COPY.connecting) : installedNotSignedIn ? pick(ko, COPY.signIn) : pick(ko, COPY.setUp)}
       </button>
     ) : <span />;
+    const rowActions = switchButton && (!connected || retryableError)
+      ? <span className={s.cacts} data-stacked="true">{act}{switchButton}</span>
+      : switchButton ?? act;
     return (
       <div key={e.id} className={s.crow} data-provider={e.id} data-connected={connected ? "true" : "false"} data-state={dotTone}>
         <i className={s.statusDot} data-tone={dotTone === "ok" ? "ok" : dotTone === "warn" ? "warn" : "idle"} aria-hidden="true" />
         <img src={e.logoSrc} alt="" />
-        <span className={s.cname}>{rowLabel(e)}</span>
+        <div className={s.cidentity}>
+          <span className={s.cname}>{rowLabel(e)}</span>
+          {account && <small className={s.caccount} title={account}>{account}</small>}
+          {accountKind && probe?.state === "signed-in" && accounts[accountKind] === null &&
+            <small className={s.caccount}>{pick(ko, COPY.accountUnknown)}</small>}
+        </div>
         {mid}
-        {act}
-        {keyFor === e.id && !connected && (
-          <div className={s.keyEdit}>
-            <input type="password" autoFocus value={keyVal} onChange={(ev) => setKeyVal(ev.target.value)} onKeyDown={(ev) => ev.key === "Enter" && void saveKey(e)} placeholder={e.keyEnv} aria-label={`${rowLabel(e)} API key`} />
-            <button type="button" className={s.btn} onClick={() => void saveKey(e)} disabled={busy === e.id || !keyVal.trim()}>{pick(ko, COPY.save)}</button>
-          </div>
-        )}
+        {rowActions}
         {notice?.id === e.id && (
           <div role="alert" className={s.cnote}>
             {notice.text}
@@ -582,22 +634,86 @@ export function EngineUsage() {
   }
 
   const creditsKnown = credits?.authenticated === true && typeof credits.remainingCredits === "number";
-  // AI usage is one measure: callers pass the percent USED and every meter shows what is LEFT. Credit numbers are internal: with no percent to show, the row says so in words.
   const creditsUsedPercent = creditsKnown ? usedPercentOf(credits?.usage, credits?.remainingCredits, credits?.limitCredits ?? credits?.planCreditLimit) : null;
   const creditsUsedDetail = creditsUsedPercent === null ? undefined : credits?.usage ? usageLine(credits.usage, ko) : ko ? `${100 - creditsUsedPercent}% 남음` : `${100 - creditsUsedPercent}% left`;
-  const unconnectedApi = apiEngines.filter((e) => !isConnected(e));
-  const connectedApi = apiEngines.filter((e) => isConnected(e));
-  // A key "needs a look" when its runtime says the stored key could not be read back (keychain unavailable / read failed): it is in the count, never silently "not set".
-  const apiKeysNeedLook = unconnectedApi.filter((e) => runtimeFor(e)?.credentialAccess?.status === "unavailable").length;
+  function renderApi(e: EngineDef) {
+    const backend = e.apiBackend;
+    const gateway = isApiGatewayBackend(backend) ? API_GATEWAYS[backend] : null;
+    const keyUrl = gateway?.keyUrl ?? (backend === "openrouter" ? "https://openrouter.ai/settings/keys" : null);
+    const runtime = runtimeFor(e);
+    const discovery = runtime?.modelDiscovery;
+    const saved = isConnected(e);
+    const verified = saved && Boolean(keyUrl) && discovery?.status === "ok" && !discovery.stale;
+    const count = discovery?.count ?? 0;
+    const rejected = discovery?.reason === "http:401" || discovery?.reason === "http:403";
+    const unreadable = runtime?.credentialAccess?.status === "unavailable";
+    const failed = discovery?.status === "failed";
+    const apiStatus = discovery?.reason === "management-key" ? (ko ? "모델 호출용 키 필요" : "Inference key required")
+      : rejected ? (ko ? "키 확인 필요" : "Check API key")
+      : unreadable ? (ko ? "저장된 키를 읽을 수 없음" : "Key unavailable")
+      : verified ? (ko ? `연결됨 · 모델 ${count}개` : `Connected · ${count} models`)
+      : failed ? (ko ? "모델 목록 확인 실패" : "Model list unavailable")
+      : saved ? (ko ? "키 저장됨" : "Key saved")
+      : (ko ? "연결 전" : "Not connected");
+    const buttonLabel = saved || unreadable ? (ko ? "키 관리" : "Manage key") : (ko ? "연결" : "Connect");
+    const editing = keyFor === e.id;
+    return (
+      <div key={e.id} className={s.apiConnection} data-provider={e.id} data-connected={verified ? "true" : undefined}>
+        <div className={s.apiIdentity}>
+          <strong>{rowLabel(e)}</strong>
+          <span className={s.cstate} data-tone={rejected || unreadable || failed ? "warn" : undefined}>{apiStatus}</span>
+        </div>
+        <button type="button" className={s.cact} aria-expanded={editing}
+          aria-label={`${rowLabel(e)} ${buttonLabel}`} disabled={busy !== null}
+          onClick={() => {
+            if (backend === "custom" || unreadable) { navigate("/settings#api-keys"); return; }
+            setKeyError(false);
+            setKeyVal("");
+            setKeyFor(editing ? null : e.id);
+          }}>{buttonLabel}</button>
+        {editing && (
+          <form className={s.apiKeyForm} onSubmit={(event) => { event.preventDefault(); void saveKey(e); }}>
+            <label>
+              <span>{rowLabel(e)} API key</span>
+              <input type="password" autoFocus autoComplete="off" value={keyVal}
+                onChange={(event) => setKeyVal(event.target.value)} placeholder={e.keyEnv} required />
+            </label>
+            <button type="submit" className={s.btn} disabled={busy !== null || !keyVal.trim()}>{pick(ko, COPY.save)}</button>
+            <div className={s.apiKeyHelp}>
+              {keyUrl && <a href={keyUrl} target="_blank" rel="noreferrer">{ko ? "키 발급 안내" : "Get an API key"}</a>}
+              {backend === "bedrock" && <span>us-east-1 · Bedrock Mantle</span>}
+              {backend === "infistar" && <span>{ko ? "Agentlas OS 파트너" : "Agentlas OS partner"}</span>}
+              {saved && <button type="button" onClick={() => navigate("/settings#api-keys")}>{ko ? "설정에서 키 제거" : "Remove key in Settings"}</button>}
+            </div>
+            {keyError && <p role="alert">{ko ? "API 키를 저장하지 못했어요. 다시 시도해 주세요." : "The API key could not be saved. Try again."}</p>}
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  const featuredApis = apiEngines.filter((engine) => isApiGatewayBackend(engine.apiBackend));
+  const moreApis = apiEngines.filter((engine) => !isApiGatewayBackend(engine.apiBackend));
+  const openRouter = moreApis.find((engine) => engine.apiBackend === "openrouter");
   return (
     <section className={s.card} data-tour-id="dashboard.llm" aria-labelledby="dashboard-connections-title">
-      {connectSpec && <RuntimeConnectPopup
-        spec={connectSpec}
+      {connect && <RuntimeConnectPopup
+        spec={connect.spec}
+        switchAccount={connect.switchAccount}
         copy={connectCopy(ko)}
-        onClose={() => setConnectSpec(null)}
+        onClose={() => setConnect(null)}
         onDone={() => {
-          setConnectSpec(null);
-          void refreshAuth(connectSpec.kind);
+          const { kind } = connect.spec;
+          setConnect(null);
+          if (kind === "claude-code" || kind === "codex") {
+            setAccounts((previous) => ({ ...previous, [kind]: undefined }));
+            void loadAccount(kind, true);
+          }
+          if (connect.switchAccount) {
+            invalidateViewData("dashboard.usage");
+            setSnap((previous) => previous && { ...previous, providers: previous.providers.filter((provider) => provider.provider !== kind) });
+          }
+          void refreshAuth(kind);
           void loadConnections(true);
           void loadUsage(true);
         }}
@@ -612,25 +728,33 @@ export function EngineUsage() {
       {connectionsLoadError && <p className={s.inlineError} role="alert">{pick(ko, COPY.connectionsFailed)}<button type="button" className={s.btn} onClick={() => void loadConnections(true)}>{pick(ko, COPY.retry)}</button></p>}
       {usageLoadError && <p className={s.inlineError} role="alert">{pick(ko, COPY.usageFailed)}<button type="button" className={s.btn} onClick={() => void loadUsage(true)}>{pick(ko, COPY.retry)}</button></p>}
       <div className={s.conn}>
-        {cliEngines.map((e) => renderRow(e))}
-        {renderLocalRow()}
-        {connectedApi.map((e) => renderRow(e))}
-        {unconnectedApi.length > 0 && (
-          // F-D2b E: one row, "N API keys", with "N need a look" only when a key has a problem (a key the keychain would not give back).
-          <div className={s.crow} data-provider="api-keys" data-testid="api-keys-row" data-problem={apiKeysNeedLook > 0 ? "true" : "false"}>
-            <i aria-hidden="true" />
-            <IconKey size={16} />
-            <span className={s.cname}>{ko ? `API 키 ${unconnectedApi.length}개` : `${unconnectedApi.length} API key${unconnectedApi.length === 1 ? "" : "s"}`}</span>
-            {apiKeysNeedLook > 0
-              ? <span className={s.cstate} data-tone="warn"><IconAlertTriangle size={14} />{ko ? `${apiKeysNeedLook}개 확인 필요` : `${apiKeysNeedLook} need${apiKeysNeedLook === 1 ? "s" : ""} a look`}</span>
-              : <span />}
-            <button type="button" className={s.cact} aria-expanded={apiOpen} onClick={() => setApiOpen((open) => !open)}>
-              {apiOpen ? pick(ko, COPY.hide) : pick(ko, COPY.view)}
-            </button>
-          </div>
-        )}
-        {apiOpen && unconnectedApi.map((e) => renderRow(e))}
+        {cliEngines.slice(0, 3).map(renderRow)}
+        <div id="dashboard-more-subscriptions" hidden={!cliOpen}>
+          {cliOpen && <>{cliEngines.slice(3).map(renderRow)}{renderLocalRow()}</>}
+        </div>
+        <button type="button" className={s.connectionsMore} aria-expanded={cliOpen} aria-controls="dashboard-more-subscriptions"
+          aria-label={ko ? "구독 및 로컬 모델 더보기" : "More subscription and local models"}
+          onClick={() => setCliOpen((open) => !open)}>{cliOpen ? (ko ? "접기 −" : "Less −") : (ko ? "더보기 +" : "More +")}</button>
       </div>
+      <section className={s.apiConnections} aria-labelledby="dashboard-api-title">
+        <div className={s.apiConnectionsHead}>
+          <IconKey size={15} />
+          <h3 id="dashboard-api-title">{ko ? "API 연결" : "API connections"}</h3>
+          <button type="button" className={s.connectionsMore} aria-expanded={apiOpen} aria-controls="dashboard-more-apis"
+            aria-label={ko ? "API 공급자 더보기" : "More API providers"}
+            onClick={() => {
+              if (apiOpen && moreApis.some((engine) => engine.id === keyFor)) { setKeyFor(null); setKeyVal(""); }
+              setApiOpen((open) => !open);
+            }}>{apiOpen ? (ko ? "접기 −" : "Less −") : (ko ? "더보기 +" : "More +")}</button>
+        </div>
+        <div className={s.apiConnectionGrid}>{featuredApis.map(renderApi)}</div>
+        <div id="dashboard-more-apis" className={apiOpen ? s.apiConnectionGrid : undefined} hidden={!apiOpen}>
+          {apiOpen && <>
+            {openRouter && renderApi(openRouter)}
+            {moreApis.filter((engine) => engine !== openRouter).map(renderApi)}
+          </>}
+        </div>
+      </section>
       {creditPreferenceError && <p className={s.inlineError} role="alert">{pick(ko, COPY.creditsSaveFailed)}</p>}
       <div className={s.toggleRow} data-testid="credits-row">
         <IconCircleDollar size={16} />

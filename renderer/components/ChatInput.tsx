@@ -15,11 +15,17 @@ import { requestGoalPanelOpen } from "./goal/GoalPanel";
 import { ComposerDecisionSlot } from "./ComposerDecisionPortal";
 import { PopupSteps } from "./Popup";
 import { OneVoiceInputHelp } from "./one/OneVoiceInputHelp";
+import { runtimeProviderLabel } from "@/lib/runtime-provider-label";
 import { ContextBreakdown } from "./ContextBreakdown";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { positionComposerMenu } from "./composer/position-menu";
 import { useSlashPicker } from "./composer/SlashPicker";
-import { needsArguments, unavailableLocalCommand, workMode } from "@/lib/work-commands";
+import { WorkResumeDialog } from "@/components/composer/WorkResumeDialog";
+import { WorkPluginsDialog } from "@/components/composer/WorkPluginsDialog";
+import { WorkUsageDialog } from "@/components/composer/WorkUsageDialog";
+import { goalArgumentHint, extraLocalArgument, resumeQuery, hasPermissionArgument, modelArgument, modelArgumentHint, renameArgument, namedSession, needsArguments, unavailableLocalCommand, workMode } from "@/lib/work-commands";
+import type { FirstPhotoMessage } from "@/lib/new-chat-start";
 import type {
   ImageAttachment,
   HubAgentBookmark,
@@ -48,7 +54,7 @@ import { ipc, grantForDroppedFile, grantForPastedAttachment } from "@/lib/ipc";
 import { fitImageUnder } from "@/lib/attachment-image-fit";
 import { useComposerMenuExtensions, type ComposerMenuExtension, type ComposerMenuItem } from "@/lib/composer-menu-extensions";
 import { useChatAlwaysApproval, type ChatAlwaysApprovalControl } from "@/lib/use-chat-always-approval";
-import { formatChatFileSize, type ChatFileDraft } from "@/lib/chat-files";
+import { chatFilesBridge, recoverChatFiles, formatChatFileSize, type ChatFileDraft, type StoredChatFile } from "@/lib/chat-files";
 import { MediaStrip, mediaKindOf, type MediaStripItem } from "./media/MediaStrip";
 import { useComposerEnter } from "@/lib/use-composer-enter";
 import { useToolbarFit } from "@/lib/use-toolbar-fit";
@@ -124,6 +130,7 @@ import {
   IconAlertTriangle,
   IconApps,
   IconArrowUp,
+  IconSearch,
   IconAtSign,
   IconBuilding,
   IconCheck,
@@ -168,8 +175,10 @@ interface MentionContext {
 }
 
 interface SendOptions {
+  quotedClaudeCommand?: boolean;
   images?: ImageAttachment[];
   files?: ChatFileDraft[];
+  recoveredFiles?: StoredChatFile[];
   /** 사용자가 활성화한 모드 — 백엔드 invocation에 전달 (V1) */
   planMode?: boolean;
   goalMode?: boolean;
@@ -190,6 +199,8 @@ interface StagedSteeringDraft {
 }
 
 interface ChatComposerDraftCache {
+  restoredGroup?: string;
+  recoveredFiles?: StoredChatFile[];
   input: string;
   stagedSteering: StagedSteeringDraft | null;
 }
@@ -210,7 +221,8 @@ function readChatComposerDraft(chatId: string | null): ChatComposerDraftCache {
 
   // Local storage, not session storage: a window closed to the tray and opened again must still hold the unsent words (DX7-B B4).
   const input = readComposerDraft(`${CHAT_COMPOSER_DRAFT_STORAGE_PREFIX}${chatId}`, "input");
-  const restored = { input, stagedSteering: null };
+  const restoredGroup = readComposerDraft(CHAT_COMPOSER_DRAFT_STORAGE_PREFIX + chatId, "restoredGroup") || undefined;
+  const restored = { input, stagedSteering: null, restoredGroup };
   chatComposerDraftCache.set(chatId, restored);
   return restored;
 }
@@ -220,7 +232,7 @@ function writeChatComposerDraft(chatId: string | null, patch: Partial<ChatCompos
   const current = readChatComposerDraft(chatId);
   const next = { ...current, ...patch };
   chatComposerDraftCache.set(chatId, next);
-  writeComposerDraft(`${CHAT_COMPOSER_DRAFT_STORAGE_PREFIX}${chatId}`, "input", next.input);
+  writeComposerDraft(`${CHAT_COMPOSER_DRAFT_STORAGE_PREFIX}${chatId}`, "input", next.input, Date.now(), next.restoredGroup);
 }
 
 /** popover에 그릴 한 행 + 평탄화 인덱스용 메타. group은 같은 헤더 아래로 그룹핑되지만 인덱스는 flat. */
@@ -244,7 +256,7 @@ type AppGenerateChoice = "dedicated" | "chat";
 // Optional per-turn preferences. An untouched toggle is deliberately omitted:
 // One/the task controller keeps its own judgment instead of receiving OFF.
 type HepToggleId = "stormbreaker" | "recommend";
-type ChatInputLayer = "plus" | "permission" | "model" | "context" | "agent-picker" | "apps-question" | "hep";
+type ChatInputLayer = "plus" | "permission" | "model" | "context" | "status" | "agent-picker" | "apps-question" | "hep";
 
 const HEP_TOGGLES: Array<{
   id: HepToggleId;
@@ -306,6 +318,10 @@ interface AutoRouteGate {
 function ChatInputComponent({
   onSend,
   onSessionAction,
+  copyAnswer,
+  onRename,
+  onArchive,
+  onResumeChat,
   onRecommendPreview,
   onRecommendExecute,
   onStop,
@@ -323,6 +339,7 @@ function ChatInputComponent({
   runtimeControls,
   onOpenModel,
   commandRuntimeKind,
+  statusModel,
   tokensUsage,
   activeAgentId,
   activeProjectId,
@@ -331,6 +348,7 @@ function ChatInputComponent({
   continuousMode = false,
   swarmMode = false,
   goalActive,
+  goalPending = false,
   onToggleGoal,
   progressLabel,
   goalCriteria,
@@ -347,14 +365,19 @@ function ChatInputComponent({
   onToggleSwarm,
   queuedCount = 0,
   prefillText = null,
+  firstPhotoMessage = null,
   appendDraftRequest = null,
   activeChatId = null,
   placeholder,
   projectOrchestration = false,
 }: {
-  onSend: (text: string, opts?: SendOptions, onPrepared?: (ready: boolean) => void) => void;
+  onSend: (text: string, opts?: SendOptions, onPrepared?: (ready: boolean) => void, confirmCommand?: () => Promise<boolean>) => void;
   /** Button-only session actions. They are never represented as chat commands. */
-  onSessionAction?: (action: "new" | "clear") => void;
+  copyAnswer?: string;
+  onResumeChat?: (id: string) => void;
+  onArchive?: () => Promise<boolean | null>;
+  onRename?: (title: string) => Promise<boolean>;
+  onSessionAction?: (action: "new" | "clear", title?: string) => void;
   /** 추천 토글 ON 시 보내기 전에 라우터 미리보기를 요청 — 정규화된 추천을 반환(없으면 null). */
   onRecommendPreview?: (text: string) => Promise<Recommendation | null>;
   /** 추천 시트에서 고른 실행 경로를 디스패치(에이전트 전환/네트워크/파이프라인/그냥보내기). */
@@ -390,8 +413,9 @@ function ChatInputComponent({
   onSelectEffort?: (id: string) => void;
   /** The chat-scoped cross-provider picker; supplied by the native Work surface. */
   runtimeControls?: ReactNode;
-  onOpenModel?: () => void;
+  onOpenModel?: (argument?: string) => boolean;
   commandRuntimeKind?: RuntimeStatus["kind"];
+  statusModel?: string | null;
   /** 화면에 복원된 대화 기록의 논리 토큰 추정치. 물리 모델 창 점유율이 아니다. */
   tokensUsage?: { current: number };
   /** 실행 모드 토글 노출 여부(division 챗은 숨김). + 메뉴에 "계속 라이브로"·"스웜"을 넣는다. */
@@ -403,6 +427,7 @@ function ChatInputComponent({
    *  상태를 따르는 controlled 모드가 되고(새로고침에도 유지), 칩 ×는 명시적 목표
    *  종료(onToggleGoal)를 부른다. 미제공 표면은 기존 per-turn 로컬 상태 그대로. */
   goalActive?: boolean;
+  goalPending?: boolean;
   onToggleGoal?: () => void;
   /** Current work label/start time for the Codex-style feedback strip above the composer. */
   progressLabel?: string;
@@ -421,7 +446,7 @@ function ChatInputComponent({
   /** Replace the stopped Goal contract with a user-authored revision. */
   onEditGoal?: (objective: string) => Promise<boolean>;
   /** "none": the screen shows its one Goal surface elsewhere (Work puts it above the conversation; owner
-   * "골 하나만 해라 아래 챗창에 붙은 골을 지워"). The goal toggle stays in the composer. */
+   * 2026-10-04 "골 하나만 해라 아래 챗창에 붙은 골을 지워"). The goal toggle stays in the composer. */
   goalBarPlacement?: "composer" | "none";
   /** 스웜(swarmMode) 현재 상태 + 토글. */
   swarmMode?: boolean;
@@ -430,7 +455,10 @@ function ChatInputComponent({
   queuedCount?: number;
   /** 외부 프리필(프롬프트 저장소 seedOnly) — 입력창이 비었을 때 1회 주입, 전송은 사용자가. */
   prefillText?: string | null;
-  appendDraftRequest?: { id: string; chatId: string; text: string } | null;
+  firstPhotoMessage?: FirstPhotoMessage | null;
+  appendDraftRequest?: {
+    id: string; chatId: string; text: string; recovered?: { files: StoredChatFile[]; images?: ImageAttachment[] };
+  } | null;
   /** 현재 채팅 id — 바뀌면 세션 전용 실행 상태(추천 시트·모드 토글)를 리셋해 세션 간 누수 방지. */
   activeChatId?: string | null;
   /** Product-surface specific result prompt. */
@@ -450,7 +478,9 @@ function ChatInputComponent({
   // sends its steering instruction directly, like Codex.
   const [stagedSteering, setStagedSteeringState] = useState<StagedSteeringDraft | null>(null);
   const activeChatIdRef = useRef<string | null>(activeChatId);
+  const [localNotice, setLocalNotice] = useState("");
   function setInput(next: string | ((current: string) => string)) {
+    setLocalNotice("");
     if (typeof next === "string") {
       writeChatComposerDraft(activeChatIdRef.current, { input: next });
       setInputState(next);
@@ -468,6 +498,29 @@ function ChatInputComponent({
   }
   const [images, setImages] = useState<PreviewedImage[]>([]);
   // 비이미지 첨부 — 내용 업로드가 아니라 경로 참조(capability). 파일·폴더·영상 공통.
+  const [recoveredFiles, setRecoveredFiles] = useState<StoredChatFile[]>(initialDraftRef.current.recoveredFiles ?? []);
+  const [restoredGroup, setRestoredGroup] = useState(initialDraftRef.current.restoredGroup);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  function changeRecoveredFiles(files: StoredChatFile[]) {
+    setRecoveredFiles(files);
+    setRestoreFailed(false);
+    setRestoredGroup(files[0]?.groupId);
+    writeChatComposerDraft(activeChatIdRef.current, { recoveredFiles: files, restoredGroup: files[0]?.groupId });
+  }
+  // A reopened photo draft must never silently become a text-only send.
+  useEffect(() => {
+    if (!activeChatId || !restoredGroup || recoveredFiles.length ||
+        readChatComposerDraft(activeChatId).restoredGroup !== restoredGroup) return;
+    let disposed = false;
+    const bridge = chatFilesBridge();
+    if (!bridge) { setRestoreFailed(true); return; }
+    void recoverChatFiles(bridge, activeChatId, restoredGroup).then(({ files }) => {
+      if (!disposed && activeChatIdRef.current === activeChatId &&
+          readChatComposerDraft(activeChatId).restoredGroup === restoredGroup) changeRecoveredFiles(files);
+    }).catch(() => { if (!disposed) setRestoreFailed(true); });
+    return () => { disposed = true; };
+  }, [activeChatId, restoredGroup, recoveredFiles.length, restoreAttempt]);
   const [fileGrants, setFileGrants] = useState<ChatFileDraft[]>([]);
   const preparingFiles = useRef<symbol | null>(null);
   const [savingFiles, setSavingFiles] = useState(false);
@@ -504,6 +557,8 @@ function ChatInputComponent({
   const permOpen = activeLayer === "permission";
   const modelOpen = activeLayer === "model";
   const contextMenuOpen = activeLayer === "context";
+  const statusOpen = activeLayer === "status";
+  const contextTitle = statusOpen ? (locale === "ko" ? "대화 상태" : "Session status") : t("chatinput.context.menu_title");
   const appsGenerateQuestionOpen = activeLayer === "apps-question";
   const hepOpen = activeLayer === "hep";
   const setPlusOpen = (next: boolean | ((open: boolean) => boolean)) => setLayerOpen("plus", next);
@@ -530,12 +585,42 @@ function ChatInputComponent({
   // 진실이고(useState는 새로고침에 사라진다), 아니면 기존 per-turn 로컬 상태.
   const goalControlled = typeof onToggleGoal === "function";
   const effectiveGoalMode = goalControlled ? goalActive === true : goalMode;
+  const [switchingGoal, setSwitchingGoal] = useState(false);
+  const goalPaused = goalRunStatus === "paused";
+  const goalBlocked = goalRunStatus === "blocked";
+  const goalOn = effectiveGoalMode && !goalPaused && !goalBlocked &&
+    !["pausing", "failed", "cancelled", "cancelling", "completed"].includes(goalRunStatus ?? "");
+  const canResumeGoal = (goalPaused && !/^budget(?:_|$)/.test(goalPauseReason ?? "")) ||
+    (goalBlocked && (goalBlockedReason === "goal_wait_ongoing_authority_required" ||
+      GOAL_OWNER_REVIEW_REASONS.has(goalBlockedReason ?? "")));
+  const goalUnavailable = activeProjectId === null && !effectiveGoalMode
+    ? (locale === "ko" ? "목표는 프로젝트 안의 세션에서만 쓸 수 있어요" : "Goals work only in a session inside a project")
+    : goalPending || switchingGoal || goalRunStatus === "pausing" || goalRunStatus === "cancelling"
+    ? (locale === "ko" ? "목표 상태 변경 중" : "Updating goal")
+    : goalStatusStale || (goalControlled && effectiveGoalMode &&
+        (goalOn ? !onPauseGoal : !canResumeGoal || !onResumeGoal || busy))
+    ? (locale === "ko" ? "목표 패널에서 현재 상태를 확인하세요" : "Check the goal panel for its current status")
+    : undefined;
+  const goalAction = goalUnavailable ?? (goalOn
+    ? (goalControlled && goalRunStatus ? (locale === "ko" ? "목표 일시정지" : "Pause goal") : (locale === "ko" ? "목표 끄기" : "Turn off goal"))
+    : (effectiveGoalMode ? (locale === "ko" ? "목표 이어가기" : "Resume goal") : (locale === "ko" ? "목표 켜기" : "Turn on goal")));
+  // Keep explicit End separate from both switches. Turning off a saved goal only pauses it.
+  const changeGoal = async (next: boolean) => {
+    if (goalUnavailable || next === goalOn) return;
+    if (!goalControlled) { setGoalMode(next); return; }
+    setSwitchingGoal(true);
+    try {
+      if (!effectiveGoalMode) await onToggleGoal?.();
+      else if (next) await onResumeGoal?.();
+      else await onPauseGoal?.();
+    } finally { setSwitchingGoal(false); }
+  };
   const toggleGoalMode = (next: boolean) => {
     if (goalControlled) onToggleGoal?.();
     else setGoalMode(next);
   };
   // 다중선택·지속 모드 토글(에이전트 찾기/Stormbreaker). 전송해도 유지된다.
-  // "▾ HEP로 실행" (): a choice applies to the one message it sends and leaves nothing behind (no chip, no standing mode).
+  // "▾ HEP로 실행" (WP-D10): a choice applies to the one message it sends and leaves nothing behind (no chip, no standing mode).
   const hepOnceRef = useRef<HepToggleId | null>(null);
   const heldHepRef = useRef<HepToggleId | null>(null);
   // Stormbreaker를 처음 켤 때 뜨는 비용/시간 경고 버블. dismiss하면 다시 안 뜸.
@@ -567,11 +652,11 @@ function ChatInputComponent({
   const [activeIndex, setActiveIndex] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const [mentionLeft, setMentionLeft] = useState<number | null>(null);
   // 하단 툴바는 늘 한 줄이다 — 넘치면 칩 글자를 우선순위대로 접는다(globals.css [data-fit]).
   const toolbarRef = useRef<HTMLDivElement>(null);
-  useToolbarFit(toolbarRef);
   // Drawn in a Workspace pane (F-D5): the pane's one composer shape and its one placeholder. Outside a pane this is null and nothing below changes.
   const workspacePane = useWorkspacePane();
   // Claude's composer is one rounded row (+, the text, mic, send); the model / effort / permission line sits under it, outside the box,
@@ -579,6 +664,8 @@ function ChatInputComponent({
   // A split-pane composer keeps its own compact layout.
   const [chipDock, setChipDock] = useState<HTMLElement | null>(null);
   const dockChips = !workspacePane;
+  const dockRef = useMemo(() => ({ current: chipDock }), [chipDock]);
+  useToolbarFit(dockChips ? dockRef : toolbarRef);
   const dock = (node: ReactNode) => (dockChips && chipDock ? createPortal(node, chipDock) : node);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const dragDepthRef = useRef(0);
@@ -608,9 +695,35 @@ function ChatInputComponent({
     setPastedTexts([]);
     heldSubmitCancelRef.current?.(); heldSubmitCancelRef.current = null;
     const restored = readChatComposerDraft(activeChatId);
+    setRestoredGroup(restored.restoredGroup);
+    setRestoreFailed(false);
+    setRecoveredFiles(restored.recoveredFiles ?? []);
     setInputState(restored.input);
     setStagedSteeringState(null);
   }, [activeChatId]);
+
+  const [firstBatch, setFirstBatch] = useState<{ message: FirstPhotoMessage; files: ChatFileDraft[] } | null>(null);
+  // The start screen already received an explicit Send. Keep the draft editable
+  // on a refused snapshot or command check. A remount cannot claim it again.
+  useEffect(() => {
+    if (!firstPhotoMessage || firstPhotoMessage.chatId !== activeChatId || disabled || busy || preparingFiles.current) return;
+    const photos = firstPhotoMessage.takePhotos();
+    const level = firstPhotoMessage.permissions ?? "write";
+    if (!photos.length && !firstPhotoMessage.takeTextOnly?.()) return;
+    setPermissions(level);
+    if (firstPhotoMessage.planMode) setPlanMode(true);
+    if (!photos.length && !firstPhotoMessage.command) {
+      onSend(firstPhotoMessage.text, { permissions: level, planMode: firstPhotoMessage.planMode, ...workMode(firstPhotoMessage.text) });
+      return;
+    }
+    const files = photos.map(photo => photo.draft);
+    const text = firstPhotoMessage.text;
+    setInput(text);
+    setFileGrants(files);
+    setFilePreviews(new Map(photos.map(({ file, draft }) => [draft.grant.scope.token, URL.createObjectURL(file)])));
+    if (firstPhotoMessage.command) slash.restoreCommand(firstPhotoMessage.command);
+    setFirstBatch({ message: firstPhotoMessage, files });
+  }, [firstPhotoMessage, activeChatId, disabled, busy]);
 
   const appendedDraftIds = useRef(new Set<string>());
   useEffect(() => {
@@ -618,7 +731,19 @@ function ChatInputComponent({
       || appendedDraftIds.current.has(appendDraftRequest.id)) return;
     appendedDraftIds.current.add(appendDraftRequest.id);
     if (appendedDraftIds.current.size > 100) appendedDraftIds.current.delete(appendedDraftIds.current.values().next().value!);
-    setInput(current => current.trim() ? `${current}\n\n${appendDraftRequest.text}` : appendDraftRequest.text);
+    const recovered = appendDraftRequest.recovered;
+    if (recovered) {
+      if ((input && input !== appendDraftRequest.text) || images.length || fileGrants.length || recoveredFiles.length
+          || pastedTexts.length || turnCalls.length || readingFiles || preparingFiles.current || disabled) {
+        setLocalNotice(locale === "ko" ? "입력창이 비어 있을 때 복원할 수 있습니다." : "Empty the composer before restoring a draft.");
+        return;
+      }
+      changeRecoveredFiles(recovered.files);
+      setImages((recovered.images ?? []).map(image => ({
+        ...image, name: image.name ?? "", dataUrl: "data:" + image.mediaType + ";base64," + image.data,
+      })));
+      setInput(appendDraftRequest.text);
+    } else setInput(current => current.trim() ? `${current}\n\n${appendDraftRequest.text}` : appendDraftRequest.text);
     const frame = requestAnimationFrame(() => { const node = textareaRef.current; node?.focus(); node?.setSelectionRange(node.value.length, node.value.length); });
     return () => cancelAnimationFrame(frame);
   }, [appendDraftRequest, activeChatId]);
@@ -645,6 +770,7 @@ function ChatInputComponent({
     setTrigger(null);
     setAttachmentError(null);
     setContextMenuOpen(false);
+    setLayerOpen("status", false);
     expectedAgentChangesRef.current.clear();
     dragDepthRef.current = 0;
     setDragActive(false);
@@ -652,9 +778,9 @@ function ChatInputComponent({
 
   // 입력 내용에 따라 textarea 높이를 늘린다(auto-grow) — 최대치까지 자라고 그 뒤엔 내부 스크롤.
   // 전송 후 비우기·자동완성 삽입 같은 프로그램적 변경도 input 값 변화로 함께 반영된다.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || CSS.supports("field-sizing", "content")) return;
     el.style.height = "auto";
     el.style.overflowY = "hidden";
     // Empty input keeps its one-row height; a wrapping placeholder is not content.
@@ -665,24 +791,72 @@ function ChatInputComponent({
 
   // busy는 제외 — 실행 중에도 Enter/전송 버튼으로 steering 메시지를 보낼 수 있다. 부모가
   // 큐에 쌓아 현재 턴 뒤에 전달한다. 중지 요청 뒤에만 새 지시를 잠시 막아 의도를 충돌시키지 않는다.
-  const hasPayload = Boolean(images.length || fileGrants.length || pastedTexts.length || turnCalls.length);
-  const local = ["/permissions", ...(tokensUsage ? ["/context"] : []),
-    ...(onOpenModel && !busy ? ["/model"] : []),
+  const hasPayload = Boolean(images.length || fileGrants.length || recoveredFiles.length || pastedTexts.length || turnCalls.length);
+  const [resumeSearch, setResumeSearch] = useState<string | null>(null);
+  useEffect(() => setResumeSearch(null), [activeChatId, activeProjectId]);
+  const [inventory, setInventory] = useState<"/plugins" | "/mcp" | null>(null);
+  useEffect(() => setInventory(null), [activeChatId, activeProjectId, commandRuntimeKind, runtime?.kind]);
+  const [usageOpen, setUsageOpen] = useState(false);
+  useEffect(() => setUsageOpen(false), [activeChatId, activeProjectId, commandRuntimeKind, runtime?.kind]);
+  const local = ["/permissions", "/usage", "/plugins", "/mcp", ...(activeProjectId ? ["/mention"] : []), ...(tokensUsage ? ["/context"] : []),
+    ...(activeChatId && tokensUsage ? ["/status"] : []),
+    ...(onOpenModel ? ["/model"] : []),
+    ...(onResumeChat && !hasPayload && !busy ? ["/resume"] : []),
+    ...(onArchive && activeChatId && !hasPayload && !busy ? ["/archive"] : []),
+    ...(onRename && activeChatId && !hasPayload && !busy ? ["/rename"] : []),
+    ...(copyAnswer && !hasPayload ? ["/copy"] : []),
     ...(onSessionAction && !hasPayload && !busy ? ["/new", "/clear"] : [])];
-  const slash = useSlashPicker(textareaRef, input, setInput, locale === "ko", commandRuntimeKind ?? runtime?.kind, !disabled && !activeLayer, true, local);
+  const sendRevision = useMemo(() => Symbol(), [activeChatId, activeProjectId, commandRuntimeKind, runtime?.kind, input, busy, disabled, stopRequested, images, fileGrants, recoveredFiles, pastedTexts, turnCalls, readingFiles, submitBlockedReason]);
+  const slash = useSlashPicker(textareaRef, input, setInput, locale === "ko", commandRuntimeKind ?? runtime?.kind, !disabled && !activeLayer, true, local, { chatId: activeChatId ?? undefined, projectId: activeProjectId ?? undefined, busy, sendRevision });
   const command = input.trim();
+  const viewGoal = command === "/goal" && !!activeChatId && goalActive && goalControlled;
+  const session = namedSession(command);
   const unavailable = unavailableLocalCommand(command, local);
+  const pickerAction = slash.choiceLabel ?? (command === "/mention" && !unavailable
+    ? (locale === "ko" ? "프로젝트 파일 선택" : "Choose a project file")
+    : viewGoal
+    ? (locale === "ko" ? "현재 목표 보기" : "View current goal")
+    : command === "/plan"
+    ? t("chatinput.plan_mode")
+    : command === "/model" && !unavailable
+    ? (locale === "ko" ? "모델 선택 열기" : "Open model picker")
+    : command === "/permissions"
+    ? (locale === "ko" ? "권한 설정 열기" : "Open permission settings")
+    : command === "/mcp"
+    ? (locale === "ko" ? "MCP 서버와 설정 상태 확인" : "Show configured MCP servers")
+    : resumeQuery(command) !== null && !unavailable ? (locale === "ko" ? "이전 대화 이어가기" : "Resume a chat")
+    : command === "/plugins"
+    ? (locale === "ko" ? "연결된 플러그인 확인" : "Show connected plugins")
+    : command === "/usage"
+    ? (locale === "ko" ? "계정 사용량 열기" : "Open account usage")
+    : command === "/status" && !unavailable
+    ? (locale === "ko" ? "대화 상태 열기" : "Open session status")
+    : undefined);
+  const localRequest = useRef<symbol | null>(null);
+  useEffect(() => {
+    if (!localNotice) return;
+    const timer = window.setTimeout(() => setLocalNotice(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [localNotice]);
+  useLayoutEffect(() => {
+    setLocalNotice("");
+    return () => { localRequest.current = null; };
+  }, [activeChatId]);
+  const [invalidModel, setInvalidModel] = useState(false);
+  useEffect(() => { setInvalidModel(false); }, [input, activeChatId]);
   const nothingToSend =
-    savingFiles || unavailable || needsArguments(input) || (!input.trim() && images.length === 0 && fileGrants.length === 0 && pastedTexts.length === 0);
+    (Boolean(restoredGroup) && !recoveredFiles.length) || savingFiles || slash.changed || slash.blocked || unavailable || (!viewGoal && command !== "/plan" && needsArguments(input)) || (!input.trim() && images.length === 0 && fileGrants.length === 0 && !recoveredFiles.length && pastedTexts.length === 0);
   const composerActionText = withAttachmentContext(input.trim());
-  const composerAppRoute = parseAppSlashRoute(composerActionText);
-  const navigationOnly = Boolean(composerAppRoute && !composerAppRoute.request)
-    || /(^|\s)@plugin-make\b/i.test(composerActionText);
+  // Arguments of a picked provider command can contain app names and mentions.
+  const composerAppRoute = slash.selected ? null : parseAppSlashRoute(composerActionText);
+  const pluginMention = slash.selected ? null : /(^|\s)@plugin-make\b/i.exec(composerActionText);
+  const navigationOnly = Boolean(pickerAction) || Boolean(composerAppRoute && !composerAppRoute.request)
+    || Boolean(pluginMention);
   // A second direction is never blocked behind the first: each one is saved and queued on its own (TaskCockpit submitOrQueue). Only the owner's
   // own Stop blocks sending while the run settles.
   const submitDisabled = readingFiles || nothingToSend || disabled || (Boolean(submitBlockedReason) && !navigationOnly) || (busy && stopRequested);
   /*
-   * ★보내기가 회색인데 **왜인지 알 길이 없었다** (마우스 실측 ).
+   * ★보내기가 회색인데 **왜인지 알 길이 없었다** (마우스 실측 2026-09-08).
    *   "아무것도 안 썼다" 는 보면 알지만, 나머지 세 사유는 화면에 아무 말도 없다:
    *   작성창이 잠긴 상태, 중지 요청 중, 이미 보낼 지시가 대기 중.
    *   회색 단추는 그 자체로 막다른 길이라 사유를 붙인다.
@@ -722,7 +896,6 @@ function ChatInputComponent({
   }
 
   async function readFiles(files: File[], sourceChat: string | null) {
-    // No count or size limit: every picture, video and file keeps its original bytes as a file of the
     // conversation (Main's exact-file grant); a model gets a fitted copy (electron/runtime/model-image-budget.ts).
     const accepted: PreviewedImage[] = [];
     const grantedFiles: ChatFileDraft[] = [];
@@ -899,10 +1072,13 @@ function ChatInputComponent({
     const attachments =
       images.length > 0 ? images.map(({ mediaType, data, name }) => ({ mediaType, data, name })) : undefined;
     return {
+      ...(slash.selected && (commandRuntimeKind ?? runtime?.kind) === "claude-code"
+        ? { quotedClaudeCommand: true } : {}),
       images: attachments,
+      recoveredFiles: recoveredFiles.length ? recoveredFiles : undefined,
       files: fileGrants.length > 0 ? fileGrants.map((item) => ({ ...item, grant: { ...item.grant } })) : undefined,
       planMode: planMode || undefined,
-      goalMode: effectiveGoalMode || undefined,
+      goalMode: goalOn || undefined,
       ...workMode(input),
       permissions,
       appsGenerateMode: appsGenerateMode || undefined,
@@ -929,13 +1105,144 @@ function ChatInputComponent({
     if (skipHoldRef.current) return false;
     return canSubmit ? canSubmit() === false : Boolean(submitBlockedReason);
   }
+  function sendWithFiles(text: string, options: SendOptions, original: string, originals: ChatFileDraft[]) {
+    const attempt = Symbol();
+    preparingFiles.current = attempt;
+    setSavingFiles(true);
+    // A file snapshot can outlive its session. Only the exact draft may
+    // pass the second catalog check, before any queued intent is created.
+    const confirmCommand = slash.selected ? async () => {
+      const current = () => preparingFiles.current === attempt && latestSend.current === sendRevision;
+      return current() && await slash.confirmSelection() && current();
+    } : undefined;
+    // Work needs a nonempty prompt for durable admission. Keep the editable draft untouched.
+    const prompt = text.trim() ? text : (locale === "ko" ? "첨부 파일을 확인해 주세요." : "Please review the attached files.");
+    onSend(prompt, options, ready => {
+      if (preparingFiles.current !== attempt) return;
+      preparingFiles.current = null;
+      setSavingFiles(false);
+      if (!ready) return;
+      setInput(current => current === original ? "" : current);
+      if (options.recoveredFiles) changeRecoveredFiles([]);
+      setFileGrants(current => current.filter(item => !originals.includes(item)));
+      setImages(current => current.filter(item => !images.includes(item)));
+      setPastedTexts(current => current.filter(item => !pastedTexts.includes(item)));
+      setTurnCalls(current => current.filter(item => !turnCalls.includes(item)));
+      setTrigger(null);
+    }, confirmCommand);
+  }
+  const latestSend = useRef(sendRevision);
+  useLayoutEffect(() => { latestSend.current = sendRevision; }, [sendRevision]);
+  // Wait for the restored draft to render so the snapshot guard observes its
+  // actual revision and resolves the command against the new conversation.
+  useEffect(() => {
+    if (!firstBatch) return;
+    setFirstBatch(null);
+    const { message, files } = firstBatch;
+    if (message.chatId !== activeChatId || disabled || busy || preparingFiles.current ||
+        input !== message.text || fileGrants !== files || (message.command && (!slash.selected || slash.changed))) return;
+    // With no snapshot, the normal submit path checks the restored selection
+    // against this chat and retains the draft if the check fails.
+    if (!files.length) {
+      submit();
+      return;
+    }
+    sendWithFiles(input, { permissions: message.permissions ?? "write", planMode: message.planMode, ...workMode(input), files }, input, files);
+  }, [firstBatch]);
   function submit() {
+    if (recoveredFiles.length && fileGrants.length) {
+      setLocalNotice(locale === "ko" ? "복원한 첨부와 새 파일은 따로 보내 주세요." : "Send restored attachments and new files separately.");
+      return;
+    }
     if (fileReads.current || readingFiles || preparingFiles.current || nothingToSend || disabled || (busy && stopRequested)) return;
+    if (command === "/goal") {
+      // Read the current chat only. A panel that cannot open must not consume the draft.
+      if (viewGoal && requestGoalPanelOpen(activeChatId)) setInput("");
+      else setLocalNotice(locale === "ko" ? "목표를 열 수 없습니다. 대화 위의 목표를 확인하세요." : "Could not open the goal. Check the goal above the conversation.");
+      return;
+    }
+    if (command === "/mention") return slash.openFiles();
+    if (command === "/plan") {
+      setPlanMode(true);
+      setInput("");
+      textareaRef.current?.focus();
+      return;
+    }
+    if (session) {
+      if (!session.valid || !local.includes(session.command)) return;
+      // Both commands keep the previous history. Never invoke the destructive clear action.
+      onSessionAction?.("new", session.title);
+      setInput("");
+      return;
+    }
+    if (command === "/archive") {
+      if (!onArchive || unavailable || localRequest.current) return;
+      const request = Symbol();
+      localRequest.current = request;
+      void onArchive().catch(() => false).then(ok => {
+        if (localRequest.current !== request) return;
+        localRequest.current = null;
+        if (latestSend.current !== sendRevision) return;
+        if (ok) setInput("");
+        else if (ok === false) setLocalNotice(locale === "ko"
+          ? "보관 여부를 확인하지 못했습니다. 대화 목록을 확인하세요."
+          : "Archive unconfirmed. Check the conversation list.");
+      });
+      return;
+    }
+    const title = renameArgument(command);
+    if (title !== null) {
+      if (!onRename || localRequest.current) return;
+      if (title.length > 200 || /[\u0000-\u001f]/.test(title)) {
+        setLocalNotice(locale === "ko" ? "이름은 한 줄로 200자 이내로 입력하세요." : "Use one line of up to 200 characters.");
+        return;
+      }
+      const request = Symbol();
+      localRequest.current = request;
+      void onRename(title).catch(() => false).then(ok => {
+        if (localRequest.current !== request) return;
+        localRequest.current = null;
+        if (latestSend.current !== sendRevision) return;
+        if (ok) setInput("");
+        else setLocalNotice(locale === "ko" ? "이름 변경을 확인하지 못했습니다. 대화 제목을 확인하세요." : "Rename unconfirmed. Check the conversation title.");
+      });
+      return;
+    }
+    if (command === "/copy") {
+      if (!copyAnswer || localRequest.current) return;
+      const request = Symbol();
+      localRequest.current = request;
+      const finish = (ok: boolean) => {
+        if (localRequest.current !== request) return;
+        localRequest.current = null;
+        if (latestSend.current !== sendRevision) return;
+        if (ok) setInput("");
+        setLocalNotice(ok
+          ? (locale === "ko" ? "마지막 답변을 복사했습니다." : "Last answer copied.")
+          : (locale === "ko" ? "복사하지 못했습니다. 다시 시도하세요." : "Could not copy. Try again."));
+      };
+      try { void navigator.clipboard.writeText(copyAnswer).then(() => finish(true), () => finish(false)); }
+      catch { finish(false); }
+      return;
+    }
+    const argument = modelArgument(command);
+    if (argument !== null) {
+      if (onOpenModel?.(argument)) setInput("");
+      else setInvalidModel(true);
+      return;
+    }
+    const search = resumeQuery(command);
+    if (search !== null) {
+      if (!unavailable) { setInput(""); setResumeSearch(search); }
+      return;
+    }
     if (local.includes(command)) {
       setInput("");
       if (command === "/permissions") setPermOpen(true);
+      else if (command === "/plugins" || command === "/mcp") setInventory(command);
+      else if (command === "/usage") setUsageOpen(true);
       else if (command === "/context") setContextMenuOpen(true);
-      else if (command === "/model") onOpenModel?.();
+      else if (command === "/status") setLayerOpen("status", true);
       // Slash commands start a fresh context. Only the explicit history action may erase messages.
       else if (command === "/new" || command === "/clear") onSessionAction?.("new");
       return;
@@ -943,16 +1250,16 @@ function ChatInputComponent({
     // A send that waits for the model pick keeps its one-shot HEP choice until the held send runs.
     if (!skipHoldRef.current) heldHepRef.current = hepOnceRef.current;
     else { hepOnceRef.current = heldHepRef.current; heldHepRef.current = null; }
-    const text = withAttachmentContext(input.trim());
+    const text = composerActionText;
     /*
      * 앱 슬래시 명령(/site, /document-studio …).
      *
      * 명령 목록과 파서는 처음부터 다 있었는데 부르는 곳이 없어서, 치면 그냥
-     * 평범한 문장으로 모델에 갔다(감사 parseAppSlashRoute 호출부
+     * 평범한 문장으로 모델에 갔다(감사 2026-08-25: parseAppSlashRoute 호출부
      * 0건, ChatInput 이 넘겨받은 apps 를 한 번도 읽지 않음). 명령을 치면 그 앱을
      * 여는 요청으로 바꿔 보낸다.
      */
-    const appRoute = parseAppSlashRoute(text);
+    const appRoute = composerAppRoute;
     if (appRoute) {
       if (appRoute.request && submissionIsHeld()) return;
       finishComposerAfterSend();
@@ -961,12 +1268,12 @@ function ChatInputComponent({
         onSend(buildAppRoutePrompt(appRoute, locale === "en" ? "en" : "ko"), currentSendOptions());
       } else {
         // 명령만 쳤으면 그 앱을 연다. 이 길이 없어서 창업 스튜디오 화면(511줄)은
-        // 도달하는 문이 아예 없었다(감사 ).
+        // 도달하는 문이 아예 없었다(감사 2026-08-25).
         router.push(appRoute.app.route);
       }
       return;
     }
-    const pluginMention = /(^|\s)@plugin-make\b/i.exec(text);
+    if (slash.requestSelection()) return;
     if (pluginMention) {
       const request = text.replace(pluginMention[0], " ").trim();
       const params = new URLSearchParams();
@@ -987,27 +1294,32 @@ function ChatInputComponent({
       }
       return;
     }
+    if (slash.selected) {
+      const hep = hepOnceRef.current;
+      void slash.confirmSelection().then(valid => {
+        if (!valid || latestSend.current !== sendRevision || fileReads.current || preparingFiles.current) return;
+        hepOnceRef.current = hep;
+        try { dispatch(text); } finally { hepOnceRef.current = null; }
+      });
+      return;
+    }
+    dispatch(text);
+  }
+
+  function dispatch(text: string) {
+    if (recoveredFiles.length) {
+      sendWithFiles(text, currentSendOptions(), input, fileGrants);
+      return;
+    }
+    if (!busy && !projectOrchestration && hepOnceRef.current === "recommend" && text) {
+      void autoRouteAndSend(text); // reads the send options before its first await
+      return;
+    }
+    if (fileGrants.length) {
+      sendWithFiles(text, currentSendOptions(), input, fileGrants);
+      return;
+    }
     if (busy) {
-      if (fileGrants.length) {
-        // Keep the originals and their object URLs until Main has pinned the
-        // files. A rejected snapshot never creates a text-only resend.
-        const attempt = Symbol();
-        preparingFiles.current = attempt;
-        setSavingFiles(true);
-        onSend(text, currentSendOptions(), ready => {
-          if (preparingFiles.current !== attempt) return;
-          preparingFiles.current = null;
-          setSavingFiles(false);
-          if (!ready) return;
-          setInput(current => current === input ? "" : current);
-          setFileGrants(current => current.filter(item => !fileGrants.includes(item)));
-          setImages(current => current.filter(item => !images.includes(item)));
-          setPastedTexts(current => current.filter(item => !pastedTexts.includes(item)));
-          setTurnCalls(current => current.filter(item => !turnCalls.includes(item)));
-          setTrigger(null);
-        });
-        return;
-      }
       // Codex-shaped steering: the round send control immediately queues the
       // next instruction. Main preserves the active model turn.
       onSend(text, currentSendOptions());
@@ -1017,10 +1329,6 @@ function ChatInputComponent({
     // 세션 팀 자동 보강은 매 턴 전역 검색을 하지 않는다. 현재 채팅에 붙은
     // 에이전트/팀을 먼저 실행하고, 런타임 LLM이 실제 역량 공백을 판단한 경우에만
     // Agent Hub·Cloud 보강 도구를 사용한다.
-    if (!projectOrchestration && hepOnceRef.current === "recommend" && text) {
-      void autoRouteAndSend(text); // reads the send options before its first await
-      return;
-    }
     onSend(text, currentSendOptions());
     setInput("");
     setImages([]);
@@ -1181,6 +1489,16 @@ function ChatInputComponent({
     setTimeout(() => textareaRef.current?.focus(), 0);
   }
 
+  // Query only this footer. Work can have several composers with identical triggers.
+  const triggerKind = activeLayer === "status" ? "context" : activeLayer === "agent-picker" ? "plus" : activeLayer;
+  useLayoutEffect(() => {
+    if (!activeLayer || activeLayer === "apps-question") return;
+    const footer = footerRef.current;
+    const trigger = footer?.querySelector<HTMLElement>(`[data-popover-trigger="${triggerKind}"]`);
+    const panel = footer?.querySelector<HTMLElement>(`[data-popover-kind="${activeLayer}"]`);
+    if (trigger && panel) return positionComposerMenu(trigger, panel, triggerKind === "plus" ? "top-start" : "top");
+  }, [activeLayer, triggerKind, plusSubmenu, chipDock]);
+
   // 모든 ChatInput 메뉴의 단일 dismiss 계약: 자기 trigger/panel 안은 유지,
   // 나머지 화면은 pointerdown에 닫고, Escape는 닫은 뒤 trigger로 포커스를 돌린다.
   useEffect(() => {
@@ -1190,42 +1508,32 @@ function ChatInputComponent({
       setPlusSubmenu(null);
       if (activeLayer === "agent-picker") setSelectedAgentIds(new Set());
     }
-    function onPointerDown(e: PointerEvent) {
+    function dismissOutside(e: Event) {
       const target = e.target;
       if (!(target instanceof Element)) return;
-      if (
-        target.closest(`[data-popover-trigger="${activeLayer}"]`) ||
-        target.closest(`[data-popover-kind="${activeLayer}"]`)
-      ) return;
+      if (footerRef.current?.contains(target) && target.closest(
+        `[data-popover-trigger="${activeLayer}"], [data-popover-kind="${activeLayer}"]`,
+      )) return;
       dismiss();
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== "Escape" || e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
       e.stopPropagation();
-      const trigger = document.querySelector<HTMLElement>(`[data-popover-trigger="${activeLayer}"]`);
+      const trigger = footerRef.current?.querySelector<HTMLElement>(`[data-popover-trigger="${triggerKind}"]`);
       dismiss();
-      window.requestAnimationFrame(() => trigger?.focus());
+      window.requestAnimationFrame(() => (trigger ?? textareaRef.current)?.focus());
     }
     // Focus that leaves the menu and its button (Tab out of the last item) closes it too; a menu left open over the composer is the same stray layer as one left open by a click.
-    function onFocusIn(e: FocusEvent) {
-      const target = e.target;
-      if (!(target instanceof Element)) return;
-      if (
-        target.closest(`[data-popover-trigger="${activeLayer}"]`) ||
-        target.closest(`[data-popover-kind="${activeLayer}"]`)
-      ) return;
-      dismiss();
-    }
-    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointerdown", dismissOutside, true);
     document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("focusin", dismissOutside, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("focusin", dismissOutside, true);
     };
-  }, [activeLayer]);
+  }, [activeLayer, triggerKind]);
 
   // 자동완성은 footer 전체가 아니라 목록 자체만 "내부"로 본다. 그래서 입력창이나
   // 채팅 본문을 누르면 닫히고, 목록 행을 누르는 동작은 그대로 onPick까지 전달된다.
@@ -1251,10 +1559,11 @@ function ChatInputComponent({
 
   return (
     <footer
+      ref={footerRef}
       className="titlebar-nodrag chat-input-footer"
       style={{
         borderTop: "none",
-        padding: "8px 16px 10px",
+        padding: "8px var(--chat-column-inset) 10px",
         background: "transparent",
         position: "relative",
       }}
@@ -1355,11 +1664,9 @@ function ChatInputComponent({
           }}
           planMode={planMode}
           setPlanMode={setPlanMode}
-          goalMode={effectiveGoalMode}
-          setGoalMode={toggleGoalMode}
-          goalBlockedReason={activeProjectId === null && !effectiveGoalMode
-            ? (locale === "ko" ? "목표는 프로젝트 안의 세션에서만 쓸 수 있어요" : "Goals work only in a session inside a project")
-            : undefined}
+          goalMode={goalOn}
+          setGoalMode={changeGoal}
+          goalBlockedReason={goalUnavailable}
           appsGenerateMode={appsGenerateMode}
           onToggleAppsGenerate={requestAppsGenerateMode}
           locale={locale}
@@ -1439,7 +1746,7 @@ function ChatInputComponent({
 
       {/* HEP로 실행 popover — 이번 전송에만 적용 */}
       {hepOpen && (
-        <Popover dataKind="hep" role="menu" compact align="right" ariaLabel={locale === "ko" ? "HEP로 실행" : "Run with HEP"}>
+        <Popover dataKind="hep" role="menu" compact ariaLabel={locale === "ko" ? "HEP로 실행" : "Run with HEP"}>
           {HEP_TOGGLES.filter((tg) => !projectOrchestration || tg.id !== "recommend").map((tg) => (
             <Row
               key={tg.id}
@@ -1644,7 +1951,7 @@ function ChatInputComponent({
         data-has-progress={queuedCount > 0 || (effectiveGoalMode && goalBarPlacement === "composer") ? "true" : "false"}
         style={{
           position: "relative",
-          width: "min(100%, 740px)",
+          width: "min(100%, var(--chat-column-width))",
           margin: "0 auto",
           borderRadius: 20,
           padding: 12,
@@ -1711,7 +2018,35 @@ function ChatInputComponent({
           </div>
         )}
 
-        {/* 첨부: 사진·영상은 썸네일, 그 밖의 파일은 아이콘+이름 타일 — 한 줄 가로 띠, 각각 × (media-carousel ) */}
+        {restoredGroup && !recoveredFiles.length && (
+          <div role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 12, color: "var(--ink-soft)" }}>
+            {restoreFailed ? (locale === "ko" ? "첨부를 불러오지 못했습니다." : "Attachments unavailable.")
+              : (locale === "ko" ? "첨부 불러오는 중…" : "Loading attachments…")}
+            {restoreFailed && <button type="button" onClick={() => { setRestoreFailed(false); setRestoreAttempt(n => n + 1); }}
+              style={{ background: "transparent", border: 0, color: "var(--ink)", fontWeight: 550, cursor: "pointer" }}>
+              {locale === "ko" ? "다시 불러오기" : "Retry"}
+            </button>}
+            <button type="button" onClick={() => changeRecoveredFiles([])}
+              style={{ background: "transparent", border: 0, color: "var(--ink)", cursor: "pointer" }}>
+              {locale === "ko" ? "첨부 제거" : "Remove attachments"}
+            </button>
+          </div>
+        )}
+        {recoveredFiles.length > 0 && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <MediaStrip variant="composer" locale={locale === "ko" ? "ko" : "en"}
+              items={recoveredFiles.map((file): MediaStripItem => {
+                const image = file.mediaType.startsWith("image/") && file.fileUrl;
+                return { key: file.id, name: file.name, kind: image ? "image" : "file",
+                  src: image || undefined, thumbSrc: image || undefined, meta: formatChatFileSize(file.size) };
+              })} />
+            <button type="button" disabled={savingFiles} onClick={() => changeRecoveredFiles([])}
+              style={{ background: "transparent", border: 0, color: "var(--muted-deep)", fontSize: 12, cursor: "pointer" }}>
+              {locale === "ko" ? "복원한 첨부 모두 제거" : "Remove restored attachments"}
+            </button>
+          </div>
+        )}
+        {/* 첨부: 사진·영상은 썸네일, 그 밖의 파일은 아이콘+이름 타일 — 한 줄 가로 띠, 각각 × (media-carousel 2026-11-03) */}
         {(images.length > 0 || fileGrants.length > 0) && (
           <MediaStrip
             variant="composer"
@@ -1761,6 +2096,36 @@ function ChatInputComponent({
         </div> : null}
 
         {/* 텍스트 영역 */}
+        {command === "/archive" && unavailable && (
+          <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>
+            {locale === "ko" ? "작업이 끝난 뒤 첨부나 답장 없이 보관하세요." : "Archive an idle conversation without attachments or a reply."}
+          </div>
+        )}
+        {session && unavailable && (
+          <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>
+            {!session.valid
+              ? (locale === "ko" ? "대화 제목은 한 줄로 200자 이내로 입력하세요." : "Use a single line of up to 200 characters for the title.")
+              : (locale === "ko" ? "작업이 끝나면 첨부 없이 새 대화를 시작하세요." : "Start a new chat without attachments when the current turn finishes.")}
+          </div>
+        )}
+        {resumeSearch !== null && onResumeChat && !hasPayload && !busy && <WorkResumeDialog initialQuery={resumeSearch} ko={locale === "ko"}
+          projectId={activeProjectId ?? null} current={activeChatId ?? undefined}
+          onClose={() => setResumeSearch(null)} onResume={onResumeChat} />}
+        {inventory && <WorkPluginsDialog key={inventory} mcp={inventory === "/mcp"} ko={locale === "ko"} onClose={() => setInventory(null)} />}
+        {usageOpen && <WorkUsageDialog kind={commandRuntimeKind ?? runtime?.kind} ko={locale === "ko"} onClose={() => setUsageOpen(false)} />}
+        {extraLocalArgument(command) && <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>
+          {locale === "ko" ? extraLocalArgument(command) + "만 입력하세요." : "Enter " + extraLocalArgument(command) + " on its own."}
+        </div>}
+        {hasPermissionArgument(command) && (
+          <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>
+            {locale === "ko" ? "/permissions만 입력한 뒤 목록에서 권한을 선택하세요." : "Enter /permissions on its own, then choose a permission level."}
+          </div>
+        )}
+        {command === "/goal" && !viewGoal && <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>{goalArgumentHint(locale === "ko")}</div>}
+        {localNotice && <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>{localNotice}</div>}
+        {invalidModel && <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>{modelArgumentHint(locale === "ko")}</div>}
+        {slash.changed && <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>{slash.changeNotice}</div>}
+        {slash.warning && <div role="status" style={{ color: "var(--ink-soft)", fontSize: 13 }}>{slash.warning}</div>}
         {slash.menu}
         <textarea
           ref={textareaRef}
@@ -1981,6 +2346,7 @@ function ChatInputComponent({
                 <button
                   ref={modelTriggerRef}
                   className="chat-input-chip chat-input-model-chip"
+                  data-fit-chip="model"
                   data-popover-trigger="model"
                   onClick={() => setModelOpen((v) => !v)}
                   disabled={disabled}
@@ -1999,7 +2365,7 @@ function ChatInputComponent({
                   }}
                 >
                   <IconSparkles size={13} style={{ color: "var(--accent)", flexShrink: 0 }} />
-                  <span className="chat-input-chip-label">
+                  <span className="chat-input-chip-label" data-fit-label>
                     {modelChipLabel(runtime, modelOptions ?? [])}
                   </span>
                   <IconChevronDown size={11} style={{ opacity: 0.6, flexShrink: 0 }} />
@@ -2036,95 +2402,97 @@ function ChatInputComponent({
                   <span className="chat-input-context-percent" style={{ color: "var(--accent)" }}>{contextTokenLabel}</span>
                   <span className="chat-input-context-chevron" aria-hidden><IconChevronDown size={10} style={{ opacity: 0.65 }} /></span>
                 </button>
-                {contextMenuOpen && (
+                {(contextMenuOpen || statusOpen) && (
                   <section
                     role="dialog"
-                    aria-label={t("chatinput.context.menu_title")}
+                    aria-label={contextTitle}
                     data-chat-context-menu="true"
-                    data-popover-kind="context"
+                    data-popover-kind={statusOpen ? "status" : "context"}
                     style={{
-                      position: "absolute", right: 16, bottom: "calc(100% - 4px)", zIndex: 50,
+                      position: "absolute", top: 0, left: 0, zIndex: 50, maxWidth: "var(--menu-space-x, 100vw)",
                       width: "min(286px, calc(100% - 32px))", padding: 10, display: "grid", gap: 8,
                       border: "1px solid var(--paper-edge)", borderRadius: "var(--popup-radius)",
                       background: "var(--popup-card-bg)", boxShadow: "var(--popup-shadow)",
-                      maxHeight: "min(400px, 65dvh)", overflowY: "auto",
+                      maxHeight: "min(400px, var(--menu-space-y, 65dvh))", overflowY: "auto",
                     }}
                   >
                     <div style={{ display: "grid", gap: 6 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--ink)", fontSize: 12, fontWeight: 700 }}>
                         <IconLayers size={16} aria-hidden />
-                        <span>{t("chatinput.context.menu_title")}</span>
+                        <span>{contextTitle}</span>
                       </div>
-                      <ContextBreakdown chatId={activeChatId} locale={locale} fallbackLabel={contextTokenLabel} />
+                      {statusOpen && (
+                        <dl style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 12px", margin: "6px 0", fontSize: 12, color: "var(--ink-muted)" }}>
+                          <dt>{locale === "ko" ? "모델" : "Model"}</dt>
+                          <dd style={{ margin: 0, color: "var(--ink)", overflowWrap: "anywhere", textAlign: "right" }}>
+                            {[commandRuntimeKind && runtimeProviderLabel(commandRuntimeKind), statusModel?.trim()].filter(Boolean).join(" · ") || (locale === "ko" ? "기본 설정" : "Default")}
+                          </dd>
+                          <dt>{locale === "ko" ? "권한" : "Permissions"}</dt>
+                          <dd style={{ margin: 0, color: "var(--ink)", textAlign: "right" }}>{permissionLabel}</dd>
+                        </dl>
+                      )}
+                      <ContextBreakdown chatId={activeChatId} locale={locale}
+                        fallbackLabel={statusOpen ? (tokensUsage.current ? `~${tokensUsage.current.toLocaleString()}` : "—") : contextTokenLabel} />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => { setContextMenuOpen(false); onSessionAction?.("new"); }}
-                      disabled={!onSessionAction}
-                      style={contextMenuActionStyle}
-                    >
-                      <IconPlus size={17} style={{gridRow: "1 / span 2", alignSelf: "center"}} />
-                      <span style={{ color: "var(--ink)", fontSize: 11.5, fontWeight: 780 }}>{t("chatinput.context.new")}</span>
-                      <span style={contextMenuActionDescStyle}>{t("chatinput.context.new_desc")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setContextMenuOpen(false); onSessionAction?.("clear"); }}
-                      disabled={!onSessionAction || busy}
-                      title={busy ? t("chatinput.context.clear_busy") : undefined}
-                      style={{ ...contextMenuActionStyle, opacity: busy ? 0.55 : 1, cursor: busy ? "not-allowed" : "pointer" }}
-                    >
-                      <IconTrash size={17} style={{gridRow: "1 / span 2", alignSelf: "center"}} />
-                      <span style={{ color: "var(--ink)", fontSize: 11.5, fontWeight: 780 }}>{t("chatinput.context.clear")}</span>
-                      <span style={contextMenuActionDescStyle}>{t("chatinput.context.clear_desc")}</span>
-                    </button>
-                    {busy && <p style={{ margin: 0, color: "var(--amber-deep)", fontSize: 10.5, lineHeight: 1.4 }}>{t("chatinput.context.clear_busy")}</p>}
+                    {!statusOpen && <>
+                      <button
+                        type="button"
+                        onClick={() => { setContextMenuOpen(false); onSessionAction?.("new"); }}
+                        disabled={!onSessionAction}
+                        style={contextMenuActionStyle}
+                      >
+                        <IconPlus size={17} style={{gridRow: "1 / span 2", alignSelf: "center"}} />
+                        <span style={{ color: "var(--ink)", fontSize: 11.5, fontWeight: 780 }}>{t("chatinput.context.new")}</span>
+                        <span style={contextMenuActionDescStyle}>{t("chatinput.context.new_desc")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setContextMenuOpen(false); onSessionAction?.("clear"); }}
+                        disabled={!onSessionAction || busy}
+                        title={busy ? t("chatinput.context.clear_busy") : undefined}
+                        style={{ ...contextMenuActionStyle, opacity: busy ? 0.55 : 1, cursor: busy ? "not-allowed" : "pointer" }}
+                      >
+                        <IconTrash size={17} style={{gridRow: "1 / span 2", alignSelf: "center"}} />
+                        <span style={{ color: "var(--ink)", fontSize: 11.5, fontWeight: 780 }}>{t("chatinput.context.clear")}</span>
+                        <span style={contextMenuActionDescStyle}>{t("chatinput.context.clear_desc")}</span>
+                      </button>
+                      {busy && <p style={{ margin: 0, color: "var(--amber-deep)", fontSize: 10.5, lineHeight: 1.4 }}>{t("chatinput.context.clear_busy")}</p>}
+                    </>}
                   </section>
                 )}
               </div>
             )}
             
-            {/* Plan/Goal 모드 토글은 툴바에서 숨김 — + 메뉴(PlusMenu)의 ToggleRow로만 노출.
-                켜져 있으면 아래 활성 칩(chat-input-active-modes)이 상태를 보여준다. */}
-            {(planMode || effectiveGoalMode) && (
+            {(planMode || effectiveGoalMode || (goalControlled && showModeToggles && activeProjectId)) && (
               <div className="chat-input-active-modes" style={{ display: "flex", gap: 4 }}>
                 {planMode && (
                   <button
                     className="chat-input-chip"
                     data-fit-chip="mode"
-                    onClick={() => setPlanMode(false)}
+                    data-work-plan="true"
+                    onClick={() => { setPlanMode(false); textareaRef.current?.focus(); }}
                     title={t("chatinput.plan_mode")}
-                    aria-label={t("chatinput.plan_mode")}
+                    aria-label={locale === "ko" ? "계획 모드 해제" : "Exit plan mode"}
                     style={activeModeChipStyle}
                   >
                     <IconRoute size={12} />
                     <span className="chat-input-chip-label" data-fit-label>{t("chatinput.plan_mode")}</span><IconClose size={10} />
                   </button>
                 )}
-                {effectiveGoalMode && (
-                  // Pressing the chip itself used to end the goal. The chip now opens the
-                  // goal panel; only the × ends it (for a saved goal that is an explicit end, not a plain off).
+                {(effectiveGoalMode || (goalControlled && showModeToggles && activeProjectId)) && (
                   <span className="chat-input-chip" data-fit-chip="mode" data-goal-chip="true" style={{ ...activeModeChipStyle, padding: 0, gap: 0 }}>
-                    <button
-                      type="button"
-                      data-goal-chip-open="true"
-                      onClick={() => { requestGoalPanelOpen(activeChatId); }}
-                      title={t("chatinput.goal_mode")}
+                    <button type="button" data-goal-chip-open="true"
+                      onClick={() => effectiveGoalMode && goalControlled ? requestGoalPanelOpen(activeChatId) : void changeGoal(!goalOn)}
+                      disabled={!(effectiveGoalMode && goalControlled) && !!goalUnavailable}
+                      title={effectiveGoalMode && goalControlled ? (locale === "ko" ? "목표 열기" : "Open goal") : goalAction}
                       aria-label={t("chatinput.goal_mode")}
-                      style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, height: "100%", padding: "0 3px 0 8px", border: 0, background: "transparent", color: "inherit", font: "inherit", cursor: "pointer" }}
-                    >
+                      style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, height: "100%", padding: "0 3px 0 8px", border: 0, background: "transparent", color: "inherit", font: "inherit", cursor: "pointer" }}>
                       <IconTarget size={12} />
                       <span className="chat-input-chip-label" data-fit-label>{t("chatinput.goal_mode")}</span>
                     </button>
-                    <button
-                      type="button"
-                      data-goal-chip-end="true"
-                      onClick={() => toggleGoalMode(false)}
-                      title={locale === "ko" ? "목표 끄기" : "Turn off goal"}
-                      aria-label={locale === "ko" ? "목표 끄기" : "Turn off goal"}
-                      style={{ display: "inline-grid", placeItems: "center", width: 20, height: "100%", padding: "0 6px 0 2px", border: 0, background: "transparent", color: "inherit", cursor: "pointer" }}
-                    >
-                      <IconClose size={10} />
+                    <button type="button" role="switch" aria-checked={goalOn} aria-label={goalAction}
+                      title={goalAction} disabled={!!goalUnavailable} onClick={() => void changeGoal(!goalOn)}>
+                      <ModeTrack on={goalOn} compact />
                     </button>
                   </span>
                 )}
@@ -2193,7 +2561,7 @@ function ChatInputComponent({
                     aria-expanded={hepOpen}
                     aria-label={locale === "ko" ? "HEP로 실행" : "Run with HEP"}
                     title={locale === "ko" ? "HEP로 실행 — 이번 메시지만" : "Run with HEP: this message only"}
-                    disabled={submitDisabled || busy}
+                    disabled={submitDisabled || busy || Boolean(pickerAction)}
                     onClick={() => setHepOpen((v) => !v)}
                   >
                     <IconChevronDown size={13} aria-hidden />
@@ -2201,15 +2569,16 @@ function ChatInputComponent({
                   <button
                     type="button"
                     className="chat-input-send-button"
-                    data-chat-steering-send={busy ? "true" : undefined}
+                    data-chat-steering-send={busy && !pickerAction ? "true" : undefined}
+                    onMouseDown={slash.choiceLabel ? e => e.preventDefault() : undefined}
                     onClick={submit}
                     disabled={submitDisabled}
                     /* 아무것도 안 썼을 때 회색인 것은 사유를 적을 필요가 없다(보면 안다). */
                     data-disabled-reason={submitDisabled && nothingToSend ? "empty-input" : undefined}
-                    aria-label={busy
+                    aria-label={pickerAction ?? (busy
                       ? (locale === "ko" ? "진행 중 작업에 지시 추가" : "Add instruction to the ongoing task")
-                      : t("chatinput.send")}
-                    title={submitDisabledReason ?? (busy
+                      : t("chatinput.send"))}
+                    title={submitDisabledReason ?? pickerAction ?? (busy
                       ? (locale === "ko" ? "현재 실행을 유지하고 완료 후 다음 지시를 이어서 실행합니다" : "Keeps the current execution running, then continues with the next instruction")
                       : undefined)}
                     style={{
@@ -2227,7 +2596,7 @@ function ChatInputComponent({
                       cursor: submitDisabled ? "default" : "pointer",
                     }}
                   >
-                    <IconArrowUp size={15} />
+                    {slash.choiceLabel ? <IconSearch size={17} /> : command === "/permissions" ? <IconShield size={17} aria-hidden /> : pickerAction ? <IconLayers size={17} aria-hidden /> : <IconArrowUp size={15} />}
                   </button>
                 </>
               );
@@ -2284,9 +2653,9 @@ export function ComposerGoalBar({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   /*
-   * ★멈춘 목표에 "이제 시작합니다" 라고 말하고 있었다.
    *
-   *   사용자의 최신 목표는 `blocked` 상태로 서 있었다(막힌 이유: verification_inconclusive).
+   *
+   *
    *   그런데 이 막대는 `paused` 만 알고 `blocked` 는 몰라서, 아래 기본 문구로 떨어졌다:
    *   **"다음 요청으로 목표와 성공 기준을 확정합니다"** — 이미 굴러가다 막힌 목표에게
    *   아직 시작도 안 한 것처럼 말한 것이다. "안 닫힌다, 진행도 안 된다" 가 이 모습이다.
@@ -2298,7 +2667,6 @@ export function ComposerGoalBar({
    *   tooltip instead of taking over the input bar.
    */
   const observed = !goalStatusStale;
-  // Owner ("명시적 멈춤이 멈춤"): a pause the app took itself (app_closed, crash_recovery,
   // runtime_unavailable, agent_paused) continues on its own and reads like running; only an explicit stop or an
   // owner-needed stop (approval, budget) shows the stopped copy.
   const paused = observed && runStatus === "paused" && goalDisplayState({ status: runStatus, pauseReason, blockedReason }) !== "running";
@@ -2315,7 +2683,7 @@ export function ComposerGoalBar({
     if (reason === "app_closed") return locale === "ko" ? "앱이 종료되어 멈춤" : "Stopped when the app closed";
     if (reason === "crash_recovery") return locale === "ko" ? "이전 실행 중단을 감지해 멈춤" : "Stopped after recovering an interrupted run";
     if (reason === "budget" || reason.startsWith("budget_")) return locale === "ko" ? "정해 둔 예산·횟수를 다 써서 멈춤 — 새 목표로 이어가 주세요" : "Stopped after using the set budget. Continue as a new goal";
-    // 원장이 실제로 적는 정지 사유.
+    // 원장이 실제로 적는 정지 사유(2026-09-14 실측: 셋 다 "작업이 멈췄습니다"로만 보였다).
     if (reason === "stall_window_exhausted") return locale === "ko" ? "같은 결과가 세 번 반복돼 멈춤 — 무엇이 막혔는지 알려 주면 이어갑니다" : "Stopped after the same result three times. Tell me what is blocking and I will continue";
     if (reason === "goal_wait_deadline") return locale === "ko" ? "기다리던 조건이 기한 안에 오지 않아 멈춤 — 다시 보내면 이어갑니다" : "Stopped because the awaited condition did not arrive in time. Send again to continue";
     if (reason === "goal_wait_ongoing_authority_required") return locale === "ko"
@@ -2373,7 +2741,7 @@ export function ComposerGoalBar({
   const criteriaTitle = (criteria ?? []).join("\n");
   const editable = observed && Boolean(onEdit && label && ["paused", "blocked", "queued", "waiting_user", "draft"].includes(runStatus ?? ""));
   /*
-   * Owner ("칩과 목표 디자인 너무 이상해"): the Goal sat as a tall box of icons, codes and status lines above
+   *
    * the composer. Like the plan/todo strip of Claude Code and Codex it is now one quiet row — objective, a status dot,
    * the criteria count — and opens for the criteria, plan, next check and automation links. Only a stop reason stays
    * visible while folded, because it asks the owner to act.
@@ -3152,11 +3520,10 @@ function PlusMenu({
   swarmMode: boolean;
   onToggleContinuous: () => void;
   onToggleSwarm: () => void;
-  /** Drawn in a Workspace pane (F-D5,): the "+" holds what is added (files, folder, plugins), Plan / Goal and the one-turn Agent; Apps, Keep-going-live and Swarm rows are not drawn. */
+  /** Drawn in a Workspace pane (F-D5, O49): the "+" holds what is added (files, folder, plugins), Plan / Goal and the one-turn Agent; Apps, Keep-going-live and Swarm rows are not drawn. */
   paneShape?: boolean;
   t: TFunction;
 }) {
-  // A surface that registers its own submenu is not a work session: files and its submenu only; Plan and Goal belong to work sessions.
   const extensionShape = extensions.length > 0;
   const extension = typeof submenu === "string" && submenu.startsWith("ext:") ? extensions.find((item) => `ext:${item.id}` === submenu) : undefined;
   if (extension) return <ExtensionSubmenu extension={extension} onBack={() => setSubmenu(null)} onPick={onInsertItem} locale={locale} />;
@@ -3329,7 +3696,7 @@ function PermissionMenu({
       <Row
         onClick={() => { void alwaysApproval.toggle(); }}
         disabled={!alwaysApproval.available || alwaysApproval.pending}
-        icon={<IconCheck size={13} style={{ color: "var(--accent)" }} />}
+        icon={<IconShield size={13} aria-hidden />}
         title={locale === "ko" ? "항상 승인" : "Always approve"}
         subtitle={locale === "ko" ? "이 대화의 승인 요청을 자동으로 허용합니다" : "Automatically allow approval requests in this conversation"}
         showNote
@@ -3466,7 +3833,6 @@ function Popover({
   children,
   dataKind,
   role,
-  align = "left",
   compact = false,
   ariaLabel,
   anchorLeft,
@@ -3479,8 +3845,6 @@ function Popover({
   role?: React.AriaRole;
   compact?: boolean;
   ariaLabel?: string;
-  /** 트리거가 우측 그룹에 있으면 "right" — 메뉴가 트리거 반대편에 열리지 않게 한다. */
-  align?: "left" | "right";
 }) {
   const compactMenu = compact || dataKind === "plus" || dataKind === "permission" || dataKind === "model";
   const effectiveRole = role ?? (dataKind === "permission" || dataKind === "model" ? "menu" : undefined);
@@ -3490,7 +3854,7 @@ function Popover({
     const root = rootRef.current;
     const selected = root?.querySelector<HTMLElement>('[role^="menuitem"][aria-checked="true"]:not(:disabled)');
     const first = root?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)');
-    (selected ?? first)?.focus();
+    (selected ?? first)?.focus({ preventScroll: true });
   }, [effectiveRole]);
   return (
     <div
@@ -3516,12 +3880,11 @@ function Popover({
       } : undefined}
       style={{
         position: "absolute",
-        bottom: anchorLeft !== undefined ? "calc(100% + 6px)" : "calc(100% - 4px)",
-        ...(anchorLeft !== undefined ? { left: anchorLeft } : align === "right" ? { right: 16 } : { left: 16 }),
+        ...(anchorLeft !== undefined ? { left: anchorLeft, bottom: "calc(100% + 6px)" } : { top: 0, left: 0 }),
         minWidth: compactMenu ? 0 : anchorLeft !== undefined ? "min(240px, calc(100% - 24px))" : 240,
         width: compactMenu ? "min(280px, calc(100vw - 32px))" : undefined,
-        maxWidth: anchorLeft !== undefined ? "min(320px, calc(100% - 24px))" : 320,
-        maxHeight: "min(440px, 70dvh)",
+        maxWidth: anchorLeft !== undefined ? "min(320px, calc(100% - 24px))" : "min(320px, var(--menu-space-x, 100vw))",
+        maxHeight: "min(440px, var(--menu-space-y, 70dvh))",
         overflowY: "auto",
         borderRadius: "var(--popup-radius)",
         border: "1px solid var(--paper-edge)",
@@ -3726,6 +4089,10 @@ function Row({
   );
 }
 
+function ModeTrack({ on, compact }: { on: boolean; compact: boolean }) {
+  return <span aria-hidden="true" className="composer-mode-track" data-on={on} data-compact={compact} />;
+}
+
 function ToggleRow({
   icon,
   title,
@@ -3787,36 +4154,13 @@ function ToggleRow({
           </span>
         )}
       </span>
-      <span
-        style={{
-          width: compact ? 30 : 36,
-          height: compact ? 18 : 20,
-          borderRadius: 999,
-          background: on ? "var(--accent)" : "var(--paper-edge)",
-          position: "relative",
-          transition: "background 0.12s",
-        }}
-      >
-        <span
-          style={{
-            position: "absolute",
-            top: 2,
-            left: on ? (compact ? 14 : 18) : 2,
-            width: compact ? 14 : 16,
-            height: compact ? 14 : 16,
-            borderRadius: "50%",
-            background: "white",
-            transition: "left 0.12s",
-            boxShadow: "0 1px 2px rgba(0,0,0,0.15)",
-          }}
-        />
-      </span>
+      <ModeTrack on={on} compact={compact} />
     </button>
   );
 }
 
 // 도구 버튼 공통 스타일
-/** An active mode (plan, goal) in the composer toolbar: a quiet outlined pill like the other toolbar chips; × turns it off. */
+/** An active mode (plan, goal) in the composer toolbar: a quiet outlined pill like the other toolbar chips. */
 const activeModeChipStyle: React.CSSProperties = {
   ...toolBtnStyle(false),
   width: "auto",
@@ -3900,12 +4244,10 @@ function AgentPickerPopup({
       data-popover-kind="agent-picker"
       style={{
         position: "absolute",
-        left: 0,
-        right: 0,
-        bottom: "calc(100% + 8px)",
+        left: 0, top: 0,
         width: "calc(100% - 32px)",
-        maxWidth: 480,
-        margin: "0 auto",
+        maxWidth: "min(480px, var(--menu-space-x, 100vw))",
+        maxHeight: "var(--menu-space-y, 80dvh)",
         zIndex: 50,
         borderRadius: "var(--popup-radius)",
         border: "1px solid var(--paper-edge)",
@@ -3913,7 +4255,7 @@ function AgentPickerPopup({
         backdropFilter: "blur(24px)",
         boxShadow: "var(--popup-shadow)",
         padding: 0,
-        overflow: "hidden",
+        overflowY: "auto",
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {

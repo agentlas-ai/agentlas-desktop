@@ -1,3 +1,5 @@
+import type { ImageAttachment } from "../../shared/types";
+import { claudeInputBlocks, type ClaudeCommandBlock } from "./claude-project-commands";
 import { claimAttemptChild, releaseAttemptChild } from "./attempt-children";
 // Claude Code 상주 세션 — 턴마다 스폰-종료하던 `-p` 호출을 붙들어 여러 턴이 이어 쓴다.
 //
@@ -47,6 +49,9 @@ export interface ClaudeResidentSession {
   active: ClaudeTurnSink | null;
   /** Provider-owned session id last observed on this resident process. */
   nativeSessionId: string | null;
+  /** Observed on this process only, never persisted with the conversation. */
+  advertisedCommands?: ReadonlySet<string>;
+  projectCommandVersions?: ReadonlyMap<string, string>;
   /** Model selected in this process; updated only after an acknowledged set_model. */
   model: string;
   pendingModelSwitch: { requestId: string; resolve: (accepted: boolean) => void; timer: NodeJS.Timeout } | null;
@@ -96,6 +101,7 @@ const STDERR_TAIL_MAX = 8 * 1024;
 /** `--input-format stream-json` 을 붙여 프로세스를 띄운다. stdin 은 **닫지 않는다**. */
 export function openClaudeResidentSession(opts: {
   executableOwner: ClaudeResidentSession["executableOwner"];
+  projectCommandVersions?: ReadonlyMap<string, string>;
   bin: string;
   args: string[];
   cwd: string;
@@ -113,6 +119,7 @@ export function openClaudeResidentSession(opts: {
   });
   const session: ClaudeResidentSession = {
     executableOwner: { ...opts.executableOwner },
+    projectCommandVersions: opts.projectCommandVersions,
     child,
     active: null,
     nativeSessionId: null,
@@ -352,6 +359,8 @@ function settlePendingControls(session: ClaudeResidentSession): void {
 
 /** Provenance and queue placement of a stream-json user message (Agent SDK SDKUserMessage). */
 export interface ClaudeResidentMessageOptions {
+  images?: readonly ImageAttachment[];
+  command?: ClaudeCommandBlock;
   /** Client uuid: echoed as command_lifecycle.command_uuid and user_message_uuid(s) on this turn's frames. */
   uuid?: string;
   /** "next": read in the running turn after its current tool calls; "now": interrupt or background them. */
@@ -371,7 +380,7 @@ export function writeClaudeResidentTurn(session: ClaudeResidentSession, text: st
   if (!stdin || !stdin.writable) return false;
   const line = `${JSON.stringify({
     type: "user",
-    message: { role: "user", content: [{ type: "text", text }] },
+    message: { role: "user", content: claudeInputBlocks(text, opts.command, opts.images) },
     ...(opts.uuid ? { parent_tool_use_id: null, uuid: opts.uuid } : {}),
     ...(opts.priority ? { priority: opts.priority } : {}),
     ...(opts.origin ? { origin: opts.origin } : {}),

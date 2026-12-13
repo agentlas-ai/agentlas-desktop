@@ -43,7 +43,10 @@ export function connectCopy(ko: boolean) {
     steps: { checking: "확인 중", installing: "설치 중", login: "로그인", verifying: "확인 중", done: "완료" } as Record<RuntimeConnectStep, string>,
     skipped: "건너뜀",
     title: (n: string) => `${n} 연결`,
+    switchTitle: (n: string) => `${n} 계정 전환`,
     loginNote: "브라우저에서 공식 로그인 페이지를 열었어요. 로그인을 마치면 이 창은 알아서 닫혀요.",
+    switchLoginNote: "브라우저의 공식 로그인 페이지에서 사용할 다른 계정으로 로그인하세요.",
+    switchDoneNote: "새 계정으로 연결했어요.",
     reopen: "브라우저가 안 열렸나요? 다시 열기",
     installNote: "공식 패키지를 이 기기에 설치하고 있어요.",
     doneNote: "연결됐어요.",
@@ -60,6 +63,9 @@ export function connectCopy(ko: boolean) {
       login_spawn_failed: "로그인을 시작하지 못했어요.",
       login_exited: "로그인이 끝나기 전에 로그인 도구가 종료됐어요.",
       login_timeout: "로그인이 제한 시간 안에 확인되지 않았어요.",
+      account_unchanged: "같은 계정으로 로그인했어요. 다른 계정을 선택해 주세요.",
+      account_unverified: "새 계정의 ID를 확인하지 못했어요. 브라우저에서 로그인한 계정을 확인해 주세요.",
+      runtime_busy: "진행 중이거나 대기 중인 작업이 끝나면 계정을 전환할 수 있어요.",
       probe_failed: "상태를 확인하지 못했어요.",
       probe_unavailable: "로그인은 끝났지만 이 AI는 로그인 상태를 확인할 방법을 제공하지 않아요.",
       cancelled: "취소했어요.",
@@ -72,7 +78,10 @@ export function connectCopy(ko: boolean) {
     steps: { checking: "Checking", installing: "Installing", login: "Sign in", verifying: "Verifying", done: "Done" } as Record<RuntimeConnectStep, string>,
     skipped: "Skipped",
     title: (n: string) => `Connect ${n}`,
+    switchTitle: (n: string) => `Switch ${n} account`,
     loginNote: "We opened the official sign-in page in your browser. This closes by itself once you finish.",
+    switchLoginNote: "Sign in with the account you want to use on the official sign-in page in your browser.",
+    switchDoneNote: "Connected to the new account.",
     reopen: "Browser didn't open? Open again",
     installNote: "Installing the official package on this computer.",
     doneNote: "Connected.",
@@ -89,6 +98,9 @@ export function connectCopy(ko: boolean) {
       login_spawn_failed: "Could not start sign-in.",
       login_exited: "The sign-in tool exited before sign-in finished.",
       login_timeout: "Sign-in was not confirmed in time.",
+      account_unchanged: "You signed in with the same account. Choose a different account.",
+      account_unverified: "We couldn't verify the new account ID. Check which account you signed in with.",
+      runtime_busy: "Switch accounts after active and queued work finishes.",
       probe_failed: "Could not check the status.",
       probe_unavailable: "Sign-in finished, but this AI offers no way to confirm it.",
       cancelled: "Cancelled.",
@@ -215,10 +227,11 @@ function manualShellFor(kind: ConnectableRuntime, manualInstall: string, copy: C
 }
 
 export function RuntimeConnectPopup({
-  spec, copy, onClose, onDone,
+  spec, copy, switchAccount = false, onClose, onDone,
 }: {
   spec: RuntimeChipSpec;
   copy: ConnectCopy;
+  switchAccount?: boolean;
   onClose: () => void;
   onDone: (snapshot: RuntimeConnectSnapshot) => void;
 }) {
@@ -249,22 +262,34 @@ export function RuntimeConnectPopup({
     setShowLog(false);
     setStartUnavailable(false);
     if (!api?.runtime.connectStart) { setStartUnavailable(true); return; }
-    void api.runtime.connectStart(spec.kind).then((s) => {
+    const pending = switchAccount
+      ? api.runtime.connectStart(spec.kind, { switchAccount: true })
+      : api.runtime.connectStart(spec.kind);
+    void pending.then((s) => {
       if (startAttempt.current === attempt && eventSerial.current === beforeEvents) acceptSnapshot(s, false);
     }).catch(() => {
       if (startAttempt.current === attempt && eventSerial.current === beforeEvents) setStartUnavailable(true);
     });
-  }, [spec.kind, acceptSnapshot]);
+  }, [spec.kind, switchAccount, acceptSnapshot]);
 
   useEffect(() => {
     const api = ipc();
-    const off = api?.runtime.onConnectEvent?.((s) => {
+    const onConnect = (s: RuntimeConnectSnapshot) => {
       if (s.kind !== spec.kind) return;
       acceptSnapshot(s, true);
-    });
+    };
+    const off = switchAccount
+      ? api?.runtime.onConnectEvent?.(onConnect, { switchAccount: true })
+      : api?.runtime.onConnectEvent?.(onConnect);
     start();
     return () => { startAttempt.current++; off?.(); };
-  }, [spec.kind, start, acceptSnapshot]);
+  }, [spec.kind, switchAccount, start, acceptSnapshot]);
+
+  const cancel = useCallback(() => {
+    const runtime = ipc()?.runtime;
+    if (switchAccount) void runtime?.connectCancel?.(spec.kind, { switchAccount: true });
+    else void runtime?.connectCancel?.(spec.kind);
+  }, [spec.kind, switchAccount]);
 
   if (snap?.step === "installing") sawInstall.current = true;
 
@@ -278,12 +303,12 @@ export function RuntimeConnectPopup({
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      if (snap?.phase === "running") void ipc()?.runtime.connectCancel?.(spec.kind);
+      if (snap?.phase === "running") cancel();
       else onClose();
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [snap?.phase, spec.kind, onClose]);
+  }, [snap?.phase, cancel, onClose]);
 
   const currentIndex = snap ? STEP_ORDER.indexOf(snap.step) : 0;
   const failed = startUnavailable || snap?.phase === "failed";
@@ -304,7 +329,7 @@ export function RuntimeConnectPopup({
       <div className={styles.popup} role="dialog" aria-modal="true" aria-labelledby="runtime-connect-title" data-connect-kind={spec.kind} data-connect-phase={startUnavailable ? "failed" : snap?.phase ?? "running"} data-connect-step={snap?.step ?? "checking"}>
         <div className={styles.popupHead}>
           <img src={spec.logo} alt="" />
-          <h2 id="runtime-connect-title">{copy.title(spec.name)}</h2>
+          <h2 id="runtime-connect-title">{switchAccount ? copy.switchTitle(spec.name) : copy.title(spec.name)}</h2>
         </div>
         <ol className={styles.steps} aria-live="polite">
           {STEP_ORDER.map((step, index) => {
@@ -326,7 +351,7 @@ export function RuntimeConnectPopup({
         )}
         {running && snap?.step === "login" && (
           <p className={styles.note}>
-            {copy.loginNote}
+            {switchAccount ? copy.switchLoginNote : copy.loginNote}
             {snap.loginUrl && (
               <>
                 <br />
@@ -337,8 +362,8 @@ export function RuntimeConnectPopup({
         )}
         {snap?.phase === "done" && (
           <p className={styles.note}>
-            {copy.doneNote}
-            {snap.probe?.account ? ` ${snap.probe.account}` : ""}
+            {switchAccount ? copy.switchDoneNote : copy.doneNote}
+            {!switchAccount && snap.probe?.account ? ` ${snap.probe.account}` : ""}
             {snap.probe?.latencyMs != null ? ` · ${copy.ms(snap.probe.latencyMs)}` : ""}
           </p>
         )}
@@ -357,7 +382,7 @@ export function RuntimeConnectPopup({
 
         <div className={styles.actions}>
           {running ? (
-            <button type="button" className={styles.button} onClick={() => void ipc()?.runtime.connectCancel?.(spec.kind)}>{copy.cancel}</button>
+            <button type="button" className={styles.button} onClick={cancel}>{copy.cancel}</button>
           ) : snap?.phase === "done" ? null : (
             <>
               <button type="button" className={styles.button} onClick={onClose}>{copy.close}</button>

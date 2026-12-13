@@ -822,7 +822,7 @@ function stripDanglingLanguageFence(text: string): string {
  * ★한도는 고장이 아니라 **풀 수 있는 상태**다. 여기는 제공자가 준 문장을 그대로
  * 실어 보냈고, 그래서 한국어 화면에 `claude runtime quota: You've hit your weekly
  * limit · resets Aug 29 at 6pm` 이 떴다 — 읽어도 무엇을 하면 되는지 알 수 없다
- * (라이브 실측 2026-08-26, 오너 지적). 팀 작업에서는 더 나빴다: **팀원은 답을
+ *
  * 보내 왔는데** 그 뒤 정리 단계가 한도에 걸려, 사람은 도착한 답을 실패로 읽었다.
  *
  * 어느 런타임이 왜 멈췄고 무엇을 하면 되는지 먼저 말하고, 리셋 시각이 담긴 원문은
@@ -1291,7 +1291,6 @@ function persistentGoalTurnContext(goal: GoalLedgerSnapshot, locale: "ko" | "en"
     return `${index + 1}. ${text}`;
   }).join("\n");
   void locale;
-  // Objective and criteria are data (kept verbatim); the rules around them are one line (owner 2026-10-13).
   // Composition order (ledger desktop.main.turn-context.goal-contract): the fixed rules line, then the objective and its
   // criteria (a criterion may say "the objective above", so the objective stays before the criteria), then the first-start line.
   return [
@@ -2034,7 +2033,6 @@ let oneTaskSurfaceJudgmentModule: typeof import("../system-agents/judgment") | n
 
 function oneTaskSurfaceRecipeCopy(kind: OneTaskSurfaceRecipeLabel, ko: boolean): string | null {
   void ko;
-  // One line per recipe (owner 2026-10-13); the Surface field shapes come from read_surface_protocol.
   switch (kind) {
     case "travel":
       return purposePrompt([{ id: `purpose.surface.recipe.${kind}`, revision: 3, stability: "task-context", changeTriggers: ["release", "task", "owner-input"], text: "recipe travel: data.schedule type=timeline + widgets.timeline; data.costs type=pricing(currency,limit,items) + widgets.cost-summary; data.checklist type=launch-checklist + widgets.launch-checklist; dates/prices evidenceIds or trust:'estimated'; data.routes/widgets.map verified coordinates only" }]);
@@ -2393,7 +2391,7 @@ async function runMcpInvocationInContext(
   const planReadOnly = req.planMode === true;
   if (req.agentAppMode) {
     /*
-     * ★오너 결정 2026-08-20 — Site 축 전부 개방.
+     *
      *
      * 예전에는 이 자리에서 permissions 를 read 로 못박고 브라우저 프로필까지 지워
      * Site 앱이 브라우저·MCP·셸을 하나도 쓸 수 없었다. 이제 Site 는 다른 축과 같은
@@ -2454,10 +2452,10 @@ async function runMcpInvocationInContext(
   let backstopSurfaceSeq = 0;
   /*
    * After a successful browser call, read where the agent actually stands from its own browser surface; never
-   * blocks. A login wall runs the recovery ladder (owner 2026-09-28: a login wall is a product defect). A site's
+   *
    * human check (CAPTCHA/anti-bot) is not solved or bypassed: browser in front, the owner told through One.
    *
-   * Owner 2026-10-05 ("코덱스 클로드 agy … 키미도 세상 모든거 다 … api랑 로컬모델도"): every runtime. The call is
+   *
    * observed at its result boundary (beforeMcpToolResult), which every runtime's agentlas-browser call passes with
    * the same catalog id and server tool name: Claude, Codex, Antigravity, Kimi, Cursor and Grok through Main's MCP
    * proxy, API keys and local models through the local tool loop. Matching runtime tool names instead had only
@@ -2871,7 +2869,6 @@ async function runMcpInvocationInContext(
   } catch (error) {
     console.warn("[local-agent] freshness check unavailable:", error instanceof Error ? error.message : String(error));
   }
-  // Owner 2026-10-13: an archived agent is not called directly — only the Settings restore button or routing brings it back.
   // Routing (One's roster pick, task-force targets) restores it; a direct call to it is refused with a typed code.
   for (const target of req.taskForceTargets ?? []) {
     if (target.source === "local" && target.entityKind === "agent") restoreAgentForUse(target.agentId);
@@ -3036,7 +3033,6 @@ async function runMcpInvocationInContext(
     effectiveUserPrompt = addEffectiveUserParts(oneInvocationInstructions.map(part => closedCurrentUserPart(part, "one")));
   }
   // 자동화 세션에서 온 사용자 채팅: 이 자동화의 실시간 수정 계약을 앞에 세운다.
-  // 오너 결정 2026-08-19: 채팅 리얼타임 수정이 본선이고 편집 버튼은 보조다. 실측:
   // 사용자가 "view 10k 이상만" 지시 → 모델이 hephaestus graph CLI(터미널 저장소)를
   // 만지고 "업데이트했다"고 답했지만 이 자동화의 graph_json은 그대로였다. 그래프
   // 저장소가 둘인데 모델에게는 둘 다 "그래프 편집"으로 보인 것. 유일하게 이 자동화를
@@ -3449,7 +3445,6 @@ async function runMcpInvocationInContext(
    * 저장된 선택은 건드리지 않는다 — 시한이 지나면 다음 턴이 알아서 원래 모델로 간다.
    */
   // Work gets the same pre-run cooldown avoidance for a runtime it did not pin
-  // (owner 2026-09-23: long-run behaviour must match One). A Work composer pin
   // stays the user's exact decision and is never swapped here.
   const workUnpinnedCooldownAvoidance = req.oneMode !== true && !runtimeResolution.pinHonored
     && chat?.originSurface === "work" && req.agentAppMode !== true;
@@ -3983,7 +3978,7 @@ async function runMcpInvocationInContext(
   // capability binding through its validated WorkOrder receipt.
   const workforceOwnsCapabilityChoice = oneTeamExecutionPolicy === "confirmed_external_workforce";
   /*
-   * ★읽기 실행도 MCP 를 받는다 — 오너 결정 2026-08-18.
+   *
    *
    * 예전에는 `canWrite` 가 이 관문에 걸려 있어 읽기 권한 실행은 MCP 설정 자체를 받지
    * 못했다 — 브라우저 조회·시간 조회·온톨로지 읽기처럼 프로젝트 파일을 건드리지 않는
@@ -3992,7 +3987,6 @@ async function runMcpInvocationInContext(
    * 파일·셸 경계는 각 러너의 권한 플래그(claude READ_ONLY_DENIED_TOOLS 등)가 계속
    * 지키고, 여기서는 승인된 MCP 서버만 전달한다.
    */
-  // ★Site 도 같은 자동 선택을 지난다(오너 결정 2026-08-20). 예전에는 agentAppMode 가
   // 여기서 통째로 빠져 JIT 인라인 grant 밖의 도구를 하나도 못 받았다.
   let unbindRunKeyChallenge: () => void = () => {};
   if (runtimeCanUseMcp
@@ -4542,7 +4536,6 @@ async function runMcpInvocationInContext(
         ...(req.requiredToolCatalogIds?.length
           ? { requiredToolCatalogIds: req.requiredToolCatalogIds }
           : {}),
-        // Owner 2026-10-17: an ordinary turn carries the work-core Hub tools (hephaestus-tool-surface.ts). A graph or
         // owner that requires the network server by name gets every tool the engine lists.
         ...(req.requiredToolCatalogIds?.includes("hephaestus-network") ? {} : { hephaestusToolSurface: "work-core" as const }),
         /*
@@ -5961,7 +5954,7 @@ async function runMcpInvocationInContext(
     turnContextParts.push(renderInstructionSnapshot(projectInstructions.snapshot)); keepLastTurnContext("project.instructions", "versioned-content", ["project-instructions"]);
   }
   /*
-   * 보고서로 낼지는 에이전트가 정한다(오너 지시 2026-08-24). 호스트는 글의
+   *
    * 모양을 보고 문서인지 추측하지 않는다 — 그건 판정자를 하나 더 세우는 일이고,
    * 같은 글이 그날 형식에 따라 문서가 되기도 안 되기도 한다. 대신 "이건
    * 보고서다" 라고 스스로 밝히는 표식 하나를 알려 준다.
@@ -5980,7 +5973,7 @@ async function runMcpInvocationInContext(
     turnContextParts.push(CHANNEL_PRIVACY_RULE); keepLastTurnContext("reply.channels", "fixed-policy", ["release"]);
   }
   /*
-   * 차트·시각물·agentlas-ui 계약은 더 이상 턴 맥락에 넣지 않는다(오너 2026-10-12: 사용자 프롬프트
+   *
    * 단어장이 아니라 모델이 도구로 판단). 시스템 프롬프트의 한 줄 규칙이 read_ui_schema 호출을 지시하고,
    * 그 도구(agentlas-ui 내장 MCP)가 스키마와 차트·시각물 안내를 돌려준다.
    */
@@ -6490,7 +6483,7 @@ async function runMcpInvocationInContext(
           if (!goalToolsReplaceText) { turnContextParts.push(goalCompletionProtocol(locale, getChatGoalRevision(activeGoalId)?.lifecycle)); keepLastTurnContext("goal.lifecycle.text", "configuration", ["goal-revision"]); }
           if (!executionContext && !goalToolsReplaceText) { placeGoalWaitProtocol((() => { try { return getLegacyGoalLifecycleSnapshot(activeGoalId) ? null : getChatGoalRevision(activeGoalId)?.lifecycle; } catch { return null; } })()); }
           /*
-           * 골 구조 판단(오너 최우선 2026-09-24): 이 목표 개정의 모양(단일 전술/전술 목록/대계-전략-전술 트리)이
+           *
            * 없으면 이 턴을 시작하기 전에 정한다. 실패는 단일 전술 폴백 — 목표를 막지 않는다. 턴마다 바뀌는 절이라
            * 세션 재사용 문맥(stable)에는 넣지 않는다.
            */
@@ -6601,6 +6594,9 @@ async function runMcpInvocationInContext(
       // for the selected runtime below.
       userPrompt: runtimeUserPrompt,
       surfaceUserPrompt: req.oneUserAuthoredPrompt ?? req.userPrompt,
+      ...(workSessionMain && !promptIsSystemAuthored && !req.oneMode && !planReadOnly && !req.goalMode
+        && !isTargetAppEdit && req.userPrompt.startsWith("/")
+        ? { workCommandInput: { prompt: req.userPrompt, fileGroupId: req.fileGroupId } } : {}),
       images: req.images,
       backendLabel: picked.label,
       model: active.model ?? undefined,
@@ -6690,7 +6686,6 @@ async function runMcpInvocationInContext(
       // grok 은 같은 훅 스크립트를 자기 플러그인 디렉터리로 받는다(claude --settings 와 같은 자리).
       ...(toolBroker?.pluginDirPath ? { toolBrokerPluginDir: toolBroker.pluginDirPath } : {}),
       env: runnerEnv.env,
-      // ★오너 결정 2026-08-20 — Site 도 도구를 전부 쓴다. 예전에는 agentAppMode 가
       // 곧 "내장 도구 0개"(--tools "")였다. 이제 도구는 배선되고, 무엇이 실제로
       // 실행되는지는 행동 시점 승인 규칙(capability_grants)이 정한다.
       untrustedNoTools: false,
@@ -7085,7 +7080,6 @@ async function runMcpInvocationInContext(
           // the separate exact-result-folder filesystem seal below.
           if (oneTeamExecutionPolicy && name.trim()) observedOneToolEvidence = true;
         }
-        // ★오너 지시(2026-09-03): "사진/영상 증빙 렌더링을 전부 One과 동일하게 맞출 것.
         // 애초에 다를 이유가 없음." One 은 아무 도구의 산출물이나 바인딩하는데 Work 만
         // generate_image 한 도구로 막혀 있어, 브라우저 스크린샷이 화면에 아무것도 남기지
         // 못했다(2026-09-03 실측: 산출물 0 · 레일 이미지 0 · 채팅 이미지 0).
@@ -7865,9 +7859,7 @@ async function runMcpInvocationInContext(
       liveUsageFloor = liveUsageHigh;
     };
     // persistent goal이 바인딩된 채팅은 goal이 미달인 동안 같은 채팅에서 라이브 루프를 이어간다(사실상 무제한, 안전 상한만) —
-    // "goal 명령은 완성될 때까지 계속 도는 루프가 기본"(오너 요구). 정지 판단은 모델이 아니라
     // goal 원장(예산·무진전·명시 종료)이 내린다. 저장된 chat.continuousMode 값은 읽지 않는다: Goal 없이 그 값만으로는
-    // 아무것도 켜지지 않는다(오너 2026-11-12, "계속 라이브로" 단독 기능 제거).
     const continuousMode = !req.agentAppMode && !projectReadOnlyBoundary && chat.kind !== "division" && !effectObservationRun &&
       activeGoalId != null;
     const maxPasses = effectObservationRun || req.agentAppMode || (req.oneMode && req.fastMode === true)
@@ -7923,7 +7915,6 @@ async function runMcpInvocationInContext(
         dispatch(r, purpose, handle) { lastJournalTurnId = null; dispatchToolEvents = 0; return runCurrentRuntimeOnce(r, purpose, handle); },
         continuationRequest: (r, sessionId, delivery) => {
           // The interrupted request rides along (with its images) unless the session acknowledged that turn: an accepted
-          // request is in the resumed transcript and is not re-sent (runner.ts RuntimeTurnDelivery; owner 2026-10-16:
           // a follow-up that never reached the session was replaced by the fixed line and answered "nothing remains").
           const next = replaceRunnerUserPrompt(r, unsettledContinuationPrompt(runnerTurnContextSource(r)?.userPrompt ?? r.userPrompt, delivery),
             unsettledContinuationCarriesRequest(delivery) ? {} : { images: undefined });
@@ -8105,7 +8096,7 @@ async function runMcpInvocationInContext(
       let goalDrivenPass = false;
       /*
        * 질문을 냈으면 이 턴은 사람 차례다 — 목표가 미달이라도 다음 패스를 돌리지 않는다.
-       * 실측(페르소나 루프 2026-09-14, 오너 직접 지적): 목표 연속 실행이 질문 카드를 띄운 뒤에도 계속 돌아
+       *
        * 대화가 '실행 중'으로 남았고, 질문 시트는 "실행이 정리되면 전송"만 보이며 고른 답을 보내지 못했다.
        * 답이 오면 질문 연속 실행(questionContinuation)이 같은 목표를 이어간다.
        */
@@ -8621,7 +8612,6 @@ async function runMcpInvocationInContext(
     }
     // continuousMode는 안전 상한(20,000턴)이 사실상 안 걸리므로 정상적으론 이 분기에 안 들어온다.
     // A finite Goal turn that ends with safe work left (wall-clock pass budget, idle yield with the ledger unmet, the
-    // pass cap) is continued by the host, never by an automation (owner 2026-10-20: "스톰브레이커 롱런 goal 이 왜
     // 그래프가 되나, 그건 그래프가 아니다"). Until then this wrote a hidden "Goal continuation · <chat>" prompt
     // automation (74c75be3) and the host treated an enabled one as owning the Goal's next step; on the owner's store
     // 4 of 5 such rows were enabled with next_run_at NULL and woke nobody, and one chat had two. The turn now returns a
@@ -9149,7 +9139,6 @@ async function runMcpInvocationInContext(
             ? "실행 가능한 해결안을 안전하게 구성하지 못해 이 실행은 완료로 표시하지 않았습니다."
             : "This run is not marked complete because an executable solution could not be formed safely.";
         } else if (usedDeterministicOneSurface && deterministicOneSurface) {
-          // 모델이 쓴 결과 본문이 답이다 — 어느 채널이든(Codex 패리티, 오너 결정 2026-08-15).
           // 예전에는 카드가 있는 화면에 "요청한 결과와 파일을 준비했어요. 아래에서 바로 확인할
           // 수 있어요."라는 완료 문구를 **답변으로 저장**하고 진짜 답은 카드 안 Narrative에만
           // 남겼다(실측: 카드는 마크다운을 평문으로 그려 링크·코드펜스가 깨졌고, 재방문
@@ -9429,7 +9418,7 @@ async function runMcpInvocationInContext(
       }
     }
     /*
-     * ★어느 세대가 실제로 돌았는지 기록한다 (오너 2026-09-07: "버전 바뀌어도 알아서
+     *
      * 읽게 해라"). claude-code 는 모델 목록 명령이 없어 우리가 보낼 수 있는 것이 벤더
      * 별칭(`opus`)뿐이고 화면에도 그것만 보였다. 실행 결과가 실제 id 를 싣고 오므로
      * 그것을 남긴다 — 벤더가 세대를 올리면 다음 실행이 알아서 덮는다. 우리가 적는 값은 없다.

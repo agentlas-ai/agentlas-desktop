@@ -270,7 +270,7 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 
 /*
  * flex 항목의 기본 min-width 는 auto 라, 끊을 데 없는 긴 명령 한 줄은 칸보다 작아지지
- * 못하고 밖으로 삐져나가 잘렸다(오너 관측 2026-08-25 — 활동 로그의 명령 블록이 좁은
+ *
  * 폭을 넘쳐 잘림). 부모의 overflow-wrap 은 항목이 줄어들 수 있을 때만 듣는다.
  */
 .rowText > * { min-width: 0; max-width: 100%; }
@@ -429,6 +429,7 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 }
 
 .exploreHead { display: grid; gap: 2px; min-width: 0; }
+.exploreHead > :first-child { display: flex; align-items: baseline; gap: 6px; }
 .exploreList {
   display: grid;
   gap: 1px;
@@ -439,6 +440,7 @@ button.summary:hover .summaryText { color: var(--work-ink); }
 .exploreLine { display: flex; gap: 8px; align-items: baseline; min-width: 0; max-width: 100%; }
 .exploreLine > * { min-width: 0; max-width: 100%; }
 .exploreOp { flex: 0 0 auto; color: var(--work-faint); font-size: 12px; }
+.exploreOp[data-status="failed"] { color: var(--work-fail); }
 .exploreFailure { color: var(--work-muted); font-size: 12px; overflow-wrap: anywhere; }
 .exploreTarget { color: var(--work-muted); font-family: var(--work-mono); font-size: 12px; overflow-wrap: anywhere; }
 

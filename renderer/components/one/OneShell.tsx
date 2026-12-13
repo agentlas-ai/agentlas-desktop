@@ -73,7 +73,10 @@ import {
 } from "@shared/ask-action-bar";
 import { OneDocumentCard } from "@/components/one/OneDocumentCard";
 import { runtimeModelDisplayLabel } from "@/components/dashboard/RuntimeModelPicker";
-import { assertOneExplicitEffort, chipRuntimeFor, composerModelLabel, readOrchestratorPoolPick, useRunningComposerModel } from "@/lib/one-runtime-chip";
+import { WorkUsageDialog } from "../composer/WorkUsageDialog";
+import { ModelCaption, effortText } from "./ComposerModelMenu";
+import modelCss from "./ComposerModelMenu.module.css";
+import { assertOneExplicitEffort, chipRuntimeFor, readOrchestratorPoolPick } from "@/lib/one-runtime-chip";
 import { chatSelectionSendBlocked, sendWhenChatSelectionSettles } from "@/lib/chat-selection-send-guard";
 import { beginChatSelection, useChatSelectionIntent, readChatSelectionIntent, invalidateChatSelectionIntent, reconcileChatSelectionIntent } from "@/lib/chat-selection-intent";
 import { goalReceiptIsQueued, goalRuntimeRefusalNotice, isOvertakenSelectionCode } from "@/lib/goal-runtime-refusal";
@@ -101,7 +104,6 @@ import {
   IconMoreHorizontal,
   IconPanelRight,
   IconPlus,
-  IconRoute,
   IconSearch,
   IconSettings,
   IconSidebar,
@@ -272,7 +274,7 @@ import { WaitingDot } from "./OneWaitingLine";
 import { OneMailRail } from "./mail/OneMailRail";
 import { OneMailWorkspace } from "./mail/OneMailWorkspace";
 import { useOneMail } from "./mail/useOneMail";
-import { llmLogoSrc } from "@/lib/llm-logo";
+import { useComposerModels } from "@/lib/composer-model-catalog";
 import { OneCreateAgentDialog, type OneCreateAgentSeed, type OneEditMemberTarget, type OneEditSelfTarget } from "./OneCreateAgentDialog";
 import { OneTaskforceDialog, OneTaskforceRail } from "./OneTaskforces";
 import { OneSessionTree } from "./OneSessionTree";
@@ -2479,8 +2481,8 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   // Room whose pin the chip currently shows (null = no room open yet).
   const oneRuntimeOwnerChatIdRef = useRef<string | null>(null);
   const oneRuntimeReadGenerationRef = useRef(0);
-  const [oneModelOptions, setOneModelOptions] = useState<OneComposerModelOption[]>([]);
   const [oneRuntimeInventory, setOneRuntimeInventory] = useState<RuntimeStatus[]>([]);
+  const oneModelOptions = useComposerModels(oneRuntimeInventory);
   const shownRestoredRuntimeDraft = restoredRuntimeDraft?.chatId === (selected?.chatId ?? conversation?.id ?? null) ? restoredRuntimeDraft : null;
   const oneRuntime = selectionChoice ? chipRuntimeFor(oneRuntimeInventory, selectionChoice.selection) ?? confirmedOneRuntime
     : shownRestoredRuntimeDraft ? chipRuntimeFor(oneRuntimeInventory, shownRestoredRuntimeDraft.selection) : confirmedOneRuntime;
@@ -3469,7 +3471,6 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     let previousHeight = Math.ceil(dock.getBoundingClientRect().height);
     const update = () => {
       const height = Math.ceil(dock.getBoundingClientRect().height);
-      dock.parentElement?.style.setProperty("--one-composer-dock-height", `${height}px`);
       // The dock is a flex sibling of the conversation, so growing it (a Goal
       // prompt, queued instruction) shrinks the scroller from the bottom. If the
       // reader was at the latest message, keep it in view instead of pushing it
@@ -3486,7 +3487,6 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     observer?.observe(dock);
     return () => {
       observer?.disconnect();
-      dock.parentElement?.style.removeProperty("--one-composer-dock-height");
     };
   }, [composerDockEl]);
 
@@ -4919,7 +4919,10 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   const decisionCards = useQuestionCards(activeThreadChatId, { fence: null, sources: { askUser: false }, prune: false });
   const decisionCardKey = (confirmation: PendingConfirmation): string => `decision:${confirmation.sourceMessageId}`;
   const closeDecision = (confirmation: PendingConfirmation): void => closeQuestionCard(activeThreadChatId, decisionCardKey(confirmation), 1);
-  const runningComposerModel = useRunningComposerModel(activeThreadChatId);
+  const [modelUsage, setModelUsage] = useState(false);
+  useEffect(() => setModelUsage(false), [activeThreadChatId]);
+  const pickedName = oneModelChipLabel(oneRuntime, oneModelOptions, appLocale);
+  const pickedLabel = [pickedName, effortText(oneRuntime)].filter(Boolean).join(" ");
   const inlineUi = useInlineUiInstances(activeThreadChatId ?? undefined);
   const uiRunForMessage = (message: UiMessage): string | undefined => {
     if (message.continuationRunId) return message.continuationRunId;
@@ -5823,40 +5826,6 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
   }, [activeThreadChatId, conversation, goalControlViewKey, oneRuntimePreferenceRevision]);
 
   useEffect(() => {
-    const api = ipc();
-    if (!api || oneRuntimeInventory.length === 0) {
-      setOneModelOptions([]);
-      return;
-    }
-    let cancelled = false;
-    void Promise.all(oneRuntimeInventory.map(async (runtime) => {
-      const models = await api.runtime.listModels({
-        kind: runtime.kind,
-        backend: runtime.backend,
-        availableModels: runtime.availableModels,
-      });
-      const provider = runtime.kind === "claude-code" ? "Claude"
-        : runtime.kind === "codex" ? "Codex"
-          : runtime.kind === "antigravity" ? "Antigravity"
-            : runtime.kind === "grok" ? "Grok"
-              : runtime.kind === "kimi" ? "Kimi"
-                : runtime.label ?? (runtime.backend || runtime.kind);
-      return models.map((model) => ({
-        ...model,
-        runtime,
-        tag: model.tag ?? provider,
-        // 벤더 로고. 모르는 벤더면 null 이고 화면이 기본 아이콘을 그린다.
-        logo: llmLogoSrc({ model: model.id, backend: runtime.backend, kind: runtime.kind }),
-      }));
-    })).then((groups) => {
-      if (!cancelled) setOneModelOptions(groups.flat());
-    }).catch(() => {
-      if (!cancelled) setOneModelOptions([]);
-    });
-    return () => { cancelled = true; };
-  }, [oneRuntimeInventory]);
-
-  useEffect(() => {
     if (!composerMenu) return;
     /*
      * ★닫으면 초점이 body 로 떨어졌다 (대화상자 실측: 모델·추론 강도·권한 3개).
@@ -5867,13 +5836,14 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
     let focusLeft = false;
     const dismiss = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest("[data-one-composer-popover], [data-one-composer-trigger]")) return;
+      if (target?.closest("[data-one-composer-popover]") || (target && composerToolsEl?.contains(target))) return;
+      focusLeft = true;
       setComposerMenu(null);
     };
     // Tab out of the menu closes it, and the focus stays where Tab put it.
     const leave = (event: FocusEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest("[data-one-composer-popover], [data-one-composer-trigger]")) return;
+      if (target?.closest("[data-one-composer-popover]") || (target && composerToolsEl?.contains(target))) return;
       focusLeft = true;
       setComposerMenu(null);
     };
@@ -5891,7 +5861,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         opener.focus({ preventScroll: true });
       }
     };
-  }, [composerMenu]);
+  }, [composerMenu, composerToolsEl]);
   useEffect(() => {
     // Switching threads drops the strip — unless this navigation is the fresh
     // submit landing on the chat it just created, whose steers are already
@@ -6366,18 +6336,10 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
           ?? (runtimeMatchesSelection(nextRuntime, receipt) ? nextRuntime : undefined);
         if (!receiptRuntime) throw new Error("Desktop acknowledged an unavailable runtime selection");
         acknowledgedSelection = receipt;
-        if (queued && selectionViewIsCurrent()) {
-          // A queued Goal change is a pending state, not an alert: the Goal bar
-          // shows it as a chip (details on demand) until Main reports applied.
+        if (selectionViewIsCurrent()) {
           infoActionNoticeRef.current = null;
           setActionNotice(current => selectionViewIsCurrent() ? null : current);
-          setGoalHandoffRequestKey((key) => selectionViewIsCurrent() ? key + 1 : key);
-        } else if (!queued && selectionViewIsCurrent()) {
-          const selectionNotice = appLocale === "ko"
-            ? "이 대화의 다음 새 메시지부터 새 모델을 씁니다. 이 대화에서 만든 자동화도 다음 실행부터 따라갑니다(직접 모델을 지정한 자동화는 그대로)."
-            : "This conversation's next new message uses the new model. Automations created in this chat follow from their next run (automations with a model you set yourself stay unchanged).";
-          infoActionNoticeRef.current = selectionNotice;
-          setActionNotice(current => selectionViewIsCurrent() ? selectionNotice : current);
+          if (queued) setGoalHandoffRequestKey(key => selectionViewIsCurrent() ? key + 1 : key);
         }
         // Inventory values may still describe an earlier pick. Preserve the
         // acknowledged default/model/effort rather than rebuilding a new pin.
@@ -10976,6 +10938,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
             data-panes={splitPanes.length > 0 ? String(splitPanes.length + 1) : undefined}
             style={splitPanes.length > 0 ? { ["--split-col" as string]: `${splitRatio.col}%`, ["--split-row" as string]: `${splitRatio.row}%` } : undefined}
           >
+          <div className={styles.activeTranscript}>
           <div ref={scrollRef} className={styles.scroll} onScroll={syncScrollToLatestButton}>
             {!selected && !conversation ? (
               <div className={styles.homeContent}>
@@ -11617,7 +11580,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
           {showScrollToLatest && (
             <button
               type="button"
-              className={styles.scrollToLatestButton}
+              className="agentlas-chat-latest-button"
               aria-label={appLocale === "ko" ? "대화 맨 아래로 이동" : "Jump to latest message"}
               title={appLocale === "ko" ? "대화 맨 아래로 이동" : "Jump to latest message"}
               onClick={() => scrollToLatest()}
@@ -11625,6 +11588,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
               <IconChevronDown size={17} aria-hidden="true" />
             </button>
           )}
+          </div>
           {splitPanes.map((pane) => (
             <RoomPane
               key={pane.id}
@@ -11818,9 +11782,11 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                 </div>
               </details>
             )}
+            {modelUsage && <WorkUsageDialog kind={oneRuntime?.kind} ko={appLocale === "ko"} onClose={() => setModelUsage(false)} />}
             {composerMenu && (
               <OneComposerControls
                 activeMenu={composerMenu}
+                toolbar={composerToolsEl}
                 locale={appLocale}
                 contextChatId={activeThreadChatId}
                 runtime={oneRuntime}
@@ -11970,12 +11936,12 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                 }}
                 mentionQuery={mentionQuery}
                 activeAgentId={mentionQuery === null ? null : (mentionRows().find((row) => row.id === mentionActiveId) ?? mentionRows()[0])?.id ?? null}
-                onSelectModel={(runtime, model) => { void applyOneRuntimeSelection({ model }, runtime); }}
-                selectionIntentId={selectionChoice?.requestId}
-                onSelectEffort={(effort, displayed, intentId) => {
-                  if (!displayed || readChatSelectionIntent(activeThreadChatId)?.requestId !== intentId) return;
-                  void applyOneRuntimeSelection({ effort }, displayed);
+                onViewUsage={() => { setComposerMenu(null); setModelUsage(true); }}
+                onSelectModel={(runtime, model, effort) => {
+                  if (readChatSelectionIntent(activeThreadChatId)?.requestId !== selectionChoice?.requestId) return;
+                  void applyOneRuntimeSelection({ model, effort }, runtime);
                 }}
+                selectionIntentId={selectionChoice?.requestId}
                 onSelectPermission={(permission) => {
                   setOnePermission(permission);
                   setComposerMenu(null);
@@ -12214,38 +12180,18 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
                   {(oneRuntimeInventory.length > 0 || oneRuntime?.model) && (
                     <button
                       type="button"
-                      className={styles.composerChip}
+                      className={`${styles.composerChip} ${modelCss.chip}`}
                       data-one-composer-trigger="model"
                       disabled={composerSettingsBlocked}
                       aria-expanded={composerMenu === "model"}
                       aria-haspopup="dialog"
                       aria-controls={composerMenu === "model" ? "one-composer-popover" : undefined}
-                      aria-label={appLocale === "ko"
-                        ? `모델: ${composerModelLabel(oneModelChipLabel(oneRuntime, oneModelOptions, "ko"), runningComposerModel, "ko")}`
-                        : `Model: ${composerModelLabel(oneModelChipLabel(oneRuntime, oneModelOptions, "en"), runningComposerModel, "en")}`}
-                      onClick={() => setComposerMenu((current) => current === "model" ? null : "model")}
+                      title={pickedLabel}
+                      aria-label={`${appLocale === "ko" ? "모델" : "Model"}: ${pickedLabel}`}
+                      onClick={() => setComposerMenu(current => current === "model" ? null : "model")}
                     >
-                      <IconSparkles size={15} />
-                      <span>{composerModelLabel(oneModelChipLabel(oneRuntime, oneModelOptions, appLocale), runningComposerModel, appLocale)}{selectionChoice?.status === "pending" || selectionChoice?.status === "unknown" ? appLocale === "ko" ? " · 확인 중" : " · Confirming" : ""}</span>
-                      <IconChevronDown size={12} />
-                    </button>
-                  )}
-                  {oneRuntime && (oneRuntime.efforts?.length ?? 0) > 0 && (
-                    <button
-                      type="button"
-                      className={styles.composerChip}
-                      data-one-composer-trigger="effort"
-                      disabled={composerSettingsBlocked}
-                      aria-expanded={composerMenu === "effort"}
-                      aria-haspopup="dialog"
-                      aria-controls={composerMenu === "effort" ? "one-composer-popover" : undefined}
-                      aria-label={appLocale === "ko"
-                        ? `추론 강도: ${oneRuntime.efforts?.find((effort) => effort.id === oneRuntime.effort)?.label ?? "기본"}`
-                        : `Reasoning effort: ${oneRuntime.efforts?.find((effort) => effort.id === oneRuntime.effort)?.label ?? "Default"}`}
-                      onClick={() => setComposerMenu((current) => current === "effort" ? null : "effort")}
-                    >
-                      <IconRoute size={15} />
-                      <span>{oneRuntime.efforts?.find((effort) => effort.id === oneRuntime.effort)?.label ?? (appLocale === "ko" ? "기본" : "Default")}</span>
+                      <ModelCaption runtime={oneRuntime} label={pickedName}
+                        pending={selectionChoice?.status === "pending" || selectionChoice?.status === "unknown"} />
                       <IconChevronDown size={12} />
                     </button>
                   )}

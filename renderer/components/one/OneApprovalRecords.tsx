@@ -88,6 +88,20 @@ function Group({ group, lang }: { group: ApprovalAutoGroup; lang: "ko" | "en" })
   );
 }
 
+function ClosedRequests({ lines, time, lang }: { lines: ApprovalLine[]; time: string; lang: "ko" | "en" }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={s.row} aria-expanded={open} data-approval-line="closed-group" onClick={() => setOpen(value => !value)}>
+        <span className={s.icon} data-icon="expired"><ExpiredIcon /></span>
+        <span className={s.left}>{lang === "ko" ? `중지로 닫힌 승인 요청 ${lines.length}건` : `${lines.length} approval requests closed on stop`}</span>
+        <Right side={null} device={null} time={time} />
+      </button>
+      {open && <div className={s.closedLines}>{lines.map(line => <Line key={line.id} line={line} />)}</div>}
+    </>
+  );
+}
+
 export function ApprovalRecordLines({ records, ctx }: { records: readonly ApprovalLineRecord[]; ctx: ApprovalLineContext }) {
   if (records.length === 0) return null;
   const items = planApprovalLines(records, ctx);
@@ -95,6 +109,8 @@ export function ApprovalRecordLines({ records, ctx }: { records: readonly Approv
     <div className={s.list} data-approval-records="true">
       {items.map((item) => item.type === "line"
         ? <Line key={item.line.id} line={item.line} />
+        : item.type === "closed"
+        ? <ClosedRequests key={item.lines[0]!.id} lines={item.lines} time={item.time} lang={ctx.lang} />
         : <Group key={item.group.id} group={item.group} lang={ctx.lang} />)}
     </div>
   );

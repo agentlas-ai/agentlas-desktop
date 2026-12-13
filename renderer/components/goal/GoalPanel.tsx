@@ -1,17 +1,17 @@
 "use client";
 
 /**
- * 목표 전용 패널 — 오른쪽 패널의 "목표" 탭(One·Work). 오너 2026-09-28: "목표 전용 패널을 만들어서 미니멀하게
+ *
  * 최종목표, 전략전술, 하위목표 등을 짜서 목표 칩 편집 누르면 나오던지".
  *
  * Main 읽기 모델(shared/goal-panel.ts GoalPanelView)만 그리고, 바꾸는 것은 전부 형식 있는 편집 하나(goalPanel.edit)로
  * Main 에 보낸다 — 화면은 원장 행을 직접 쓰지 않는다. 무거운 카드 없이 글자 위계·가는 선·기존 토큰만 쓴다.
- * 상태 규칙: 예약 실행 사이는 "실행 중", 오너가 멈춘 것만 "일시정지"(024e17ee).
+ *
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ipc, ipcEvents } from "@/lib/ipc";
 import { createCoalescedRefresh } from "@/lib/one-refresh-coordinator";
-import { IconArrowUp, IconCheck, IconEdit, IconPlus, IconTrash } from "@/components/Icon";
+import { IconArrowUp, IconCheck, IconChevronDown, IconEdit, IconPlus, IconTrash } from "@/components/Icon";
 import type { GoalPanelEdit, GoalPanelEditResult, GoalPanelNode, GoalPanelText, GoalPanelView } from "@shared/goal-panel";
 import styles from "./GoalPanel.module.css";
 
@@ -104,7 +104,6 @@ const ERROR_TEXT: Record<string, [string, string]> = {
   goal_panel_node_done: ["끝난 항목은 멈출 수 없어요.", "A finished item cannot be paused."],
   goal_panel_edit_invalid: ["내용을 확인해 주세요.", "Check the text and try again."],
   goal_control_binding_changed: ["이 대화의 목표가 바뀌었어요. 다시 열어 주세요.", "This conversation's goal changed. Reopen the panel."],
-  // Codes Main already returned that fell through to "try again" (goal-tree audit 2026-10-25): each says what to do.
   goal_panel_node_not_found: ["항목이 변경됐거나 삭제됐어요.", "That item was changed or removed."],
   goal_plan_node_missing: ["항목이 변경됐거나 삭제됐어요.", "That item was changed or removed."],
   goal_panel_strategy_required: ["하위 목표는 전략 아래에만 추가할 수 있어요.", "A sub-goal can only go under a strategy."],
@@ -160,6 +159,20 @@ function Editor({ fields, onSave, onCancel, locale, busy }: {
       <button type="submit" className={styles.primary} disabled={!ready || busy} data-goal-save="true">{busy ? (locale === "ko" ? "저장 중" : "Saving") : (locale === "ko" ? "저장" : "Save")}</button>
     </div>
   </form>;
+}
+
+function GoalConditions({ lines, ko }: { lines: string[]; ko: boolean }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className={styles.conditions} aria-expanded={open} data-goal-conditions=""
+      onClick={() => setOpen(value => !value)}>
+      {ko ? `완료 조건 ${lines.length}개` : `Completion criteria (${lines.length})`}
+      <IconChevronDown size={14} />
+    </button>
+    {open && <ul className={styles.conditionList} data-goal-condition-list="">
+      {lines.map((line, index) => <li key={index}>{line}</li>)}
+    </ul>}
+  </>;
 }
 
 export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
@@ -352,11 +365,12 @@ export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
       <dl className={styles.details}>
         {detail(ko ? "방법" : "Method", t(view.root.method, locale), "method")}
         {view.root.diagnosis && detail(ko ? "핵심 장애물" : "Crux", <span title={view.root.diagnosis}>{view.root.diagnosis}</span>, "diagnosis")}
-        {detail(ko ? "완료 조건" : "Done when", view.root.doneWhen.length
-          ? view.root.doneWhen.join(" · ")
-          : view.nodes.length ? (ko ? "아래 하위목표가 모두 끝나면" : "When every sub-goal below is done") : "", "done-when")}
+        {!view.root.doneWhen.length && view.nodes.length > 0 &&
+          detail(ko ? "완료 조건" : "Done when", ko ? "아래 하위목표가 모두 끝나면" : "When every sub-goal below is done", "done-when")}
         {view.root.progress && detail(ko ? "진행" : "Progress", <Progress progress={view.root.progress} locale={locale} />, "progress")}
       </dl>
+      {view.root.doneWhen.length > 0 && <GoalConditions key={JSON.stringify([view.chatId, view.goalId, view.revision])}
+        lines={view.root.doneWhen} ko={ko} />}
       <p className={styles.facts} data-goal-facts="true">
         <span data-goal-deadline={view.deadlineAt ?? "none"}>{deadline}</span>
         <span aria-hidden="true">·</span>

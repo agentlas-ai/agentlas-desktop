@@ -2,6 +2,7 @@
 import { writeAppUiPreference, subscribeAppUiPreference } from "@/lib/app-ui-preferences";
 import { MessageReplyPreview } from "./MessageActions";
 import { workMode } from "@/lib/work-commands";
+import type { FirstMessage } from "@/lib/new-chat-start";
 import { WaitingRetryStop } from "./WaitingRetryStop";
 import { alertPopup, confirmPopup } from "@/lib/popup";
 import { clearableMessageCount, clearHistoryConfirmWords, schedulesOfConversation } from "@/lib/clear-history-confirm";
@@ -89,6 +90,7 @@ import type {
 } from "@shared/types";
 import {
   ChatStream,
+  lastWorkAnswer,
   workActivityStateFromMessage,
   type StreamActivityRun,
   type StreamMessage,
@@ -157,7 +159,7 @@ function clearWorkUncertainAdmission(chatId: string, runId: string): void {
  * The same rule One uses (OneShell absentAdmissionProvesNoStart). Main answers "absent" for a run with no admission
  * row. That proves no start only when Main received the request and refused it before reserving, or when the record
  * predates the Main process that answers. Work used to treat every "absent" as unresolved, so one lost send blocked
- * every later send in that chat with nothing on screen able to clear it ( sweep).
+ * every later send in that chat with nothing on screen able to clear it (2026-10-18 sweep).
  */
 function workAbsentAdmissionProvesNoStart(admission: InvocationAdmissionReceipt, pending: WorkUncertainAdmission): boolean {
   if (admission.status !== "absent" || admission.runId !== pending.runId) return false;
@@ -165,6 +167,13 @@ function workAbsentAdmissionProvesNoStart(admission: InvocationAdmissionReceipt,
   const startedAt = admission.ownerProcessStartedAt;
   if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return false;
   return pending.legacy === true || (pending.recordedAt !== undefined && pending.recordedAt < startedAt);
+}
+
+function workReceiptState(receipt: InvocationSteerResult): StreamMessage["ownerInputState"] {
+  if (receipt.status === "started") return "delivered";
+  if (receipt.status === "cancelled" && receipt.queued === false && !receipt.runId) return "withdrawn";
+  if (receipt.status === "queued" || receipt.status === "draining") return "waiting";
+  return receipt.status === "held" ? "held" : "uncertain";
 }
 
 async function workFollowupReceiptMatches(intent: OneFollowupIntent, receipt: InvocationSteerResult | null): Promise<boolean> {
@@ -181,7 +190,7 @@ const workFollowupTails = new Map<string, Promise<unknown>>();
 const workFollowupPreparations = new Map<string, Promise<unknown>>();
 const workFollowupStopEpochs = new Map<string, number>();
 const workFollowupAutoBlockedChats = new Set<string>();
-/** Saved first sends a live send of this renderer is driving right now (never resumed underneath it). */
+/** Saved first sends a live send() of this renderer is driving right now (never resumed underneath it). */
 const liveWorkFirstSendIds = new Set<string>();
 /** Saved first sends this renderer already looked at once after opening their chat. */
 const resumedWorkFirstSendIds = new Set<string>();
@@ -244,15 +253,24 @@ function pumpWorkFollowupIntents(api: NonNullable<ReturnType<typeof ipc>>, chatI
   const stopEpoch = workFollowupStopEpochs.get(chatId) ?? 0;
   const pending = (async () => {
     for (const intent of intents) {
-      if (intent.chatId !== chatId || intent.autoDeliveryPaused) continue;
+      if (intent.chatId !== chatId) continue;
+      if (!canDeliver() || (workFollowupStopEpochs.get(chatId) ?? 0) !== stopEpoch) return;
       const options = { automatic: true, stopEpoch, canDeliver };
-      if (!workFollowupMayDeliver(intent, options, stopEpoch)) return;
+      // A saved photo is paused before dispatch. Its in-memory copy can still
+      // predate that write. Both copies must reconcile without another send.
+      const maySend = !intent.autoDeliveryPaused && workFollowupMayDeliver(intent, options, stopEpoch);
+      if (!maySend && !intent.request.fileGroupId) {
+        if (intent.autoDeliveryPaused) continue;
+        return;
+      }
       let receipt = await api.invoke.steerReceipt({ chatId, intentId: intent.intentId }).catch(() => null);
       if (receipt) {
-        if (!await workFollowupReceiptMatches(intent, receipt)) return;
+        if (!await workFollowupReceiptMatches(intent, receipt) || !canDeliver() ||
+            (workFollowupStopEpochs.get(chatId) ?? 0) !== stopEpoch) return;
         apply(intent, receipt);
         continue;
       }
+      if (!maySend) continue;
       receipt = await deliverWorkFollowupIntent(api, intent, options);
       apply(intent, receipt);
       return;
@@ -325,6 +343,8 @@ import {
   appendChatFileMarker,
   chatFileItem,
   chatFilesBridge,
+  recoverChatFiles,
+  type StoredChatFile,
   parseChatFileMessage,
   type ChatFileDraft,
   type ChatFileItem,
@@ -340,7 +360,7 @@ function uid(): string {
 /**
  * 실행이 시작조차 못 했을 때 그 자리에 남길 문장.
  *
- * ★왜 : 예전 문구는 이유와 무관하게 늘 "실행 환경을 확인한 뒤 다시 보내
+ * ★왜 (2026-09-08): 예전 문구는 이유와 무관하게 늘 "실행 환경을 확인한 뒤 다시 보내
  *   주세요" 였다. 그런데 실패 이유는 여러 가지고, 그중 "이 대화가 아직 앞 요청을 돌리는
  *   중"은 실행 환경과 아무 상관이 없다 — 엉뚱한 곳을 확인하게 만든다.
  *   엔진이 이유를 코드와 함께 보내 주면 그 문장을 그대로 쓴다(엔진 쪽이 이미
@@ -349,7 +369,7 @@ function uid(): string {
 function startFailureText(cause: unknown, locale: string, hadImages: boolean): string {
   /*
    * ★엔진 문구가 **식별자**일 수 있다 — 그러면 "이유: chat_invocation_not_started" 가
-   *   그대로 뜬다(실측, 실제로 화면에 나왔다). 읽어도 할 일을 알 수 없다.
+   *   그대로 뜬다(실측 2026-09-08, 실제로 화면에 나왔다). 읽어도 할 일을 알 수 없다.
    *   사람 문장일 때만 붙인다.
    */
   const ko = locale === "ko";
@@ -362,7 +382,7 @@ function startFailureText(cause: unknown, locale: string, hadImages: boolean): s
       ? `이 대화가 아직 앞 요청을 돌리는 중이라 시작하지 못했습니다. ${restored} ${raw}`
       : `This turn did not start because the chat is still running an earlier request. ${restored} ${raw}`;
   }
-  // ★ — 알려진 거절 문구는 할 일까지 담고 있다. "다시 보내 주세요"를 덧붙이지 않는다.
+  // ★2026-09-23 — 알려진 거절 문구는 할 일까지 담고 있다. "다시 보내 주세요"를 덧붙이지 않는다.
   const known = knownStartFailureHuman(cause, ko);
   if (known) {
     return ko
@@ -370,7 +390,7 @@ function startFailureText(cause: unknown, locale: string, hadImages: boolean): s
       : `The task did not start, so this turn was not recorded. ${restored} ${known}`;
   }
   /*
-   * A machine code is not something the owner can act on, so it is not drawn (the line used to end in a raw code and
+   * A machine code is not something the owner can act on, so it is not drawn (2026-10-31: the line used to end in a raw code and
    * "send it again" for the app's own state). Main already queues the refusals it proved internal (renderer-send-queue.ts
    * undispatchedStartWaits); what reaches here has no sentence of its own. The code stays in the run ledger and the incident report.
    */
@@ -402,7 +422,7 @@ function receiptRecoveryMessage(
   // Main 이 직접 끊은 실행(앱 종료·Goal 일시정지/삭제)은 실행 오류가 아니다 — 붉은 실패 줄 대신 이유를 적는다.
   const hostStop = receipt.hostStopCause ? invocationHostStopCopy(receipt.hostStopCause, locale) : null;
   // Host stops (update, app quit, Goal pause) and interruptions without an error are internal states: nothing to draw (owner
-  //). The person's own Stop is one quiet line, so a conversation read again later still says why the turn has no answer.
+  // 2026-10-14). The person's own Stop is one quiet line, so a conversation read again later still says why the turn has no answer.
   // Real failures and sign-in waits stay, they need the owner.
   if (!hostStop && receipt.status === "cancelled") {
     return { id: `run-recovery:${receipt.runId}:cancelled`, role: "system", recoveryForRunId: receipt.runId, text: locale === "ko" ? "중지함" : "Stopped" };
@@ -463,7 +483,7 @@ function receiptRecoveryStatus(receipt: InvocationRunReceipt | null, locale: "ko
     : (locale === "ko" ? "실행 중" : "Running");
 }
 
-// 렌더마다 [...messages].reverse로 전체 배열을 복사하지 않도록 뒤에서부터 찾는다.
+// 렌더마다 [...messages].reverse()로 전체 배열을 복사하지 않도록 뒤에서부터 찾는다.
 function lastMessageOfRole(
   messages: StreamMessage[],
   role: StreamMessage["role"],
@@ -517,7 +537,7 @@ function workspacePreviewFromImageUrl(url: string, index: number): WorkspaceFile
  * 예전에는 답변 본문만 훑었다. 그래서 모델이 "서버를 띄웠습니다"라고만 하고 주소를 적지
  * 않으면 — 주소는 `Serving HTTP on 127.0.0.1 port 8932` 처럼 도구 결과에만 있었다 —
  * 우측 레일이 아예 열리지 않았고, 화면에는 떠 있는 컴퓨터-화면 카드의 "화면 연결 대기 중"만
- * 남았다( 실측: 레일 탭 null, 라이브뷰 호출 0회).
+ * 남았다(2026-09-03 실측: 레일 탭 null, 라이브뷰 호출 0회).
  * 파일 경로는 이미 도구 기록에서 모으고 있었다 — 주소도 같은 자리에서 모은다.
  */
 function normalizeLocalServerUrl(url: string): string {
@@ -571,14 +591,14 @@ function toolFilePathsFromSteps(
      * 쓰기 도구가 승인 거부되면 모델은 셸로 우회한다. 그렇게 만들어진 파일은 여기서 한 번도
      * 안 잡혔고, 결과 레일은 "결과물 0"이라고 적었다 — 디스크에는 다섯 개가 있는데. 그 빈
      * 자리를 답변 산문에서 주워 온 경로가 채웠고, 그건 만들어진 적 없는 파일이었다.
-     * 방향이 정확히 반대였다(QA 실측).
+     * 방향이 정확히 반대였다(QA 실측 2026-09-07).
      *
      * 명령이 **명시적으로** 쓴 곳만 읽는다. 결과 레일의 잘못된 항목은 없는 항목보다 나쁘다 —
      * 사람을 있지도 않은 파일로 보낸다.
      */
     if (detail.type === "shell") {
       /*
-       * ★실패한 명령이 쓰려던 곳은 산출물이 아니다 (QA 실측).
+       * ★실패한 명령이 쓰려던 곳은 산출물이 아니다 (QA 실측 2026-09-08).
        *
        * exit 1 로 죽은 명령의 리다이렉션 대상까지 결과 레일에 올리고 있었다. 그 명령은
        * 파일을 만들지 못했는데 레일은 만들어졌다고 말한 셈이다 — 사람을 없는 파일로
@@ -822,7 +842,7 @@ async function ensureSurfaceApproval(
       // Continue to explicit confirmation if the ledger is temporarily unavailable.
     }
   }
-  /* ★사용자 이사회 결정: 사람이 기계적으로 누르기만 하는 확인은 없앤다.
+  /*
      AI 가 끝까지 리드하고, 결정은 **원장에 기록**으로 남는다(묻지 않을 뿐 감사는 유지).
      단 하나 남긴 것: **실제 돈이 나가는 결제.** 그건 되돌릴 수 없고 법적 책임이 따르므로
      "기계적으로 누르는 관문"의 범주가 아니다. */
@@ -846,7 +866,7 @@ async function ensureSurfaceApproval(
     });
   } catch (cause) {
     /*
-     * ★"승인을 적용하지 못했습니다"만 뜨고 **왜인지는 없었다** (실측).
+     * ★"승인을 적용하지 못했습니다"만 뜨고 **왜인지는 없었다** (실측 2026-09-08).
      *   막다른 문장이다 — 사용자가 다시 시도할지 다른 걸 할지 고를 근거가 없다.
      *   엔진이 말한 이유를 그대로 붙인다.
      */
@@ -881,8 +901,8 @@ const RIGHT_PANEL_OVERLAY_MAX_VIEWPORT = 760;
 const RIGHT_PANEL_RESULT_RATIO = 0.432;
 /**
  * 좌측 사이드바 폭 — 대화 열을 계산할 때 먼저 빼 둔다. 사이드바를 세지 않으면 최소 창(960px)에서
- * 레일이 415px 까지 자라 채팅이 271px 로 눌렸다( 실측: 작성창 215px, 한 문장이 3줄).
- * 사용자가 폭을 바꿀 수 있게 된 뒤로는 상수(274)가 아니라 지금 보이는 폭을 잰다.
+ * 레일이 415px 까지 자라 채팅이 271px 로 눌렸다(2026-09-03 실측: 작성창 215px, 한 문장이 3줄).
+ *
  */
 const chatSidebarWidth = () => currentWorkSidebarWidth();
 /** 한국어 본문이 한 줄에 충분히 들어가는 최소 대화 열 폭(실측 기준). */
@@ -1091,7 +1111,7 @@ function WorkRailResult({
   }
   const emptyNote = () => <p role="status" style={{ margin: 0, padding: 16, color: "var(--muted-deep)", fontSize: 12.5, lineHeight: 1.6 }}>{filePreviewEmptyMessage(preview.reason, locale, preview.name, preview.path)}</p>;
   if (preview.viewerKind === "markdown") {
-    // A file that could not be read (or is empty) says so; a blank pane read as "the file has nothing in it".
+    // A file that could not be read (or is empty) says so; a blank pane read as "the file has nothing in it" (human test L1 D1-11-b).
     // The placeholder that opens before the read has finished (reason "not-read", `available` unset) stays quiet: the content is on its way.
     if (preview.content) return <Markdown text={preview.content} messageId={`work-rail:${preview.path || preview.fileUrl}`} />;
     return preview.available === false || preview.reason !== "not-read" ? emptyNote() : null;
@@ -1230,7 +1250,7 @@ function clampRightPanelWidth(width: number): number {
     : window.innerWidth <= RIGHT_PANEL_OVERLAY_MAX_VIEWPORT
       ? Math.max(RIGHT_PANEL_MIN_WIDTH, window.innerWidth - 40)
       /*
-       * ★남는 자리는 대화 몫부터 뗀다( 실측).
+       * ★남는 자리는 대화 몫부터 뗀다(2026-09-04 실측).
        *
        * 예전 식(innerWidth - 274 - 레일최소)은 **레일이 최소 320 을 받도록** 남겨 두고
        * 나머지를 대화에 줬다. 그래서 1024px 창에서 레일 430 · 작성창 288 이 됐다 —
@@ -1249,7 +1269,7 @@ function preferredRichResultWidth(): number {
   const requested = window.innerWidth <= RIGHT_PANEL_OVERLAY_MAX_VIEWPORT
     ? Math.round(window.innerWidth * 0.86)
     /*
-     * ★결과가 커도 대화가 읽을 수 있어야 한다( 실측).
+     * ★결과가 커도 대화가 읽을 수 있어야 한다(2026-09-04 실측).
      *
      * 비율(0.432)만 보고 넓히면 1240px 창에서 레일 536 · 작성창 398 이 됐다. 한국어 본문이
      * 한 줄에 서른 자쯤에서 꺾이는 폭이다(같은 창에서 One 은 720). 그래서 비율은 그대로 두되
@@ -1542,8 +1562,8 @@ function completePipeline(stages: PipelineStage[] | undefined): PipelineStage[] 
 }
 
 /**
- * Interrupted answers are internal states, not replies: the turn that follows
- * answers instead. Work, the supervisor and graph chats hide them like One does (the product rule: "이거 다 UI에
+ * Interrupted answers (owner stop, host stop, update, restart) are internal states, not replies: the turn that follows
+ *
  * 안보이게 해"). The stored row keeps its banner.
  */
 function withoutInterruptedAnswers<T extends { role: string; text: string }>(history: T[]): T[] {
@@ -1744,18 +1764,25 @@ function settleOrphanedLiveRows(current: StreamMessage[], settledRunId: string |
 
 function restoreWorkFollowupMessages(current: StreamMessage[], intents: readonly OneFollowupIntent[]): StreamMessage[] {
   const ids = new Set(current.map(message => message.id));
+  const stored = new Set(current.filter(row => row.role === "user" && row.durableMessageId && row.clientIntentId)
+    .map(row => row.clientIntentId));
   const matched = new Set<string>();
   const replaced = new Set<string>();
   const restored = intents.flatMap(intent => {
     const id = `steer:${intent.intentId}`;
+    if (stored.has(intent.intentId)) {
+      if (ids.has(id)) replaced.add(id);
+      return [];
+    }
     const message = historyEntryToStreamMessage({
-      id, role: "user", text: intent.userPrompt, createdAt: intent.createdAt,
+      id, role: "user", clientIntentId: intent.intentId, text: intent.userPrompt, createdAt: intent.createdAt,
       imageDataUrls: intent.request.images?.map(image => `data:${image.mediaType};base64,${image.data}`),
     });
     // Main can keep a refused direction under a different message ID too.
     // Match copies one for one, including time and attachments; an older
     // identical command or a second deliberate send is still its own turn.
-    const canonical = current.find(candidate => candidate.role === "user" && !candidate.id.startsWith("steer:")
+    const canonical = current.find(candidate => candidate.role === "user"
+      && !candidate.clientIntentId && !candidate.id.startsWith("steer:")
       && !matched.has(candidate.id) && Date.parse(candidate.createdAt ?? "") >= Date.parse(intent.createdAt)
       && candidate.text === message.text
       && JSON.stringify(candidate.imageDataUrls ?? []) === JSON.stringify(message.imageDataUrls ?? [])
@@ -1849,7 +1876,7 @@ function reconcileTranscriptSnapshot(
   const durableTailSignatures = new Set(durableWithRichSteps.slice(durableAnchor + 1).map(signature));
   const currentTail = current.slice(currentAnchor + 1);
   // A direction still tracked as pending is dropped once the saved transcript already holds the same words after the shared anchor: both were drawn
-  // as two identical bubbles for one saved row. One saved row cancels one pending bubble, so two real sends of the same
+  // as two identical bubbles for one saved row (L3 D3-36 / D3-39, DX7-B B10). One saved row cancels one pending bubble, so two real sends of the same
   // words still show twice.
   const savedUserWords = new Map<string, number>();
   for (const message of durableWithRichSteps.slice(durableAnchor + 1)) {
@@ -1940,7 +1967,7 @@ function preserveRichStepsBySignature(
 /**
  * 상태줄에 붙일 단계는 최근 것만 있으면 되지만, 재진입 복원은 다르다 — 여기서 자른 만큼
  * 결과 탭의 산출물이 사라진다. 도구를 33번 넘게 쓴 실행을 다시 열면 앞쪽 산출물이
- * 통째로 없어졌다( 실측: 40개 중 32개만 남고 step-01~08 소실).
+ * 통째로 없어졌다(2026-09-03 실측: 40개 중 32개만 남고 step-01~08 소실).
  */
 function mcpStepsFromLedger(events: RunEventUi[], limit = 32): StreamStep[] {
   const steps: StreamStep[] = [];
@@ -2010,7 +2037,7 @@ function mcpStepsFromLedger(events: RunEventUi[], limit = 32): StreamStep[] {
  * 대화 메시지에는 본문만 저장된다(도구 기록 칸이 없다). 그래서 다시 열 때 실행 원장에서
  * 되살리지 않으면, 파일 이름을 답변 글에 적지 않은 산출물은 결과 탭에서 통째로 사라진다.
  * 예전에는 "마지막 실행 하나"만 되살려 마지막 답변에 붙였다 — 두 번 실행한 대화를 다시
- * 열면 첫 실행에서 만든 파일이 없어졌다( 실측: 산출물 2개 중 1개만 남음).
+ * 열면 첫 실행에서 만든 파일이 없어졌다(2026-09-03 실측: 산출물 2개 중 1개만 남음).
  * One 은 이미 같은 원장(runLedger.chatTimeline)으로 지난 턴을 되살린다.
  */
 /**
@@ -2336,7 +2363,7 @@ function restoreAnsweredQuestions(
     /*
      * ★질문 뒤에 앱이 붙인 말풍선(아직 답을 기다린다 등)만 있고 사람 메시지가 없으면 질문은 살아 있다.
      *   예전에는 "마지막 메시지가 아니면" 무조건 ✓ 로 잠가, 호스트 말풍선 한 줄에 Work 질문 시트가
-     *   사라졌다(격리 앱 실측). Main 의 규칙(electron/confirm pendingQuestionMessage:
+     *   사라졌다(격리 앱 실측 2026-09-27). Main 의 규칙(electron/confirm pendingQuestionMessage:
      *   뒤에 사용자 메시지가 없고 확정 답이 없으면 산다)과 같게 맞춘다.
      */
     if (!nextUser) return msg;
@@ -2350,9 +2377,9 @@ function restoreAnsweredQuestions(
 /**
  * ★IPC 목록은 배열로 못박고 들어온다.
  *
- * 실측(, 실렌더 검증): `pendingHubApprovals` 가 null 을 돌려주자
+ * 실측(2026-08-08, 실렌더 검증): `pendingHubApprovals()` 가 null 을 돌려주자
  * 렌더에서 `.filter` 가 던져 **ErrorBoundary 가 작업 화면을 통째로 대체**했다
- * (전역 오류 폴백). `.catch` 는 거절만 막고 null **반환**은 못 막는다.
+ * (전역 오류 폴백). `.catch()` 는 거절만 막고 null **반환**은 못 막는다.
  * 목록 하나가 비었다고 채팅 전체가 사라지면 안 된다 — 그 부분만 비운다.
  */
 function asList<T>(value: T[] | null | undefined): T[] {
@@ -2371,7 +2398,8 @@ export default function ChatPageWrapper() {
 export interface WorkChatSurfaceProps {
   chatId: string;
   embedded?: boolean;
-  onNewSession?: () => void | Promise<void>;
+  onResumeChat?: (id: string) => void;
+  onNewSession?: (title?: string) => void | Promise<void>;
   /**
    * Space shows several Work chats at once; the detached screen follows ONE of them (module singleton `bindAgentScreenScope`).
    * Only the focused pane passes true. Everything else (default true) is the single-chat screen it always was.
@@ -2381,15 +2409,15 @@ export interface WorkChatSurfaceProps {
    * The first message of a Work session started from the New chat start screen (F-D6). Sent once, as a typed message would be, when the new chat has
    * loaded and has no messages; nothing is sent for a chat that already has any.
    */
-  startPrompt?: string | null;
+  startPrompt?: FirstMessage | null;
 }
 
 /** The same Work harness, admission, history and composer with an explicit owning chat. */
-export function WorkChatSurface({ chatId, embedded = false, onNewSession, scopeActive = true, startPrompt = null }: WorkChatSurfaceProps) {
-  return <Suspense fallback={null}><ChatPage key={chatId} externalChatId={chatId} embedded={embedded} onNewSession={onNewSession} scopeActive={scopeActive} startPrompt={startPrompt}/></Suspense>;
+export function WorkChatSurface({ chatId, embedded = false, onNewSession, onResumeChat, scopeActive = true, startPrompt = null }: WorkChatSurfaceProps) {
+  return <Suspense fallback={null}><ChatPage key={chatId} externalChatId={chatId} embedded={embedded} onNewSession={onNewSession} onResumeChat={onResumeChat} scopeActive={scopeActive} startPrompt={startPrompt}/></Suspense>;
 }
 
-function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive = true, startPrompt = null }: { externalChatId?: string; embedded?: boolean; onNewSession?: () => void | Promise<void>; scopeActive?: boolean; startPrompt?: string | null } = {}) {
+function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat, scopeActive = true, startPrompt = null }: { externalChatId?: string; embedded?: boolean; onResumeChat?: (id: string) => void; onNewSession?: (title?: string) => void | Promise<void>; scopeActive?: boolean; startPrompt?: FirstMessage | null } = {}) {
   const routeSearchParams = useSearchParams();
   // An embedded surface owns its identity. Finance URL parameters cannot start or retarget a Work turn.
   const searchParams = useMemo(() => externalChatId === undefined ? routeSearchParams : new URLSearchParams(), [externalChatId, routeSearchParams]);
@@ -2532,9 +2560,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       .catch((cause) => {
         if (cancelled || version !== readVersion) return;
         /*
-         * ★"목표가 없다" 와 "목표를 못 읽었다" 는 다르다 (실측).
+         * ★"목표가 없다" 와 "목표를 못 읽었다" 는 다르다 (실측 2026-09-08).
          *   예전에는 읽기가 실패해도 그냥 null 을 넣었다. 그러면 대화에 목표 번호가
-         *   붙어 있는데도 화면은 **목표가 없는 것처럼** 보인다 — 사용자가 겪은
+         *
          *   "goal 설정했는데 안 걸린다" 가 이 모습이다.
          *   값은 그대로 비우되(모르는 것을 지어내지 않는다), 못 읽었다는 사실은 말한다.
          */
@@ -2629,7 +2657,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   // it must not keep warning about the AI the run already moved off.
   const [fallbackRuntime, setFallbackRuntime] = useState<RuntimeStatus | null>(null);
   // The AI that ran the latest turn, as Main recorded it (OneRuntimeChips reads it once and reports it here). When it is not the AI the pin asks for, the usage
-  // banner speaks of the AI that answered, not of the one the run already moved off ("Codex limit" over an answer that ran on Claude Code).
+  // banner speaks of the AI that answered, not of the one the run already moved off (L3 S1 D4: "Codex limit" over an answer that ran on Claude Code).
   const [observedRun, setObservedRun] = useState<ObservedComposerRun | null>(null);
   const [selectionSendWaiting, setSelectionSendWaiting] = useState(false);
   const runIdRef = useRef<string | null>(null);
@@ -2639,7 +2667,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   const lastRunIdRef = useRef<string | null>(null);
   const lastFinalRunIdRef = useRef<string | null>(null);
   // 프롬프트 저장소 seedOnly 프리필 — 자동 전송 없이 입력창에만 채울 텍스트.
-  const [browserDraftRequest, setBrowserDraftRequest] = useState<{ id: string; chatId: string; text: string } | null>(null);
+  const [browserDraftRequest, setBrowserDraftRequest] = useState<{
+    id: string; chatId: string; text: string; recovered?: { files: StoredChatFile[]; images?: ImageAttachment[] };
+  } | null>(null);
   const [messageReply, setMessageReply] = useState<MessageReply | null>(null);
   useEffect(() => setMessageReply(null), [chatId]);
   const [composerPrefill, setComposerPrefill] = useState<string | null>(null);
@@ -2682,6 +2712,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       opts?: {
         images?: ImageAttachment[];
         files?: ChatFileDraft[];
+        recoveredFiles?: StoredChatFile[];
         permissions?: PermissionLevel;
         planMode?: boolean;
         goalMode?: boolean;
@@ -2695,6 +2726,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   >([]);
   const cancelRollbackSteersRef = useRef<(typeof steerQueueRef)["current"] | null>(null);
   const [queuedSteers, setQueuedSteers] = useState<string[]>([]);
+  const [followupStates, setFollowupStates] = useState(() => new Map<string, StreamMessage["ownerInputState"]>());
   const [workFollowupDrafts, setWorkFollowupDrafts] = useState<OneFollowupIntent[]>([]);
   const workFollowupDraftsRef = useRef<OneFollowupIntent[]>([]);
   const workFollowupReviewIdsRef = useRef(new Set<string>());
@@ -2716,6 +2748,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     }
   }, [chatId, isCurrentChat, locale]);
   const applyWorkFollowupReceipt = useCallback((intent: OneFollowupIntent, receipt: InvocationSteerResult | null) => {
+    // A previous read may finish after the stop was reconciled. Don't resurrect its queue badge.
+    if ((receipt?.status === "queued" || receipt?.status === "draining") && isCurrentChat()
+        && intent.chatId === chatId && workFollowupReviewIdsRef.current.has(intent.intentId)) return false;
     const accepted = !!receipt && ["queued", "draining", "started"].includes(receipt.status ?? "");
     // Queued/draining may become restart-held before execution. Keep the original
     // locally until Main confirms started; acceptance alone must not delete its custody.
@@ -2724,8 +2759,17 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       catch { /* Main accepted it; a local cleanup failure cannot undo that receipt. */ }
     }
     if (!isCurrentChat() || intent.chatId !== chatId) return accepted;
+    // Both delivery and reconciliation have verified the chat, intent and prompt hash.
+    if (receipt?.intentId === intent.intentId && receipt.queuedRequestId === "owner:" + intent.intentId) {
+      const state = workReceiptState(receipt);
+      setFollowupStates(previous => {
+        const prior = previous.get(intent.intentId);
+        if (prior === state || prior === "withdrawn" || prior === "delivered") return previous;
+        return new Map(previous).set(intent.intentId, state);
+      });
+    }
     const ownedNotice = workFollowupNoticeRef.current;
-    if (accepted && ownedNotice?.intentId === intent.intentId) {
+    if (receipt && ownedNotice?.intentId === intent.intentId) {
       workFollowupNoticeRef.current = null;
       setSessionNotice(current => current === ownedNotice.text ? null : current);
     }
@@ -2747,7 +2791,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         const notice = locale === "ko" ? "첨부 전달 여부를 확인 중입니다. 다시 보내지 않았습니다." : "Checking delivery of the attachments. The message was not resent.";
         workFollowupNoticeRef.current = { intentId: intent.intentId, text: notice };
         setSessionNotice(notice);
-      } else if (receipt && ["held", "failed", "cancelled"].includes(receipt.status ?? "")) {
+      } else if (receipt && workReceiptState(receipt) !== "withdrawn" && ["held", "failed", "cancelled"].includes(receipt.status ?? "")) {
         // Three different facts, three sentences: the owner's own Stop is a stop, not a failure; a held direction was saved but its delivery
         // was not confirmed (so it is never sent twice); only a failed one "could not run".
         const notice = receipt.status === "cancelled"
@@ -2802,7 +2846,8 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   const restoreWorkFollowupQueue = useCallback((attached: Awaited<ReturnType<NonNullable<ReturnType<typeof ipc>>["invoke"]["attach"]>>) => {
     if (!isCurrentChat() || !attached?.queuedSteers) return;
     const restored = attached.queuedSteers.map(item => {
-      const intentId = item.id.startsWith("owner:") ? item.id.slice(6) : undefined;
+      // Both hosts prefix the same composer intent. Keep embedded colons intact.
+      const intentId = /^(?:native-)?owner:(.+)$/.exec(item.id)?.[1];
       return { text: item.text, optimisticMessageId: `steer:${intentId ?? item.id}`, intentId,
         acknowledged: item.recoveryState !== "held" };
     });
@@ -2813,8 +2858,11 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       transcriptRevisionRef.current += 1;
       setMessages(current => {
         const existing = new Set(current.map(message => message.id));
-        return [...current, ...restored.filter(item => !existing.has(item.optimisticMessageId)).map(item => ({
-          id: item.optimisticMessageId, role: "user" as const, text: parseChatFileMessage(item.text).visibleText,
+        const stored = new Set(current.filter(row => row.role === "user" && row.durableMessageId)
+          .map(row => row.clientIntentId));
+        return [...current, ...restored.filter(item => !existing.has(item.optimisticMessageId)
+          && !(item.intentId && stored.has(item.intentId))).map(item => historyEntryToStreamMessage({
+          id: item.optimisticMessageId, role: "user", clientIntentId: item.intentId, text: item.text,
         }))];
       });
     }
@@ -2822,25 +2870,30 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   useEffect(() => { refreshWorkFollowupDrafts(); }, [refreshWorkFollowupDrafts]);
   useEffect(() => {
     if (!chatId || workFollowupDrafts.length === 0) return;
-    let disposed = false, checking = false;
+    let disposed = false, checking = false, checkAgain = false;
     const check = async () => {
       const api = ipc();
-      if (!api || checking || disposed || document.hidden) return;
+      if (!api || disposed || document.hidden) return;
+      if (checking) { checkAgain = true; return; }
       checking = true;
       try {
         for (const intent of workFollowupDraftsRef.current.filter(item => item.chatId === chatId && !workFollowupReviewIdsRef.current.has(item.intentId))) {
           const receipt = await api.invoke.steerReceipt({ chatId, intentId: intent.intentId }).catch(() => null);
           if (disposed) return;
-          if (await workFollowupReceiptMatches(intent, receipt)) applyWorkFollowupReceipt(intent, receipt);
+          if (await workFollowupReceiptMatches(intent, receipt) && !disposed) applyWorkFollowupReceipt(intent, receipt);
         }
       } catch { /* Read failures retain the immutable local intent. */ }
-      finally { checking = false; }
+      finally {
+        checking = false;
+        if (checkAgain && !disposed) { checkAgain = false; void check(); }
+      }
     };
     void check();
-    // The steer's receipt changes when Main settles it (a store signal of this conversation); one safety net, no 5 s loop.
+    // The steer's receipt changes when Main settles it (a store signal of this conversation); one safety net, no 5 s loop (R3-I13).
     const off = watchChat(chatId, () => { void check(); });
-    return () => { disposed = true; off(); };
-  }, [chatId, workFollowupDrafts.length > 0, applyWorkFollowupReceipt]);
+    document.addEventListener("visibilitychange", check);
+    return () => { disposed = true; off(); document.removeEventListener("visibilitychange", check); };
+  }, [chatId, workFollowupDrafts, applyWorkFollowupReceipt]);
   useEffect(() => {
     if (hydratedChatId !== chatId || !isCurrentChat()) return;
     // A lost IPC reply can leave a local message before Main has a history
@@ -2979,7 +3032,6 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   const [rightPanelWidth, setRightPanelWidth] = useState(() => readRightPanelWidth());
   const rightPanelPreferredWidthRef = useRef(rightPanelWidth);
   // In a Space pane the rail belongs to that pane. The open state is one stored preference, and every mounted pane listened to it, so pressing the panel
-  // button in one pane opened the rail in all of them. A pane the person is not working in ignores that write; the pane that was
   // pressed already set its own state before writing.
   const followsPanelPreferenceRef = useRef(true);
   followsPanelPreferenceRef.current = !embedded || scopeActive;
@@ -3015,7 +3067,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   }, []);
   const readableRightPanelActive = rightPanelOpen && rightPanelTab === "panel" && Boolean(mediaPreview);
   /*
-   * ★창이 좁아지면 레일도 같이 줄어든다( 실측).
+   * ★창이 좁아지면 레일도 같이 줄어든다(2026-09-04 실측).
    *
    * 폭은 열 때 한 번만 계산했고 창 크기 변화에는 반응하지 않았다. 그래서 1240px 에서
    * 결과를 연 뒤 1024px 로 줄이면 레일은 446 을 그대로 붙들고 작성창이 **272px** 로
@@ -3051,12 +3103,12 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   // /clear 뒤에 메시지를 다시 적재하지 않고도 실제 컨텍스트 리셋이 끝났음을 알려준다.
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   // 이번 실행의 도구 기록에서 본 로컬 서버 주소. 모델이 답변 본문에 주소를 안 적어도
-  // 우측 레일이 열려야 한다( 실측: 주소가 도구 결과에만 있으면 레일이 안 열렸다).
+  // 우측 레일이 열려야 한다(2026-09-03 실측: 주소가 도구 결과에만 있으면 레일이 안 열렸다).
   const runServerUrlsRef = useRef<string[]>([]);
   /**
    * 에이전트가 보고 있는 화면(브라우저·컴퓨터). 도구가 도는 동안 우측 레일 안에 그린다 —
    * One 과 같은 자리다. 예전에는 떠 있는 카드만 이 사실을 들었고 레일은 열리지도 않았다
-   * ( 실측: 브라우저 도구 실행 중 레일 없음, 카드만 창 한가운데).
+   * (2026-09-03 실측: 브라우저 도구 실행 중 레일 없음, 카드만 창 한가운데).
    */
   const [agentScreen, setAgentScreen] = useState<{ mode: "browser" | "computer" } | null>(null);
   const [questionCommitPending, setQuestionCommitPending] = useState(false);
@@ -3219,7 +3271,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     writeRightPanelPreference(true, tab);
     if (tab === "panel") {
       /*
-       * ★자동으로 넓힌 폭은 사용자의 선택이 아니므로 저장하지 않는다( 실측).
+       * ★자동으로 넓힌 폭은 사용자의 선택이 아니므로 저장하지 않는다(2026-09-03 실측).
        *
        * 예전에는 여기서 넓힌 값을 그대로 기록했고, 넓히기는 Math.max 라 줄어들지 않았다.
        * 그래서 결과를 한 번 연 것만으로 레일이 1240px 창에서 536px 을 영구 점유했고,
@@ -3236,7 +3288,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     writeRightPanelPreference(false, rightPanelTab);
   }, [restorePreferredRightPanelWidth, rightPanelTab]);
   // Shrinking the window below the width where the rail lies over the transcript (TaskSidePanel.module.css, 760px) used to leave an
-  // open rail on top of the conversation, hiding half of every line. The rail folds at that moment; the
+  // open rail on top of the conversation, hiding half of every line (owner test 2026-12-12). The rail folds at that moment; the
   // stored preference is kept, and a rail the person opens while the window is narrow still lies over the chat as asked.
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
@@ -3270,7 +3322,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
      *
      * 예전에는 파일을 다 읽은 뒤에야 패널을 열었다. 그래서 실행이 끝나는 순간 결과 레일이
      * 사라졌다가 읽기가 끝나야 돌아왔다 — 사람이 결과를 보려는 바로 그 순간 결과창이
-     * 없어진다( 실측: 완료 직후 2.5초간 레일 소멸, 그 길이는 읽기 시간과 일치).
+     * 없어진다(2026-09-03 실측: 완료 직후 2.5초간 레일 소멸, 그 길이는 읽기 시간과 일치).
      * 먼저 열면 빈 프레임이 잠깐 보이지만, 사라졌다 돌아오는 것보다 낫다.
      */
     if (!isCurrentChat()) return;
@@ -3303,7 +3355,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
          * Keep the tab and show an explicit unavailable state instead of an
          * empty viewer that looks like a successfully opened blank document.
          *
-         * ★사유도 함께 바꿔야 한다 (QA 실측). 여기서 available 만 내리고
+         * ★사유도 함께 바꿔야 한다 (QA 실측 2026-09-08). 여기서 available 만 내리고
          * reason 을 그대로 두면 자리표시 문장("아직 읽지 않았습니다. 외부 앱으로 열어
          * 보세요")이 남는다. 파일이 없는데 사람을 파인더로 보내 없는 파일을 찾게 만든다.
          * 읽기가 실패했다는 것은 최소한 "여기서 못 읽었다"이므로, 부재로 말한다.
@@ -3374,7 +3426,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     writeRightPanelWidth(next);
   }, []);
   // 한 실행의 이벤트(라이브 스트림 OR 재접속 리플레이)를 메인 버블 + 네트워크 패널에 반영.
-  // send의 인라인 핸들러를 추출해 재접속 경로와 공유 — lastStatusRef는 중복 status 억제용(공유).
+  // send()의 인라인 핸들러를 추출해 재접속 경로와 공유 — lastStatusRef는 중복 status 억제용(공유).
   // Streamed text, teammate text and thought deltas commit together once per frame (at most every 50 ms) instead of
   // re-rendering Work per chunk (perf H7; One: 9071760e). Anything that resets the live answer flushes them first.
   const streamTicksRef = useRef<FrameBatcher | null>(null);
@@ -3864,7 +3916,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         // Main saved the finished turn as its own row and restarted its buffer at empty.
         // Seal what streamed under that row id and keep the live bubble for the next turn;
         // otherwise a cancel before the next turn's first token re-showed the saved text
-        // as an "interrupted answer" (X Marketing).
+        // as an "interrupted answer" (X Marketing 2026-09-27).
         partialTextRef.current = "";
         processedTextLenRef.current = 0;
         transcriptRevisionRef.current += 1;
@@ -4081,7 +4133,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           : (locale === "ko" ? "중단됨" : "Stopped");
         /*
          * ★사유가 식별자면 화면에 올리지 않는다. 대괄호 안의 코드도 마찬가지다 —
-         *   사용자에게 `[runtime_error]` 는 아무 정보가 아니다(실측).
+         *   사용자에게 `[runtime_error]` 는 아무 정보가 아니다(실측 2026-09-08).
          *   코드는 진단에 필요하니 title 로 남긴다.
          */
         const rawFailure = ev.error?.message?.trim() ?? "";
@@ -4182,7 +4234,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     consumeEventRef.current = consumeEvent;
   }, [consumeEvent]);
 
-  // runId 채널 구독 — send와 재접속 경로 공용. lastStatusRef를 받으면(리플레이 후) 이어서 쓴다.
+  // runId 채널 구독 — send()와 재접속 경로 공용. lastStatusRef를 받으면(리플레이 후) 이어서 쓴다.
   // Stable within a chat generation; a queued event from an older view cannot
   // reach the new view's consumeEvent ref, even after A -> B -> A.
   const subscribeRun = useCallback(
@@ -4302,10 +4354,12 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     runServerUrlsRef.current = [];
     setAgentScreen(null);
     setComposerPrefill(null);
+    setBrowserDraftRequest(current => current?.recovered ? null : current);
     cancelRequestedRef.current = false;
     steerQueueRef.current = [];
     setQueuedSteers([]);
     workFollowupReviewIdsRef.current.clear();
+    setFollowupStates(new Map());
     setArtifact(null);
     setSurface(null);
     setMediaPreview(null);
@@ -4389,7 +4443,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     const unsubscribe = events.onStoreChanged((change) => {
       if (change.entity === "runtime") { refresh(); return; }
       /*
-       * ★목표가 닫혀도 화면이 그 사실을 못 받던 자리 (QA 실측).
+       * ★목표가 닫혀도 화면이 그 사실을 못 받던 자리 (QA 실측 2026-09-08).
        *
        * 목표가 완료되면 Main 은 계약을 닫고 대화의 목표 결속을 풀며 store 변경을
        * 알린다. 원장은 정확했다 — 계약 completed, 대화의 목표 번호 null. 그런데 이
@@ -4587,7 +4641,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           if (cancelled || !isCurrentChat()) return;
           setHydratedChatId(chatId);
           /*
-           * ★대화를 못 읽었는데 화면이 **아무 말도 안 했다** (실측).
+           * ★대화를 못 읽었는데 화면이 **아무 말도 안 했다** (실측 2026-09-08).
            *   그러면 빈 대화와 구별되지 않아 사용자는 자기 기록이 사라진 줄 안다.
            *   읽기 실패는 사실이 아니다 — 사실인 척하지 않는다.
            */
@@ -4842,7 +4896,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       // another window, or one already in flight when the view opened left this
       // handler returning immediately: the answer sat in the database and the
       // screen kept showing the old state until the user navigated away and
-      // back. Owner-reported, across every session.
+      // back. Owner-reported 2026-08-03, across every session.
       if (!runIdRef.current && !wasActive) return;
       const endedRunId = runIdRef.current;
       streamTicksRef.current?.flush();
@@ -4979,7 +5033,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       }
     };
     const first = setTimeout(reconcile, 700);
-    // While a run is live the history and ledger are re-read on this conversation's store signal (a row written, a run settled) and one safety net, not every 5 s.
+    // While a run is live the history and ledger are re-read on this conversation's store signal (a row written, a run settled) and one safety net, not every 5 s (R3-I13).
     const off = watchChat(chatId, () => { void reconcile(); });
     return () => {
       stopped = true;
@@ -4989,7 +5043,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   }, [busy, chatId, locale, workFollowupOptimisticIds]);
 
   /*
-   * ★런타임이 바뀔 때마다 모델 목록을 실시간 조회해 **버리고 있었다** (실측).
+   * ★런타임이 바뀔 때마다 모델 목록을 실시간 조회해 **버리고 있었다** (실측 2026-09-08).
    *
    *   `modelOptions` 를 읽는 곳이 이 파일에 **한 곳도 없다**(선언 한 줄이 전부였다).
    *   그런데 이 효과는 활성 런타임이 바뀔 때마다 `runtime.listModels` 를 부른다 —
@@ -5026,7 +5080,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       restoreRejectedCancellation();
       return;
     }
-    // The conversation's one Stop: the live run AND every send that has not started. The words of the sends Main took back go into the input box.
+    // The conversation's one Stop (R3): the live run AND every send that has not started. The words of the sends Main took back go into the input box.
     void api.chat.stop(stopChatId).then((receipt) => {
       if (!chatStopAccepted(receipt)) throw new Error("chat_stop_receipt_refused");
       // Accepted cancellation settles only on the terminal event; keep the
@@ -5044,6 +5098,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       opts?: {
         images?: ImageAttachment[];
         files?: ChatFileDraft[];
+        recoveredFiles?: StoredChatFile[];
         permissions?: PermissionLevel;
         planMode?: boolean;
         goalMode?: boolean;
@@ -5064,6 +5119,8 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         /** A saved send resumed after a reload keeps the run ID it was captured with (Main dedups by it). */
         resumeRunId?: string;
       },
+      onFilesSaved?: () => void,
+      confirmCommand?: () => Promise<boolean>,
     ) => {
       const api = ipc();
       const events = ipcEvents();
@@ -5083,6 +5140,12 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         return false;
       }
       const followupStopEpoch = workFollowupStopEpochs.get(chat.id) ?? 0;
+      // File drafts stay in ChatInput until snapshot success. A failed attempt must
+      // not copy the generated attachment prompt into the owner's empty draft.
+      const keepsFileDraft = Boolean((opts?.files?.length || opts?.recoveredFiles?.length) && onFilesSaved);
+      const restoreDraft = () => {
+        if (!keepsFileDraft) setComposerPrefill(userPrompt);
+      };
       const unresolvedRecord = !opts?.decisionContinuation ? readWorkUncertainAdmissionRecord(chat.id) : null;
       const unresolvedRunId = unresolvedRecord?.runId ?? null;
       let unresolvedProvenNotStarted = false;
@@ -5098,10 +5161,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         } catch { /* Unknown stays unknown: the reconciliation below keeps the fence. */ }
       }
       if (unresolvedRunId && !unresolvedProvenNotStarted) {
-        // ChatInput empties the composer the moment it hands the text over, and this branch sends nothing: the text goes back to the
-        // composer first, so no path below can drop what the owner typed (it is not a run, so a resend cannot double anything).
-        setComposerPrefill(userPrompt);
-        const textBack = ((opts?.images?.length ?? 0) > 0 || (opts?.files?.length ?? 0) > 0)
+        restoreDraft();
+        const textBack = keepsFileDraft
+          ? (locale === "ko" ? " 첨부 파일은 입력창에 남아 있습니다." : " Your attachments are still in the composer.")
+          : ((opts?.images?.length ?? 0) > 0 || (opts?.files?.length ?? 0) > 0 || !!opts?.recoveredFiles?.length)
           ? (locale === "ko" ? " 입력은 작성창에 되돌려 놓았습니다(첨부는 다시 붙여 주세요)." : " Your text is back in the composer (attach the files again).")
           : (locale === "ko" ? " 입력은 작성창에 되돌려 놓았습니다." : " Your text is back in the composer.");
         // A response-loss retry may have started external work. Reconcile the
@@ -5145,7 +5208,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       // every live event and replacement snapshot has the same exact anchor.
       const runId = opts?.decisionContinuation?.runId ?? opts?.resumeRunId ?? crypto.randomUUID();
       /*
-       * ★The composer already emptied itself (ChatInput clears on send), and Main records the message only when
+       * The composer may already be empty, and Main records the message only when
        *   invoke.run reaches it — after the goal contract, the file snapshot and the first-message rename below. A
        *   reload in that window lost the message. It is saved here first (one-first-send-outbox) and settled by
        *   Main's answer; a reopened chat resumes it once or hands the exact text back.
@@ -5153,13 +5216,13 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       const sendChatId = chat.id;
       const firstSend: FirstSendEntry | null = opts?.decisionContinuation ? null : {
         intentId: runId, surface: "work", chatId: sendChatId, userPrompt, createdAt: new Date().toISOString(),
-        ready: true, replayable: !opts?.images?.length && !opts?.files?.length,
+        ready: true, replayable: !opts?.images?.length && !opts?.files?.length && !opts?.recoveredFiles?.length,
         choices: { work: JSON.parse(JSON.stringify({ ...opts, images: undefined, files: undefined, resumeRunId: undefined })) as Record<string, unknown> },
       };
       if (firstSend) {
         try { saveFirstSend(window.localStorage, firstSend); }
         catch {
-          setComposerPrefill(userPrompt);
+          restoreDraft();
           setSessionNotice(locale === "ko"
             ? "보낸 글을 이 기기에 보관하지 못해 보내지 않았습니다. 글을 작성창에 되돌려 두었습니다."
             : "The message could not be kept on this device, so it was not sent. It is back in the composer.");
@@ -5177,10 +5240,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         // existing active contract instead of overwriting it, so a later
         // steering turn can never become the goal by accident.
         /*
-         * ★목표를 못 만들었으면 **그 자리에서 말한다** (사용자 실사용:
+         *
          *   "goal 설정했는데 안 닫힌다. 진행도 안 된다").
          *
-         *   예전에는 `.catch( => null)` 이었다. 계약 생성이 실패해도 조용히 null 이 되고
+         *   예전에는 `.catch(() => null)` 이었다. 계약 생성이 실패해도 조용히 null 이 되고
          *   실행은 **목표 없이** 그대로 진행됐다. 화면에는 목표 칩이 떠 있으니 사람은
          *   목표가 걸린 줄 안다 — 그런데 닫을 대상이 없어 영원히 안 끝난다.
          *   엔진·IPC·화면 세 곳이 모두 삼켜서 앱 로그에 "goal" 이 0줄이었다.
@@ -5210,16 +5273,22 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       let attachedChatFiles: ChatFileItem[] | undefined;
       let boundUserPrompt = userPrompt;
       let fileGroupId: string | undefined;
-      if (opts?.files?.length) {
+      if (opts?.files?.length || opts?.recoveredFiles?.length) {
         const bridge = chatFilesBridge();
         if (!bridge) {
-          setComposerPrefill(userPrompt);
+          restoreDraft();
           settleWorkFirstSend();
           setSessionNotice(locale === "ko" ? "Desktop 파일 연결을 사용할 수 없어 첨부를 보내지 않았습니다." : "The attachment was not sent because the Desktop file bridge is unavailable.");
           return false;
         }
         try {
-          const snapshot = await bridge.snapshot({ chatId: chat.id, files: opts.files });
+          const snapshot = opts.recoveredFiles?.length
+              ? await recoverChatFiles(bridge, chat.id, opts.recoveredFiles[0]!.groupId, opts.recoveredFiles)
+              : await bridge.snapshot({ chatId: chat.id, files: opts.files! });
+          if (confirmCommand && !await confirmCommand()) {
+            settleWorkFirstSend();
+            return false;
+          }
           fileGroupId = snapshot.groupId;
           attachedChatFiles = snapshot.files.map((file) => chatFileItem(file, "user-attachment"));
           hydratedChatFileGroupsRef.current.set(snapshot.groupId, attachedChatFiles);
@@ -5227,7 +5296,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         } catch (cause) {
           if (!isCurrentChat()) { liveWorkFirstSendIds.delete(runId); return false; }
           const detail = cause instanceof Error ? cause.message : String(cause);
-          setComposerPrefill(userPrompt);
+          restoreDraft();
           settleWorkFirstSend();
           const reason = ownerFailureReasonOrNull(detail, locale === "ko" ? "ko" : "en");
           if (!reason) console.warn("[work-send] attachment not sent:", detail);
@@ -5235,6 +5304,8 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           return false;
         }
       }
+      // From this point a lost admission receipt must not re-enable a duplicate send.
+      if (fileGroupId) onFilesSaved?.();
       const routeInput = boundUserPrompt;
       const invocationPrompt = routeInput;
       const visiblePrompt = userPrompt;
@@ -5292,7 +5363,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       // locale을 동봉 — main이 emit하는 상태/오류 메시지가 사용자 언어로 나오도록.
       const runRequest = {
         runId,
-        // The id of this send: Main stores it on the person's row, so the bubble is matched by id, never by its words.
+        // The id of this send (R3-I1): Main stores it on the person's row, so the bubble is matched by id, never by its words.
         clientIntentId: runId,
         chatId: chat.id,
         userPrompt: invocationPrompt,
@@ -5314,10 +5385,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         runtimeSelection: chat.runtimeSelection ?? undefined,
       };
       /*
-       * ★보낸 요청은 화면을 떠나도 실행된다 (the product rule "다른 메뉴 가도 워크나 원
+       *
        *   정상적으로 알아서 돌아가고 있어야 한다").
-       *   예전에는 목표 정의·첨부 스냅샷·제목 변경을 기다리는 사이 사용자가 설정으로 가면
-       *   `if (!isCurrentChat) return false` 로 invoke.run 을 **부르지도 않고** 끝났다 —
+       *
+       *   `if (!isCurrentChat()) return false` 로 invoke.run 을 **부르지도 않고** 끝났다 —
        *   누른 전송이 조용히 사라졌다. 이제 화면 갱신만 건너뛰고 실행은 메인에 그대로 넘긴다.
        *   돌아오면 대화는 attach/history 로 메인이 가진 실행을 다시 붙인다.
        */
@@ -5531,7 +5602,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           return false;
         }
         /*
-         * ★사용자 규칙 — 진행 중인 목표·실행이 있는 대화에 보낸 새 지시는
+         *
          *   "다시 보내세요"로 돌려보내지 않는다. 화면이 그 실행을 몰랐을 때(목표 스윕이
          *   방금 다시 돌린 경우 등) Main 은 chat busy 로 거절한다. 그 말은 같은 대화의
          *   기존 방향 전환(steer) 큐로 넘기고, 돌고 있는 실행에 다시 붙는다.
@@ -5578,7 +5649,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
             transcriptRevisionRef.current += 1;
             if (liveRunId) {
               // A message sent while the run works joins that same run. The answer block already on screen for it would then
-              // be drawn twice: the old one frozen, the new one replaying the same run (two
+              // be drawn twice: the old one frozen, the new one replaying the same run (owner 2.0.28, 2026-12-12: two
               // identical answers after two messages in a row). The run keeps one block: this placeholder, below the newest
               // message, which replays everything the run has said so far.
               setMessages((m) => m
@@ -5601,7 +5672,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           }
         }
         /*
-         * ★"입력 내용은 보존되었습니다" 가 사실이 아니었다 (사용자 실사용:
+         *
          * "내가 보낸 메세지가 자꾸 없어진다 사진도 없어지고").
          *
          * 여기까지 왔다는 것은 실행이 **시작되지 않았다**는 뜻이고, 그러면 Main 은 그 턴을
@@ -5745,7 +5816,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     setQueuedSteers([]);
     // runId가 아직 안 왔으면(invoke:run 왕복 중) 취소 의사만 기록 → 도착 즉시 취소된다.
     // The run this screen started, else the chat's current turn as Main names it (a run Main started by itself - an answered question's continuation, a
-    // Goal pass - has no id here: lib/stop-run-target.ts), else the last known one.
+    // Goal pass - has no id here: lib/stop-run-target.ts, DX8 A3), else the last known one.
     // The conversation's one Stop (api.chat.stop) finds the live run itself - one this screen started, one Main started on its own (an answered question's continuation, a Goal
     // pass) or one waiting on its Goal verification - and takes back every send that has not started, so it is asked even when this screen knows no run id.
     requestRunCancellation(runIdRef.current ?? lastRunIdRef.current ?? "");
@@ -5755,7 +5826,8 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   // 취소하지 않는다. Main이 현재 턴의 terminal settlement를 확인한 뒤 같은 세션의
   // 다음 run으로 순서대로 시작한다.
   const submitOrQueue = useCallback(
-    (text: string, opts?: (typeof steerQueueRef)["current"][number]["opts"], onAccepted?: () => void, onPrepared?: (ready: boolean) => void) => {
+    (text: string, opts?: (typeof steerQueueRef)["current"][number]["opts"], onAccepted?: () => void,
+      onPrepared?: (ready: boolean) => void, confirmCommand?: () => Promise<boolean>) => {
       if (busy) {
         if (!chat) { onPrepared?.(false); return; }
         const intentId = uid();
@@ -5763,29 +5835,39 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         const frozenOpts = opts ? JSON.parse(JSON.stringify(opts)) as typeof opts : undefined;
         const runtimeSelection = chat.runtimeSelection ? JSON.parse(JSON.stringify(chat.runtimeSelection)) as RuntimeSelection : undefined;
         const optimisticMessageId = `steer:${intentId}`;
-        transcriptRevisionRef.current += 1;
-        setMessages(current => [...current, {
-          id: optimisticMessageId, role: "user", text, clientIntentId: intentId,
-          imageDataUrls: frozenOpts?.images?.map(image => `data:${image.mediaType};base64,${image.data}`),
-        }]);
+        const showPending = (chatFiles?: ChatFileItem[]) => {
+          transcriptRevisionRef.current += 1;
+          setMessages(current => [...current, {
+            id: optimisticMessageId, role: "user", text, clientIntentId: intentId, chatFiles,
+            createdAt: new Date().toISOString(), chatFileGroupIds: chatFiles?.[0] ? [chatFiles[0].groupId] : undefined,
+            imageDataUrls: frozenOpts?.images?.map(image => `data:${image.mediaType};base64,${image.data}`),
+          }]);
+        };
+        // Keep file drafts in the composer until the snapshot is usable.
+        if (!frozenOpts?.files?.length && !frozenOpts?.recoveredFiles?.length) showPending();
         let prepared = false;
         void prepareWorkFollowup(chat.id, async () => {
           let boundText = text;
           let attachedChatFiles: ChatFileItem[] | undefined;
           let fileGroupId: string | undefined;
-          if (frozenOpts?.files?.length) {
+          if (frozenOpts?.files?.length || frozenOpts?.recoveredFiles?.length) {
             const bridge = chatFilesBridge();
             if (!bridge) throw new Error(locale === "ko" ? "Desktop 파일 연결을 사용할 수 없습니다." : "The Desktop file bridge is unavailable.");
             // Each successful snapshot creates a new group. A lost reply cannot safely be replayed.
-            const snapshot = await bridge.snapshot({ chatId: chat.id, files: frozenOpts.files });
+            const snapshot = frozenOpts.recoveredFiles?.length
+              ? await recoverChatFiles(bridge, chat.id, frozenOpts.recoveredFiles[0]!.groupId, frozenOpts.recoveredFiles)
+              : await bridge.snapshot({ chatId: chat.id, files: frozenOpts.files! });
+            if (confirmCommand && !await confirmCommand()) {
+              onPrepared?.(false);
+              return;
+            }
             fileGroupId = snapshot.groupId;
             attachedChatFiles = snapshot.files.map((file) => chatFileItem(file, "user-attachment"));
             if (isCurrentChat()) hydratedChatFileGroupsRef.current.set(snapshot.groupId, attachedChatFiles);
             boundText = appendChatFileMarker(text, snapshot.groupId);
           }
           if (isCurrentChat()) steerQueueRef.current.push({ text: boundText, opts: frozenOpts, optimisticMessageId, intentId, acknowledged: false });
-          if (isCurrentChat()) setMessages(current => current.map(message => message.id === optimisticMessageId
-            ? { ...message, chatFiles: attachedChatFiles } : message));
+          if (attachedChatFiles && isCurrentChat()) showPending(attachedChatFiles);
           const request: McpInvocationRequest = {
             chatId: chat.id,
             userPrompt: boundText,
@@ -5837,7 +5919,13 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         });
         return;
       }
-      void send(text, opts).then(accepted => { if (accepted) onAccepted?.(); });
+      let saved = false;
+      void send(text, opts, () => {
+        saved = true;
+        onPrepared?.(true);
+      }, confirmCommand).then(accepted => {
+        if (accepted) onAccepted?.();
+      }).finally(() => { if (!saved) onPrepared?.(false); });
     },
     [busy, chat, locale, project, send, dispatchWorkFollowup, refreshWorkFollowupDrafts, isCurrentChat],
   );
@@ -5847,11 +5935,11 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   async function applySelection(patch: { model?: string; effort?: string }) {
     const api = ipc();
     if (!api || !activeRuntime || !chat) return;
-    // source(=CLI 실행 파일의 절대경로)는 일부러 저장하지 않는다. detect는 (kind, backend)
+    // source(=CLI 실행 파일의 절대경로)는 일부러 저장하지 않는다. detect()는 (kind, backend)
     // 조합마다 런타임을 최대 1개만 만들므로 source는 식별에 아무 것도 더해주지 않는 반면,
     // CLI를 업그레이드/재설치하면 경로가 바뀌어 exact pin이 영구히 안 맞게 된다.
     // ACP 좌석은 kind/backend 가 같아도 acpAgentId 로 갈린다 — 공용 조립기가 그 신원을 싣는다
-    // (손으로 만든 선택이 acpAgentId 를 빠뜨려 ACP 채팅의 모델 변경이 늘 거절됐다,).
+    // (손으로 만든 선택이 acpAgentId 를 빠뜨려 ACP 채팅의 모델 변경이 늘 거절됐다, 2026-09-23).
     const selection: RuntimeSelection = selectionForRuntime(activeRuntime, {
       model: patch.model,
       effort: patch.effort,
@@ -5876,15 +5964,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         effort: selection.effort ?? null,
         longContextEnabled: selection.longContext,
       });
-      // 실행 중 변경은 지금 도는 실행(연속 패스 포함)엔 안 붙고 다음 실행부터다 — 언제 적용되는지, 바로 바꾸려면 무엇을 하는지 말한다.
-      setSessionNotice(busy
-        ? (locale === "ko"
-          ? "모델 변경을 저장했습니다. 현재 실행의 모델은 바뀌지 않습니다. 저장한 선택은 다음 새 실행부터 사용하며, Goal의 자동 재개 모델까지 바뀌었다는 뜻은 아닙니다."
-          : "Model change saved. The current run's model is unchanged. The saved selection applies to the next new run; it does not claim to change the model of an automatic Goal continuation.")
-        : null);
+      setSessionNotice(null);
     } catch (cause) {
       /*
-       * ★"연결을 확인하라"는 **모르는 원인을 지어낸 것**이었다.
+       * ★"연결을 확인하라"는 **모르는 원인을 지어낸 것**이었다 (2026-09-08).
        *   저장이 거절되는 이유는 연결 말고도 여럿이고(권한·잠긴 대화·잘못된 값),
        *   엉뚱한 곳을 확인하게 만들면 사람은 고칠 수 없는 것을 고치러 간다.
        *   이유가 오면 그대로 전한다. 안 오면 "안 왔다"고 말한다.
@@ -5926,7 +6009,6 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
 
   const answerQuestionBatch = useCallback(
     async (messageId: string, sourceMessageId: string, reply: string, perQuestion: QuestionSheetAnswer[], questionText: string) => {
-      // A running turn does not hold the answer back in this view any more (the product rule, HMG room: a Goal kept the
       // chat busy, the answer waited in component state and never reached Main). It is saved in Main now and its
       // continuation starts the moment the chat is idle (the auto-resume below), also after a reload or restart.
       if (!isCurrentChat() || questionCommitPendingRef.current === messageId) return; // the same card twice commits once
@@ -5944,7 +6026,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       setQuestionCommitPending(true);
       setSessionNotice(null);
       /*
-       * 시트는 누른 순간 닫는다.
+       *
        * 예전에는 확정 IPC 와 후속 실행 시작을 기다리는 동안 시트가 "실행이 정리되면 전송"으로 남아
        * 눌렀는지 알 수 없었다. 확정이 거절되면 아래에서 가림을 풀어 질문과 입력을 되살린다.
        * (확정 → 전송은 전송이 확정 영수증의 continuationRunId 를 써야 해서 동시에 보낼 수 없다.)
@@ -5952,7 +6034,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       setOptimisticAnsweredQuestionId(messageId);
       // The answer's turn takes the same permission as any Work message. It used to be guessed from the answer's
       // words ("read"/"읽기만" → read, "write"/"편집" → write), so "이미 read 했어" ran the follow-up read-only
-      //. No question carries a typed permission choice, so nothing here may infer one from prose.
+      // (2026-10-18). No question carries a typed permission choice, so nothing here may infer one from prose.
       const perms: PermissionLevel = DEFAULT_PERMISSION;
       try {
         let receipt: { chatId: string; sourceMessageId: string; continuationRunId: string } | null = null;
@@ -6033,7 +6115,6 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
             : "Your answer is saved. It continues as soon as the current run settles.");
           return;
         }
-        // 답은 저장됐다 — 사용자가 곧바로 다른 메뉴로 가도 후속 실행은 시작한다(send 의 detached 경로).
         const sent = await send(reply, {
           permissions: perms,
           decisionContinuation: {
@@ -6106,13 +6187,13 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   answerQuestionBatchRef.current = answerQuestionBatch;
 
   /*
-   * The X of the question card: the card is CLOSED in the conversation's state in the database (the same store every surface and every window reads,
+   * The X of the question card (R3 rule 5): the card is CLOSED in the conversation's state in the database (the same store every surface and every window reads,
    * electron/chat/closed-question-cards.ts) and leaves the one Reopen line. Nothing is written into the question's own answers (the old "—" mark was a local edit of the
    * message list that a re-read of the history lost), nothing is sent and no run stops.
    */
   const closedQuestionCards = useClosedQuestionCards(chat?.id);
   /*
-   * The list the window draws is the transcript model's send rules over its own rows (lib/chat-transcript-model.ts): a send is one bubble under its intent id (the
+   * The list the window draws is the transcript model's send rules over its own rows (R3 rule 1, lib/chat-transcript-model.ts): a send is one bubble under its intent id (the
    * optimistic copy goes the moment a stored row carries the id) and Main's state of a send that is not delivered yet rides on it as a line.
    */
   const ownerInputs = useOwnerInputs(chat?.id);
@@ -6120,6 +6201,39 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     optimisticIntentOf: (row) => (!row.durableMessageId && row.clientIntentId ? row.clientIntentId : /^(?:steer|followup):/.test(row.id) ? row.id.replace(/^[^:]+:/, "") : null),
     ownerInputs,
   }), [messages, ownerInputs]);
+  const restoreFollowup = useCallback(async (intent: OneFollowupIntent) => {
+    if (!isCurrentChat() || intent.chatId !== chatId) return;
+    const parsed = parseChatFileMessage(intent.userPrompt);
+    const groupId = intent.request.fileGroupId;
+    try {
+      const api = ipc();
+      const receipt = await api?.invoke.steerReceipt({ chatId, intentId: intent.intentId });
+      if (!receipt || !await workFollowupReceiptMatches(intent, receipt) || receipt.queuedRequestId !== "owner:" + intent.intentId
+          || workReceiptState(receipt) !== "withdrawn" || parsed.groupIds.length !== (groupId ? 1 : 0)
+          || parsed.groupIds[0] !== groupId) throw new Error("unconfirmed");
+      const bridge = chatFilesBridge();
+      if (groupId && !bridge) throw new Error("unavailable");
+      const files = groupId ? (await recoverChatFiles(bridge!, chatId, groupId)).files : [];
+      if (isCurrentChat()) setBrowserDraftRequest({
+        id: crypto.randomUUID(), chatId, text: parsed.visibleText, recovered: { files, images: intent.request.images },
+      });
+    } catch {
+      if (isCurrentChat()) setSessionNotice(locale === "ko" ? "전송 상태나 첨부를 확인하지 못해 복원하지 않았습니다." : "Could not verify delivery or attachments. The draft was not restored.");
+    }
+  }, [chatId, isCurrentChat, locale]);
+  const visibleMessages = useMemo(() => {
+    if (!followupStates.size) return displayMessages;
+    const drafts = new Map(workFollowupDrafts.filter(item => item.chatId === chatId).map(item => [item.intentId, item]));
+    return displayMessages.map(row => {
+      if (row.role !== "user" || row.durableMessageId || !row.clientIntentId) return row;
+      const state = followupStates.get(row.clientIntentId);
+      const intent = drafts.get(row.clientIntentId);
+      if (!state || !intent) return row;
+      return { ...row, ownerInputState: state, restoreFollowup: state === "withdrawn" ? () => void restoreFollowup(intent) : undefined };
+    });
+  }, [displayMessages, followupStates, workFollowupDrafts, chatId, restoreFollowup]);
+  const copyAnswer = useMemo(() => chat?.id === chatId
+    ? lastWorkAnswer(displayMessages, locale) : undefined, [chat?.id, chatId, displayMessages, locale]);
 
   // 바텀 시트에 올릴 질문 묶음 — 가장 최근에 질문을 낸 어시스턴트 메시지 하나만 본다.
   // (더 오래된 미답 질문은 stale — 대화가 이미 지나갔으므로 다시 묻지 않는다.)
@@ -6132,7 +6246,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         /*
          * 이 질문 뒤에 사람이 이미 새 메시지를 보냈나 — 그렇다면 옛 질문의 답을 확정하면 안 된다
          * (Main 도 "Question is stale" 로 거절한다). 호스트 말풍선(agent/system)은 세지 않는다 —
-         * 질문 뒤에 앱이 붙인 안내 한 줄로 답이 만료되던 사고와 같은 규칙.
+         * 질문 뒤에 앱이 붙인 안내 한 줄로 답이 만료되던 2026-09-14 사고와 같은 규칙.
          */
         const outrun = unanswered.length > 0 && questionOutrunByNewerUserMessage(
           { sourceMessageId: m.questionSourceMessageId ?? m.id, createdAt: m.createdAt },
@@ -6281,7 +6395,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         return;
       }
       if (action.type === "copy") {
-        /* ★눌러도 아무 말이 없고 실패해도 조용했다 (실측). */
+        /* ★눌러도 아무 말이 없고 실패해도 조용했다 (실측 2026-09-08). */
         void navigator.clipboard.writeText(action.prompt || JSON.stringify(manifest, null, 2))
           .then(() => setSessionNotice(locale === "ko" ? "클립보드에 복사했습니다." : "Copied to the clipboard."))
           .catch(() => setSessionNotice(locale === "ko" ? "클립보드에 복사하지 못했습니다." : "Could not copy to the clipboard."));
@@ -6627,7 +6741,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   const [modelPicker, setModelPicker] = useState<ModelPicker | null>(null);
   const creatingSession = useRef<string | null>(null);
   const handleSessionAction = useCallback(
-    (action: "new" | "clear") => {
+    (action: "new" | "clear", title?: string) => {
       const api = ipc();
       if (!chat || !isCurrentChat() || creatingSession.current === chat.id) return;
       if (!api) {
@@ -6641,7 +6755,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           setSessionNotice(locale === "ko" ? "실행 중인 대화는 비울 수 없습니다. 먼저 실행을 멈춰 주세요." : "You cannot clear while this run is active. Stop it first.");
           return;
         }
-        // 지우기는 되돌릴 수 없다: 앱의 확인 창(confirmPopup)이 무엇이 지워지는지 말하고, 취소는 아무것도 바꾸지 않는다.
+        // 지우기는 되돌릴 수 없다(L4 D183): 앱의 확인 창(confirmPopup)이 무엇이 지워지는지 말하고, 취소는 아무것도 바꾸지 않는다.
         const clearChatId = chat.id;
         void (async () => {
           const rows = messagesNowRef.current;
@@ -6678,14 +6792,15 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           try {
             if (externalChatId !== undefined) {
               if (!onNewSession) { setSessionNotice(locale === "ko" ? "새 대화를 여는 경로가 연결되지 않았습니다." : "The new conversation action is unavailable."); return; }
-              await onNewSession();
+              await onNewSession(title);
               return;
             }
-            const created = await api.chats.create({ agentId: chat.agentId, projectId: chat.projectId, firmId: chat.firmId, continueFromChatId: chat.id });
+            const created = await api.chats.create({ agentId: chat.agentId, projectId: chat.projectId, firmId: chat.firmId, continueFromChatId: chat.id, ...(title ? { title } : {}) });
             if (!isCurrentChat()) return;
             if (
               !created?.id
               || created.id === chat.id
+              || (title && created.title !== title)
               || created.agentId !== chat.agentId
               || (created.projectId ?? null) !== (chat.projectId ?? null)
               || (created.firmId ?? null) !== (chat.firmId ?? null)
@@ -6765,7 +6880,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   // once, for a chat that has no messages yet; a reload of a chat that already has messages never sends it.
   const startPromptSentRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!startPrompt || !chat || !agent || startPromptSentRef.current === chatId) return;
+    if (typeof startPrompt !== "string" || !startPrompt || !chat || !agent || startPromptSentRef.current === chatId) return;
     if (messages.length > 0) return;
     startPromptSentRef.current = chatId;
     void send(startPrompt, { permissions: "write", ...workMode(startPrompt) });
@@ -6890,12 +7005,51 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     }
   }, [send, messageReply]);
 
+  async function renameFromComposer(title: string) {
+    const api = ipc();
+    if (!api || !chat || chat.id !== chatId || !isCurrentChat() || editingTitle) return false;
+    if (!title) {
+      setTitleDraft(chat.title);
+      setEditingTitle(true);
+      return true;
+    }
+    const next = await api.chats.rename(chat.id, title);
+    if (!isCurrentChat() || next.id !== chat.id || next.title !== title) return false;
+    setChat(current => current?.id === next.id ? { ...current, title: next.title } : current);
+    setTitleDraft(next.title);
+    return true;
+  }
+
   async function saveTitle() {
     const api = ipc();
     if (!api || !chat) return;
     const next = await api.chats.rename(chat.id, titleDraft);
     setChat(next);
     setEditingTitle(false);
+  }
+
+  const canArchive = scopeActive && chat?.kind === "user" && !chat.archivedAt &&
+    !busy && !cancelPending && !messageReply && queuedSteers.length === 0;
+  const canArchiveRef = useRef(canArchive);
+  canArchiveRef.current = canArchive;
+
+  async function archiveFromComposer() {
+    const api = ipc();
+    if (!api || !chat || chat.id !== chatId || !isCurrentChat() || !canArchiveRef.current) return null;
+    const ko = locale === "ko";
+    const confirmed = await confirmPopup(taskTitleForDisplay(chat.title, ko), {
+      locale, title: ko ? "이 대화를 보관할까요?" : "Archive this conversation?",
+      detail: ko ? "보관한 대화에서 다시 열 수 있습니다." : "You can reopen it from archived conversations.",
+      confirmLabel: ko ? "보관" : "Archive",
+    });
+    if (!confirmed || !isCurrentChat() || !canArchiveRef.current) return null;
+    const receipt = await api.chats.archive(chat.id);
+    if (!receipt || receipt.id !== chat.id || !receipt.archivedAt) return false;
+    dropChatViewSnapshot(chat.id);
+    // Embedded Work tabs follow the store change and close only the archived tab.
+    if (!isCurrentChat()) return null;
+    if (!embedded && externalChatId === undefined) router.replace("/");
+    return true;
   }
 
   async function removeChat() {
@@ -6924,7 +7078,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       router.replace("/");
     } catch (cause) {
       /*
-       * ★이유를 **짐작해서** 말하고 있었다. "아직 실행 중이거나" 는 흔한
+       * ★이유를 **짐작해서** 말하고 있었다 (2026-09-08). "아직 실행 중이거나" 는 흔한
        *   원인 하나일 뿐인데, 다른 이유로 실패해도 같은 문장이 나갔다. 사람은 실행을
        *   멈추러 갔다가 여전히 안 되는 것을 보게 된다.
        *   엔진이 이유를 주면 그것을 그대로 전하고, 없을 때만 흔한 원인을 안내한다.
@@ -7046,8 +7200,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   const handleChatInputSend = useCallback((
     text: string,
     opts?: {
+      quotedClaudeCommand?: boolean;
       images?: ImageAttachment[];
       files?: ChatFileDraft[];
+      recoveredFiles?: StoredChatFile[];
       permissions?: PermissionLevel;
       planMode?: boolean;
       goalMode?: boolean;
@@ -7057,11 +7213,13 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       stormbreakerMode?: boolean;
     },
     onPrepared?: (ready: boolean) => void,
+    confirmCommand?: () => Promise<boolean>,
   ) => {
     const submittedReply = messageReply;
-    submitOrQueue(composeMessageReply(text, submittedReply), {
+    submitOrQueue(composeMessageReply(text, submittedReply, opts?.quotedClaudeCommand), {
       images: opts?.images,
       files: opts?.files,
+      recoveredFiles: opts?.recoveredFiles,
       permissions: opts?.permissions,
       planMode: opts?.planMode,
       goalMode: opts?.goalMode,
@@ -7069,7 +7227,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       taskForceTargets: opts?.taskForceTargets,
       sessionRouting: opts?.sessionRouting,
       stormbreakerMode: opts?.stormbreakerMode,
-    }, () => setMessageReply(current => current === submittedReply ? null : current), onPrepared);
+    }, () => setMessageReply(current => current === submittedReply ? null : current), onPrepared, confirmCommand);
   }, [submitOrQueue, messageReply]);
   const handleToggleGoal = useCallback(() => {
     if (!chat) return;
@@ -7089,7 +7247,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     const previous = chat;
     setGoalContext(null);
     setChat({ ...chat, goalId: next ? "pending" : null, continuousMode: next ? true : chat.continuousMode });
-    void ipc()?.chats
+    return ipc()?.chats
       .setGoalMode(chat.id, next)
       .then((updated: Chat | null) => {
         if (updated) setChat(updated);
@@ -7099,8 +7257,19 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   }, [chat]);
   const handlePauseGoal = useCallback(() => {
     if (!chat?.goalId) return;
-    void ipc()?.chats.pauseGoal(chat.id, chat.goalId)
-      .then((context) => setGoalContext(context))
+    const expected = chat.goalId;
+    return ipc()?.chats.pauseGoal(chat.id, expected)
+      .then(async (context) => {
+        if (!isCurrentChat() || routingContextRef.current.chat?.goalId !== expected) return;
+        if (!context) {
+          const updated = await ipc()?.chats.get(chat.id);
+          if (isCurrentChat() && updated?.id === chat.id && !updated.goalId) {
+            setChat(current => current?.id === chat.id && current.goalId === expected ? updated : current);
+          }
+          return;
+        }
+        if (context.goalId === expected) setGoalContext(context);
+      })
       .catch((cause) => {
         void ipc()?.chats.getGoalContext(chat.id).then(setGoalContext);
         setSessionNotice(failureMessage(cause));
@@ -7108,7 +7277,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
   }, [chat]);
   /*
    * 재개 전 검토는 자동화 연결(automationOwnership·automationSetup)에만 쓴다. 멈춘 시도의 바깥 효과는
-   * 호스트가 판단하지 않는다 — 검토할 것이 없으면 getGoalResumeReview 는 null 이라 곧바로 재개한다.
+   *
    */
   const [goalResumeReview, setGoalResumeReview] = useState<GoalResumeReview | null>(null);
   // A review names one exact Goal version; a new version or another chat invalidates it.
@@ -7118,7 +7287,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     const expectedVersion = goalContext.version;
     const goalId = goalContext.goalId;
     const api = ipc();
-    void (async () => {
+    return (async () => {
       if (!confirmation) {
         const review = await api?.chats.getGoalResumeReview(chat.id, expectedVersion, goalId);
         if (review) { setGoalResumeReview(review); return null; }
@@ -7127,16 +7296,16 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       return api?.chats.resumeGoal(chat.id, expectedVersion, goalId, confirmation) ?? null;
     })()
       .then((context) => {
-        if (context) setGoalContext(context);
+        if (context && isCurrentChat() && routingContextRef.current.chat?.goalId === goalId) setGoalContext(context);
       })
       .catch((cause) => {
         // A stale version means another surface changed the run. Re-read the
         // main-owned snapshot instead of guessing whether resume succeeded.
         void ipc()?.chats.getGoalContext(chat.id).then((context) => setGoalContext(context));
         /*
-         * ★이유를 통째로 버리고 있었다 (실측).
+         * ★이유를 통째로 버리고 있었다 (실측 2026-09-08).
          *   "이어가기" 를 눌러 실패하면 화면은 상태만 다시 읽고 **아무 말도 안 했다** —
-         *   사람에게는 단추가 죽은 것으로 보인다. 사용자: "goal 안 닫힌다, 진행도 안 된다".
+         *
          *   엔진이 던지는 사유는 셋뿐이고 전부 기계 코드라, 뜻과 다음 할 일로 옮긴다.
          */
         const raw = failureMessage(cause);
@@ -7300,7 +7469,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       ? `surface:${liveWorkbenchSurface.id}`
       : mediaPreview
         /*
-         * ★키에 "읽었는가"가 들어가야 한다 (QA 실측).
+         * ★키에 "읽었는가"가 들어가야 한다 (QA 실측 2026-09-08).
          *
          * 미리보기는 먼저 자리표시로 열리고(내용 없음, 사유 not-read) 그 다음 실제로 읽어
          * 내용·사유·경로를 채운다. 그런데 키가 경로와 판번호뿐이라 채워져도 값이 같았고,
@@ -7559,7 +7728,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
     if (embeddedLoadFailed) return <div role="alert" style={{ padding: 24, color: "var(--ink-soft)" }}>{locale === "ko" ? "이 대화를 불러오지 못했습니다. 대화 목록에서 다시 선택해 주세요." : "Could not load this conversation. Select it again from the conversation list."}</div>;
     if (chatId) {
       /*
-       * ★대화를 여는 동안 화면이 **완전히 비어 있었다** (느린 브리지 실측:
+       * ★대화를 여는 동안 화면이 **완전히 비어 있었다** (느린 브리지 실측 2026-09-08:
        *   글자 0개). 저장소가 느린 기계에서는 그 하얀 화면이 몇 초씩 간다 — 사용자에게는
        *   "고장" 과 구별되지 않는다. 기다리는 중이라는 것을 말한다.
        */
@@ -7579,7 +7748,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         <div style={{ textAlign: "center", maxWidth: 440 }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: "var(--ink)", marginBottom: 8 }}>{t("chat.empty.title")}</div>
           {/*
-            * ★안내가 **없는 단추**를 가리키고 있었다 (빈 상태 실측):
+            * ★안내가 **없는 단추**를 가리키고 있었다 (빈 상태 실측 2026-09-08):
             *   "왼쪽 위 + 새 채팅 버튼" 이라고 했는데 이 상태의 화면에는 그 단추가 없다
             *   (있는 것은 '대시보드로 돌아가기'와 '새 프로젝트' 둘뿐). 없는 것을 누르라고
             *   하면 사용자는 자기가 못 찾는 줄 안다. 문구를 사실에 맞추고, 다음 걸음을
@@ -7624,11 +7793,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       <div
         className="task-cockpit-main"
         style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden", boxSizing: "border-box", background: "var(--paper)",
-          // Messages share the composer's edges in a narrow column too: the composer keeps 16px sides there, the
-          // stream kept 32px plus its 8px scrollbar gutter, so text ran 24px inside the composer on each side
-          // (960px window with the result rail: 288px of text over a 336px composer).
-          ["--chat-column-width" as string]: `${WORK_COMPOSER_WIDTH_PX}px`,
-          ["--chat-stream-padding" as string]: `24px clamp(8px, calc((100% - ${WORK_COMPOSER_WIDTH_PX + 32}px) / 2 + 8px), 32px)` }}
+          ["--chat-column-width" as string]: `${WORK_COMPOSER_WIDTH_PX}px` }}
       >
       <header
         className={`task-cockpit-header${embedded ? "" : " titlebar-drag"}`}
@@ -7647,7 +7812,6 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           type="button"
           className="project-detail-back titlebar-nodrag"
           data-work-dashboard-return="task-header"
-          // A project has no page of its own: this goes back to the Workspace, where the project's chats are listed.
           onClick={() => router.push("/workspace")}
           aria-label={locale === "ko" ? "홈으로 돌아가기" : "Back to Home"}
           // The label is hidden in this header (icon only, beside the Files panel's folder icon), so say on hover where it goes.
@@ -7668,7 +7832,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
                 letterSpacing: 0.6,
               }}
             >
-              {/* The project's name, as a label: a project has no page of its own to open. */}
+              {/* */}
               <span style={{ color: "var(--accent)", fontWeight: 600 }}>{project.name}</span>
             </div>
           )}
@@ -7862,7 +8026,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         <ChatStream
           artifactChatId={chatId || undefined}
           onUiFollowup={handleUiFollowup}
-          messages={displayMessages}
+          messages={visibleMessages}
           onReply={handleMessageReply}
           onInspectWorker={inspectWorkerPanel}
           agentName="Agentlas"
@@ -7933,7 +8097,6 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         style={{
           width: "min(calc(100% - 32px), 740px)",
           margin: "0 auto",
-          // The folder chip starts on the composer's left edge like every box stacked under it (the product rule:
           // a chip 18px right of the Goal bar). Below it, the same 6px gap the stacked boxes keep.
           padding: "6px 0",
           display: "flex",
@@ -7957,7 +8120,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         width: `min(calc(100% - 32px), ${WORK_COMPOSER_WIDTH_PX}px)`, margin: "0 auto", display: "flex",
         flexDirection: "column", alignItems: "stretch", ["--one-composer-width" as string]: `${WORK_COMPOSER_WIDTH_PX}px`,
       }}>
-      {/* 도구 승인은 이 대화 안에서, 묻는 순간에 — 컴포저 스택의 첫 칸이라 Goal 줄·컴포저와 좌우가 같다 */}
+      {/* */}
       <CappedDecisionBox><ToolApprovalInline chatId={chat?.id ?? null} compact chip composerWidth={WORK_COMPOSER_WIDTH_PX} composerInset={WORK_COMPOSER_INSET_PX} /></CappedDecisionBox>
       <AutomationMonitorStrip key={chatId} chatId={chatId || null} locale={locale} />
       {/* One Goal surface (owner 2026-10-04 "골 하나만 해라"): with a Goal, the bar above the conversation holds the
@@ -8083,7 +8246,6 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
       )}
       <div ref={inputWrapRef} data-tour-id="workspace.input" style={{ flexShrink: 0, minWidth: 0 }}>
         {isPersonalAgentRoom(chat) ? (
-          // Owner: a room the personal agent opened is read here and spoken to through the personal agent.
           <PersonalAgentRoomNotice locale={locale === "ko" ? "ko" : "en"} width={`min(calc(100% - 32px), ${WORK_COMPOSER_WIDTH_PX}px)`}
             onOpenPersonalAgent={() => router.push(PERSONAL_AGENT_HREF)} />
         ) : <>
@@ -8096,9 +8258,11 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
         <WaitingRetryStop chatId={chat.id} locale={locale === "ko" ? "ko" : "en"} live={busy} maxWidth={WORK_COMPOSER_WIDTH_PX}
           onWithdrawn={(words) => setComposerPrefill((current) => [current ?? "", ...words].filter((text) => text.trim()).join("\n"))} />
         <ChatInput
+          firstPhotoMessage={startPrompt && typeof startPrompt !== "string" && agent && chat.id === chatId && !messages.length ? startPrompt : null}
           commandRuntimeKind={chat.runtimeSelection?.kind}
+          statusModel={chat.runtimeSelection?.model}
           onOpenModel={modelPicker?.open}
-          runtimeControls={<OneRuntimeChips modelPickerRef={setModelPicker} key={chat.id} chatId={chat.id} locale={locale === "ko" ? "ko" : "en"} disabled={busy || !agent} onObservedRun={setObservedRun} onSelectionConfirmed={(updated) => {
+          runtimeControls={<OneRuntimeChips modelPickerRef={setModelPicker} key={chat.id} chatId={chat.id} locale={locale === "ko" ? "ko" : "en"} disabled={!agent || cancelPending} running={busy} onObservedRun={setObservedRun} onSelectionConfirmed={(updated) => {
             if (isCurrentChat() && updated.id === chatId) setChat(current => isCurrentChat() && updated.id === chatId ? updated : current);
           }} />}
           onSend={handleChatInputSend}
@@ -8118,6 +8282,11 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           queuedCount={queuedSteers.length}
           prefillText={composerPrefill} appendDraftRequest={browserDraftRequest}
           activeChatId={chat.id}
+          copyAnswer={copyAnswer}
+          onRename={renameFromComposer}
+          onResumeChat={!canArchive ? undefined : externalChatId !== undefined ? onResumeChat
+            : id => router.push(`/workspace/task?id=${encodeURIComponent(id)}`)}
+          onArchive={canArchive ? archiveFromComposer : undefined}
           onSessionAction={handleSessionAction}
           onRecommendPreview={handleRecommendPreview}
           onRecommendExecute={handleRecommendExecute}
@@ -8135,6 +8304,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, scopeActive 
           continuousMode={chat.continuousMode === true}
           swarmMode={chat.swarmMode === true}
           goalActive={Boolean(chat.goalId)}
+          goalPending={chat.goalId === "pending"}
           onToggleGoal={handleToggleGoal}
           progressLabel={goalContext?.objective}
           goalCriteria={goalContext?.acceptanceCriteria}

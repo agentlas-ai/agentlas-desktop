@@ -2,7 +2,7 @@
 
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconAlertTriangle, IconArrowLeft, IconChevronRight, IconClose, IconPlus, IconRefresh } from "@/components/Icon";
+import { IconAlertTriangle, IconArrowLeft, IconClose, IconPlus } from "@/components/Icon";
 import { NativeLiveWebView } from "@/components/NativeLiveWebView";
 import { browserLoginImportNotice } from "@/lib/browser-login-import-notice";
 import { browserPageNotice, BROWSER_SLOW_LOAD_MS } from "@/lib/browser-page-notice";
@@ -36,10 +36,12 @@ function tabCreateFailureNotice(reason: string | undefined, ko: boolean): string
 }
 
 /** Main owns the tabs. One, Work and their tools attach to the same scoped guests. */
-export function TaskBrowser({ taskScopeId, preferredUrl, locale, active = true, headerHost, onActivate, onDismiss, newTabRequest = 0, newTabUrl, onNewTabRequestConsumed, presentation, onAnnotation }: {
+export function TaskBrowser({ taskScopeId, preferredUrl, locale, active = true, headerHost, onActivate, onDismiss, newTabRequest = 0, newTabUrl, onNewTabRequestConsumed, presentation, initialTabId, onTabSelected, onAnnotation }: {
   onAnnotation?: (receipt: BrowserAnnotationReceipt) => boolean | Promise<boolean>;
   taskScopeId: string; preferredUrl?: string; locale: "ko" | "en"; active?: boolean;
   headerHost?: HTMLElement | null; onActivate?: () => void; newTabRequest?: number; presentation?: { viewId: string; id: string };
+  initialTabId?: string;
+  onTabSelected?: (id: string) => void;
   /** The last native page was explicitly and successfully closed by the person. */
   onDismiss?: () => void;
   /** Keep an explicit new-tab request from replaying after the rail unmounts. */
@@ -78,17 +80,20 @@ export function TaskBrowser({ taskScopeId, preferredUrl, locale, active = true, 
   newTabRequestRef.current = newTabRequest;
   const knownTabs = useRef(new Set<string>());
   const dismissedTabs = useRef(new Set<string>());
-  const initialPresentation = useRef(presentation);
+  const initialViewId = useRef(initialTabId ?? presentation?.viewId);
   const userSelectedTab = useRef(false);
 
-  const consumedPresentation = useRef<string | null>(null);
   useEffect(() => {
-    const initial = initialPresentation.current;
-    if (!initial || userSelectedTab.current || consumedPresentation.current === initial.id
-      || !tabs.some((tab) => tab.id === initial.viewId)) return;
-    consumedPresentation.current = initial.id;
-    setSelectedId(initial.viewId);
+    const id = initialViewId.current;
+    if (!id || userSelectedTab.current || !tabs.some(tab => tab.id === id)) return;
+    initialViewId.current = undefined;
+    setSelectedId(id);
   }, [tabs]);
+  const selectTab = useCallback((id: string) => {
+    userSelectedTab.current = true;
+    setSelectedId(id);
+    onTabSelected?.(id);
+  }, [onTabSelected]);
   const refreshImportReadiness = useCallback(async () => {
     try {
       if (window.localStorage.getItem(IMPORT_DISMISSED) === "1") return;
@@ -198,15 +203,14 @@ export function TaskBrowser({ taskScopeId, preferredUrl, locale, active = true, 
       const result = await window.agentlas.workLiveView.createTab({ taskScopeId, url });
       if (!mounted.current) return;
       if (result.tab) {
-        userSelectedTab.current = true;
         acceptStatus(result.tab);
-        setSelectedId(result.tab.viewId);
+        selectTab(result.tab.viewId);
         return result.tab;
       }
       else if (!result.ok) setNotice(tabCreateFailureNotice(result.reason, ko));
     } catch { if (mounted.current) setNotice(ko ? "브라우저 연결을 확인해 주세요." : "Check the browser connection."); }
     finally { createInFlight.current = false; if (mounted.current) setCreating(false); }
-  }, [acceptStatus, connected, ko, taskScopeId]);
+  }, [acceptStatus, connected, ko, taskScopeId, selectTab]);
 
   const navigate = useCallback(async (tabId: string | undefined, input: string) => {
     const url = navigationUrl(input);
@@ -291,25 +295,52 @@ export function TaskBrowser({ taskScopeId, preferredUrl, locale, active = true, 
     onNewTabRequestConsumed?.(newTabRequest);
     void create(newTabUrl);
   }, [newTabRequest, newTabUrl, connected, creating, create, onNewTabRequestConsumed]);
+  const addressInput = useRef<HTMLInputElement>(null);
+  const selectedTab = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tab = selectedTab.current;
+    if (!active || !tab) return;
+    const reveal = () => tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal();
+    // The strip can shrink without a window resize when the rail is dragged.
+    const strip = headerHost?.parentElement ?? tab.parentElement;
+    if (!strip || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [active, current?.id, headerHost]);
+
+  const blank = !current || current.status.url === "about:blank";
   const header = (
     <div className={styles.tabs} data-inline={Boolean(headerHost)} role={headerHost ? "presentation" : "tablist"} aria-label={headerHost ? undefined : ko ? "브라우저 탭" : "Browser tabs"}>
-      {tabs.map((tab) => <div key={tab.id} className={styles.tab} data-selected={active && tab.id === current?.id}>
-        <button role="tab" type="button" aria-selected={active && tab.id === current?.id} onClick={() => { userSelectedTab.current = true; setSelectedId(tab.id); onActivate?.(); }}>
-          <span className={styles.dot} data-state={tab.status?.state ?? "closed"} />
+      {tabs.map((tab) => <div key={tab.id} ref={tab.id === current?.id ? selectedTab : null} className={styles.tab} data-selected={active && tab.id === current?.id}>
+        <button role="tab" type="button" title={tab.status.title || undefined} aria-selected={active && tab.id === current?.id} onClick={() => { selectTab(tab.id); onActivate?.(); }}>
+          <svg className={styles.globe} data-state={tab.status.state} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.6" />
+            <ellipse cx="12" cy="12" rx="4" ry="9.6" />
+            <path d="M2.5 12h19" />
+          </svg>
           <span>{tab.status.url === "about:blank" ? (ko ? "새 탭" : "New tab") : tab.status.title || tabHost(tab.status.url || tab.initialUrl)}</span>
         </button>
-        <button type="button" aria-label={ko ? "브라우저 탭 닫기" : "Close browser tab"} onClick={() => void close(tab.id)}><IconClose size={12}/></button>
+        <button className={styles.closeTab} type="button" aria-label={ko ? "브라우저 탭 닫기" : "Close browser tab"} onClick={() => void close(tab.id)}><IconClose size={18} strokeWidth={1.55}/></button>
       </div>)}
-      {!headerHost && <button className={styles.add} type="button" disabled={!connected || creating || tabs.length >= 8} aria-label={ko ? "새 브라우저 탭" : "New browser tab"} onClick={() => void create()}><IconPlus size={16}/></button>}
+      <button className={styles.add} type="button" disabled={!connected || creating || tabs.length >= 8} aria-label={ko ? "새 브라우저 탭" : "New browser tab"} onClick={async (event) => {
+        const trigger = event.currentTarget;
+        const created = await create();
+        // Ignore background requests and keep focus if the user moved elsewhere while waiting.
+        if (created && (document.activeElement === trigger || document.activeElement === document.body)) {
+          addressInput.current?.focus({ preventScroll: true });
+        }
+      }}><IconPlus size={20} strokeWidth={1.5}/></button>
     </div>
   );
   return <section className={styles.browser} data-task-browser={taskScopeId} data-inline-header={Boolean(headerHost)} aria-label={ko ? "작업 브라우저" : "Task browser"}>
     {headerHost ? createPortal(header, headerHost) : header}
     <form className={styles.navigation} onSubmit={(event) => { event.preventDefault(); void navigate(current?.id, address); }}>
-      <button type="button" disabled={!current?.status?.canGoBack} aria-label={ko ? "뒤로" : "Back"} onClick={() => void history("back")}><IconArrowLeft size={16}/></button>
-      <button type="button" disabled={!current?.status?.canGoForward} aria-label={ko ? "앞으로" : "Forward"} onClick={() => void history("forward")}><IconChevronRight size={16}/></button>
-      <button type="button" disabled={!current?.initialUrl} aria-label={ko ? "새로고침" : "Reload"} onClick={() => void history("reload")}><IconRefresh size={15}/></button>
-      <input aria-label={ko ? "브라우저 주소" : "Browser address"} placeholder={ko ? "주소 입력" : "Enter address"} value={address} onChange={(event) => { addressEdited.current = true; addressRevision.current++; setAddress(event.target.value); }} onFocus={(event) => event.target.select()} onKeyDown={(event) => {
+      <button type="button" disabled={!current?.status?.canGoBack} aria-label={ko ? "뒤로" : "Back"} onClick={() => void history("back")}><IconArrowLeft size={20} strokeWidth={1.6}/></button>
+      <button type="button" disabled={!current?.status?.canGoForward} aria-label={ko ? "앞으로" : "Forward"} onClick={() => void history("forward")}><IconArrowLeft size={20} strokeWidth={1.6} style={{ transform: "rotate(180deg)" }}/></button>
+      <button type="button" disabled={blank || !current?.initialUrl} aria-label={ko ? "새로고침" : "Reload"} onClick={() => void history("reload")}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 9a8.4 8.4 0 1 0 0 6M20 3v6h-6"/></svg></button>
+      <input ref={addressInput} aria-label={ko ? "브라우저 주소" : "Browser address"} placeholder={ko ? "URL 입력" : "Enter URL"} value={address} onChange={(event) => { addressEdited.current = true; addressRevision.current++; setAddress(event.target.value); }} onFocus={(event) => event.target.select()} onKeyDown={(event) => {
         if (event.key === "Escape") {
           addressEdited.current = false; setPendingUrl(null);
           const url = current?.status.url ?? current?.initialUrl ?? "";
@@ -317,7 +348,7 @@ export function TaskBrowser({ taskScopeId, preferredUrl, locale, active = true, 
         }
       }} spellCheck={false}/>
       {loginNotice && !importBanner && <button type="button" title={ko ? "로그인 연결 확인" : "Check sign-in connection"} aria-label={ko ? "로그인 연결 확인" : "Check sign-in connection"} onClick={() => void openImport()}><IconAlertTriangle size={15}/></button>}
-      {onAnnotation && <BrowserAnnotation target={current && active ? { viewId: current.id, taskScopeId } : null} documentKey={current?.status.url} ko={ko} onPrepareOverlay={prepareOverlay} onOverlayClosed={overlayClosed} onComment={onAnnotation} getViewportBounds={() => pagesRef.current?.getBoundingClientRect() ?? null} />}
+      {onAnnotation && <BrowserAnnotation target={current && active && !blank ? { viewId: current.id, taskScopeId } : null} documentKey={current?.status.url} ko={ko} onPrepareOverlay={prepareOverlay} onOverlayClosed={overlayClosed} onComment={onAnnotation} getViewportBounds={() => pagesRef.current?.getBoundingClientRect() ?? null} />}
       <BrowserControls target={current ? { viewId: current.id, taskScopeId } : null} ko={ko} onImport={openImport} onNavigate={url => void navigate(current?.id, url)} onPrepareOverlay={prepareOverlay} onOverlayClosed={overlayClosed} />
     </form>
     {importBanner && <BrowserImportBanner ko={ko} onImport={openImport} onDismiss={dismissImportBanner} />}
@@ -326,11 +357,11 @@ export function TaskBrowser({ taskScopeId, preferredUrl, locale, active = true, 
     {(notice || pageNotice) && <p className={styles.notice} role="status">{notice ?? pageNotice}</p>}
     <div ref={pagesRef} className={styles.pages}>
       {frozenPage && frozenPage.viewId === current?.id && <img className={styles.frozenPage} src={frozenPage.dataUrl} alt="" aria-hidden="true" />}
-      {tabs.filter((tab) => tab.initialUrl).map((tab) => <div key={tab.id} className={styles.page} hidden={tab.id !== current?.id}>
+      {tabs.filter((tab) => tab.initialUrl).map((tab) => <div key={tab.id} className={styles.page} hidden={blank || tab.id !== current?.id}>
         <NativeLiveWebView mode="browser" bare stableNavigation retainOnUnmount viewId={tab.id} taskScopeId={taskScopeId} url={tab.initialUrl}
           title={tab.status?.title ?? "Agentlas Browser"} active={active && tab.id === current?.id && tab.status.url !== "about:blank"} onStatus={acceptStatus}/>
       </div>)}
-      {(!current || current.status.url === "about:blank") && <div className={styles.empty}><strong>Agentlas Browser</strong><p>{ko ? "이 작업에서 사용할 페이지를 여세요." : "Open a page for this task."}</p></div>}
+      {blank && <div className={styles.empty}><strong>Agentlas Browser</strong><p>{ko ? "이 작업에서 사용할 페이지를 여세요." : "Open a page for this task."}</p></div>}
     </div>
   </section>;
 }

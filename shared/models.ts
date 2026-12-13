@@ -7,6 +7,7 @@
 //  - "agentlas" : BYOK 직접 API / Ollama — 대화 히스토리를 Agentlas가 직접 들고 있으므로
 //                 모델 선택·1M 컨텍스트·히스토리 압축을 Agentlas가 구현/적용한다.
 import type { RuntimeKind } from "./types";
+import { API_GATEWAY_BACKENDS, type ApiGatewayBackend } from "./api-gateways";
 import { AGENTLAS_SERVING_MODELS } from "./agentlas-serving";
 
 export type ByokBackend =
@@ -20,7 +21,8 @@ export type ByokBackend =
   | "deepseek"
   | "minimax"
   | "xai"
-  | "openrouter";
+  | "openrouter"
+  | ApiGatewayBackend;
 
 export interface ModelOption {
   /** vendor API에 그대로 전달되는 모델 ID */
@@ -63,6 +65,10 @@ export const BYOK_MODELS: Record<ByokBackend, ModelOption[]> = {
   minimax: [],
   xai: [],
   openrouter: [],
+  opengateway: [],
+  opencode: [],
+  infistar: [],
+  bedrock: [],
 };
 
 /** No versioned BYOK default is pinned. Discovery/manual selection is authoritative. */
@@ -82,6 +88,7 @@ export const BYOK_BACKENDS_ALL = [
   "minimax",
   "xai",
   "openrouter",
+  ...API_GATEWAY_BACKENDS,
 ] as const satisfies readonly ByokBackend[];
 
 type _MissingByokBackend = Exclude<ByokBackend, (typeof BYOK_BACKENDS_ALL)[number]>;
@@ -264,7 +271,7 @@ export interface CliModelOption {
   /**
    * 이 별칭이 **실제로 어느 모델로 풀렸는지** — 실행이 알려준 값이지 우리가 적은 값이 아니다.
    *
-   * ★왜 필요한가 (오너 2026-09-07: "왜 클로드는 opus 5.0이 아니고 opus라고 나오냐",
+   *
    *   "버전 바뀌어도 알아서 읽게 해라"). claude-code 는 모델 목록 명령이 없어서
    *   (detect.ts: `no-list-concept:cli-aliases`) 화면에 벤더 별칭 `opus` 만 보였다.
    *   버전을 여기 적어 두는 것은 답이 아니다 — 벤더가 세대를 올리는 순간 거짓이 된다

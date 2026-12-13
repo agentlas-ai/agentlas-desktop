@@ -15,6 +15,7 @@ import {
   runAnthropicByok,
   runCustomByok,
   runDeepseekByok,
+  runGatewayByok,
   runGlmByok,
   runGoogleByok,
   runKimiByok,
@@ -25,6 +26,7 @@ import {
   runXaiByok,
 } from "./byok";
 import { agentlasServingRunnerLabel, runAgentlasServing } from "./agentlas-serving";
+import { API_GATEWAYS, isApiGatewayBackend } from "../../shared/api-gateways";
 import { runClaudeCode } from "./claude-code";
 import { runCodex } from "./codex";
 import { runAntigravity } from "./antigravity";
@@ -176,7 +178,6 @@ function withRunSlot(runner: Runner, runtimeKind: string): Runner {
     return withHostNativeWriter(writerKind, req, events, async () => {
     // 우선순위: 요청 명시값 → 호출 문맥(withRunPriority) → interactive.
     // 자동화 스케줄러·데몬 graph.run 이 background 문맥을 깔고, 채팅 턴은 기본값이다.
-    // 오너 턴 안에서 맡긴 일(firm/swarm/task-force 워커·플래너·종합, 큐레이터)은 오너 레인을 쓰지 않는다(NH20).
     const slotPriority = req.runPriority ?? slotPriorityForCall(currentRunPriority(), currentModelCallScope()?.role);
     const onSlotQueued = () => {
       events.onStatus(
@@ -528,6 +529,13 @@ function pickRunnerWithoutHostGuidance(active: RuntimeStatus, acpSpec: AcpAgentS
     return { runner: runAgentlasServingActive, label: agentlasServingRunnerLabel(active.model) };
   }
   if (active.kind === "byok") {
+    if (isApiGatewayBackend(active.backend)) {
+      const backend = active.backend;
+      return {
+        runner: withApiRunActivity((req, events) => runGatewayByok(backend, req, events)),
+        label: API_GATEWAYS[backend].label,
+      };
+    }
     if (active.backend === "anthropic")
       return { runner: runAnthropicByokActive, label: RUNNER_LABEL["byok:anthropic"] };
     if (active.backend === "openai")

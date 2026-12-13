@@ -41,7 +41,9 @@ import {
   storedAnswerStarts,
   isPersonalSupervisorConversation,
   listRecentChats,
+  listRecentOneChats,
 } from "../store/chats";
+import { listRecentFinanceChats } from "../finance/work-project";
 import { chatMessageFileCopyIds, listChatFileSnapshot } from "../store/chat-message-attachments";
 import {
   ensureCanonicalTaskForChat,
@@ -818,7 +820,7 @@ function projectFilesDto(project: ReturnType<typeof listProjects>[number]): Mobi
   return files;
 }
 
-async function projectFilesDtoAsync(
+export async function projectFilesDtoAsync(
   project: ReturnType<typeof listProjects>[number],
 ): Promise<MobileBridgeProjectDto["files"]> {
   if (!project.folderPath) return [];
@@ -975,7 +977,6 @@ export function projectMobileBridgeChat(
     // The phone keeps this row (its personal One reads approvals through it) but leaves it out of the One
     // session list, as Desktop's listRecentOneChats does (c210538f). Additive: older apps ignore it.
     ...(isPersonalSupervisorConversation(chat.id) ? { personalOneConversation: true as const } : {}),
-    // A room the personal agent runs (owner 2026-10-27): the phone leaves it out of its lists and shows it read-only.
     ...(chat.supervisedByPersonalAgent === true ? { supervisedByPersonalAgent: true as const } : {}),
     taskId: task?.id ?? chat.taskId ?? null,
     taskVersion: task?.version ?? null,
@@ -1014,11 +1015,24 @@ export function projectMobileBridgeChat(
   };
 }
 
+/**
+ *
+ * kind, then the One and Finance conversations those 100 left out. A busy week of Work used to push every Finance room out of the phone's
+ * list, and the room the person had open with it. Same rows and fields as before, so a phone of any version reads them as it always did.
+ */
+export function mobileBridgeChatWindow(): Chat[] {
+  const chats = new Map<string, Chat>();
+  for (const chat of [...listRecentChats(100), ...listRecentOneChats(50), ...listRecentFinanceChats(200)]) {
+    if (!chats.has(chat.id)) chats.set(chat.id, chat);
+  }
+  return [...chats.values()];
+}
+
 function chatsDto(
   activeChatIds: ReadonlySet<string>,
   selections?: Readonly<Record<string, RuntimeSelection | null>>,
 ): MobileBridgeChatDto[] {
-  return listRecentChats(100).map((chat) =>
+  return mobileBridgeChatWindow().map((chat) =>
     projectMobileBridgeChat(chat, activeChatIds.has(chat.id), selections?.[chat.id] ?? null),
   );
 }
@@ -1227,8 +1241,12 @@ export function projectMobileBridgeHistory(
       const head = rewriteChatFilePaths(chatFileSourceText(message.text.slice(0, answerAt), notice), true).text;
       if (whole.startsWith(head) && whole.slice(head.length).trim()) { linkedAnswer = whole.slice(head.length).replace(/^\s+/, ""); progressOmitted = true; }
     }
+    // Keep runId exclusive to user rows. Older phones reject it on an answer.
+    const answerRunId = progressOmitted ? answerStarts.get(message.id)?.answerRunId : undefined;
     const candidate: MobileBridgeChatMessageDto = {
       ...shell,
+      ...(answerRunId && answerRunId.length <= 160 && answerRunId.trim() === answerRunId
+          && !/[\u0000-\u001f\u007f]/u.test(answerRunId) ? { answerRunId } : {}),
       // 제어 블록 제거는 **모델의 답**에만 적용한다.
       //
       // 사용자가 쓴 말은 사용자의 말이다. 여기에 스트리퍼를 걸면 두 가지가 깨졌다:
@@ -2068,6 +2086,13 @@ export function projectMobileBridgeRuntimes(
       id: displayText(effort.id, 160),
       label: displayText(effort.label, 256),
     })),
+    ...(runtime.kind === "codex" && runtime.allocationModelProfiles ? {
+      modelEfforts: Object.fromEntries((runtime.availableModels ?? []).slice(0, 100).flatMap(model => {
+        const levels = runtime.allocationModelProfiles?.[model]?.efforts;
+        if (!levels) return [];
+        return [[displayText(model, 512), levels.slice(0, 20).map(level => displayText(level, 160))]];
+      })),
+    } : {}),
     availableModels: (runtime.availableModels ?? [])
       .filter((model): model is string => typeof model === "string")
       .slice(0, 100)

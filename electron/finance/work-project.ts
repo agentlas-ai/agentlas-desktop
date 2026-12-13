@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { getDb } from '../store/db';
 import { createProject, getProject } from '../store/projects';
-import { getChat } from '../store/chats';
+import { getChat, listChatsByProject } from '../store/chats';
+import type { Chat } from '../../shared/types';
 import { userDataPath } from '../runtime-paths';
 import type { FinanceScope } from './store';
 import { sameFileIdentity } from "../../shared/file-identity";
@@ -130,6 +131,29 @@ export function financeWorkProject(scope: FinanceScope, injected?: WorkProjectDe
     }
     throw error;
   }
+}
+
+/**
+ * The Work projects bound to Finance (the reverse half of each binding above), read from the binding itself: never a project name or id.
+ */
+export function financeWorkProjectIds(db: ReturnType<typeof getDb> = getDb()): string[] {
+  const head = `${PREFIX}project:`;
+  return (db.prepare('SELECT substr(key, ?) AS id FROM meta WHERE substr(key, 1, ?) = ?').all(head.length + 1, head.length, head) as Array<{ id: string }>)
+    .map((row) => row.id);
+}
+
+/**
+ *
+ * The phone's snapshot used to carry only the 100 newest chats of every kind (projector chatsDto), so a week of Work pushed every Finance
+ * conversation out of it and the phone lost the room it had open. Same reason as listRecentOneChats: the window is filled from Finance's
+ * own rows, so Work use cannot push them out.
+ */
+export function listRecentFinanceChats(limit = 200): Chat[] {
+  return financeWorkProjectIds()
+    .flatMap((projectId) => listChatsByProject(projectId))
+    .filter((chat) => chat.archivedAt == null)
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .slice(0, limit);
 }
 
 type FinanceWorkActor = { workspaceId: string; userId: string };

@@ -102,7 +102,6 @@ function BoundImage({ item, locale }: { item: OneActivityArtifact; locale: 'ko' 
     aria-label={`${item.label} · ${failure ? failedCopy : locale === 'ko' ? '크게 보기' : 'Open image'}`}>
     {current ? <img src={current.capabilityUrl} alt={item.label} loading="lazy" onError={() => onImageError(current.capabilityUrl)} />
       : <span>{failedCopy || (locale === 'ko' ? '이미지 불러오는 중…' : 'Loading image…')}</span>}
-    <span className={styles.label}>{item.label}</span>
   </button>;
 }
 

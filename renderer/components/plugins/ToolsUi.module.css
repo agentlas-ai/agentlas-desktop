@@ -1,9 +1,4 @@
-/* Tool library — plugin / connector / skill views.
-   Measured from the two reference recordings at 1:1 (2026-10-13):
-   ChatGPT "플러그인" (rows, detail column, prompt card, authorize + skill modals) and
-   Claude "사용자 지정" (hero, bordered cards, IDE-style skill viewer).
-   Palette comes from the page's --tl-* variables (tokens only). Every element with a
-   background, hover included, keeps inner padding. */
+/* Tool library plugin, connector, and skill views. */
 
 /* ── logos ──────────────────────────────────────────────────────── */
 .logoTile { flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; background: var(--tl-tile, var(--paper)); box-shadow: 0 0 0 1px var(--tl-tile-line, var(--paper-edge)), 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent); color: var(--tl-sub, var(--muted-deep)); }
@@ -112,23 +107,68 @@ button.row:hover, .row[data-highlight="true"] { background: var(--tl-hover, var(
 .notice details { margin-top: 6px; font-size: 12px; }
 .notice summary { cursor: pointer; }
 
-/* ── discover: hero carousel (Claude: 280px, radius 12, sage fade) ── */
-.hero { position: relative; height: 280px; overflow: hidden; border: 1px solid var(--tl-hero-line, var(--paper-edge)); border-radius: 12px; background: linear-gradient(180deg, var(--tl-page, var(--paper)) 0%, var(--tl-page, var(--paper)) 30%, color-mix(in srgb, var(--blue) 50%, var(--tl-page, var(--paper))) 70%, var(--blue) 100%); text-align: center; }
-.heroEyebrow { margin: 26px 0 0; font-size: 12px; line-height: 16px; letter-spacing: .02em; text-transform: uppercase; color: var(--tl-sub, var(--muted-deep)); }
-.heroTitle { margin: 6px 0 0; font-size: 22px; line-height: 30px; font-weight: 500; color: var(--ink); }
-.heroSub { margin: 2px 0 0; font-size: 14px; line-height: 20px; color: var(--ink-soft); }
-.heroIcons { height: 84px; display: flex; align-items: center; justify-content: center; gap: 14px; margin: 18px 0 0; }
-.heroIcons > span:nth-child(2n) { transform: translateY(10px); }
-.heroIcons > span:nth-child(3n) { transform: translateY(-4px); }
-.heroCta { height: 40px; margin: 10px 0 0; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--paper) 45%, transparent); color: var(--ink); font-size: 14px; font-weight: 500; cursor: pointer; backdrop-filter: blur(6px); }
-.heroCta:hover { background: color-mix(in srgb, var(--paper) 75%, transparent); }
-.heroArrow { position: absolute; top: 50%; width: 40px; height: 40px; margin-top: -20px; display: inline-flex; align-items: center; justify-content: center; padding: 8px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--paper) 70%, transparent); color: var(--ink-soft); cursor: pointer; }
-.heroArrow:hover { background: var(--paper); color: var(--ink); }
-.heroArrow[data-side="left"] { left: 12px; }
-.heroArrow[data-side="right"] { right: 12px; }
-.dots { display: flex; justify-content: center; gap: 6px; margin: 14px 0 0; }
-.dot { width: 6px; height: 6px; padding: 0; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--ink) 18%, var(--tl-page, var(--paper))); cursor: pointer; }
-.dot[data-active="true"] { width: 24px; background: var(--ink); }
+/* Featured plugin and connector cards */
+.featuredCard {
+  width: 100%;
+  height: 100%;
+  min-height: 146px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 11px;
+  padding: 15px 16px 13px;
+  box-sizing: border-box;
+  border: 1px solid var(--tl-card-line, var(--paper-edge));
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.featuredCard:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--tl-card-line, var(--paper-edge)));
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.featuredCard:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.featuredHeading { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.featuredTitle { display: grid; gap: 2px; min-width: 0; }
+.featuredName, .featuredMaker { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.featuredName { font-size: 16px; line-height: 21px; font-weight: 650; }
+.featuredMaker { color: var(--tl-sub, var(--muted-deep)); font-size: 12px; line-height: 16px; }
+.featuredDescription {
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 18px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.featuredFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px solid var(--tl-line, var(--paper-edge));
+  font-size: 12px;
+  line-height: 16px;
+}
+.featuredMetadata { min-width: 0; color: var(--tl-sub, var(--muted-deep)); }
+.featuredStatus { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 600; }
+.featuredStatus[data-problem="true"] { color: var(--ink-soft); }
+.featuredAction { flex: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.featuredCard:hover .featuredAction { color: var(--accent); }
+@container connector-carousel (max-width: 400px) {
+  .featuredCard { padding-inline: 10px; }
+  .featuredFooter { flex-wrap: wrap; gap: 4px 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .featuredCard { transition: none; } }
 
 /* section header (Claude: 15px/600 + count pill, "모두 보기 →" 14px) */
 .gridHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 36px 0 14px; }

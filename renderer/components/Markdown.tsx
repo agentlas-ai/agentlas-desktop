@@ -283,7 +283,6 @@ interface ListItem {
 
 // 수평선 `---` / `***` / `___` (CommonMark thematic break, 앞 공백 3칸까지, 사이 공백 허용).
 // 채팅 답변에서 모델이 문단 사이에 넣는 `---`는 구분선 의도다 — 지원이 없어 "---"가
-// 글자로 그려졌다(오너 녹화 2026-08-15 21:25, 프레임 37~44).
 const HR_LINE = /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
 const LIST_ITEM = /^([-*]|\d+\.)\s+(.+)$/;
 const NESTED_LIST_ITEM = /^ {2,}([-*]|\d+\.)\s+(.+)$/;
@@ -366,14 +365,12 @@ function parseBlocks(input: string, messageId: string): Block[] {
       // 닫히지 않았다 — 아래 일반 처리로 넘긴다.
     }
 
-    // GFM 테이블 — 헤더 + 구분자 + 1개 이상의 본문 행.
-    // 헤더와 구분자가 모두 |로 시작하거나 셀이 2개 이상이고
-    // 구분자가 |?\s*:?-+:?\s*(|\s*:?-+:?\s*)+\|? 형태여야 한다.
-    if (isTableHeader(line) && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
-      const header = splitTableRow(line);
-      const align = parseTableAlign(lines[i + 1]);
-      // 헤더 셀 수에 맞춰 align을 보정 (모자라면 default로 채움)
-      while (align.length < header.length) align.push("default");
+    // GFM requires a matching header and delimiter row. A rule alone is not a table.
+    const header = line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])
+      ? splitTableRow(line)
+      : null;
+    const align = header && header.length >= 2 ? parseTableAlign(lines[i + 1]) : null;
+    if (header && align && header.length === align.length) {
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && /\|/.test(lines[i]) && lines[i].trim() !== "") {
@@ -506,13 +503,26 @@ function isTableSeparator(line: string): boolean {
 }
 
 function splitTableRow(line: string): string[] {
-  // 양 끝 파이프 제거 후 split. 셀 안의 escape `\|`는 placeholder 처리.
-  const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  const PLACEHOLDER = "\u0000ESC_PIPE\u0000";
-  return t
-    .replace(/\\\|/g, PLACEHOLDER)
-    .split("|")
-    .map((c) => c.trim().replace(new RegExp(PLACEHOLDER, "g"), "|"));
+  const text = line.trim();
+  const cells: string[] = [];
+  let start = text.startsWith("|") ? 1 : 0;
+  let part = "";
+  for (let i = start; i < text.length; i++) {
+    if (text[i] !== "|") continue;
+    // An odd backslash escapes the pipe, even at the end of the row.
+    let slash = i;
+    while (slash > start && text[slash - 1] === "\\") slash--;
+    part += text.slice(start, slash) + "\\".repeat(Math.floor((i - slash) / 2));
+    if ((i - slash) % 2) {
+      part += "|";
+    } else {
+      cells.push(part.trim());
+      part = "";
+    }
+    start = i + 1;
+  }
+  if (start < text.length || part) cells.push((part + text.slice(start)).trim());
+  return cells;
 }
 
 function parseTableAlign(line: string): TableAlign[] {
@@ -565,7 +575,7 @@ function renderBlock(
           />
         );
       }
-      return <CodeBlock key={i} block={b} onOpen={onOpenArtifact} t={t} />;
+      return <CodeBlock key={b.id} block={b} onOpen={onOpenArtifact} t={t} />;
     case "h1":
       return (
         <h1
@@ -845,6 +855,7 @@ function CodeBlock({
   onOpen?: (a: CodeArtifact) => void;
   t?: ReturnType<typeof useT>["t"];
 }) {
+  const [wrapped, setWrapped] = useState(false);
   const linesCount = block.code.split("\n").length;
   const highlightedCode = useMemo(() => highlightCode(block.code), [block.code]);
   const label = (key: Parameters<NonNullable<typeof t>>[0], vars?: Record<string, string | number>) =>
@@ -855,8 +866,7 @@ function CodeBlock({
    *   됐는지 안 됐는지 모르면 사람은 한 번 더 누르고, 그래도 모른다.
    */
   const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
-  /* 이 컴포넌트는 locale 을 받지 않는다 — 문서 언어를 본다(전역 i18n 이 <html lang> 을 맞춘다). */
-  const ko = typeof document !== "undefined" && (document.documentElement.lang || "").toLowerCase().startsWith("ko");
+  const ko = useT().locale === "ko";
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(block.code);
@@ -919,10 +929,34 @@ function CodeBlock({
           </button>
         )}
         <button
+          type="button"
+          aria-pressed={wrapped}
+          aria-label={ko ? "자동 줄바꿈" : "Wrap lines"}
+          title={ko ? "자동 줄바꿈" : "Wrap lines"}
+          onClick={() => setWrapped((value) => !value)}
+          style={{
+            display: "grid",
+            placeItems: "center",
+            width: 28,
+            height: 26,
+            border: "none",
+            borderRadius: 5,
+            background: wrapped ? "var(--paper-3)" : "transparent",
+            color: wrapped ? "var(--ink)" : "var(--ink-soft)",
+            cursor: "pointer",
+          }}
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 5h18M3 11h14a4 4 0 0 1 0 8h-4m3-3-3 3 3 3M3 18h4" />
+          </svg>
+        </button>
+        <button
+          type="button"
           onClick={() => void copy()}
           aria-live="polite"
           style={{
-            fontSize: 10,
+            minHeight: 26,
+            fontSize: 11,
             padding: "2px 8px",
             borderRadius: 5,
             background: "transparent",
@@ -942,6 +976,7 @@ function CodeBlock({
         <div
           aria-hidden
           style={{
+            display: wrapped ? "none" : undefined,
             flex: "none",
             padding: "12px 12px 12px 14px",
             textAlign: "right",
@@ -958,13 +993,14 @@ function CodeBlock({
         <pre
           style={{
             margin: 0,
-            padding: "12px 14px 12px 4px",
+            padding: wrapped ? "12px 14px" : "12px 14px 12px 4px",
             color: "var(--ink)",
             fontFamily: "var(--font-mono)",
             fontSize: 12.5,
             lineHeight: 1.55,
             overflowX: "auto",
-            whiteSpace: "pre",
+            whiteSpace: wrapped ? "pre-wrap" : "pre",
+            overflowWrap: wrapped ? "anywhere" : "normal",
             flex: 1,
             /*
              * ★minWidth 없이는 overflowX:auto 가 **아무 일도 하지 않는다** (실측 2026-09-08).
@@ -1270,7 +1306,7 @@ function renderInlineImage(
 /**
  * 채팅 인라인 이미지 — 로드 실패는 빈 박스가 아니라 정직한 에러 카드로 보인다.
  *
- * 배경(2026-08-18 오너 제보): 캡처 파일이 없거나 agentlas://localfile 허용 루트 밖이면
+ *
  * 프로토콜이 404를 내는데, onError 없는 <img> 는 테두리만 있는 "빈 이미지"로 렌더됐다.
  * One(OneShell)·Work(ChatStream) 둘 다 이 컴포넌트를 지나므로 여기 한 곳이 정본이다.
  */

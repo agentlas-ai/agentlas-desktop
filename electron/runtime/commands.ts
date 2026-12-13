@@ -93,7 +93,7 @@ function scanSkillDirs(baseDir: string, source: RuntimeCommand["source"], out: R
  * 설치된 CLI들의 커스텀 슬래시 명령을 전부 스캔해 반환 (매번 최신).
  * 어느 CLI를 어디서 스캔할지는 shared/runtime-capabilities.ts 가 결정한다.
  */
-export function listRuntimeCommands(): RuntimeCommand[] {
+export function listRuntimeCommands(projectClaude?: RuntimeCommand[]): RuntimeCommand[] {
   const home = os.homedir();
   const catalogs: RuntimeCommand[][] = [];
   for (const kind of COMMAND_SURFACE_RUNTIMES) {
@@ -104,6 +104,10 @@ export function listRuntimeCommands(): RuntimeCommand[] {
       continue;
     }
     const source = kind as RuntimeCommand["source"];
+    if (kind === "claude-code" && projectClaude !== undefined) {
+      catalogs.push(projectClaude);
+      continue;
+    }
     const out: RuntimeCommand[] = [];
     for (const surface of RUNTIME_CAPABILITIES[kind].commandSurfaces) {
       const baseDir = path.join(home, ...surface.segments);

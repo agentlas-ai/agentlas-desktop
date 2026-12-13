@@ -1,3 +1,4 @@
+import { screenTool } from "./screen-action";
 import { normalizeToolCall } from "@shared/tool-call-detail";
 import { parseMcpResult, type McpResultBlock } from "@shared/mcp-result-rendering";
 
@@ -9,6 +10,9 @@ export type ToolObservationIcon = "camera" | "screen" | "search" | "browser" | "
 /** Display the actual typed operation; result prose never chooses an action. */
 export function toolObservationAction(name: string, label: string, args: string | undefined, locale: "ko" | "en") {
   const boundedArgs = args && args.length <= 32_000 ? args : undefined;
+  if (screenTool(name, boundedArgs)?.mode === "computer") {
+    return { label: locale === "ko" ? "컴퓨터 사용" : "Computer use", target: undefined, icon: "screen" as const };
+  }
   let suppliedLabel: string | undefined;
   try {
     const supplied = object(boundedArgs ? JSON.parse(boundedArgs) : null);

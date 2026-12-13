@@ -3,7 +3,7 @@
  * written in: a window the person closed to the tray, or one the app made anew, started with an empty box. Local storage keeps the words
  * across that, and drops a draft nobody opened again after 14 days (retention: every draft is read when its conversation opens, replaced on the
  * next keystroke, removed when the box empties or the conversation is gone, and an unopened one is swept once when the app starts).
- * Plain text only; attachments are never stored. Best effort: no storage means no persistence, never a broken composer.
+ * Text and an optional reference to an existing same-chat snapshot only. No attachment bytes or grants. Best effort: no storage means no persistence, never a broken composer.
  */
 export const COMPOSER_DRAFT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_CHARS = 200_000;
@@ -37,9 +37,9 @@ export function readComposerDraft(key: string, field: string, now: number = Date
   return legacy && typeof legacy[field] === "string" ? (legacy[field] as string) : "";
 }
 
-export function writeComposerDraft(key: string, field: string, value: string, now: number = Date.now()): void {
+export function writeComposerDraft(key: string, field: string, value: string, now: number = Date.now(), restoredGroup?: string): void {
   try {
-    if (value) local()?.setItem(key, JSON.stringify({ [field]: value.slice(0, MAX_CHARS), at: now }));
+    if (value || restoredGroup) local()?.setItem(key, JSON.stringify({ [field]: value.slice(0, MAX_CHARS), at: now, restoredGroup }));
     else local()?.removeItem(key);
     session()?.removeItem(key);
   } catch { /* quota or security: typing must never break */ }

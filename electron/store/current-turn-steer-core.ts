@@ -105,8 +105,9 @@ export function createCurrentTurnSteerStore(ports: CurrentTurnSteerStorePorts) {
     const directions = getDb().transaction(() => {
       if (phase === "episode-terminal" && getDb().prepare(`SELECT 1 FROM invocation_current_turn_steers
         WHERE chat_id = ? AND run_id = ? AND status = 'uncertain' LIMIT 1`).get(chatId, runId)) return [];
+      // Match the queue shown by nativeOwnerTextRows even if the clock moved backwards.
       const rows = getDb().prepare(`SELECT * FROM invocation_current_turn_steers
-        WHERE chat_id = ? AND run_id = ? AND status IN ('queued','dispatching') ORDER BY created_at, rowid`).all(chatId, runId) as Row[];
+        WHERE chat_id = ? AND run_id = ? AND status IN ('queued','dispatching') ORDER BY rowid`).all(chatId, runId) as Row[];
       const claim = getDb().prepare(`UPDATE invocation_current_turn_steers SET status = 'dispatching', updated_at = ?
         WHERE intent_id = ? AND status = 'queued'`);
       const result: Array<{ intentId: string; text: string }> = [];

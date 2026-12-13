@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { createOwnedChildDrain } from "../runtime/owned-child-drain";
 import { randomUUID } from "node:crypto";
 import { probeBrowserSession } from "./session-probe";
+import { signInUrlFor } from "./login-wall";
 import { AUTOMATION_PROFILE_FLAGS } from "./automation-profile-flags";
 import {
   acquireBrowserCdpLease,
@@ -55,6 +56,11 @@ export type {
 
 const APPROVAL_CHANNEL = "browser:approvalRequest";
 const DEFAULT_APPROVAL_TIMEOUT_MS = 120_000;
+const LOGIN_ENTRY = new Map([
+  ["drive.google.com", "https://drive.google.com/drive/my-drive"],
+  ["mail.google.com", "https://mail.google.com/mail/"],
+  ["github.com", signInUrlFor("github.com")],
+]);
 
 function approvalTimeoutMs(): number {
   const configured = Number(process.env.AGENTLAS_BROWSER_APPROVAL_TIMEOUT_MS);
@@ -209,7 +215,7 @@ async function browserOpenLoginOnce(site: string): Promise<BrowserOpenLoginResul
   if (!exe) return { ok: false, error: currentUiLocale() === "ko" ? "Agentlas 전용 브라우저 런타임이 없습니다. Agentlas를 다시 설치해 주세요." : "The Agentlas browser runtime is missing. Reinstall Agentlas." };
   let browserLease: BrowserCdpLease | null = null;
   let leaseRetained = false;
-  const url = `https://${norm}`;
+  const url = LOGIN_ENTRY.get(norm) ?? `https://${norm}`;
   const profile = ensureBrowserCdpProfilePrivate();
   let observedOwnership: BrowserCdpOwnership | null = null;
   try {
@@ -452,7 +458,7 @@ function emitToRenderer(channel: string, payload: unknown): void {
 }
 
 /**
- * 오너가 이 대화를 "항상 허용"으로 둔 사실(capability_grants '*' · chat:<id>). 실행 권한은 실행을
+ *
  * 시작할 때 굳지만 이 허락은 대화의 **지금** 사실이라, 승인 시점마다 DB 에서 다시 읽는다 —
  * 목표 루프처럼 오래 도는 실행 도중에 켠 허락도 바로 적용된다.
  */
@@ -470,9 +476,9 @@ function chatAlwaysApproved(owner: BrowserApprovalOptions["owner"], ownerAnswerO
  * 되돌릴 수 없는 브라우저 행동 전에 호출. 저장된 권한을 먼저 보고, 없으면 경량 바텀시트를
  * renderer 로 띄워 사용자 결정을 기다린다.
  *  - 결제(payment)/임의코드(unsafe-code): 사이트 단위 승인은 기억하지 않는다. 단 명시 "거부"는 기억.
- *  - 임의코드는 오너가 그 대화를 "항상 허용"으로 두었으면 묻지 않는다(오너 지시 2026-10-04:
+ *
  *    "항상허용 전체권한인데도 계속 승인요청에 이번만 허용"). 결제는 그래도 매번 묻는다 — 유료 작업만
- *    멈추고 묻는다는 오너 결정(2026-09-29)의 경계다.
+ *
  *  - always: 즉시 approved(스킵). deny: 즉시 denied.
  *  - once/신규: 바텀시트 → 결과. always/deny면 기억.
  */
@@ -505,15 +511,12 @@ export async function browserRequestApproval(
     logBrowserAction({ site, action: req.actionType, target: req.target, result: "auto", approval: "always" });
     return "approved";
   }
-  // 사이트별 "거부"는 오너가 그 사이트에 내린 구체적 결정이라 존중한다. 단 이 실행이 Full access 이면(오너가 이
-  // 실행에 전부 허용을 골랐다) 조용히 거부하지 않고 아래 승인 칩으로 묻는다(오너 2026-10-27 "거부 우선 말고 승인 칩").
   const askOverDeny = stored === "deny" && options.permission === "full";
   if (stored === "deny" && !askOverDeny) {
     logBrowserAction({ site, action: req.actionType, target: req.target, result: "blocked", approval: "deny" });
     return "denied";
   }
   // Full access skips the sheet too, except for a payment: a paid action always stops and asks
-  // (owner 2026-09-29), and so does a site the owner denied (above).
   // The one approval rule (runtime/approval-rule.ts): a browser delete / publish / send is asked the first time and remembered on
   // "always allow" in read and write runs; full access asks money only, and a run nobody can answer (an
   // automation) keeps its approval from creation.
@@ -614,7 +617,6 @@ export async function browserRequestApproval(
     return "cancelled";
   }
 
-  // 허용은 실행에 넘기기 직전에 다시 본다(I07): 오너가 누른 사이 실행이 취소됐다면 허용을 넘기지 않는다.
   if (decision !== "deny" && options.signal?.aborted) {
     logBrowserAction({
       site,
@@ -642,7 +644,7 @@ export async function browserRequestApproval(
 }
 
 /**
- * 오너가 대화를 "항상 허용"으로 켠 순간, 그 대화에서 이미 떠 있는 결제 아닌 승인 카드를 통과시킨다.
+ *
  * 안 그러면 켠 직후에도 방금 뜬 "이번만 허용" 카드가 남아 같은 것을 또 누르게 된다.
  * 사이트 단위로 기억하지 않는다(once) — 허락의 근거는 대화 쪽 원장이다.
  */

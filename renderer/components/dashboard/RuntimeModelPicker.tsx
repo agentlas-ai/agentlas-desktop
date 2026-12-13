@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { RuntimeBackend, RuntimeKind, RuntimeSelection, RuntimeStatus } from "@/lib/types";
+import { API_GATEWAYS, isApiGatewayBackend } from "@shared/api-gateways";
 import { cliModelTagLabel, cliModels, runtimeUsesEngineModelSetting } from "@shared/models";
+import { runtimeIdentityKey, sameRuntimeIdentity } from "@shared/runtime-selection";
 import { llmLogoSrc } from "@/lib/llm-logo";
 import { IconChevronDown } from "@/components/Icon";
+import styles from "./RuntimeModelPicker.module.css";
 
 export type RuntimeModelPickerOption = {
   key: string;
@@ -92,7 +95,8 @@ export function runtimeBackendForSelection(
 }
 
 export function runtimeProviderLabel(runtime: Pick<RuntimeStatus, "backend">): string {
-  return BACKEND_LABEL[runtime.backend] ?? runtime.backend;
+  const { backend } = runtime;
+  return isApiGatewayBackend(backend) ? API_GATEWAYS[backend].label : BACKEND_LABEL[backend] ?? backend;
 }
 
 export function runtimeEngineLabel(runtime: Pick<RuntimeStatus, "kind" | "backend" | "label">): string {
@@ -118,13 +122,13 @@ function optionIsUnavailable(option: RuntimeModelPickerOption): boolean {
 }
 
 function optionModelLabel(option: RuntimeModelPickerOption, locale: "ko" | "en"): string {
-  const label = option.runtime.kind === "byok" ? `(API) ${option.label}` : option.label;
+  const label = option.label;
   if (option.runtime.credentialAccess?.status === "unavailable") {
     return `${label} · ${locale === "ko" ? "API 키 접근 불가" : "API key unavailable"}`;
   }
   if (option.isDefault) {
     const fallback = runtimeModelFallbackLabel(option.runtime.kind, locale, option.runtime);
-    return option.runtime.kind === "byok" ? `(API) ${fallback}` : fallback;
+    return fallback;
   }
   if (option.unavailable) return `${label} · ${locale === "ko" ? "연결 안 됨" : "unavailable"}`;
   return label;
@@ -135,7 +139,7 @@ function optionModelLabel(option: RuntimeModelPickerOption, locale: "ko" | "en")
  * 명시한 모델이 있으면 그것, 없으면 CLI 가 자기 설정 파일에 적어 둔 모델(cliDefaultModel),
  * 그것도 없으면 마지막 실행이 알려준 모델(observedDefaultModel)을 목록 행에서 찾아 그 id 를 준다.
  * 모르면 undefined — 짐작해서 채우지 않는다. 런타임 마지막 선택(runtime.model)은 설정 파일과
- * 다를 수 있어서 비어 있을 때의 근거로 쓰지 않는다(오너 2026-10-16: 낡은 gpt-5.6-sol 이 보였다).
+ *
  */
 export function runtimeEffectiveModelId(
   runtime: Pick<RuntimeStatus, "kind" | "model" | "cliDefaultModel" | "observedDefaultModel">,
@@ -153,7 +157,7 @@ export function runtimeEffectiveModelId(
 
 /*
  * 모델 이름을 비워 둔 선택이 화면에 보일 이름. "기본값" 같은 말은 쓰지 않는다 — 실제로 돌
- * 모델 이름을 그대로 보여 준다(오너 2026-10-16: "기본값이라는 건 필요 없다").
+ *
  * 실제 모델을 모르면 엔진 이름만 쓴다. 다른 런타임의 모델 이름으로 새지 않도록 반드시 그
  * 런타임(runtime)의 값만 본다.
  */
@@ -188,13 +192,6 @@ export function runtimeModelDisplayLabel(
     if (configured) return configured;
   }
   return runtimeModelFallbackLabel(runtime.kind, locale, runtime);
-}
-
-function sameRuntimeIdentity(
-  a: Pick<RuntimeStatus, "kind" | "backend" | "source" | "acpAgentId">,
-  b: Pick<RuntimeStatus, "kind" | "backend" | "source" | "acpAgentId">,
-): boolean {
-  return a.kind === b.kind && a.backend === b.backend && a.source === b.source && (a.acpAgentId ?? "") === (b.acpAgentId ?? "");
 }
 
 export function RuntimeBrandIdentity({
@@ -263,13 +260,17 @@ export function RuntimeModelPicker({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const providerRef = useRef<HTMLSelectElement>(null);
   const optionRefs = useRef<Array<HTMLDivElement | null>>([]);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [query, setQuery] = useState("");
+  const [providerFilter, setProviderFilter] = useState("");
   /*
    * ★목록을 뷰포트에 고정한다 — 조상 상자가 잘라내지 못하게.
    *
-   * 오너 실사용 2026-09-07: "왜 멀티모달 드롭다운은 섹션안에 나와서 잘리냐".
+   *
    * 목록은 `position: absolute` 였고 조상 `.dashboard-runtime-control` 에
    * `overflow: hidden` 이 걸려 있다(globals.css). absolute 는 z-index 와 무관하게
    * overflow 를 가진 조상에게 **잘린다.** 그리고 멀티모달은 역할 줄의 **마지막**이라
@@ -279,18 +280,20 @@ export function RuntimeModelPicker({
    * 잘리지 않는다. 아래 공간이 모자라면 위로 뒤집는다(마지막 줄의 실제 상황).
    */
   const [popover, setPopover] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
+  const positioned = popover !== null;
   const placePopover = useCallback(() => {
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
     const gap = 6;
     const margin = 12;
-    const width = Math.min(Math.max(rect.width, 250), Math.max(240, window.innerWidth - margin * 2));
+    const preferredWidth = dashboardLook ? 510 : 410;
+    const width = Math.min(Math.max(rect.width, preferredWidth), window.innerWidth - margin * 2);
     const below = window.innerHeight - rect.bottom - gap - margin;
     const above = rect.top - gap - margin;
     // 아래가 좁으면 위로 뒤집는다. 둘 다 좁으면 넓은 쪽에 붙이고 높이를 그만큼만 준다.
     const flip = below < 180 && above > below;
-    const maxHeight = Math.max(120, Math.min(320, flip ? above : below));
+    const maxHeight = Math.max(0, Math.min(390, flip ? above : below));
     const left = Math.min(Math.max(margin, rect.left), Math.max(margin, window.innerWidth - width - margin));
     setPopover({
       top: flip ? Math.max(margin, rect.top - gap - maxHeight) : rect.bottom + gap,
@@ -298,7 +301,7 @@ export function RuntimeModelPicker({
       width,
       maxHeight,
     });
-  }, []);
+  }, [dashboardLook]);
   useLayoutEffect(() => {
     if (!open) { setPopover(null); return; }
     placePopover();
@@ -314,16 +317,45 @@ export function RuntimeModelPicker({
   }, [open, placePopover]);
   const instanceId = useId();
   const listId = `runtime-model-picker-${instanceId.replace(/:/g, "")}`;
+  const dialogId = `${listId}-popup`;
   /*
-   * "모델을 비워 둔" 항목(isDefault)은 행으로 보이지 않는다 — 오너가 "기본값이라는 건 필요 없다"고 했다.
+   *
    * 다만 그 선택이 현재 값이면 트리거는 실제로 돌 모델 이름을 말하고, 목록에서는 같은 런타임의
    * 그 모델 행이 하이라이트된다. 고를 구체 모델 행이 하나도 없는 런타임만 그 항목을 행으로 남긴다.
    */
-  const visibleOptions = useMemo(
-    () => options.filter((option) => !option.isDefault
-      || !options.some((other) => !other.isDefault && sameRuntimeIdentity(other.runtime, option.runtime))),
-    [options],
-  );
+  const providers = useMemo(() => {
+    const groups = new Map<RuntimeBackend, { backend: RuntimeBackend; label: string; entries: RuntimeModelPickerOption[] }>();
+    const concreteRuntimes = new Set(options.filter((option) => !option.isDefault).map((option) => runtimeIdentityKey(option.runtime)));
+    for (const option of options) {
+      if (option.isDefault && concreteRuntimes.has(runtimeIdentityKey(option.runtime))) continue;
+      const { backend } = option.runtime;
+      const group = groups.get(backend) ?? { backend, label: runtimeProviderLabel(option.runtime), entries: [] };
+      group.entries.push(option);
+      groups.set(backend, group);
+    }
+    return [...groups.values()];
+  }, [options]);
+  const filteredGroups = useMemo(() => {
+    const words = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+    const groups = [];
+    let index = 0;
+    for (const group of providers) {
+      if (providerFilter && providerFilter !== group.backend) continue;
+      const entries = group.entries.filter((option) => {
+        if (!words.length) return true;
+        const { runtime } = option;
+        const searchable = [option.label, option.model, option.resolvedId, option.resolvesTo, group.label, runtimeEngineLabel(runtime), runtime.source,
+          option.tag && cliModelTagLabel(option.tag, locale)].filter(Boolean).join(" ").toLocaleLowerCase();
+        return words.every((word) => searchable.includes(word));
+      });
+      if (!entries.length) continue;
+      groups.push({ ...group, entries, startIndex: index });
+      index += entries.length;
+    }
+    return groups;
+  }, [providers, providerFilter, query, locale]);
+  const matchingOptions = useMemo(() => filteredGroups.flatMap((group) => group.entries), [filteredGroups]);
+  const activeOption = Math.min(activeIndex, Math.max(0, matchingOptions.length - 1));
   const selected = useMemo(
     () => options.find((option) => option.key === value) ?? null,
     [options, value],
@@ -336,8 +368,8 @@ export function RuntimeModelPicker({
       && sameRuntimeIdentity(option.runtime, selected.runtime))
   ), [selected, value]);
   const selectedIndex = useMemo(
-    () => visibleOptions.findIndex(isHighlighted),
-    [visibleOptions, isHighlighted],
+    () => providers.flatMap((provider) => provider.entries).findIndex(isHighlighted),
+    [providers, isHighlighted],
   );
   const selectedProvider = selected ? runtimeProviderLabel(selected.runtime) : "";
   const identityWithModel = (option: RuntimeModelPickerOption, base: string): string => (
@@ -367,21 +399,21 @@ export function RuntimeModelPicker({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
-    const nextIndex = selectedIndex >= 0 ? selectedIndex : 0;
-    setActiveIndex(nextIndex);
-  }, [open, selectedIndex]);
+    if (positioned) searchRef.current?.focus({ preventScroll: true });
+  }, [positioned]);
 
   useEffect(() => {
     if (!open) return;
-    const frame = window.requestAnimationFrame(() => {
-      const element = optionRefs.current[activeIndex];
-      element?.focus();
-      // 포커스가 어떤 이유로든 실패해도 활성 줄은 눈에 보여야 한다.
-      element?.scrollIntoView({ block: "nearest" });
-    });
+    const frame = window.requestAnimationFrame(() => optionRefs.current[activeOption]?.scrollIntoView({ block: "nearest" }));
     return () => window.cancelAnimationFrame(frame);
-  }, [activeIndex, open]);
+  }, [activeOption, matchingOptions, open]);
+
+  const openPicker = () => {
+    setQuery("");
+    setProviderFilter("");
+    setActiveIndex(Math.max(0, selectedIndex));
+    setOpen(true);
+  };
 
   const closeAndRestoreFocus = () => {
     setOpen(false);
@@ -395,57 +427,44 @@ export function RuntimeModelPicker({
   };
 
   const moveActive = (delta: number) => {
-    if (visibleOptions.length === 0) return;
-    setActiveIndex((current) => (current + delta + visibleOptions.length) % visibleOptions.length);
+    if (!matchingOptions.length) return;
+    setActiveIndex((activeOption + delta + matchingOptions.length) % matchingOptions.length);
   };
 
-  /*
-   * ★키는 **고른 자리(root)에서** 받는다 (QA 실측 2026-09-08: "방향키로 목록이
-   *   스크롤되지 않는다", "Esc 가 가끔 안 닫힌다").
-   *
-   *   증상은 둘이었지만 원인은 하나다. 예전에는 방향키·Escape 를 **항목(option)** 에서만
-   *   처리했다. 그래서 열린 뒤 포커스가 항목까지 못 갔을 때 — 포커스는 트리거에 남는다 —
-   *     · ArrowDown → 트리거 핸들러가 잡아 activeIndex 를 **선택값으로 되돌리고** 다시 연다
-   *       → 목록이 한 칸도 안 움직인다("스크롤이 안 된다"로 보인다)
-   *     · Escape    → 트리거 핸들러가 아예 안 보는 키라 아무 일도 안 일어난다
-   *   "가끔"인 이유가 이것이다: 포커스가 항목에 닿았는지에 따라 갈렸다.
-   *
-   *   그래서 root 에서 한 번만 처리한다. 포커스가 트리거에 있든 항목에 있든 같은 답이 된다.
-   *   (측정: focus() 자체는 목록을 스크롤시킨다 — 0 → 560px. 스크롤 배관이 아니라
-   *    포커스가 도달하지 못한 것이 원인이었다.)
-   */
+  // Keep text input focused while ArrowUp/Down moves through the model list.
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (disabled || visibleOptions.length === 0) return;
+    if (disabled || !providers.length || event.nativeEvent.isComposing) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (!open) {
       if (event.key !== "Enter" && event.key !== " " && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
-      setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
-      setOpen(true);
+      openPicker();
       return;
     }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndRestoreFocus();
+      return;
+    }
+    if (providerRef.current && event.target === providerRef.current) return;
+    const typing = event.target === searchRef.current;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       moveActive(1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       moveActive(-1);
-    } else if (event.key === "Home") {
+    } else if (event.key === "Home" && !typing) {
       event.preventDefault();
       setActiveIndex(0);
-    } else if (event.key === "End") {
+    } else if (event.key === "End" && !typing) {
       event.preventDefault();
-      setActiveIndex(Math.max(0, visibleOptions.length - 1));
-    } else if (event.key === "Enter" || event.key === " ") {
+      setActiveIndex(Math.max(0, matchingOptions.length - 1));
+    } else if (event.key === "Enter" || (event.key === " " && !typing)) {
       event.preventDefault();
-      // 손으로 받은 index 가 아니라 **지금 활성인 것**을 고른다 — 포커스가 항목에 없을 때도
-      // 사람이 화면에서 보고 있는 그 줄이 선택된다.
-      const option = visibleOptions[activeIndex];
+      const option = matchingOptions[activeOption];
       if (option) selectOption(option);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      closeAndRestoreFocus();
-    } else if (event.key === "Tab") {
-      setOpen(false);
     }
   };
 
@@ -455,31 +474,35 @@ export function RuntimeModelPicker({
       ref={rootRef}
       data-open={open ? "true" : "false"}
       onKeyDown={onPickerKeyDown}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
     >
       <button
         ref={triggerRef}
         type="button"
         className="dashboard-runtime-model-picker-trigger"
         data-testid="runtime-model-picker"
+        data-api-route={selected?.runtime.kind === "byok" || undefined}
         aria-label={ariaLabel}
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        disabled={disabled || visibleOptions.length === 0}
+        aria-controls={open ? dialogId : undefined}
+        disabled={disabled || !providers.length}
         /*
          * ★좁은 창에서 모델 이름이 말줄임으로 잘리는데 **전문을 볼 곳이 없었다**
          *   (실측 2026-09-08, 1180px: "GPT-5.1 Codex" 가 62px 자리에 83px).
          *   그리고 고를 모델이 하나도 없어 회색일 때도 이유가 없었다.
          */
-        title={open ? undefined : visibleOptions.length === 0
+        title={open ? undefined : !providers.length
           ? (locale === "ko" ? "고를 수 있는 모델이 없어요. 설정에서 모델과 엔진을 먼저 연결해 주세요." : "No models to choose from. Connect a runtime in Settings first.")
           : selected
             ? `${optionModelLabel(selected, locale)} · ${selectedIdentity}`
             : undefined}
         onClick={() => {
-          if (disabled || visibleOptions.length === 0) return;
-          setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
-          setOpen((current) => !current);
+          if (disabled || !providers.length) return;
+          if (open) setOpen(false);
+          else openPicker();
         }}
       >
         {selected ? (
@@ -503,47 +526,87 @@ export function RuntimeModelPicker({
       </button>
       {open && (
         <div
-          className="dashboard-runtime-model-picker-popover"
+          id={dialogId}
+          role="dialog"
+          aria-label={ariaLabel}
+          className={`dashboard-runtime-model-picker-popover ${styles.popup}`}
           style={popover
-            ? { position: "fixed", top: popover.top, left: popover.left, width: popover.width, background: "var(--popup-card-bg)", borderRadius: "var(--popup-radius)", boxShadow: "var(--popup-shadow)" }
+            ? { position: "fixed", top: popover.top, left: popover.left, width: popover.width, maxHeight: popover.maxHeight }
             : { visibility: "hidden" }}
         >
+          <div className={styles.filters}>
+            <input
+              ref={searchRef}
+              type="search"
+              role="combobox"
+              aria-label={locale === "ko" ? "모델 검색" : "Search models"}
+              aria-autocomplete="list"
+              aria-expanded="true"
+              aria-controls={listId}
+              aria-activedescendant={matchingOptions.length ? optionId(listId, activeOption) : undefined}
+              placeholder={locale === "ko" ? "모델 이름 또는 ID 검색" : "Search model name or ID"}
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => { setQuery(event.currentTarget.value); setActiveIndex(0); }}
+            />
+            {providers.length > 1 && (
+              <select ref={providerRef} aria-label={locale === "ko" ? "모델 공급자" : "Model provider"} value={providerFilter}
+                onChange={(event) => { setProviderFilter(event.currentTarget.value); setActiveIndex(0); }}>
+                <option value="">{locale === "ko" ? "모든 공급자" : "All providers"}</option>
+                {providers.map(({ backend, label }) => <option key={backend} value={backend}>{label}</option>)}
+              </select>
+            )}
+          </div>
+          {!matchingOptions.length && <div className={styles.empty} role="status">
+            {locale === "ko" ? "조건에 맞는 모델이 없어요." : "No matching models."}
+          </div>}
           <div
             id={listId}
             role="listbox"
             aria-label={ariaLabel}
-            className="dashboard-runtime-model-picker-list"
-            style={popover ? { maxHeight: popover.maxHeight } : undefined}
+            className={`dashboard-runtime-model-picker-list ${styles.list}`}
           >
-            {visibleOptions.map((option, index) => {
-              const provider = runtimeProviderLabel(option.runtime);
-              const identity = runtimeProviderEngineLabel(option.runtime);
-              const logo = llmLogoSrc({ model: option.model, backend: option.runtime.backend, kind: option.runtime.kind });
-              return (
-                <div
-                  key={option.key}
-                  ref={(element) => { optionRefs.current[index] = element; }}
-                  id={optionId(listId, index)}
-                  role="option"
-                  tabIndex={activeIndex === index ? 0 : -1}
-                  aria-selected={isHighlighted(option)}
-                  aria-disabled={optionIsUnavailable(option) ? "true" : undefined}
-                  data-unavailable={optionIsUnavailable(option) ? "true" : "false"}
-                  className="dashboard-runtime-model-picker-option"
-                  onClick={() => selectOption(option)}
-                >
-                  <span className="dashboard-runtime-model-picker-option-mark" aria-hidden="true">
-                    {logo ? <img src={logo} alt="" /> : <span>{provider.slice(0, 1).toUpperCase()}</span>}
-                  </span>
-                  <span className="dashboard-runtime-model-picker-option-copy">
-                    <strong>{optionModelLabel(option, locale)}</strong>
-                    <small>{identityWithModel(option, identity)}</small>
-                    {option.tag && <em>{cliModelTagLabel(option.tag, locale)}</em>}
-                  </span>
-                  {isHighlighted(option) && <span className="dashboard-runtime-model-picker-check" aria-hidden="true">✓</span>}
-                </div>
-              );
-            })}
+            {filteredGroups.map((group) => (
+              <div key={group.backend} role="group" aria-label={group.label} className={styles.group}>
+                <div className={styles.groupLabel} aria-hidden="true">{group.label}</div>
+                {group.entries.map((option, offset) => {
+                  const index = group.startIndex + offset;
+                  const name = optionModelLabel(option, locale);
+                  const identity = identityWithModel(option, runtimeProviderEngineLabel(option.runtime));
+                  const unavailable = optionIsUnavailable(option);
+                  const highlighted = isHighlighted(option);
+                  const logo = llmLogoSrc({ model: option.model, backend: option.runtime.backend, kind: option.runtime.kind });
+                  return (
+                    <div
+                      key={option.key}
+                      ref={(element) => { optionRefs.current[index] = element; }}
+                      id={optionId(listId, index)}
+                      role="option"
+                      aria-selected={highlighted}
+                      aria-disabled={unavailable || undefined}
+                      data-unavailable={unavailable}
+                      data-active={activeOption === index}
+                      className={`dashboard-runtime-model-picker-option ${styles.option}`}
+                      title={`${name} · ${identity}`}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => selectOption(option)}
+                    >
+                      <span className="dashboard-runtime-model-picker-option-mark" aria-hidden="true">
+                        {logo ? <img src={logo} alt="" /> : <span>{group.label.slice(0, 1).toUpperCase()}</span>}
+                      </span>
+                      <span className={`dashboard-runtime-model-picker-option-copy ${styles.optionCopy}`}>
+                        <strong>{name}</strong>
+                        <small>{identity}</small>
+                        {option.tag && <em>{cliModelTagLabel(option.tag, locale)}</em>}
+                      </span>
+                      {highlighted && <span className="dashboard-runtime-model-picker-check" aria-hidden="true">✓</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
       )}

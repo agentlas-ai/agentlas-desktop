@@ -23,5 +23,53 @@
   cursor: pointer;
 }
 .menu [aria-selected=true] { background: var(--paper-3, #eeeeeb); }
+.recovery {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: color-mix(in srgb, var(--ink) 75%, var(--paper));
+}
+.catalogStatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 39px;
+  padding: 0 12px;
+  font-size: 13px;
+  line-height: 19px;
+}
+.catalogStatus button, .recovery button {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 4px;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.catalogStatus button:hover, .recovery button:hover { background: var(--paper-3); }
+.catalogStatus button:focus-visible, .recovery button:focus-visible { outline: 2px solid currentColor; }
+.menu .syntax {
+  flex-shrink: 0;
+  max-width: 38%;
+  font-weight: 500;
+  color: var(--ink);
+}
+.argumentHint {
+  grid-column: 1 / -1;
+  padding: 4px 18px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .menu strong { font-weight: 600; overflow-wrap: anywhere; min-width: 25%; max-width: 52%; }
-.menu span { color: var(--muted-deep, #626460); font-size: 12px; overflow-wrap: anywhere; }
+.menu span { color: color-mix(in srgb, var(--ink, #222) 72%, var(--paper, white)); font-size: 12px; overflow-wrap: anywhere; }

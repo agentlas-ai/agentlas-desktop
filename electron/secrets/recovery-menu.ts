@@ -1,3 +1,4 @@
+import { API_GATEWAYS, API_GATEWAY_BACKENDS } from "../../shared/api-gateways";
 import { dialog, Menu, type BrowserWindow, type MenuItemConstructorOptions } from "electron";
 import type { RuntimeBackend } from "../../shared/types";
 
@@ -51,6 +52,7 @@ export function credentialRecoveryMenuItems(
     ["glm", "GLM"], ["kimi", "Kimi"], ["deepseek", "DeepSeek"],
     ["minimax", "MiniMax"], ["xai", "xAI"], ["openrouter", "OpenRouter"],
     ["upstage", "Upstage"], ["custom", korean ? "사용자 지정" : "Custom"],
+    ...API_GATEWAY_BACKENDS.map((backend): [RuntimeBackend, string] => [backend, API_GATEWAYS[backend].label]),
   ];
   return [
     {

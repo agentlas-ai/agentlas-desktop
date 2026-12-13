@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { ipc, ipcEvents } from "@/lib/ipc";
+import { onRecoveredApproval } from "./tool-approvals";
 import type { SettledToolApproval } from "@shared/types";
 
 const sameList = (a: readonly SettledToolApproval[], b: readonly SettledToolApproval[]): boolean =>
@@ -21,12 +22,14 @@ export function useSettledApprovals(chatIds: readonly string[]): readonly Settle
   useEffect(() => {
     const ids = key ? key.split("\u0000") : [];
     let cancelled = false;
+    let generation = 0;
     const read = async (): Promise<void> => {
+      const currentRead = ++generation;
       const api = ipc();
       if (!ids.length || !api?.listSettledToolApprovals) { if (!cancelled) setRecords((current) => (current.length ? [] : current)); return; }
       try {
         const rows = await api.listSettledToolApprovals(ids);
-        if (cancelled || keyRef.current !== key) return;
+        if (cancelled || currentRead !== generation || keyRef.current !== key) return;
         const next = Array.isArray(rows) ? rows : [];
         setRecords((current) => (sameList(current, next) ? current : next));
       } catch { /* the line is a record: a failed read draws nothing */ }
@@ -34,7 +37,9 @@ export function useSettledApprovals(chatIds: readonly string[]): readonly Settle
     setRecords([]);
     void read();
     const off = ipcEvents()?.onToolApprovalResolution?.((receipt) => { if (!receipt?.pending) void read(); });
-    return () => { cancelled = true; if (typeof off === "function") off(); };
+    // A missed broadcast can also be reconciled by a read at the local deadline.
+    const stopRecovery = onRecoveredApproval(id => { if (ids.includes(id)) void read(); });
+    return () => { cancelled = true; stopRecovery(); if (typeof off === "function") off(); };
   }, [key]);
   return records;
 }

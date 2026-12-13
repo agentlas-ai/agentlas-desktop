@@ -31,6 +31,7 @@ const READ_TTL_MS: Record<string, number> = {
   "runtime.detect": 300_000,
   "runtime.listModels": 300_000,
   "runtime.listRoleMembers": 300_000,
+  "runtime.accountIdentity": 0,
   "env.list": 15_000,
   "mcpTools.listInstalled": 15_000,
   "mcpTools.catalog": 60_000,

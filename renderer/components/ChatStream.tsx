@@ -1,4 +1,5 @@
 "use client";
+import { WorkFollowupStatus } from "./WorkFollowupStatus";
 import { useAgentAppearance } from "@/lib/agent-appearance";
 import { withoutEmptyCommentShells } from "@/lib/empty-comment-shell";
 import { agentDisplayName } from "@shared/agent-display-name";
@@ -55,6 +56,8 @@ import { approvalClosedRowIds, placeApprovalRecords } from "@/lib/approval-recor
 import { useSettledApprovals } from "@/lib/use-settled-approvals";
 import type { ChatFileItem } from "@/lib/chat-files";
 import { OneTurnWork, TurnPlanCard } from "./one/OneTurnWork";
+import { previewStrong, workLivePreview } from "@/lib/work-live-preview";
+import { latestScreenAction } from "@/lib/screen-action";
 import { groupState, interleaveTurn, liveWorkText } from "@/lib/one-work-segments";
 import type { OneWorkerWorkGroup } from "@/lib/one-turn-work";
 import { webSourcesOfActivity, type OneActivityItem, type OneActivityState } from "@/lib/one-activity";
@@ -261,6 +264,7 @@ export interface StreamMessage {
   /** The id the composer made for this person's send (Main stores it on the row): one send is one bubble under it (R3 rule 1). */
   clientIntentId?: string;
   /** Main's state of a send that is not (yet) delivered: the line under the bubble says waiting / not sent / not confirmed (R3 rule 1). */
+  restoreFollowup?: () => void;
   ownerInputState?: "accepted" | "waiting" | "starting" | "delivered" | "held" | "uncertain" | "withdrawn";
   /** Main-issued invocation identity for this assistant turn, when available. */
   runId?: string;
@@ -317,7 +321,7 @@ export interface StreamMessage {
    * ★호스트가 이 턴에 대해 한 말. **본문(text)과 분리된 칸이다.**
    *
    * 예전에는 자동화 등록 요약도, 서피스 정리 실패 사과도 전부 `text`에 이어붙거나
-   * 대입돼서 모델이 그렇게 말한 것처럼 읽혔다( 실측). 고지는 자기 행으로
+   * 대입돼서 모델이 그렇게 말한 것처럼 읽혔다(2026-08-08 실측). 고지는 자기 행으로
    * 심각도와 함께 뜨고, 기계 원문은 접혀 있다.
    */
   notices?: ChatNotice[];
@@ -453,18 +457,6 @@ export function ChatStream({
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const scrollingToBottomRef = useRef(false);
-  /*
-   * 방금 보낸 내 말풍선을 화면 위쪽에 고정한다. 바닥을 따라가던 예전 규칙은 답이 오는 동안 작업 블록이
-   * 자라는 순간 내 메시지를 위로 밀어내 "보내자마자 사라졌다" 로 보였다(the product rule, One·Work
-   * 공통). 고정은 그 답이 끝나거나 사람이 직접 스크롤하면 풀린다.
-   */
-  const pinnedUserMessageRef = useRef<string | null>(null);
-  const pinnedUserViewportRef = useRef<{ id: string; offset: number } | null>(null);
-  const clearUserPin = useCallback(() => {
-    pinnedUserMessageRef.current = null;
-    pinnedUserViewportRef.current = null;
-    if (scrollRef.current) scrollRef.current.style.overflowAnchor = "";
-  }, []);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [hasOverflow, setHasOverflow] = useState(false);
   const [hasNewContent, setHasNewContent] = useState(false);
@@ -502,7 +494,6 @@ export function ChatStream({
     historyAnchorRef.current = null;
     pendingJumpRef.current = null;
     handledFocusRef.current = null;
-    clearUserPin();
     previousTailRef.current = { id: last?.id, count: messages.length };
     stickToBottomRef.current = true;
     scrollingToBottomRef.current = false;
@@ -528,21 +519,13 @@ export function ChatStream({
     if (targetIndex < 0) return;
     const start = Math.max(0, Math.min(targetIndex - Math.floor(CHAT_HISTORY_PAGE_SIZE / 2), rows.length - CHAT_HISTORY_PAGE_SIZE));
     const end = Math.min(rows.length, start + CHAT_HISTORY_PAGE_SIZE);
-    clearUserPin();
     stickToBottomRef.current = false;
     scrollingToBottomRef.current = false;
     pendingJumpRef.current = id;
     setAwayFromBottom(true);
     setHasNewContent(false);
     setHistoryWindow({ scope: scopeRef.current, firstId: rows[start].id, lastId: historyWindowLastId(rows, end) });
-  }, [clearUserPin]);
-  useLayoutEffect(() => {
-    const anchor = pinnedUserViewportRef.current;
-    const el = scrollRef.current;
-    if (!anchor || !el || pinnedUserMessageRef.current !== anchor.id) return;
-    const row = document.getElementById(messageDomId(anchor.id));
-    if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset;
-  }, [messages, historyStart, historyEnd, artifactChatId]);
+  }, []);
   const hasFocusMessage = Boolean(focusMessageId && messages.some(message => message.id === focusMessageId));
   function revealHistory(direction: "earlier" | "later") {
     const el = scrollRef.current;
@@ -552,7 +535,6 @@ export function ChatStream({
     const end = direction === "later" ? Math.min(messages.length, historyEnd + CHAT_HISTORY_PAGE_SIZE) : historyEnd;
     if (start === end) return;
     stickToBottomRef.current = false;
-    clearUserPin();
     setHistoryWindow({ scope: artifactChatId, firstId: messages[start].id, lastId: historyWindowLastId(messages, end) });
   }
 
@@ -576,8 +558,6 @@ export function ChatStream({
       pendingJumpRef.current = null;
       stickToBottomRef.current = true;
       scrollingToBottomRef.current = false;
-      clearUserPin();
-      pinnedUserMessageRef.current = appendedUser.id;
     }
 
     if (messages.length === 0) {
@@ -589,18 +569,9 @@ export function ChatStream({
       return;
     }
 
-    const responding = Boolean(last && last.role !== "user" && (last.busy || last.streaming));
-    if (contentChanged && last?.role === "user" && stickToBottomRef.current) pinnedUserMessageRef.current = last.id;
-    else if (!responding && last?.role !== "user") clearUserPin();
-    const pinnedId = pinnedUserMessageRef.current;
-    const pinnedActive = Boolean(pinnedId && (last?.role === "user" || responding));
-
+    // Follow a new turn until the reader scrolls away. A prompt pinned at the
+    // top used to hide both a growing answer and the way back to the end.
     if (!stickToBottomRef.current) {
-      if (pinnedActive) {
-        // 고정된 말풍선 아래로 답이 자라는 동안은 "새 내용" 표시를 띄우지 않는다 — 보고 있는 그 자리다.
-        setHasNewContent(false);
-        return;
-      }
       if (contentChanged) setHasNewContent(true);
       return;
     }
@@ -608,18 +579,7 @@ export function ChatStream({
     setAwayFromBottom(false);
     setHasNewContent(false);
     const handle = window.requestAnimationFrame(() => {
-      const pinned = pinnedActive && pinnedId ? document.getElementById(messageDomId(pinnedId)) : null;
-      if (pinned) {
-        el.style.overflowAnchor = "none";
-        el.scrollTop += pinned.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
-        // The initial scroll can clamp at the bottom while the answer is empty.
-        // Retain the position actually reached, rather than chasing the requested 12px.
-        pinnedUserViewportRef.current = { id: pinnedId!, offset: pinned.getBoundingClientRect().top - el.getBoundingClientRect().top };
-        // 이 뒤로는 바닥을 따라가지 않는다: 답이 자라도 내 메시지가 그 자리에 남는다.
-        stickToBottomRef.current = false;
-        return;
-      }
-      el.scrollTop = el.scrollHeight;
+      if (stickToBottomRef.current && scrollRef.current === el) el.scrollTop = el.scrollHeight;
     });
     return () => window.cancelAnimationFrame(handle);
   }, [messages.length, scrollSignal, historyStart, historyEnd]);
@@ -641,33 +601,24 @@ export function ChatStream({
     const overflow = el.scrollHeight - el.clientHeight > 96;
     setHasOverflow(overflow);
     const atBottom = !hasLaterHistory && distanceFromBottom < 96;
-    if (pinnedUserViewportRef.current) {
-      // A programmatic pin that clamped at the bottom is still a pin. Only
-      // an actual user gesture, explicit navigation, or terminal reply releases it.
-      stickToBottomRef.current = false;
-      setAwayFromBottom(false);
-      return;
-    }
     if (scrollingToBottomRef.current && !atBottom) return;
     scrollingToBottomRef.current = false;
     stickToBottomRef.current = atBottom;
-    if (atBottom) clearUserPin();
-    setAwayFromBottom(!atBottom && !pinnedUserMessageRef.current);
-    if (atBottom) setHasNewContent(false);
-  }
-
-  function cancelProgrammaticScroll(event: { type: string; target: EventTarget | null }) {
-    // A wheel/touch/pointer gesture during smooth scrolling is an explicit
-    // user takeover. Let the following scroll event recompute stickiness;
-    // otherwise scrollingToBottomRef can stay true forever after interruption.
-    scrollingToBottomRef.current = false;
-    if (event.type === "pointerdown" && event.target instanceof Element
-      && event.target.closest("button,a,input,textarea,select")) return;
-    stickToBottomRef.current = false;
-    clearUserPin();
+    setAwayFromBottom(!atBottom);
+    if (atBottom) {
+      setHasNewContent(false);
+      if (scopedWindow && historyEnd - historyStart <= CHAT_HISTORY_PAGE_SIZE) setHistoryWindow(null);
+      return;
+    }
+    // Freeze the page only after actual movement. A click or a wheel at the
+    // bottom must not pin the page or add a history row above the messages.
     if (visibleMessages.length) setHistoryWindow(current => current?.scope === artifactChatId ? current : {
       scope: artifactChatId, firstId: visibleMessages[0].id, lastId: historyWindowLastId(messages, historyEnd),
     });
+  }
+
+  function cancelProgrammaticScroll() {
+    scrollingToBottomRef.current = false;
   }
 
   // 아웃라인 레일 입력 — 사용자 프롬프트는 스트리밍으로 변하지 않으므로, 내용이
@@ -693,7 +644,6 @@ export function ChatStream({
     historyAnchorRef.current = null;
     stickToBottomRef.current = true;
     scrollingToBottomRef.current = !reduceMotion;
-    clearUserPin();
     setHasNewContent(false);
     setAwayFromBottom(false);
     window.requestAnimationFrame(() => {
@@ -707,6 +657,11 @@ export function ChatStream({
     const el = scrollRef.current;
     if (!el) return;
     const sync = () => {
+      // A growing draft reduces the viewport without generating a scroll.
+      // Keep a following reader at the end, but leave explicit history alone.
+      if (stickToBottomRef.current && !scrollingToBottomRef.current && !hasLaterHistory) {
+        el.scrollTop = el.scrollHeight;
+      }
       const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
       const overflow = el.scrollHeight - el.clientHeight > 96;
       setHasOverflow((current) => current === overflow ? current : overflow);
@@ -715,6 +670,7 @@ export function ChatStream({
         setHasNewContent((current) => current ? false : current);
         return;
       }
+      if (scrollingToBottomRef.current) return;
       const away = distanceFromBottom >= 96;
       setAwayFromBottom((current) => current === away ? current : away);
     };
@@ -722,12 +678,12 @@ export function ChatStream({
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
     observer?.observe(el);
     if (el.firstElementChild) observer?.observe(el.firstElementChild);
+    const rows = el.querySelectorAll("[data-chat-message-id]");
+    const tail = rows[rows.length - 1];
+    if (tail) observer?.observe(tail);
     return () => observer?.disconnect();
-  // The observer itself sees message-height changes. Recreating it for every
-  // streamed token retained a burst of callbacks and caused avoidable renderer
-  // churn during long answers; only a row-count change can replace the first
-  // observed child.
-  }, [historyStart, historyEnd]);
+  // Observe new tail nodes without rebuilding the observer for every token.
+  }, [historyStart, historyEnd, last?.id, hasLaterHistory]);
 
   return (
     <WorkspaceRootContext.Provider value={workspaceRoot}>
@@ -739,6 +695,7 @@ export function ChatStream({
         minWidth: 0,
         position: "relative",
         display: "flex",
+        flexDirection: "column",
       }}
     >
       <ChatOutlineRail key={artifactChatId ?? "new-chat"} prompts={outlinePrompts} onJump={jumpToPrompt} />
@@ -758,7 +715,7 @@ export function ChatStream({
           overflowX: "hidden",
           padding: messages.length === 0
             ? "var(--chat-stream-empty-padding, 20px 28px)"
-            : "var(--chat-stream-padding, 24px 32px)",
+            : "var(--chat-stream-padding, 24px 8px)",
           background: "var(--paper)",
           display: "flex",
           flexDirection: "column",
@@ -792,6 +749,7 @@ export function ChatStream({
             style={{ marginTop: messageGap(messages[historyStart + index - 1], m) }}
           >
             <Bubble
+              latest={m === last}
               message={m}
               agentName={agentName}
               agentAppearance={agentAppearance}
@@ -838,6 +796,17 @@ export function ChatStream({
       </span>
 
       <style jsx global>{`
+        .agentlas-earlier-text {
+          color: var(--muted-deep);
+          font-size: 13px;
+          margin-bottom: 8px;
+        }
+        .agentlas-earlier-text > summary {
+          cursor: pointer;
+          width: fit-content;
+          padding-block: 5px;
+        }
+        .agentlas-earlier-text > summary:hover { color: var(--ink); }
         [data-chat-history] {
           align-self: center;
           border: 1px solid var(--paper-edge);
@@ -966,33 +935,6 @@ export function ChatStream({
           text-overflow: ellipsis;
           white-space: nowrap;
         }
-        .agentlas-chat-latest-button {
-          position: absolute;
-          z-index: 4;
-          /* Bottom-right corner, not the middle: in a narrow pane a long message fills the width, and a button in the middle sat on its text. */
-          right: 14px;
-          bottom: 10px;
-          display: grid;
-          place-items: center;
-          align-items: center;
-          width: 34px;
-          height: 34px;
-          padding: 0;
-          border: 1px solid var(--paper-edge);
-          border-radius: 50%;
-          background: var(--paper-raised, var(--paper));
-          box-shadow: var(--shadow-2);
-          color: var(--ink);
-          cursor: pointer;
-        }
-        .agentlas-chat-latest-button:hover {
-          border-color: color-mix(in srgb, var(--accent) 36%, var(--paper-edge));
-          color: var(--accent-strong, var(--accent));
-        }
-        .agentlas-chat-latest-button:focus-visible {
-          outline: 2px solid var(--accent);
-          outline-offset: 2px;
-        }
         .agentlas-chat-copy-button {
           display: inline-flex;
           align-items: center;
@@ -1014,7 +956,7 @@ export function ChatStream({
           background: var(--fill-1);
           color: var(--ink);
         }
-        /* 메시지 하단 액션(복사/읽어주기) — 영상처럼 호버/포커스 시에만 드러난다. "소스"는 맨 앞에서 늘 보인다. */
+        /* */
         .agentlas-msg-actions > * {
           opacity: 0;
           transition: opacity 130ms ease;
@@ -1070,7 +1012,7 @@ export function ChatStream({
         @media (max-width: 640px) {
           .agentlas-chat-stream {
             --chat-stream-empty-padding: 16px;
-            --chat-stream-padding: 18px 16px 24px;
+            --chat-stream-padding: 18px 8px 24px;
           }
           .agentlas-chat-empty {
             padding: 12px 0 18px;
@@ -1089,17 +1031,11 @@ export function ChatStream({
           .agentlas-chat-empty-group:last-child:nth-child(odd) {
             grid-column: auto;
           }
-          .agentlas-chat-latest-button {
-            bottom: 10px;
-          }
         }
         @media (prefers-reduced-motion: reduce) {
           .agentlas-chat-streaming-cursor {
             animation: none;
             opacity: 0.55;
-          }
-          .agentlas-chat-latest-button {
-            scroll-behavior: auto;
           }
           .agentlas-chat-copy-button {
             transition: none;
@@ -1129,7 +1065,7 @@ function EmptyChatState({
   const sections = useMemo(() => {
     if (!directory) return [];
     // ★목록 하나가 비어 있다고 작업 화면 전체가 죽으면 안 된다.
-    // 실측(, 실렌더 검증): 로스터가 null 인 상태에서
+    // 실측(2026-08-08, 실렌더 검증): 로스터가 null 인 상태에서
     // `directory.agents.filter` 가 던져 ErrorBoundary 가 채팅을 통째로 대체했다
     // ("One이 화면을 바로잡고 있습니다"). 부분 실패는 그 부분만 비운다.
     const agents = Array.isArray(directory.agents) ? directory.agents : [];
@@ -1209,6 +1145,7 @@ function GeneratedMessageVideos({chatId,messageId,busy}:{chatId?:string;messageI
 
 // React.memo: props 동일 시 리렌더 스킵(스트리밍 중 무관 버블 재렌더 비용 제거). 표시명 유지.
 const Bubble = memo(function Bubble({
+  latest,
   message,
   agentName,
   agentAppearance,
@@ -1225,6 +1162,7 @@ const Bubble = memo(function Bubble({
   mediaBasePaths,
   turnFilesOverride,
 }: {
+  latest: boolean;
   message: StreamMessage;
   agentName: string;
   agentAppearance: AgentAppearance | null;
@@ -1311,8 +1249,8 @@ const Bubble = memo(function Bubble({
       return null;
     }
     return (
-      <div data-chat-user-message="true" style={{ alignSelf: "flex-end", width: "fit-content", maxWidth: "75%", marginLeft: "auto" }}>
-        {/* media-carousel: pictures and videos as one swipeable strip, other files as cards (components/media). */}
+      <div data-chat-user-message="true" style={{ alignSelf: "flex-end", width: "fit-content", maxWidth: "100%", marginLeft: "auto" }}>
+        {/* media-carousel 2026-11-03: pictures and videos as one swipeable strip, other files as cards (components/media). */}
         <MessageAttachments files={message.chatFiles} imageUrls={message.imageDataUrls} locale={locale === "ko" ? "ko" : "en"} onOpenFile={onOpenChatFile} />
         {message.text && (
           <div
@@ -1330,6 +1268,7 @@ const Bubble = memo(function Bubble({
             {displayMessageReply(message.text, locale)}
           </div>
         )}
+        {message.restoreFollowup && <WorkFollowupStatus ko={locale === "ko"} restore={message.restoreFollowup} />}
         {/* Main's state of a send that is not delivered yet (R3 rule 1): one line under the bubble, never guessed from the words. */}
         {(message.ownerInputState === "waiting" || message.ownerInputState === "starting" || message.ownerInputState === "held" || message.ownerInputState === "uncertain") && (
           <p role="status" data-owner-input-state={message.ownerInputState} style={{ margin: "3px 2px 0", textAlign: "right", color: "var(--muted-deep)", fontSize: 11.5 }}>
@@ -1344,7 +1283,6 @@ const Bubble = memo(function Bubble({
     if (isReceiptRowId(message.id)) return <ReceiptRowCard row={message} chatId={artifactChatId} />;
     if (normalizeChatHostNotice(message.role, message.hostNotice)) {
       const notice = <HostContinuationNotice text={message.text} locale={locale === "ko" ? "ko" : "en"} notice={message.hostNotice} chatId={artifactChatId} />;
-      // 자동화 보고 = 원장이 센 행동 요약 + 로고, 원문은 펼침 안에.
       return message.hostNotice?.purpose === "automation-report"
         ? <AutomationReportSummary runId={message.hostNotice.runId} text={message.text} locale={locale === "ko" ? "ko" : "en"} fallback={notice} />
         : notice;
@@ -1412,10 +1350,15 @@ const Bubble = memo(function Bubble({
   )));
   const live = showWorkActivity && message.busy && !hasInlineUi && !message.continuation && !message.continuationFrozen
     ? liveWorkText(interleaved, message.text, displayText) : null;
-  const progress = split?.progress ?? live?.progress;
-  // Keep the original layout if no reliable fold exists. Rewritten prose cannot use stream offsets.
+  // Use trusted offsets first. A partial preview never changes saved or copied text.
+  const preview = latest && message.busy && message.streaming && message.runId && workActivities.length === 1
+    && !interleaved && !live && !split && message.answerStart == null && !hasInlineUi
+    && !message.continuation && !message.continuationFrozen && displayText.trim() === message.text.trim()
+    && (showWorkActivity || !message.steps?.some(step => step.tool))
+    ? workLivePreview(displayText) : null;
+  const progress = split?.progress ?? live?.progress ?? (showWorkActivity ? preview?.earlier : undefined);
   const interleavedTurn = showWorkActivity && !progress && !hasInlineUi && displayText === message.text ? interleaved : null;
-  const bodyText = live?.current ?? (interleavedTurn ? interleavedTurn.tail : actionText);
+  const bodyText = live ? previewStrong(live.current) : preview?.recent ?? (interleavedTurn ? interleavedTurn.tail : actionText);
   const markdownTextProps = { onOpenArtifact, onOpenMedia, onOpenLinkedFile, mediaBasePaths };
   return (
     <div className="agentlas-chat-turn" data-work-run-unbound={message.unboundRun ? "true" : undefined} style={{ display: "flex", gap: 0, alignSelf: "stretch", width: "100%", maxWidth: "var(--chat-turn-max-width, 740px)", minWidth: 0 }}>
@@ -1435,6 +1378,10 @@ const Bubble = memo(function Bubble({
         {interleavedTurn && (() => {
           const { runId, state } = workActivities[0]!;
           const lastWork = interleavedTurn.parts.map((part) => part.kind).lastIndexOf("work");
+          // Keep the latest screen beside its own step when a later text segment
+          // starts a new group. Only the final group owns the turn's artifacts.
+          const lastScreen = interleavedTurn.parts.map(part =>
+            part.kind === "work" && !!latestScreenAction(part.items)).lastIndexOf(true);
           return (
             <div data-turn-interleaved="true">
               <TurnPlanCard entries={state.plan?.entries ?? []} active={Boolean(message.busy)} locale={locale === "ko" ? "ko" : "en"} />
@@ -1448,6 +1395,7 @@ const Bubble = memo(function Bubble({
                   state={groupState(state, part.items, { first: index === 0, last: index === lastWork })}
                   showPlan={false}
                   artifactScope={artifactChatId && index === lastWork ? { chatId: artifactChatId, runId } : undefined}
+                  screenScope={artifactChatId && index === lastScreen && !message.failure ? { chatId: artifactChatId, runId } : null}
                   busy={Boolean(message.busy && index === lastWork)}
                   startedAt={message.startedAt ?? null}
                   locale={locale === "ko" ? "ko" : "en"}
@@ -1523,9 +1471,15 @@ const Bubble = memo(function Bubble({
             {message.streaming && <BlinkingCursor />}
           </div>
         )}
+        {!showWorkActivity && preview && (
+          <details key={message.runId} className="agentlas-earlier-text">
+            <summary>{locale === "ko" ? "앞부분" : "Earlier text"}</summary>
+            <Markdown text={preview.earlier} messageId={message.id + ":earlier"} {...markdownTextProps} />
+          </details>
+        )}
         {!showWorkActivity && !hasInlineUi && (
           <SingleRunBody
-            message={displayMessage}
+            message={preview ? { ...displayMessage, text: preview.recent } : displayMessage}
             onOpenArtifact={onOpenArtifact}
             onOpenMedia={onOpenMedia}
             onOpenLinkedFile={onOpenLinkedFile}
@@ -1957,7 +1911,7 @@ function buildToolGroups(
 }
 
 /** A Finance turn that ended in its own result card (finance.present): the answer is what the model wrote after its last tool call.
- *  Sentences written while it was still looking things up ("Checking whether…") are not the answer. */
+ */
 export function financePresentAnswerText(text: string, steps: readonly StreamStep[] | undefined): string {
   const tools = (steps ?? []).filter((step) => step.tool);
   if (!tools.some((step) => /"finance\.present"/.test(step.args ?? ""))) return text;
@@ -2373,7 +2327,7 @@ function runStatusPhrase(
 ): string {
   if (!thinking) return "";
   /*
-   * ★모델이 남긴 추론 요약이 있으면 그것을 보여준다(, One 과 같은 규칙).
+   * ★모델이 남긴 추론 요약이 있으면 그것을 보여준다(2026-09-04, One 과 같은 규칙).
    *
    * 예전에는 경과 시간으로 도는 상투구("생각 중…")만 보여주고 추론 텍스트는 통째로
    * 버렸다. 같은 순간 One 은 모델이 쓴 한 줄("Planning applypatch creation")을 그대로
@@ -2422,6 +2376,21 @@ function isInternalRuntimeStatus(text: string): boolean {
 // time. Weak keys release old conversations; validate values too because older
 // transcript callers can update a message object in place.
 const assistantTextCache = new WeakMap<StreamMessage, { source: string; streaming: boolean; text: string }>();
+/** Use the current conversation's completed prose. Never copy a partial turn,
+ * a recovery notice, or the serialized payload of an interactive card. */
+export function lastWorkAnswer(messages: readonly StreamMessage[], locale: string) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "agent" || m.busy || m.streaming || m.failure || m.hostNotice ||
+        m.recoveryForRunId || m.continuationFrozen || m.unboundRun ||
+        m.activityState?.terminalStatus === "failed" || m.activityState?.terminalStatus === "cancelled") continue;
+    const final = completedAnswer(m, m.text);
+    const text = final ? userFacingAssistantText(final.answer) : userFacingAssistantMessageText(m);
+    if (text.trim()) return hasIntellectUiFence(text) ? undefined : displayMessageReply(text, locale);
+  }
+  return undefined;
+}
+
 function answerForActions(message: StreamMessage): string {
   const text = userFacingAssistantMessageText(message);
   if (!message.answerStart || hasIntellectUiFence(text)) return text;
@@ -2467,12 +2436,12 @@ function projectAssistantProse(text: string, streaming: boolean): string {
   // Local filesystem layout is implementation detail. Preserve useful link
   // labels and filenames without revealing account names or absolute paths.
   //
-  // ★단, 마크다운 이미지 참조(![alt](/abs/path.png))는 통째로 보존한다(
+  // ★단, 마크다운 이미지 참조(![alt](/abs/path.png))는 통째로 보존한다(2026-08-18
   // 캡처 정본 사고): 이 치환이 ![screen](/Users/…/x.png) 을 "!screen" 으로 바꿔
   // 채팅의 캡처가 항상 깨졌다. 이미지 src는 텍스트로 노출되는 경로가 아니라
   // <img> 로만 쓰이므로, 경로 축약은 이미지 밖 텍스트에만 적용한다.
   //
-  // ★디렉터리 이름의 공백(macOS `Application Support`)을 지나야 한다(프로덕션 1.2.0 실측):
+  // ★디렉터리 이름의 공백(macOS `Application Support`)을 지나야 한다(프로덕션 1.2.0 실측 2026-09-13):
   // 낱말 경계에서 끊으면 "/Users/x/Library/Application" 까지만 축약돼 "Application Support/…/a.pdf" 가
   // 남았다. Work 가 새 프로젝트에 쓰는 기본 폴더가 바로 그 자리라 모든 새 사용자의 답변에 보였다.
   // 규칙: 슬래시로 끝나는 디렉터리 조각에만 한 칸 공백을 허용하고, 마지막 파일 이름 조각에는 허용하지 않는다.
@@ -3078,7 +3047,7 @@ const ChatOutlineRail = memo(function ChatOutlineRail({
 /**
  * 실행 폴더 — 도구 행의 경로를 상대경로로 줄이는 데만 쓴다.
  *
- * ★실렌더 검증에서 잡힌 것: `stripCwdPrefix` 는 게이트에서 단독으로
+ * ★실렌더 검증(2026-08-08)에서 잡힌 것: `stripCwdPrefix` 는 게이트에서 단독으로
  * 통과했는데, 정작 렌더러가 cwd 를 안 넘겨서 화면에는 절대경로가 그대로 나왔다.
  * 순수 함수 테스트만으로는 "호출부가 인자를 안 준다"를 못 잡는다.
  */

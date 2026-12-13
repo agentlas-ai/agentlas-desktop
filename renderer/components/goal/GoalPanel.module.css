@@ -1,7 +1,11 @@
 /* Goal panel (right-panel "목표" tab). Typographic hierarchy and hairlines only; existing tokens, no new palette. */
 
-.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 2px 16px; color: var(--ink-soft); font-size: 13px; line-height: 1.45; min-width: 0; }
-.empty { margin: 0; min-height: 38px; display: flex; align-items: center; padding: 0 2px; color: var(--muted); font-size: 13px; }
+.panel {
+  /* Keep small labels legible on both themes without changing the app palette. */
+  --muted: color-mix(in srgb, var(--ink-soft) 90%, var(--paper));
+  --muted-deep: var(--ink-soft);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 2px 16px; color: var(--ink-soft); font-size: 13px; line-height: 1.45; min-width: 0; }
+.empty { margin: 0; min-height: 38px; display: flex; align-items: center; padding: 0 2px; color: var(--ink-soft); font-size: 13px; }
 
 .header { display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px 2px; border-bottom: 1px solid var(--paper-3, var(--paper-edge)); flex-wrap: wrap; }
 .header strong { color: var(--ink); font-size: 13px; font-weight: 640; }
@@ -35,6 +39,19 @@
 .details { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .detail { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.45; }
 .detail dt { color: var(--muted); }
+.conditions {
+  display: inline-flex; align-items: center; justify-self: start; gap: 5px; min-height: 26px;
+  font: inherit; font-size: 12px; font-weight: 550; cursor: pointer; padding: 0;
+  color: var(--muted-deep); background: none; border: 0; border-radius: 4px;
+}
+.conditions:hover { color: var(--ink); }
+.conditions:focus-visible { outline: 2px solid var(--focus, var(--ink)); outline-offset: 2px; }
+.conditions[aria-expanded="true"] svg { transform: rotate(180deg); }
+.conditionList {
+  display: grid; gap: 6px; margin: 0; padding-inline-start: 17px; min-width: 0;
+  color: var(--ink-soft); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.conditionList li:only-child { list-style: none; margin-inline-start: -17px; }
 .detail dd { margin: 0; color: var(--muted-deep); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .detail dd time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .detail[data-goal-detail="blocked"] dd { color: var(--danger, var(--accent)); white-space: normal; }

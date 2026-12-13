@@ -4,6 +4,8 @@
 // 5분 메모리 캐시 — detect/picker가 자주 호출해도 네트워크는 가끔만.
 import { apiKeyPresenceHint, getCredentialStateRevision, readApiKey } from "../secrets/vault";
 import { DEFAULT_CUSTOM_BASE_URL, readCustomBaseUrl } from "./custom-base-url";
+import { isApiGatewayBackend, type ApiGatewayBackend } from "../../shared/api-gateways";
+import { fetchGatewayCatalog, fetchOpenRouterCatalog, type GatewayModel, type GatewayModelWire } from "./gateway-catalog";
 import {
   BYOK_BACKENDS_ALL,
   BYOK_MODELS,
@@ -22,6 +24,7 @@ export interface ByokModelDiscovery {
   models: ModelOption[];
   /** Only provider-confirmed conversational models; opaque /models IDs are display inventory. */
   chatModels: string[];
+  gatewayModels?: GatewayModel[];
   status: "ok" | "failed" | "unsupported";
   reason?: string;
   stale: boolean;
@@ -57,7 +60,6 @@ const OPENAI_COMPAT_BASE_URL: Partial<Record<ByokBackend, string>> = {
   deepseek: "https://api.deepseek.com",
   minimax: "https://api.minimax.io/v1",
   xai: "https://api.x.ai/v1",
-  openrouter: "https://openrouter.ai/api/v1",
 };
 
 function isByok(backend: string): backend is ByokBackend {
@@ -189,7 +191,8 @@ function sameIdentity(a: ReturnType<typeof discoveryIdentity>, b: ReturnType<typ
 }
 
 function cloneDiscovery(value: ByokModelDiscovery): ByokModelDiscovery {
-  return { ...value, models: value.models.map(model => ({ ...model })), chatModels: [...value.chatModels] };
+  return { ...value, models: value.models.map(model => ({ ...model })), chatModels: [...value.chatModels],
+    ...(value.gatewayModels ? { gatewayModels: value.gatewayModels.map(model => ({ ...model })) } : {}) };
 }
 
 /** Local cache identity, checked before detect/picker reuse; never contains credential material. */
@@ -215,9 +218,11 @@ async function discoverByokModels(backend: ByokBackend, now: number): Promise<By
   const previous = hit && sameIdentity(hit, identity) ? hit : undefined;
   if (previous && now - previous.at < TTL_MS) return cloneDiscovery(previous);
   const generation = cacheGeneration;
-  const result = (status: ByokModelDiscovery["status"], reason: string | undefined, models: ModelOption[] = [], stale = false): ByokModelDiscovery => {
+  const result = (status: ByokModelDiscovery["status"], reason: string | undefined, models: ModelOption[] = [], stale = false, gatewayModels?: GatewayModel[]): ByokModelDiscovery => {
     const value: ByokModelDiscovery = { ...publicIdentity(identity), status, reason, models, stale, at: now,
-      chatModels: backend === "anthropic" || backend === "google" ? models.map(model => model.id) : [] };
+      chatModels: backend === "anthropic" || backend === "google" ? models.map(model => model.id)
+        : gatewayModels?.filter(model => model.tools).map(model => model.id) ?? [],
+      ...(gatewayModels ? { gatewayModels } : {}) };
     // A key/endpoint change during an in-flight request must not return or cache old inventory.
     const current = discoveryIdentity(backend);
     if (current.endpointReadFailed) return endpointReadFailure(current, now);
@@ -228,8 +233,11 @@ async function discoverByokModels(backend: ByokBackend, now: number): Promise<By
     return cloneDiscovery(value);
   };
   const failed = (reason: string): ByokModelDiscovery => {
-    const retained = previous && sameIdentity(previous, identity) ? previous.models : [];
-    return result("failed", reason, retained, retained.length > 0);
+    const authDenied = (isApiGatewayBackend(backend) || backend === "openrouter")
+      && (/^http:40[123]$/.test(reason) || reason === "management-key");
+    const prior = authDenied ? undefined : previous;
+    const retained = prior?.models ?? [];
+    return result("failed", reason, retained, retained.length > 0, prior?.gatewayModels);
   };
   const failure = keychainFailures.get(backend);
   if (failure && failure.revision === identity.credentialRevision && now < failure.until) return failed("keychain_unavailable");
@@ -249,12 +257,14 @@ async function discoverByokModels(backend: ByokBackend, now: number): Promise<By
     if (afterRead.customEndpoint !== identity.customEndpoint) return failed("identity-changed");
     identity = afterRead;
     if (!key) return result("unsupported", "missing-key");
-    const rows = backend === "anthropic" ? await fetchAnthropic(key)
+    const gatewayModels = backend === "openrouter" ? await fetchOpenRouterCatalog(key, fetchJsonWithTimeout)
+      : isApiGatewayBackend(backend) ? await fetchGatewayCatalog(backend, key, fetchJsonWithTimeout) : undefined;
+    const rows = gatewayModels ?? (backend === "anthropic" ? await fetchAnthropic(key)
       : backend === "google" ? await fetchGoogle(key)
-      : await fetchOpenAICompatible(backend === "custom" ? identity.customEndpoint! : OPENAI_COMPAT_BASE_URL[backend] ?? "", key);
+      : await fetchOpenAICompatible(backend === "custom" ? identity.customEndpoint! : OPENAI_COMPAT_BASE_URL[backend] ?? "", key));
     const models = [...new Map(rows.filter(row => typeof row?.id === "string" && row.id.trim())
       .map(row => [row.id.trim(), { id: row.id.trim(), label: typeof row.label === "string" && row.label.trim() ? row.label.trim() : row.id.trim() }])).values()];
-    return result("ok", models.length ? undefined : "empty-inventory", models);
+    return result("ok", models.length ? undefined : "empty-inventory", models, false, gatewayModels);
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? (err as { code?: unknown }).code : undefined;
     if (!keyRead && code === "keychain_unavailable") {
@@ -270,7 +280,7 @@ async function discoverByokModels(backend: ByokBackend, now: number): Promise<By
     }
     // Provider errors can contain credentials or endpoint details; expose only bounded machine reasons.
     const message = err instanceof Error ? err.message : "";
-    const reason = /^(http:\d{3}|invalid-response|pagination-invalid|pagination-limit|invalid-endpoint)$/.test(message)
+    const reason = /^(http:\d{3}|invalid-response|pagination-invalid|pagination-limit|invalid-endpoint|management-key)$/.test(message)
       ? message : keyRead ? "discovery-failed" : "credential-read-failed";
     console.warn(`[providers] ${backend} discovery: ${reason}; manual model selection remains available`);
     return failed(reason);
@@ -292,6 +302,11 @@ export async function fetchByokModelDiscovery(backend: ByokBackend, now: number)
 /** Public picker contract stays an array. Discovery status and identity remain internal. */
 export async function fetchByokModels(backend: ByokBackend, now: number): Promise<ModelOption[]> {
   return (await fetchByokModelDiscovery(backend, now)).models;
+}
+
+export async function gatewayModelWire(backend: ApiGatewayBackend, model: string): Promise<GatewayModelWire | null> {
+  const inventory = await fetchByokModelDiscovery(backend, Date.now());
+  return inventory.gatewayModels?.find((row) => row.id === model)?.wire ?? null;
 }
 
 /**

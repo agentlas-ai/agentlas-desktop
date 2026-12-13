@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.31 — 2026-12-13
+
+- Connect API providers independently and choose models by name, ID, and provider. The dashboard shows Antigravity usage, available Grok reset information, and a compact More control.
+- The dashboard opens frequently used connectors directly and shows verified connection status. Claude Code and Codex show the active account, with account switching from the dashboard.
+- Work keeps photos and attachments with the first message, improves slash command handling and model selection, and follows the latest activity in the active pane. Browser and mobile task views retain their own progress and results.
+- Improves macOS update recovery after a Gatekeeper assessment times out.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.30 — 2026-12-12
 
 - A task sent from your phone that stops at a website sign-in on the desktop now ends on the phone with the site named, instead of staying "running".

@@ -36,7 +36,7 @@ import type {
 } from "../shared/types";
 import type { PluginBuilderProgressEvent } from "../shared/plugin-builder";
 import type { OneVaultWindowBridge } from "../shared/one-vault";
-import type { ConnectableRuntime, RuntimeConnectSnapshot } from "../shared/runtime-connect";
+import type { ConnectableRuntime, PublicRuntimeConnectSnapshot, RendererRuntimeAccountIpc, RuntimeConnectSnapshot } from "../shared/runtime-connect";
 import type {
   SiteActivityEvent,
   SiteAgentAppPublishBackendRequest,
@@ -117,6 +117,32 @@ contextBridge.exposeInMainWorld("agentlasSystemPermissions", {
     const listener = (_event: unknown, value: import("../shared/os-permissions").SystemPermissionSnapshot) => callback(value);
     ipcRenderer.on("systemPermission:changed", listener);
     return () => ipcRenderer.removeListener("systemPermission:changed", listener);
+  },
+});
+
+// Keep the lookup key private to this one call. A late write reply cannot
+// cause a second handoff, and a missing receipt never triggers another write.
+contextBridge.exposeInMainWorld("agentlasWorkStart", {
+  create: async (projectId: string | null) => {
+    const key = crypto.randomUUID();
+    async function invoke(channel: string) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          ipcRenderer.invoke(channel, key, projectId),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Work start timeout")), 15_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    try {
+      return await invoke("chats:createWorkStart");
+    } catch {
+      return invoke("chats:readWorkStart").catch(() => null);
+    }
   },
 });
 
@@ -533,12 +559,12 @@ const api: AgentlasIpc = {
     connectStart: (kind: ConnectableRuntime) => ipcRenderer.invoke("runtime:connectStart", kind),
     connectCancel: (kind: ConnectableRuntime) => ipcRenderer.invoke("runtime:connectCancel", kind),
     connectGet: (kind: ConnectableRuntime) => ipcRenderer.invoke("runtime:connectGet", kind),
-    onConnectEvent: (handler: (snapshot: RuntimeConnectSnapshot) => void) => {
-      const listener = (_event: unknown, snapshot: RuntimeConnectSnapshot) => handler(snapshot);
+    onConnectEvent: (handler: (snapshot: PublicRuntimeConnectSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: PublicRuntimeConnectSnapshot) => handler(snapshot);
       ipcRenderer.on("runtime:connectEvent", listener);
       return () => ipcRenderer.removeListener("runtime:connectEvent", listener);
     },
-    listCommands: () => ipcRenderer.invoke("runtime:listCommands"),
+    listCommands: (scope?: { chatId?: string; projectId?: string }) => ipcRenderer.invoke("runtime:listCommands", scope),
     listModels: (sel) => ipcRenderer.invoke("runtime:listModels", sel),
     listRoleMembers: () => ipcRenderer.invoke("runtime:listRoleMembers"),
     setRoleMembers: (role, selections) =>
@@ -885,7 +911,7 @@ const api: AgentlasIpc = {
     listLogs: (limit?: number) => ipcRenderer.invoke("browser:listLogs", limit),
     captureLiveFrame: (preferredUrl?: string, viewport?: "desktop" | "phone") =>
       ipcRenderer.invoke("browser:captureLiveFrame", preferredUrl, viewport),
-    captureTaskFrame: (chatId: string) => ipcRenderer.invoke("browser:captureTaskFrame", chatId),
+    captureTaskFrame: (chatId: string, runId?: string) => ipcRenderer.invoke("browser:captureTaskFrame", chatId, runId),
     startLiveView: (preferredUrl: string, viewport?: "desktop" | "phone") =>
       ipcRenderer.invoke("browser:startLiveView", preferredUrl, viewport),
     stopLiveView: (sessionId: string) => ipcRenderer.invoke("browser:stopLiveView", sessionId),
@@ -905,6 +931,7 @@ const api: AgentlasIpc = {
   projects: {
     list: () => ipcRenderer.invoke("projects:list"),
     createFromWorkspace: (input) => ipcRenderer.invoke("projects:createFromWorkspace", input),
+    mentionFiles: (id: string) => ipcRenderer.invoke("projects:mentionFiles", id),
     get: (id: string) => ipcRenderer.invoke("projects:get", id),
     timeline: (id: string, limit?: number) => ipcRenderer.invoke("projects:timeline", id, limit),
     create: (input) => ipcRenderer.invoke("projects:create", input),
@@ -1753,6 +1780,30 @@ Object.assign(api, {
   },
 });
 
+// Provider login is an owner-window interaction. Keep it outside the App Control catalogue.
+const providerAccountRenderer: RendererRuntimeAccountIpc = {
+  accountIdentity: (kind, force) => ipcRenderer.invoke("runtime:accountIdentity", kind, force),
+  connectStart: (kind: ConnectableRuntime, options?: { switchAccount?: boolean }) => ipcRenderer.invoke(
+    options?.switchAccount ? "runtime:connectSwitchAccount" : "runtime:connectStart", kind,
+  ),
+  connectCancel: (kind: ConnectableRuntime, options?: { switchAccount?: boolean }) => ipcRenderer.invoke(
+    options?.switchAccount ? "runtime:cancelSwitchAccount" : "runtime:connectCancel", kind,
+  ),
+  onConnectEvent: (
+    handler: ((snapshot: PublicRuntimeConnectSnapshot) => void) | ((snapshot: RuntimeConnectSnapshot) => void),
+    options?: { switchAccount?: boolean },
+  ) => {
+    const channel = options?.switchAccount ? "runtime:accountSwitchEvent" : "runtime:connectEvent";
+    const listener = (_event: unknown, snapshot: RuntimeConnectSnapshot) => {
+      if (options?.switchAccount) (handler as (value: RuntimeConnectSnapshot) => void)(snapshot);
+      else handler(snapshot as PublicRuntimeConnectSnapshot);
+    };
+    ipcRenderer.on(channel, listener);
+    return () => ipcRenderer.removeListener(channel, listener);
+  },
+};
+Object.assign(api.runtime, providerAccountRenderer);
+
 // The sandbox cannot import a relative preload module. Keep this role projection
 // inline and retain the original full API for the existing Desktop renderer.
 const oneWindowRole = process.argv.includes("--agentlas-window-role=one");
@@ -1812,6 +1863,17 @@ contextBridge.exposeInMainWorld("agentlasFiles", {
     }
   },
 });
+contextBridge.exposeInMainWorld("agentlasGoogleConnections", {
+  read: () => ipcRenderer.invoke("googleConnections:read"),
+  start: (id: import("../shared/desktop-google-connections").DesktopGoogleConnectionId, refreshPicker?: boolean) =>
+    ipcRenderer.invoke("googleConnections:start", id, refreshPicker),
+  cancel: () => ipcRenderer.invoke("googleConnections:cancel"),
+  onChanged: (handler: () => void) => {
+    const wrapped = () => handler();
+    ipcRenderer.on("googleConnections:changed", wrapped);
+    return () => ipcRenderer.removeListener("googleConnections:changed", wrapped);
+  },
+} satisfies import("../shared/desktop-google-connections").DesktopGoogleConnectionsBridge);
 contextBridge.exposeInMainWorld("agentlasEvents", {
   on: (channel: string, handler: (event: McpInvocationEvent) => void) => {
     const wrapped = (_evt: Electron.IpcRendererEvent, payload: McpInvocationEvent) =>

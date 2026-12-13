@@ -574,7 +574,7 @@ export async function inspectMacInstalledAppTrust(input: {
       ),
     };
   }
-  const gatekeeper = await run("spctl", [
+  const assess = () => run("spctl", [
     "-a",
     "-t",
     "execute",
@@ -583,6 +583,11 @@ export async function inspectMacInstalledAppTrust(input: {
     "-vv",
     input.bundlePath,
   ]);
+  // One more assessment before blocking: the first one can run past the command timeout while macOS checks the notarization
+  // ticket (it took 7 s on an idle Mac) and a failed check holds that version until the app restarts. An accepted app passes the
+  // second, cached assessment at once; a rejected one is rejected twice.
+  let gatekeeper = await assess();
+  if (!gatekeeper.ok) gatekeeper = await assess();
   if (!gatekeeper.ok) {
     return { ok: false, diagnostic: updaterDiagnostic("source-gatekeeper") };
   }

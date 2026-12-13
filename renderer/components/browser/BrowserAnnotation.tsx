@@ -151,7 +151,7 @@ export function BrowserAnnotation({ target, documentKey, ko, onPrepareOverlay, o
   return <span className={styles.root}>
     <button ref={button} type="button" className={styles.button} disabled={!target || busy} aria-pressed={!!session}
       aria-label={ko ? "페이지 요소에 주석 달기" : "Annotate a page element"} title={ko ? "페이지 요소에 주석 달기" : "Annotate a page element"} onClick={() => void start()}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 3v16l4.5-4.5 3 6 3-1.5-3-6H18L4 3Z"/><path d="M17 3v6M14 6h6"/></svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 4.6a1.2 1.2 0 0 1 1.6-1.5l14.2 5.1a1.2 1.2 0 0 1 0 2.3l-6.6 2.1-2.2 6.8a1.2 1.2 0 0 1-2.3 0Z"/></svg>
     </button>
     {!open && notice && <span className={styles.notice} role="status">{notice}</span>}
     {open && selection && createPortal(<div ref={popover} role="dialog" aria-label={ko ? "선택한 요소에 주석 달기" : "Comment on selected element"}

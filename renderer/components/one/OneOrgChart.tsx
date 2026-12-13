@@ -10,6 +10,7 @@ import { OneBottomSheet } from "./OneBottomSheet";
 import { LoadingEstimate } from "@/components/LoadingEstimate";
 import { ipc } from "@/lib/ipc";
 import { useOnePersonaName } from "@/lib/one-persona-name";
+import { agentActivityTime } from "@/lib/agent-activity-time";
 import styles from "./OneOrgChart.module.css";
 import {
   IconApps,
@@ -46,23 +47,6 @@ function memberEntryAriaLabel(member: OneOrgMember, locale: string): string {
 
 function shouldOpenOneOrgRowFromKeyboard(key: string, eventOriginatesOnRow: boolean): boolean {
   return eventOriginatesOnRow && (key === "Enter" || key === " ");
-}
-
-function activityTimeLabel(member: OneOrgMember, locale: string): string {
-  if (!member.lastActivityAt) return sourceLabel(member.source, locale);
-  const date = new Date(member.lastActivityAt);
-  if (!Number.isFinite(date.getTime())) return sourceLabel(member.source, locale);
-  const now = new Date();
-  const sameDay = date.getFullYear() === now.getFullYear()
-    && date.getMonth() === now.getMonth()
-    && date.getDate() === now.getDate();
-  if (sameDay) return date.toLocaleTimeString(locale === "ko" ? "ko-KR" : "en-US", { hour: "numeric", minute: "2-digit" });
-  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
-  const wasYesterday = date.getFullYear() === yesterday.getFullYear()
-    && date.getMonth() === yesterday.getMonth()
-    && date.getDate() === yesterday.getDate();
-  if (wasYesterday) return locale === "ko" ? "어제" : "Yesterday";
-  return date.toLocaleDateString(locale === "ko" ? "ko-KR" : "en-US", { weekday: "short" });
 }
 
 function memberKind(member: OneOrgMember, installedAgents: InstalledAgent[], locale: string): string {
@@ -514,7 +498,7 @@ export function OneOrgChart({
               {member.unavailable && <span className={styles.unavailableReason} role="status">{locale === "ko" ? member.unavailable.reason.ko : member.unavailable.reason.en}</span>}
               <span className={styles.memberMeta}>{memberKind(member, installedAgents, locale)} · {sourceLabel(member.source, locale)}</span>
             </div>
-            <span className={styles.source}>{activityTimeLabel(member, locale)}</span>
+            <span className={styles.source}>{agentActivityTime(member.lastActivityAt, locale) || sourceLabel(member.source, locale)}</span>
             {member.unreadCount > 0 && <span className={styles.unreadDot} aria-hidden="true" title={locale === "ko" ? `읽지 않은 결과 ${member.unreadCount}개` : `${member.unreadCount} unread result${member.unreadCount === 1 ? "" : "s"}`} />}
             {member.statusKind === "failed" && member.unreadCount === 0 && (
               /*

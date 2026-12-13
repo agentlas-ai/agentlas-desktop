@@ -832,7 +832,7 @@ export interface MobileBridgeInvocationEventDto {
   text?: string;
   delta?: string;
   textLen?: number;
-  /** `register`: with the closed codes needs_registration / agent_no_folder / seat_archived / agent_archived, what the owner can do (register, reconnect, restore) and which agents; an older phone reads code and message only and ignores it. */
+  /** `register` (Agentlas 2.0 D6, O78): with the closed codes needs_registration / agent_no_folder / seat_archived / agent_archived, what the owner can do (register, reconnect, restore) and which agents; an older phone reads code and message only and ignores it. */
   /** kind "browser.frame" only: the phone's live browser card (electron/browser/live-card.ts). `image` is a JPEG data URL (at most 100 KB) or null with `reason`. */
   browserFrame?: MobileBridgeBrowserFrameDto;
   error?: { code: string; message: string; register?: { next: "register" | "reconnect" | "restore" | "none"; slugs: string[]; agentIds: string[] } };
@@ -881,6 +881,8 @@ export interface MobileBridgeRuntimeDto {
   model: string | null;
   effort: string | null;
   efforts: Array<{ id: string; label: string }>;
+  /** Missing entries inherit runtime efforts. An empty array explicitly disables them. */
+  modelEfforts?: Record<string, string[]>;
   availableModels: string[];
   longContextEnabled: boolean;
 }
@@ -909,7 +911,7 @@ export interface MobileBridgeAgentDto {
   kind: "agent" | "team";
   visibility: "visible" | "background" | "private";
   requiresSetup: boolean;
-  /** Agentlas 2.0 D6: registered on this computer (character, row, folder = usable). Present only when the computer enforces the rule; absent = unknown, the phone keeps its current behaviour. */
+  /** Agentlas 2.0 D6 (O78): registered on this computer (character, row, folder = usable). Present only when the computer enforces the rule; absent = unknown, the phone keeps its current behaviour. */
   registered?: boolean;
   /**
    * Whether Desktop would accept this agent as a project-pool member.
@@ -1050,7 +1052,7 @@ export interface MobileBridgeChatDto {
   /** The personal One's own conversation (one_supervisor_conversations binding); absent otherwise. */
   personalOneConversation?: true;
   /**
-   * A room the personal agent opened and runs (owner 2026-10-27). The owner
+   *
    * reads it and talks to the personal agent instead: an owner message into it is refused with error code
    * supervised_room_read_only. Approval and question answers still reach it. Absent otherwise and on older hosts.
    */
@@ -1170,9 +1172,11 @@ export interface MobileBridgeChatMessageDto {
     | { purpose: "automation-report"; runId: string; automationId: string };
   text: string;
   createdAt: string;
+  /** Assistant-only hint for grouping completed activity. Never used as a prompt binding. */
+  answerRunId?: string;
   /** Exact prompt-owning run from invoke_prompt_bound; absent on older Desktop builds. */
   runId?: string;
-  /** The id a phone sent with this message (its idempotency key), stored on the saved row; absent on older Desktop builds and on rows no phone sent. */
+  /** The id a phone sent with this message (its idempotency key), stored on the saved row; absent on older Desktop builds and on rows no phone sent (R3-I1). */
   clientIntentId?: string;
   /** Bounded references; bytes are fetched only for an exact chat/message binding. */
   images?: MobileBridgeChatImageDto[];
@@ -1696,7 +1700,7 @@ export interface MobileBridgeOneDecisionClarifyReceiptDto {
 
 /** A reconnect-safe, secret-free view of one live irreversible browser action. */
 /**
- * where a card was made, computed once by Desktop Main (runtime/approval-scope.ts) and only compared by the phone (mobile core/scope/approval_scope.dart).
+ * R2: where a card was made, computed once by Desktop Main (runtime/approval-scope.ts) and only compared by the phone (mobile core/scope/approval_scope.dart).
  * Ids of this Desktop's own store; any may be null. `chat: null` = the host's own object (it belongs to no conversation). Absent = an older Desktop.
  */
 export interface MobileBridgeScopeDto {
@@ -1714,7 +1718,7 @@ export interface MobileBridgeBrowserApprovalDto {
    * in that conversation's sheet; without this field no browser approval could be found there (2026-10-05).
    */
   chatId: string | null;
-  /** the stamp of the conversation that asked. */
+  /** R2: the stamp of the conversation that asked. */
   scope?: MobileBridgeScopeDto;
   site: string;
   actionType: string;
@@ -1741,7 +1745,7 @@ export interface MobileBridgeToolApprovalDto {
   /** 능력 클래스(execute|edit|delete|network|other) — "항상 허용"이 무엇을 여는지 카드가 말한다. */
   capability?: string;
   agentId?: string;
-  /** where this request was made; the phone draws it only in that conversation and returns the chat with its answer. */
+  /** R2: where this request was made; the phone draws it only in that conversation and returns the chat with its answer. */
   scope?: MobileBridgeScopeDto;
 }
 
@@ -2848,7 +2852,7 @@ function validateProjectAgentPool(params: Record<string, unknown>): string | nul
 function validateParams(method: MobileBridgeMethod, params: Record<string, unknown>): string | null {
   if (method === "notifications.register" || method === "notifications.unregister") return validateMobilePushParams(method, params);
   if (!isMobileBridgeJsonValue(params)) return "params must contain only bounded JSON values";
-  const media = splitMobileMediaParams(method, params); // media-carousel optional keys (shared/mobile-bridge-media.ts)
+  const media = splitMobileMediaParams(method, params); // media-carousel 2026-11-03 optional keys (shared/mobile-bridge-media.ts)
   if (media) return media.error ?? validateParams(method, media.rest);
   if (isMobileGoalControlMethod(method)) return validateMobileGoalControlParams(method, params);
   // One owns signature, exact nested DTO, current native origin and nonce checks.
@@ -3136,9 +3140,10 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return null;
     }
     case "composer.context":
+      if (hasOnlyKeys(params, ["projectId"]) && "projectId" in params) return requiredString(params, "projectId");
       return hasOnlyKeys(params, ["chatId"])
         ? requiredString(params, "chatId")
-        : "composer.context accepts only chatId";
+        : "composer.context requires one chat or project";
     case "one.phoneTool.pending":
       return hasOnlyKeys(params, ["runId"]) ? requiredString(params, "runId", 128) : "phone_tool_input_invalid";
     case "one.phoneTool.answer":

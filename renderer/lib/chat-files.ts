@@ -54,6 +54,17 @@ export function chatFilesBridge(): ChatFilesBridge | null {
   return bridge?.chatFiles ?? null;
 }
 
+/** Restore only the original immutable snapshot, never the current contents of a file on disk. */
+export async function recoverChatFiles(bridge: ChatFilesBridge, chatId: string, groupId: string, expected?: StoredChatFile[]): Promise<ChatFileSnapshotResult> {
+  const files = await bridge.listGroup({ chatId, groupId });
+  if (!files.length || files.some(file => file.chatId !== chatId || file.groupId !== groupId)
+      || (expected && (files.length !== expected.length || files.some((file, i) => {
+        const prior = expected[i];
+        return !prior || file.id !== prior.id || file.sha256 !== prior.sha256 || prior.chatId !== chatId || prior.groupId !== groupId;
+      })))) throw new Error("attachment_snapshot_unavailable");
+  return { groupId, files };
+}
+
 export function appendChatFileMarker(text: string, groupId: string): string {
   const trimmed = text.trimEnd();
   return `${trimmed}${trimmed ? "\n\n" : ""}<!-- agentlas-chat-files:${CHAT_FILE_MARKER_VERSION}:${groupId} -->`;

@@ -105,9 +105,10 @@ import { fireRunAlert, getRunAlerts, setRunAlerts, windowWatched } from "./run-a
 import { adviseCliRepair } from "./runtime/cli-repair-advisor";
 import { installCli, openCliLogin, updateCli, type InstallableCli, type ManageableCli } from "./runtime/install-cli";
 import { forgetRuntimeSignIn } from "./runtime/runtime-cooldown";
-import { defaultRuntimeConnector, probeAllRuntimeAuth, probeRuntimeAuthCached, setRuntimeConnectEmitter } from "./runtime/runtime-connect";
-import { CONNECTABLE_RUNTIMES, type ConnectableRuntime } from "../shared/runtime-connect";
+import { defaultRuntimeConnector, probeAllRuntimeAuth, probeRuntimeAuthCached, runtimeAccountIdentity, setRuntimeConnectEmitter } from "./runtime/runtime-connect";
+import { CONNECTABLE_RUNTIMES, isSwitchableRuntimeAccount, type ConnectableRuntime, type PublicRuntimeConnectSnapshot } from "../shared/runtime-connect";
 import { listRuntimeCommands } from "./runtime/commands";
+import { workRuntimeCommands } from "./runtime/work-runtime-commands";
 import { resolveInvocationRunId } from "./runtime/run-id";
 import {
   InvocationLifecycleRegistry,
@@ -329,7 +330,7 @@ import { currentUiLocale } from "./ui-locale";
 
 // Picks the Korean or English human-readable string for the current UI locale.
 const L = (ko: string, en: string): string => (currentUiLocale() === "ko" ? ko : en);
-/** Audit 59 F-6: the personal agent's own writes (profile, principles, its conversation) are refused while this computer is sealed (`one_sealed`) or away (`one_away`); `home` and `legacy` pass untouched. */
+/* */
 function guardOneHomeWrite(): void { const refusal = oneWriteRefusal(); if (refusal) throw new Error(refusal); }
 import { agentRemovalPreview, assignSeatOccupant, getSeatForChat, listSeatOccupantHistory } from "./store/seats";
 import { koSubjectParticle, seatEventText } from "../shared/one-seat-events";
@@ -529,6 +530,7 @@ import {
   setChatWorkingFolder,
   unarchiveChat,
 } from "./store/chats";
+import { workStartReceipts } from "./chat/work-start-receipt";
 import { listChatFileSnapshot, persistChatFileSnapshot, readChatFileSnapshotForExternalOpen } from "./store/chat-message-attachments";
 import { clearOfficeTaskContext, getOfficeTaskContextState, OfficeContextError, submitOfficeTaskContext } from "./office-task-context";
 import {
@@ -825,7 +827,7 @@ import {
   stopBrowserLiveSessionsForOwner,
 } from "./browser/live-view";
 import { captureComputerUsePreview } from "./computer-use/preview";
-import { captureTaskBrowserFrame } from "./browser/task-frame";
+import { captureInlineBrowserFrame, captureTaskBrowserFrame } from "./browser/task-frame";
 import {
   archiveAppPackage,
   activateLocalCommerceStack,
@@ -3311,28 +3313,71 @@ export function registerIpcHandlers(): void {
       if (!win.isDestroyed()) win.webContents.send("runtime:connectEvent", snapshot);
     }
   });
-  const runtimeConnector = defaultRuntimeConnector(
-    (url) => { if (/^https:\/\//i.test(url)) void shell.openExternal(url); },
-    (kind) => {
-      // A finished connect popup is a live sign-in: the old "signed out" fact and login cooldown for this CLI are out of date.
-      forgetRuntimeSignIn({ kind });
-      forgetFailedAcpModelProbes();
-      clearDetectCache();
-      if (kind === "claude-code" || kind === "codex") invalidateUsage(kind);
-      emitDesktopStoreChange({ entity: "runtime" });
+  const openRuntimeLoginUrl = (url: string) => {
+    if (!/^https:\/\//i.test(url)) return Promise.reject(new Error("untrusted-runtime-login-url"));
+    return shell.openExternal(url);
+  };
+  const refreshRuntimeAfterLogin = (kind: ConnectableRuntime) => {
+    // A finished connect popup is a live sign-in: an earlier signed-out observation is out of date.
+    forgetRuntimeSignIn({ kind });
+    forgetFailedAcpModelProbes();
+    clearDetectCache();
+    if (kind === "claude-code" || kind === "codex") invalidateUsage(kind);
+    emitDesktopStoreChange({ entity: "runtime" });
+  };
+  const runtimeConnector = defaultRuntimeConnector(openRuntimeLoginUrl, refreshRuntimeAfterLogin);
+  const accountConnector = defaultRuntimeConnector(openRuntimeLoginUrl, refreshRuntimeAfterLogin, {
+    tryAcquire: (kind) => runtimeConnector.get(kind)?.phase === "running" ? null : tryAcquireRuntimeMaintenance(),
+    committed: (kind) => {
+      if (kind === "codex") (require("./runtime/codex-session") as typeof import("./runtime/codex-session")).disposeCodexSessionPool();
+      else (require("./runtime/claude-session") as typeof import("./runtime/claude-session")).disposeClaudeSessionPool();
+      (require("./runtime/runtime-account") as typeof import("./runtime/runtime-account")).forgetRuntimeAccountCache();
+      refreshRuntimeAfterLogin(kind);
     },
-  );
-  app.once("before-quit", () => runtimeConnector.disposeAll());
+    emit: (snapshot) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send("runtime:accountSwitchEvent", snapshot);
+      }
+    },
+  });
+  app.once("before-quit", () => {
+    runtimeConnector.disposeAll();
+    accountConnector.disposeAll();
+  });
   const connectable = (kind: unknown): kind is ConnectableRuntime =>
     typeof kind === "string" && (CONNECTABLE_RUNTIMES as readonly string[]).includes(kind);
   registerAppControlDomainIpc(ipcMain, "runtime:probeAuth", (kind?: ConnectableRuntime | null, force?: boolean) =>
     connectable(kind) ? probeRuntimeAuthCached(kind, force === true) : probeAllRuntimeAuth(force === true));
-  ipcMain.handle("runtime:connectStart", (_e, kind: ConnectableRuntime) => {
-    if (!connectable(kind)) throw new Error(`Unknown runtime: ${String(kind)}`);
-    return runtimeConnector.start(kind);
+  const trustRuntimeAccountSender = (event: IpcMainInvokeEvent) => {
+    const frame = event.senderFrame;
+    if (isAppControlEvent(event) || !frame || frame !== event.sender.mainFrame
+      || !isTrustedSiteRendererUrl(frame.url) || !BrowserWindow.fromWebContents(event.sender)) {
+      throw new Error("untrusted-runtime-account-sender");
+    }
+  };
+  ipcMain.handle("runtime:accountIdentity", (event, kind: unknown, force?: boolean) => {
+    trustRuntimeAccountSender(event);
+    if (!isSwitchableRuntimeAccount(kind)) throw new Error("unsupported-runtime-account");
+    return runtimeAccountIdentity(kind, force === true);
   });
-  ipcMain.handle("runtime:connectCancel", (_e, kind: ConnectableRuntime) => (connectable(kind) ? runtimeConnector.cancel(kind) : null));
-  ipcMain.handle("runtime:connectGet", (_e, kind: ConnectableRuntime) => (connectable(kind) ? runtimeConnector.get(kind) : null));
+  ipcMain.handle("runtime:connectSwitchAccount", (event, kind: unknown) => {
+    trustRuntimeAccountSender(event);
+    if (!isSwitchableRuntimeAccount(kind)) throw new Error("unsupported-runtime-account");
+    return accountConnector.start(kind, { switchAccount: true });
+  });
+  ipcMain.handle("runtime:cancelSwitchAccount", (event, kind: unknown) => {
+    trustRuntimeAccountSender(event);
+    return isSwitchableRuntimeAccount(kind) ? accountConnector.cancel(kind) : null;
+  });
+  ipcMain.handle("runtime:connectStart", (_e, kind: ConnectableRuntime): PublicRuntimeConnectSnapshot => {
+    if (!connectable(kind)) throw new Error(`Unknown runtime: ${String(kind)}`);
+    if (accountConnector.get(kind)?.phase === "running") throw new Error("runtime_busy");
+    return runtimeConnector.start(kind) as PublicRuntimeConnectSnapshot;
+  });
+  ipcMain.handle("runtime:connectCancel", (_e, kind: ConnectableRuntime) =>
+    (connectable(kind) ? runtimeConnector.cancel(kind) as PublicRuntimeConnectSnapshot | null : null));
+  ipcMain.handle("runtime:connectGet", (_e, kind: ConnectableRuntime) =>
+    (connectable(kind) ? runtimeConnector.get(kind) as PublicRuntimeConnectSnapshot | null : null));
   // 앱 시작 때 한 번 — 설치된 런타임의 로그인을 실제로 물어 둔다(결과는 60초 캐시).
   setTimeout(() => { void probeAllRuntimeAuth(true).catch(() => undefined); }, 4_000).unref?.();
   registerAppControlDomainIpc(ipcMain, "runtime:updateCli", async (kind: ManageableCli) => {
@@ -3366,7 +3411,20 @@ export function registerIpcHandlers(): void {
       releaseMaintenance();
     }
   });
-  registerAppControlDomainIpc(ipcMain, "runtime:listCommands", () => listRuntimeCommands());
+  registerAppControlDomainIpc(ipcMain, "runtime:listCommands", (scope?: { chatId?: string; projectId?: string }) => {
+    if (scope === undefined) return listRuntimeCommands();
+    if (!scope || typeof scope !== "object" || Array.isArray(scope)
+      || Object.keys(scope).some(key => key !== "chatId" && key !== "projectId")) return [];
+    if (scope.chatId !== undefined) {
+      if (scope.projectId !== undefined || typeof scope.chatId !== "string") return [];
+      const chat = getChat(scope.chatId);
+      if (!chat) return [];
+      return workRuntimeCommands(chat.projectId ? getProject(chat.projectId)?.folderPath : null, chat.id);
+    }
+    if (scope.projectId === undefined) return workRuntimeCommands();
+    const project = typeof scope.projectId === "string" && getProject(scope.projectId);
+    return project ? workRuntimeCommands(project.folderPath) : [];
+  });
   registerAppControlDomainIpc(
     ipcMain, "runtime:listModels",
     (sel: { kind: RuntimeKind; backend?: RuntimeBackend | null; availableModels?: string[] | null }) =>
@@ -4525,9 +4583,9 @@ export function registerIpcHandlers(): void {
     }
   });
   registerAppControlDomainIpc(ipcMain, "browser:listLogs", (limit?: number) => browserListLogs(limit));
-  ipcMain.handle("browser:captureTaskFrame", (event, chatId?: unknown) => {
+  ipcMain.handle("browser:captureTaskFrame", (event, chatId?: unknown, runId?: unknown) => {
     assertTrustedSitePublishIpcSender(event);
-    return captureTaskBrowserFrame(chatId);
+    return runId === undefined ? captureTaskBrowserFrame(chatId) : captureInlineBrowserFrame(chatId, runId);
   });
   ipcMain.handle("browser:captureLiveFrame", (event, preferredUrl?: string, viewport?: "desktop" | "phone") => {
     assertTrustedSitePublishIpcSender(event);
@@ -4615,6 +4673,13 @@ export function registerIpcHandlers(): void {
       return created;
     },
   );
+  ipcMain.handle("projects:mentionFiles", async (event, id: string) => {
+    assertTrustedSitePublishIpcSender(event);
+    const project = typeof id === "string" && id ? getProject(id) : null;
+    if (!project) throw new Error("Project unavailable");
+    const { projectFilesDtoAsync } = await import("./mobile-bridge/projector");
+    return (await projectFilesDtoAsync(project)).filter(file => file.kind === "file").map(file => file.path);
+  });
   registerAppControlDomainIpc(ipcMain, "projects:get", (id: string) => getProject(id));
   registerAppControlDomainIpc(ipcMain, "projects:timeline", (id: string, limit?: number) =>
     getProjectTimelineSnapshot(id, limit),
@@ -4726,6 +4791,15 @@ export function registerIpcHandlers(): void {
     const chat = getChat(id);
     return chat ? repairRootChatSurfaceController(chat) : null;
   });
+  const workStarts = workStartReceipts({
+    create: projectId => createChat({ projectId, originSurface: "work" }),
+    get: getChat,
+    hasMessages: id => listChatMessagesPage(id, 1).messages.length > 0,
+  });
+  ipcMain.handle("chats:createWorkStart", (event, key: string, projectId: string | null) =>
+    workStarts.create(event.sender, key, projectId));
+  ipcMain.handle("chats:readWorkStart", (event, key: string, projectId: string | null) =>
+    workStarts.read(event.sender, key, projectId));
   registerAppControlDomainIpc(
     ipcMain, "chats:create",
     (
@@ -4803,7 +4877,6 @@ export function registerIpcHandlers(): void {
   registerAppControlDomainIpc(ipcMain, "chats:appendOneUserMessage", (id: string, rawText: string) => {
     const chat = getChat(id);
     if (!chat || chat.originSurface !== "one") throw new Error("One conversation not found.");
-    // Audit 59 F-6: the personal agent's conversation takes no new line while this computer is sealed or away (same gate as `oneSupervisor.send`). `home` and `legacy`: null.
     { const homeRefusal = oneWriteRefusal(); if (homeRefusal) throw new Error(homeRefusal); }
     const text = typeof rawText === "string" ? rawText.trim() : "";
     if (!text || text.length > 12_000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) {
@@ -4874,6 +4947,18 @@ export function registerIpcHandlers(): void {
     return getChat(id);
   });
   registerAppControlDomainIpc(ipcMain, "chats:pauseGoal", (id: string, goalId: string) => {
+    // A newly armed composer has a binding but no run until the first request.
+    // Disarm just that binding without deleting a goal or stopping unrelated work.
+    if (!getLongRunByGoalId(goalId)) {
+      const disarmed = getDb().transaction(() => {
+        if (!goalId || getChat(id)?.goalId !== goalId) throw new Error("goal_control_binding_changed");
+        if (getLongRunByGoalId(goalId)) return false;
+        setChatGoalBinding(id, null);
+        setChatContinuousMode(id, false);
+        return true;
+      }).immediate();
+      if (disarmed) return null;
+    }
     stopInvocationGoal(id, goalId, "pause");
     return getGoalLedgerGoal(goalId, getChatWorkingFolder(id));
   });

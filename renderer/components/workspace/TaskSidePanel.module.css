@@ -145,7 +145,7 @@
 .rowIcon[data-status="cancelling"] { color: var(--warn); }
 
 /*
- * 글자 겹침의 자리 (오너 관측 2026-08-25 — "Agentlas One" 과 "실행함" 이 같은 자리에
+ *
  * 포개져 "A실행함s" 처럼 보였다).
  *
  * strong 이 flex: 0 0 auto 라 절대 줄지 않는데 부모엔 overflow 가드가 없었다. 이름이
@@ -457,7 +457,7 @@
 }
 
 /*
- * 미리보기 ↔ 아래 섹션 분할선 (오너 요구 2026-08-25).
+ *
  * 키보드와 포인터가 같은 높이 계약을 쓴다.
  */
 .previewSplitHandle {
@@ -682,7 +682,7 @@ button.artifactVisual { cursor: pointer; }
 /*
  * "미리보기 임시 서버가 정리되었습니다" 안내.
  * 이 클래스는 TSX 가 참조하는데 정의가 없었다 — CSS 모듈이라 className 이 undefined 로
- * 나가 스타일이 통째로 0이었고, 제목·본문·버튼이 한 줄로 뭉쳐 렌더됐다(오너 관측 2026-08-25).
+ *
  */
 .browserGoneNotice {
   display: flex;
@@ -1051,7 +1051,7 @@ button.artifactVisual { cursor: pointer; }
   border: 0;
 }
 
-/* ── 탭: 고정 목록이 아니라 열린 것만 (오너 지시 2026-08-24) ───────────── */
+/* */
 .artifactTab {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -1377,6 +1377,31 @@ button.artifactVisual { cursor: pointer; }
 .workerOriginal pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; padding: 10px; border-radius: 7px; background: var(--paper-2); color: var(--ink); font-size: 11px; line-height: 1.55; }
 
 /* Browser pages share the same header strip as files, tools and subagents. */
+.railTabStrip { display:contents; }
+.artifactTabs[data-browser=true] {
+  flex:none; min-height:0; height:41px; padding:0 8px 0 0; gap:4px; align-items:center;
+  box-sizing:border-box; border-bottom-color:color-mix(in srgb,var(--ink) 10%,transparent);
+  container-type:inline-size;
+}
+.artifactTabs[data-browser=true] .artifactTabList { height:100%; overflow:visible; }
+.artifactTabs[data-browser=true] .railTabStrip {
+  display:flex; align-items:center; gap:4px; min-width:0; height:100%; flex:1 1 auto;
+  padding:0 0 4px 9px; overflow-x:auto; scrollbar-width:none; scroll-padding-inline:8px 36px;
+}
+.artifactTabs[data-browser=true] .artifactAddWrap { position:static; padding-bottom:4px; }
+.artifactTabs[data-browser=true] .artifactHeaderActions { align-items:center; gap:4px; padding-bottom:4px; }
+.artifactTabs[data-browser=true] :is(.artifactAddWrap, .artifactHeaderActions) > button {
+  width:28px; height:28px; color:var(--ink);
+}
+.artifactTabs[data-browser=true] .artifactAddWrap > button { color:var(--muted-deep); }
+.artifactTabs[data-browser=true] :is(.artifactAddWrap, .artifactHeaderActions) > button:is(:hover,:focus-visible,[aria-expanded=true]) {
+  color:var(--ink); background:var(--paper-3);
+}
+@container (max-width:265px) {
+  .artifactTabs[data-browser=true] .railTabStrip { padding-left:2px; gap:1px; }
+  .artifactTabs[data-browser=true] .artifactHeaderActions { gap:0; }
+  .artifactTabs[data-browser=true] :is(.artifactAddWrap,.artifactHeaderActions) > button { width:24px; }
+}
 .browserTabHost { display:contents; }
 .browserPane { display:flex; flex:1; min-height:0; flex-direction:column; }
 .browserPane[hidden] { display:none; }

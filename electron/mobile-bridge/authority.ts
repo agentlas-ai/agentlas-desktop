@@ -162,6 +162,7 @@ import { listModelRoleMembers, pickModelRoleFromPool, setModelRoleMembers } from
 import { getOneFrontView, oneFrontRuntimeSelection, setOneFront } from "../one/front";
 import type { OneFrontView } from "../../shared/one-front";
 import { listRuntimeCommands } from "../runtime/commands";
+import { workRuntimeCommands } from "../runtime/work-runtime-commands";
 import { releaseIdleAgentResidencyForChat } from "../runtime/agent-residency";
 import { installPublicHubRelease, listInstalledAgents } from "../mcp/registry";
 import { addOneOrgMember, getOneOrgState, markOneOrgMemberRead, openOneOrgMember } from "../one/org";
@@ -524,7 +525,7 @@ function guardedParams(
   return request.params;
 }
 
-/** the conversation an answer says it is for. A phone that received a stamped card returns it as `scope: {account, chat, run}` (an older one sends nothing). Only the chat is read: the account the gate compares is this host's own. */
+/** R2: the conversation an answer says it is for. A phone that received a stamped card returns it as `scope: {account, chat, run}` (an older one sends nothing). Only the chat is read: the account the gate compares is this host's own. */
 function claimedChatOfAnswer(params: Record<string, unknown>): string | null {
   const direct = typeof params.chat === "string" ? params.chat : "";
   const nested = isRecord(params.scope) && typeof params.scope.chat === "string" ? params.scope.chat : "";
@@ -532,7 +533,7 @@ function claimedChatOfAnswer(params: Record<string, unknown>): string | null {
   return claimed.length > 0 && claimed.length <= 256 ? claimed : null;
 }
 
-/** the stamp as the phone reads it (shared/mobile-bridge.ts MobileBridgeScopeDto). The room a hidden member session belongs to is a desktop pane matter and stays here. */
+/** R2: the stamp as the phone reads it (shared/mobile-bridge.ts MobileBridgeScopeDto). The room a hidden member session belongs to is a desktop pane matter and stays here. */
 function phoneScopeDto(stamp: ScopeStamp | null | undefined): MobileBridgeScopeDto | undefined {
   if (!stamp) return undefined;
   return { account: stamp.account, project: stamp.project, chat: stamp.chat, run: stamp.run ?? null };
@@ -903,7 +904,7 @@ function supervisorReceiptValue(receipt:SupervisorCommandReceipt,label:string):M
  * with every other Main reader through billing.ts, which keeps it per session cookie: a
  * read up to 60 s old is reused (the old window of this file), and an account switch or a
  * sign-out on the desktop is never answered with the previous account's balance. This file
- * used to keep its own 60 s copy with no account key (defect 4).
+ *
  *
  * The projection is deliberately honest about "unknown": when the host is
  * signed in but the billing fetch failed (no numeric allowance), `available` is
@@ -1308,6 +1309,11 @@ function invocationParams(
       }
     }
   }
+  // Only typed owner messages carry the phone's own request identity through start and steer.
+  const key = request.idempotencyKey;
+  if (!decisionAnswer && key && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(key)) {
+    invocation.clientIntentId = key;
+  }
   if (runId !== undefined) invocation.runId = runId;
   if (locale !== undefined) invocation.locale = locale;
   if (permissions !== undefined) invocation.permissions = permissions;
@@ -1350,7 +1356,7 @@ export function enforceMobileInvocationPermissionBoundary(
 }
 
 /**
- * The write gate of the personal agent's home for the phone's doors that start or steer a turn in a One conversation
+ *
  * (`invoke.start`, `invoke.steer`; `one.invoke.start` checks it inline). `one_sealed` / `one_away` as a coded error (server.ts answers authority_error and releases
  * the stored word); `home` and `legacy`, and every chat that is not a One conversation: untouched.
  */
@@ -1464,11 +1470,10 @@ async function resolveMobileRoleSelection(
   if (runtimeModelUnavailableByInventory(runtime, selection.model, ollamaModelListIncludes)) {
     throw new MobileBridgeRefusal("runtime_unavailable", "The selected model is unavailable on this Desktop runtime");
   }
-  if (
-    selection.effort &&
-    (runtime.efforts?.length ?? 0) > 0 &&
-    !runtime.efforts!.some((item) => item.id === selection.effort)
-  ) {
+  const modelEfforts = selection.model && runtime.kind === "codex"
+    ? runtime.allocationModelProfiles?.[selection.model]?.efforts : undefined;
+  const supported = modelEfforts ?? (runtime.efforts?.length ? runtime.efforts.map(item => item.id) : undefined);
+  if (selection.effort && supported && !supported.includes(selection.effort)) {
     throw new MobileBridgeRefusal("runtime_unavailable", "The selected effort is unavailable on this Desktop runtime");
   }
   return {
@@ -1863,7 +1868,7 @@ export function answerOnlyThreadRead<T>(result: T): T {
 }
 
 /**
- * What the phone shows in its notification bar when One left the owner a message (owner 2026-10-05: "주인에게 줄
+ *
  * 메세지있으면 폰에 알람떠야하는데 알림표시줄에"). Only a saved root answer counts: a quiet check-in or review saves
  * nothing, so it carries no durable message id and never reaches the phone as a message.
  */
@@ -1931,7 +1936,7 @@ export function oneMessagePreviewForPhone(messageId: string, db: { prepare(sql: 
 }
 
 /**
- * A room the personal agent runs does not ring the phone with its own result, failure or question (owner 2026-10-27: the
+ *
  * notification opened the Work room and the owner talked to it as if it were the personal agent). Every settled hand-off
  * comes back to the personal agent for review, and that review's saved answer is the personal conversation's oneMessage push.
  * The relay and every released phone accept only a message id for personalOne, so this push is withheld rather than
@@ -1973,7 +1978,6 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
     if (event.agentId || event.kind !== "final") return;
     const message = projectOneMessageForPhone(event, chatId);
     if (!message) return; // quiet/check-in/worker answers have no saved root message
-    // A final that carries a decision card is a question waiting for the owner, not a finished result (owner 2026-10-20:
     // "묻는건 무조건 카드로 주고 알림 울리게해"). Same category, destination, dedupe key and preference gate as the result
     // push, so a released phone routes and gates it exactly as before; only the relay's lock-screen wording differs, and
     // one turn still rings once.
@@ -1981,7 +1985,6 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
     if (isPersonalOneConversation(chatId)) {
       // A review of a settled hand-off that speaks while others are still open keeps its push until none is left.
       if (reviewHold.consider(runId, chatId, message, asksOwner)) return;
-      // The lock screen shows only the text, the same redacted preview the phone gets ("본문만"): no
       // title is sent. An older relay ignores the body and shows its generic notice.
       listener({ category: "oneMessage", destination: "personalOne", hostId,
         entityId: hostId, messageId: message.messageId, dedupeKey: `one-message:${hostId}:${message.messageId}`,
@@ -2044,7 +2047,6 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
         isPersonalOneConversation(chatId) || !getChat(chatId)) return;
     // The host recovers this failure itself (invocation/host-recovery.ts): the phone hears nothing unless the retry fails too.
     if (hostRecoveryRequested(getDb(), runId)) return;
-    // A failure of a supervised room still rings (owner 2026-10-27): the personal agent's own review may end quietly, and
     // a failed hand-off must never be silent. The tap opens the room's read-only notice, which leads to the personal agent.
     goalHold.noteFailure(chatId); // a Goal that then stops as failed does not ring a second time with its earlier result
     listener({ category: "failure", destination: "thread", hostId,
@@ -2079,7 +2081,6 @@ export function observeMobilePushNotices(hostId: string, listener: (notice: Mobi
         dedupeKey: `handoff-ask:${hostId}:${qid}`, subject: "Agentlas", occurredAt: new Date().toISOString() }, stillWaiting);
     });
   } catch { /* a process with no hand-off sender sends no such push */ }
-  // A consent chip of work this desktop's agent handed over while the person was away: one push for the sender's phone, whose chip answers it (the server sends none for a row a desktop sent).
   let stopSentConsent = () => {};
   try {
     stopSentConsent = (require("../one/plural-handoff-cards") as typeof import("../one/plural-handoff-cards")).onSentConsent(({ rowId, chatId }, stillAsking) => {
@@ -2764,7 +2765,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       throw new TypeError("Invalid Mobile Bridge authority request envelope");
     }
 
-    // media-carousel the optional chat-attachments-v2 / remote-build-* keys come off the request here, so each
+    // media-carousel 2026-11-03: the optional chat-attachments-v2 / remote-build-* keys come off the request here, so each
     // existing exact-key check below reads the request it always read (shared/mobile-bridge-media.ts).
     const mediaSplit = splitMobileMediaParams(request.method, request.params);
     if (mediaSplit?.error) throw new TypeError(`${request.method} ${mediaSplit.error}`);
@@ -2975,7 +2976,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         try { verdict = this.options.mailAccountGuard?.(context.deviceId); } catch { verdict = "mismatch"; }
         if (verdict !== "ok") throw Object.assign(new Error(verdict === "signed-out" ? "sign_in_required" : "account_mismatch"), { code: verdict === "signed-out" ? "sign_in_required" : "account_mismatch" });
         const params = guardedParams(request, ["oneId", "expectedVersion", "dataUrl"]);
-        // Audit 59 desktop C item 4 (F-6 sibling): the personal agent's picture is written only by the computer that is its home; a sealed or away one answers the write gate's own code (`home` and `legacy`: null, as before).
         { const homeRefusal = personalWriteRefusal(); if (homeRefusal) return { ok: false, code: homeRefusal }; }
         try {
           const profile = setOneSelfAvatarImage({ oneId: String(params.oneId), expectedVersion: Number(params.expectedVersion), dataUrl: String(params.dataUrl) });
@@ -3814,7 +3814,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         const project = getProject(projectId);
         if (!project) throw new MobileBridgeRefusal("project_unavailable", "The selected Desktop project is unavailable");
         if (!project.folderPath) throw new MobileBridgeRefusal("project_folder_missing", "The selected project has no working folder");
-        // Desktop repair 11 (P1/6-3): the same move the Workspace screen makes (`chats:attachProject`), not a folder-only write.
         // A folder alone left `project_id` empty, so the session scope, the project memory and the project tree disagreed with the folder.
         const attached = attachChatToProject({ chatId, projectId });
         if (!attached.ok) {
@@ -3841,14 +3840,27 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         return asJsonValue({ projectId: null, workingFolderName: null }, request.method);
       }
       case "composer.context": {
-        const params = guardedParams(request, ["chatId"]);
-        const chat = requireChat(requiredIdentifier(params, "chatId"));
-        const agent = listInstalledAgents().find((item) => item.id === chat.agentId);
+        const params = guardedParams(request, ["chatId", "projectId"]);
+        const draft = "projectId" in params;
+        if (draft && "chatId" in params) throw new TypeError("ambiguous composer target");
+        const chat = draft ? null : requireChat(requiredIdentifier(params, "chatId"));
+        const projectId = draft ? requiredIdentifier(params, "projectId") : chat?.projectId;
+        const project = projectId ? getProject(projectId) : null;
+        if (draft && !project) throw new MobileBridgeRefusal("project_unavailable", "Project is unavailable");
+        const agent = chat ? listInstalledAgents().find((item) => item.id === chat.agentId) : null;
+        const commands = chat?.originSurface === "one" ? listRuntimeCommands() : workRuntimeCommands(project?.folderPath, chat?.id);
         return asJsonValue({
-          commands: listRuntimeCommands().slice(0, 200).map((command) => ({
+          commands: commands.slice(0, 200).map((command) => ({
             name: boundedRedactedText(command.name, 256),
             description: boundedRedactedText(command.description, 1_000),
             source: command.source,
+            ...(command.argumentHint ? { argumentHint: boundedRedactedText(command.argumentHint, 200) } : {}),
+            ...(command.skillAlias ? { skillAlias: boundedRedactedText(command.skillAlias, 256) } : {}),
+            ...(command.skillAliasGroup ? { skillAliasGroup: {
+              name: boundedRedactedText(command.skillAliasGroup.name, 256),
+              size: command.skillAliasGroup.size,
+            } } : {}),
+            ...(command.sessionTag ? { sessionTag: command.sessionTag } : {}),
           })),
           plugins: (agent?.mcpServers ?? []).slice(0, 100).map((plugin) => boundedRedactedText(plugin, 256)),
         }, request.method);
@@ -3934,7 +3946,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       }
       case "one.invoke.start": {
         assertMobileOneDeviceAuthority(context);
-        // Desktop repair 11 (P1/6-2): a computer whose personal agent is moving (`one_sealed`) or has moved (`one_away`) starts no new turn from an old phone screen.
         { const homeRefusal = personalWriteRefusal(); if (homeRefusal) throw Object.assign(new Error(homeRefusal), { code: homeRefusal }); }
         const input = mobileOneStartParams(request);
         const runtimeSelection = input.runtimeSelection
@@ -4015,10 +4026,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           return asJsonValue(result,request.method);
         }
         const { invocation, decisionAnswer } = invocationParams(request, false);
-        // The owner typed this on the paired phone (ownerSpoke). A card answer picks an option; it is not the owner's written message.
+        // The owner typed this on the paired phone (WP-I2: ownerSpoke). A card answer picks an option; it is not the owner's written message.
         if (!decisionAnswer) markOwnerSpoke(invocation);
-        // The id the phone sent with this message rides on the saved row: the phone matches its own bubble by it, never by words.
-        if (!decisionAnswer && request.idempotencyKey && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(request.idempotencyKey)) invocation.clientIntentId = request.idempotencyKey;
         // A question card's answer still reaches a personal agent's room; an ordinary owner message does not.
         if (!decisionAnswer) assertOwnerMayWriteRoom(invocation.chatId);
         assertPersonalAgentHomeWritable(invocation.chatId);
@@ -4431,7 +4440,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       case "browser.resolveApproval": {
         const params = guardedParams(request, ["requestId", "decision", "note", "scope"]);
         const requestId = requiredIdentifier(params, "requestId", RUN_ID_RE);
-        // a stamped answer names the conversation the card was for; another one is refused and the card stays open.
+        // R2 rule 9: a stamped answer names the conversation the card was for; another one is refused and the card stays open.
         const browserClaimedChat = claimedChatOfAnswer(params);
         if (browserClaimedChat) {
           const pendingOwner = listPendingBrowserApprovals().find(pending => pending.requestId === requestId)?.owner?.chatId;
@@ -4569,7 +4578,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         return asJsonValue(receipt,request.method);
       }
       case "chat.question.close": {
-        // the phone's X on a question sheet becomes the conversation's closed-card state on this computer (the same row every window reads).
+        // L4 P4-07: the phone's X on a question sheet becomes the conversation's closed-card state on this computer (the same row every window reads).
         const params = guardedParams(request, ["chatId", "sourceMessageId", "scope"]);
         const chatId = requiredIdentifier(params, "chatId");
         const claimedChat = claimedChatOfAnswer(params);
@@ -4657,7 +4666,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         const automation = updateAutomation(id, {
           runtimeSelection: automationSelection,
         });
-        // 휴대폰에서 고른 핀은 오너의 명시적 선택 — 복사본 추종을 멈춘다.
         const { recordAutomationPinProvenance } = await import("../automation-runtime-provenance");
         recordAutomationPinProvenance(id, "owner", "mobile");
         this.scheduleSnapshotUpdated(id);
@@ -5115,7 +5123,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         }
         // The cloud computer: the builder toolchain must be registered in this process; when it is not, a word the phone can say ("not available on the cloud computer yet"), and nothing is started or recorded.
         const managedHost = this.options.managedHost === true && !context.devBootstrap;
-        // Building an agent needs the person's own desktop (one build cost 14-18k credits on the cloud computer). The cloud computer refuses every
+        // Owner decision 2026-12-06: building an agent needs the person's own desktop (one build cost 14-18k credits on the cloud computer). The cloud computer refuses every
         // Build before anything is recorded or spent, whatever app version asks; the phone says "connect your desktop". The headless builder stays registered but unused.
         if (managedHost) return asJsonValue({ refusal: { code: "build_unavailable_on_cloud", message: "Building an agent needs your desktop. Connect your desktop to build.", retryable: false } satisfies MobileBridgeBuildRefusalDto }, request.method);
         const runId = params.clientRunId === undefined ? randomUUID() : requiredIdentifier(params, "clientRunId", RUN_ID_RE);
@@ -5600,7 +5608,6 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
    * sees it through the next mail status read.
    */
   private updateOneProfileFromMobile(params: Record<string, unknown>): Record<string, unknown> {
-    // Audit 59 desktop C item 4 (F-6 sibling): name, role and principles of the personal agent are written only by its home; a sealed or away computer answers the write gate's own code (`home` and `legacy`: null, as before).
     { const homeRefusal = personalWriteRefusal(); if (homeRefusal) return { ok: false, code: homeRefusal, message: "The personal agent's home is moving or has moved; nothing was changed.", profile: projectMobileBridgeOneProfile(getOneProfile()) as unknown as Record<string, unknown> }; }   // same shape as `stale_version`
     const expectedVersion = optionalInteger(params, "expectedVersion", 1, Number.MAX_SAFE_INTEGER);
     if (expectedVersion === undefined) throw new TypeError("expectedVersion is required");
@@ -6095,7 +6102,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     const phoneViewer = { account: appWideScopeStamp().account, surface: "phone" as const, deviceTrusted: true };
     const pendingToolApprovals = [...localToolApprovals, ...nativeToolApprovals.filter(request => !duplicateApprovalIds.has(request.id))]
       .filter((approval) => approval.mode === "live")
-      // the phone's view goes through the one gate (another account's card is not listed); an unstamped one (the background service's, an older row) is as before.
+      // R2 rule 2: the phone's view goes through the one gate (another account's card is not listed); an unstamped one (the background service's, an older row) is as before.
       .filter((approval) => { const stamp = (approval as { scope?: ScopeStamp }).scope; return !stamp || admitView(stamp, phoneViewer).ok; })
       .map((approval) => {
         // `expiresAt` was added after the original tool-approval event. Read it
@@ -6171,7 +6178,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   private liveCardInstance: ReturnType<typeof createLiveCard> | null = null;
   private liveCard(): ReturnType<typeof createLiveCard> {
     return this.liveCardInstance ??= createLiveCard({
-      capture: async (chatId, picture) => { const f = await captureTaskBrowserFrame(chatId, picture); return { available: f.available, dataUrl: f.dataUrl, title: f.title, url: f.url }; },
+      capture: async (chatId, picture, runId) => { const f = await captureTaskBrowserFrame(chatId, picture, runId); return { available: f.available, dataUrl: f.dataUrl, title: f.title, url: f.url }; },
       emit: (frame, chatId) => this.emit({ event: "invoke.event", payload: asJsonValue({ runId: frame.runId, chatId, event: { kind: "browser.frame", browserFrame: frame } }, "invoke.event envelope") }),
       // a phone that is connected can show it; none connected = nothing is captured
       locale: () => currentUiLocale(),

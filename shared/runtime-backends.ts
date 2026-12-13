@@ -7,6 +7,7 @@
 // `satisfies` clause makes a missing member a compile error the moment the
 // union grows.
 import type { RuntimeBackend } from "./types";
+import { API_GATEWAY_BACKENDS } from "./api-gateways";
 
 export const RUNTIME_BACKENDS = [
   "anthropic",
@@ -24,6 +25,7 @@ export const RUNTIME_BACKENDS = [
   "minimax",
   "xai",
   "openrouter",
+  ...API_GATEWAY_BACKENDS,
   "cursor",
   "agentlas",
 ] as const satisfies readonly RuntimeBackend[];

@@ -1,0 +1,272 @@
+.section {
+  container: connector-carousel / inline-size;
+  min-width: 0;
+  padding: 15px 16px 16px;
+  border: 1px solid var(--paper-edge);
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.header,
+.controls,
+.pager {
+  display: flex;
+  align-items: center;
+}
+
+.header {
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin-bottom: 12px;
+}
+
+.heading {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.controls {
+  flex-shrink: 0;
+  gap: 10px;
+}
+
+.pager { gap: 2px; }
+
+.arrow,
+.cardAction > :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid var(--paper-edge-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.arrow {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  color: var(--ink-soft);
+}
+
+.arrow[aria-disabled="true"] {
+  border-color: transparent;
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.55;
+}
+
+.cardAction > :is(a, button) {
+  min-height: 27px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
+.sectionAction > :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-deep);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.sectionAction > :is(a, button) > svg { width: 12px; height: 12px; }
+.sectionAction > :is(a, button):is(:hover, :focus-visible) { color: var(--ink); text-decoration: underline; }
+
+.arrow:not([aria-disabled="true"]):hover,
+.cardAction > :is(a, button):hover:not(:disabled) { background: var(--fill-1); }
+
+.arrow:focus-visible,
+.sectionAction > :is(a, button):focus-visible,
+.cardAction > :is(a, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cardAction > button:disabled { opacity: 0.55; }
+
+.count {
+  min-width: 39px;
+  color: var(--muted-deep);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.viewport {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.viewport::-webkit-scrollbar { display: none; }
+
+.viewport:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+.page {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 1px 1px 3px;
+  box-sizing: border-box;
+  list-style: none;
+  scroll-snap-align: start;
+}
+
+.viewport[data-layout="grid"] > .page {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.item { min-width: 0; }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--paper-edge);
+  border-radius: 8px;
+  background: var(--paper-2);
+}
+
+.cardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-height: 36px;
+}
+
+.logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 16px;
+  color: var(--muted-deep);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.state::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.state[data-tone="positive"] { color: var(--ok); }
+.state[data-tone="pending"] { color: var(--warn); }
+.state[data-tone="muted"] { color: var(--muted); }
+
+.cardText {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 3px;
+  flex: 1;
+}
+
+.name {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 680;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  min-width: 0;
+  margin: 0;
+  color: var(--muted-deep);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.cardAction {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.viewport .cardAction > :is(a, button):focus-visible { outline-offset: 1px; }
+
+.footer {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.footer p { margin: 0; }
+.footer [role="alert"] { color: var(--danger); }
+
+.footer button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.footer button:hover { text-decoration: underline; }
+
+@container connector-carousel (max-width: 615px) {
+  .page { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container connector-carousel (max-width: 340px) {
+  .header { gap: 6px; }
+  .controls { gap: 4px; }
+  .state { font-size: 9px; }
+}

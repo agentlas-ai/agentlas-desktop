@@ -25,9 +25,8 @@ import type {
   TerminalProfile,
   UpdaterState,
 } from "@/lib/types";
-import {
-  type ByokBackend,
-} from "@shared/models";
+import { BYOK_BACKENDS_ALL, type ByokBackend } from "@shared/models";
+import { API_GATEWAYS, API_GATEWAY_BACKENDS, isApiGatewayBackend, type ApiGatewayBackend } from "@shared/api-gateways";
 import { AUTO_PROVIDER, MULTIMODAL_PROVIDERS } from "@shared/multimodal";
 import { credentialRetryTargets } from "@shared/credential-recovery";
 import { daemonAutostartSentence } from "@shared/daemon-autostart-notice";
@@ -50,28 +49,15 @@ import { ReachPanel } from "@/components/settings/ReachPanel";
 import { AlwaysAllowedPanel } from "@/components/settings/AlwaysAllowedPanel";
 import { PricingPanel } from "@/components/settings/PricingPanel";
 import { multimodalProviderPatch, wholeListWritable, type StoredListLoad } from "@/lib/edit-patch";
+import { RuntimeModelPicker } from "@/components/dashboard/RuntimeModelPicker";
 import { ServiceConnectionsButton } from "@/components/connect/ServiceConnectionsButton";
 import { manualSetupFor, manualSetupShellLabel, manualSetupText, setupOsFromNavigator, type ManualSetupRuntime } from "@shared/runtime-manual-setup";
 import { engineConnection } from "@shared/runtime-connection";
 import { ChipGrid, ConnectChip, RUNTIME_CHIPS, RuntimeChip, RuntimeConnectPopup, connectCopy, useRuntimeAuth, type RuntimeChipSpec } from "@/components/connect/RuntimeConnect";
 
-// BYOK 백엔드 목록은 shared/models.ts의 ByokBackend(단일 출처)를 그대로 쓴다.
-const BYOK_BACKENDS: ByokBackend[] = [
-  "anthropic",
-  "openai",
-  "google",
-  "upstage",
-  // Anthropic 호환 서드파티(구독/종량제) — base URL은 프리셋 자동, 사용자는 키만 입력.
-  "glm",
-  "kimi",
-  "deepseek",
-  "minimax",
-  "xai",
-  "openrouter",
-  "custom",
-];
+const BYOK_BACKENDS = BYOK_BACKENDS_ALL;
 
-const BACKEND_LABEL_KO: Record<RuntimeBackend, string> = {
+const BACKEND_LABEL_KO: Record<Exclude<RuntimeBackend, ApiGatewayBackend>, string> = {
   anthropic: "Anthropic (Claude)",
   openai: "OpenAI (ChatGPT)",
   google: "Google (Gemini)",
@@ -91,7 +77,7 @@ const BACKEND_LABEL_KO: Record<RuntimeBackend, string> = {
   agentlas: "Agentlas (포함된 모델)",
 };
 
-const BACKEND_LABEL_EN: Record<RuntimeBackend, string> = {
+const BACKEND_LABEL_EN: Record<Exclude<RuntimeBackend, ApiGatewayBackend>, string> = {
   anthropic: "Anthropic (Claude)",
   openai: "OpenAI (ChatGPT)",
   google: "Google (Gemini)",
@@ -112,10 +98,10 @@ const BACKEND_LABEL_EN: Record<RuntimeBackend, string> = {
 };
 
 function backendLabel(b: RuntimeBackend, locale: string): string {
-  return (locale === "ko" ? BACKEND_LABEL_KO : BACKEND_LABEL_EN)[b];
+  return isApiGatewayBackend(b) ? API_GATEWAYS[b].label : (locale === "ko" ? BACKEND_LABEL_KO : BACKEND_LABEL_EN)[b];
 }
 
-const BACKEND_KEY_HINT_KO: Record<ByokBackend, string> = {
+const BACKEND_KEY_HINT_KO: Record<Exclude<ByokBackend, ApiGatewayBackend>, string> = {
   anthropic: "console.anthropic.com/settings/keys",
   openai: "platform.openai.com/api-keys",
   google: "aistudio.google.com/app/apikey",
@@ -129,7 +115,7 @@ const BACKEND_KEY_HINT_KO: Record<ByokBackend, string> = {
   openrouter: "openrouter.ai/settings/keys",
 };
 
-const BACKEND_KEY_HINT_EN: Record<ByokBackend, string> = {
+const BACKEND_KEY_HINT_EN: Record<Exclude<ByokBackend, ApiGatewayBackend>, string> = {
   anthropic: "console.anthropic.com/settings/keys",
   openai: "platform.openai.com/api-keys",
   google: "aistudio.google.com/app/apikey",
@@ -144,19 +130,21 @@ const BACKEND_KEY_HINT_EN: Record<ByokBackend, string> = {
 };
 
 function backendKeyHint(b: ByokBackend, locale: string): string {
-  return (locale === "ko" ? BACKEND_KEY_HINT_KO : BACKEND_KEY_HINT_EN)[b];
+  return isApiGatewayBackend(b) ? API_GATEWAYS[b].keyUrl : (locale === "ko" ? BACKEND_KEY_HINT_KO : BACKEND_KEY_HINT_EN)[b];
 }
 
 
 export default function SettingsPage() {
   const { t, pref, setPref, locale } = useT();
   const [settingsSection, setSettingsSection] = useState("general");
+  const [apiKeysRequested, setApiKeysRequested] = useState(false);
   const homeShown = useOneHomeAvailable();
   const settingsContentRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const applyHash = () => {
       const hash = window.location.hash.slice(1);
-      const targets: Record<string, string> = { multimodal: "models", "run-alerts": "notifications", "service-connections": "connections" };
+      setApiKeysRequested(hash === "api-keys");
+      const targets: Record<string, string> = { multimodal: "models", "run-alerts": "notifications", "service-connections": "connections", "api-keys": "connections" };
       const section = targets[hash] ?? (hash.startsWith("settings-") ? hash.slice(9) : "");
       if (!["general", "mobile", "connections", "models", "notifications", "privacy", "billing", "personal"].includes(section)) return;
       setSettingsSection(section);
@@ -168,32 +156,12 @@ export default function SettingsPage() {
   }, []);
   const { pref: themePref, setPref: setThemePref } = useTheme();
   const [statuses, setStatuses] = useState<RuntimeStatus[]>([]);
-  const [draftKey, setDraftKey] = useState<Record<ByokBackend, string>>({
-    anthropic: "",
-    openai: "",
-    google: "",
-    upstage: "",
-    custom: "",
-    glm: "",
-    kimi: "",
-    deepseek: "",
-    minimax: "",
-    xai: "",
-    openrouter: "",
-  });
-  const [hasKey, setHasKey] = useState<Record<ByokBackend, boolean>>({
-    anthropic: false,
-    openai: false,
-    google: false,
-    upstage: false,
-    custom: false,
-    glm: false,
-    kimi: false,
-    deepseek: false,
-    minimax: false,
-    xai: false,
-    openrouter: false,
-  });
+  const [draftKey, setDraftKey] = useState(() => Object.fromEntries(
+    BYOK_BACKENDS.map((backend) => [backend, ""]),
+  ) as Record<ByokBackend, string>);
+  const [hasKey, setHasKey] = useState(() => Object.fromEntries(
+    BYOK_BACKENDS.map((backend) => [backend, false]),
+  ) as Record<ByokBackend, boolean>);
   const [customBaseUrl, setCustomBaseUrl] = useState<string | null>(null);
   const [draftCustomBaseUrl, setDraftCustomBaseUrl] = useState("");
   const [customBaseUrlLoadFailed, setCustomBaseUrlLoadFailed] = useState(false);
@@ -305,12 +273,14 @@ export default function SettingsPage() {
       // New provider families are discovered from the runtime inventory rather
       // than adding one secret IPC round-trip per provider forever. This keeps
       // Settings startup bounded as the provider catalog grows.
-      setHasKey((current) => ({
-        ...current,
-        minimax: nextStatuses.some((status) => status.kind === "byok" && status.backend === "minimax"),
-        xai: nextStatuses.some((status) => status.kind === "byok" && status.backend === "xai"),
-        openrouter: nextStatuses.some((status) => status.kind === "byok" && status.backend === "openrouter"),
-      }));
+      const inventoryBackends: ByokBackend[] = ["minimax", "xai", "openrouter", ...API_GATEWAY_BACKENDS];
+      setHasKey((current) => {
+        const next = { ...current };
+        for (const backend of inventoryBackends) {
+          next[backend] = nextStatuses.some((status) => status.kind === "byok" && status.backend === backend);
+        }
+        return next;
+      });
     });
     const keyBackends: ByokBackend[] = ["anthropic", "openai", "google", "upstage", "custom", "glm", "kimi", "deepseek"];
     const keyRefresh = Promise.allSettled(keyBackends.map((backend) => api.secrets.hasApiKey(backend))).then((results) => {
@@ -1057,11 +1027,13 @@ export default function SettingsPage() {
           <ServiceConnectionsButton locale={locale} embedded active={settingsSection === "connections"} />
         </section>
 
+        <div id="api-keys">
         <ConnectSection
+          key={apiKeysRequested ? "api-keys-open" : "api-keys"}
           title={locale === "ko" ? "API 모델" : "API models"}
           hint={t("settings.byok.note")}
           count={BYOK_BACKENDS.length}
-          defaultOpen={false}
+          defaultOpen={apiKeysRequested}
         >
         {BYOK_BACKENDS.map((b) => (
           <div
@@ -1184,6 +1156,7 @@ export default function SettingsPage() {
           </div>
         ))}
         </ConnectSection>
+        </div>
         </div>
         <div hidden={settingsSection !== "billing"}>
         <PricingPanel locale={locale} />
@@ -2894,6 +2867,7 @@ function ByokModelControls({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const currentModel = status?.model ?? "";
+  const verifiedCatalogRequired = isApiGatewayBackend(backend);
 
   useEffect(() => {
     let live = true;
@@ -2909,7 +2883,7 @@ function ByokModelControls({
       .then((next) => {
         if (!live) return;
         const unique = new Map(next.map((model) => [model.id, model] as const));
-        if (currentModel && !unique.has(currentModel)) {
+        if (!verifiedCatalogRequired && currentModel && !unique.has(currentModel)) {
           unique.set(currentModel, { id: currentModel, label: currentModel });
         }
         setModels([...unique.values()]);
@@ -2921,7 +2895,7 @@ function ByokModelControls({
         if (live) setLoading(false);
       });
     return () => { live = false; };
-  }, [backend, currentModel, status?.availableModels]);
+  }, [backend, currentModel, status?.availableModels, verifiedCatalogRequired]);
 
   useEffect(() => {
     if (currentModel) setManualModel(currentModel);
@@ -2935,44 +2909,25 @@ function ByokModelControls({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
       <div style={{ fontSize: 11, color: "var(--muted-deep)" }}>{t("settings.byok.model_label")}</div>
-      <div style={{ fontSize: 11, color: "var(--muted-deep)", lineHeight: 1.5 }}>
-        {locale === "ko"
-          ? "공급자의 실시간 모델 목록입니다. 새 모델은 앱 업데이트 없이 나타나며, 목록이 없으면 아래에 모델 ID를 직접 입력하세요."
-          : "Live provider catalog. New models appear without an app update; enter a model ID below when a provider exposes no catalog."}
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        {models.map((m) => {
-          const isCurrent = currentModel === m.id;
-          return (
-            <button
-              key={m.id}
-              onClick={() => void onActivate(backend, m.id, false)}
-              style={{
-                padding: "6px 12px",
-                borderRadius: 999,
-                fontSize: 12,
-                fontFamily: "var(--font-mono)",
-                fontWeight: isCurrent ? 700 : 500,
-                background: isCurrent ? "var(--paper)" : "var(--paper-2)",
-                color: isCurrent ? "var(--ink)" : "var(--ink-soft)",
-                border: "1px solid var(--paper-edge)",
-                boxShadow: isCurrent ? "var(--neu-raised)" : "none",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-              }}
-            >
-              {m.label}
-            </button>
-          );
-        })}
-      </div>
+      {status && models.length > 0 && (
+        <RuntimeModelPicker
+          options={models.map((model) => ({ key: model.id, model: model.id, label: model.label, runtime: status }))}
+          value={currentModel}
+          locale={locale}
+          ariaLabel={`${backendLabel(backend, locale)} ${t("settings.byok.model_label")}`}
+          placeholder={locale === "ko" ? "모델 선택" : "Choose model"}
+          onSelect={(option) => void onActivate(backend, option.key, false)}
+        />
+      )}
       {loading && <div style={{ fontSize: 11, color: "var(--muted-deep)" }}>{locale === "ko" ? "모델 목록을 읽는 중…" : "Loading model catalog…"}</div>}
       {!loading && models.length === 0 && (
         <div style={{ fontSize: 11, color: loadError ? "var(--red-deep)" : "var(--muted-deep)" }}>
-          {locale === "ko" ? "이 공급자는 모델 목록을 주지 않았습니다. 모델 ID를 직접 입력하세요." : "This provider did not return a model catalog. Enter a model ID manually."}
+          {verifiedCatalogRequired
+            ? locale === "ko" ? "사용 가능한 모델을 확인하지 못했습니다. API 키와 공급자 권한을 확인해 주세요." : "No eligible models were found. Check the API key and your provider permissions."
+            : locale === "ko" ? "모델 ID를 직접 입력할 수 있습니다." : "You can enter a model ID manually."}
         </div>
       )}
+      {!verifiedCatalogRequired && (
       <div style={{ display: "flex", gap: 8 }}>
         <input
           value={manualModel}
@@ -3014,6 +2969,7 @@ function ByokModelControls({
           {locale === "ko" ? "이 모델 사용" : "Use model"}
         </button>
       </div>
+      )}
     </div>
   );
 }

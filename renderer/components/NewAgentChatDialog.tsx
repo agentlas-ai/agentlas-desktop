@@ -1,4 +1,5 @@
 "use client";
+import { agentFaceSeedName } from "@shared/agent-face";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ipc } from "@/lib/ipc";
@@ -124,7 +125,7 @@ export function NewAgentChatDialog({ open, projectId, projectName, locale, onClo
                 <button key={agent.id} type="button" role="option" aria-selected={checked} className={styles.row} data-checked={checked ? "true" : undefined}
                   data-agent-id={agent.id} data-call-only={only1to1 ? "true" : undefined} disabled={blocked || busy}
                   onClick={() => setSelected((current) => toggleSelection(current, agent.id, callOnly))}>
-                  <OneAgentPortrait status="quiet" label={nameOf(agent)} tone={agent.tone} size="small" />
+                  <OneAgentPortrait status="quiet" label={nameOf(agent)} tone={agent.tone} size="small" agent={{ id: agent.id, seedName: agentFaceSeedName(agent) }} />
                   <span className={styles.copy}>
                     <strong>{nameOf(agent)}</strong>
                     {only1to1 ? <small data-call-only-reason="true">{copy.callOnly}</small> : null}

@@ -41,7 +41,7 @@ export interface ApprovalAutoGroup {
   lines: ApprovalLine[];
 }
 
-export type ApprovalLineItem = { type: "line"; line: ApprovalLine } | { type: "group"; group: ApprovalAutoGroup };
+export type ApprovalLineItem = { type: "closed"; lines: ApprovalLine[]; time: string } | { type: "line"; line: ApprovalLine } | { type: "group"; group: ApprovalAutoGroup };
 
 type Lang = "ko" | "en";
 export interface ApprovalLineContext {
@@ -66,7 +66,7 @@ const RESULT_WORDS: Record<ApprovalLineOutcome, [string, string]> = {
   auto: ["자동 승인", "Auto-approved"],
 };
 const CLOSE_REASON_WORDS: Record<"cancelled" | "restarted", [string, string]> = {
-  cancelled: ["멈춰서 닫힘", "Closed: stopped"],
+  cancelled: ["중지로 닫힘", "Closed on stop"],
   restarted: ["재시작으로 닫힘", "Closed: restart"],
 };
 const KIND_WORDS: Record<string, [string, string]> = {
@@ -177,11 +177,15 @@ const timeRange = (records: readonly ApprovalLineRecord[], ctx: ApprovalLineCont
  */
 export function planApprovalLines(records: readonly ApprovalLineRecord[], ctx: ApprovalLineContext): ApprovalLineItem[] {
   const items: ApprovalLineItem[] = [];
+  const stopped = (record: ApprovalLineRecord) =>
+    !record.remote && outcomeOf(record) === "expired" && record.closeReason === "cancelled";
   let run: ApprovalLineRecord[] = [];
   const flush = (): void => {
     if (!run.length) return;
     if (run.length === 1) items.push({ type: "line", line: approvalLineOf(run[0]!, ctx) });
-    else {
+    else if (stopped(run[0]!)) {
+      items.push({ type: "closed", lines: run.map(record => approvalLineOf(record, ctx)), time: timeRange(run, ctx) });
+    } else {
       const kind = approvalKindWord(run[0]!.capability, ctx.lang);
       const lines = run.map((record) => approvalLineOf(record, ctx));
       const count = run.length;
@@ -194,6 +198,13 @@ export function planApprovalLines(records: readonly ApprovalLineRecord[], ctx: A
     run = [];
   };
   for (const record of records) {
+    // Only consecutive, unanswered stop records in this slot can collapse together.
+    if (stopped(record)) {
+      if (run.length && !stopped(run[0]!)) flush();
+      run.push(record);
+      continue;
+    }
+    if (run.length && stopped(run[0]!)) flush();
     // The same kind AND the same basis: a group's right side names one basis.
     if (outcomeOf(record) === "auto" && (run.length === 0 || ((run[0]!.capability ?? "") === (record.capability ?? "") && basisOf(run[0]!) === basisOf(record)))) { run.push(record); continue; }
     flush();

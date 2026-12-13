@@ -6,9 +6,11 @@ import { useSearchParams } from "next/navigation";
 import { readMcpManagementInventory } from "@shared/mcp-inventory-refresh";
 import { ipc } from "@/lib/ipc";
 import type { ServiceConnectRun } from "@/components/connect/ServiceConnect";
+import { isCuratedCatalogService, isKnownCatalogOAuthServer } from "@/components/connectors/curatedCatalog";
 import { pluginSlugCandidates, usePluginBrandMap } from "@/components/PluginLogo";
 import { ToolLogo, type LogoFrame } from "@/components/plugins/ToolLogo";
 import { AuthorizeDialog } from "@/components/plugins/AuthorizeDialog";
+import { PluginPickerDialog } from "@/components/plugins/PluginPickerDialog";
 import { SkillModal } from "@/components/plugins/SkillModal";
 import { MoreMenu } from "@/components/plugins/DetailParts";
 import {
@@ -26,7 +28,7 @@ import {
 import { ConnectorDetail } from "@/components/plugins/ConnectorDetail";
 import { PluginDetail } from "@/components/plugins/PluginDetail";
 import { SkillDetail } from "@/components/plugins/SkillDetail";
-import { CardSection, Hero, RowGrid, type CardItem, type HeroSlide } from "@/components/plugins/DiscoverView";
+import { CardSection, FeaturedTools, RowGrid, type CardItem } from "@/components/plugins/DiscoverView";
 import { AccountConnectorsSection } from "@/components/plugins/AccountConnectors";
 import { GlyphSkill } from "@/components/plugins/DetailParts";
 import styles from "./page.module.css";
@@ -44,6 +46,7 @@ import { CredentialStoreWord } from "@/components/PlatformWord";
 import { customMcpEndpointProblem, type CustomMcpEndpointProblem } from "@/lib/custom-mcp-endpoint";
 
 type Scope = "mine" | "discover";
+type ConnectEntry = "login" | "connect";
 type Route =
   | { kind: "browse" }
   | { kind: "plugin"; slug: string }
@@ -52,7 +55,15 @@ type Route =
   | { kind: "skill"; pluginSlug: string; name: string; from: "plugin" | "skills" }
   | { kind: "custom" };
 
-const HERO_SIZES = [44, 52, 70, 48, 58, 52];
+const RECOMMENDED_PLUGIN_SLUGS = [
+  "google-drive", "github-mcp", "notion", "slack",
+  "figma", "linear", "supabase", "playwright-mcp",
+  "google-workspace", "google-calendar", "postgres", "firecrawl-mcp",
+];
+const RECOMMENDED_CONNECTOR_IDS = [
+  "github", "notion", "slack", "linear",
+  "filesystem", "postgres", "brave-search", "railway",
+];
 const EMPTY_RESULT: PluginPickerResult = { installed: [], skipped: [], deferredKeys: [] };
 /** Live skill-bundle installed probes per visit; each one reads one manifest. */
 const SKILL_PROBE_LIMIT = 40;
@@ -62,23 +73,31 @@ export default function LibraryMcpsPage() {
 }
 
 function LibraryMcpsRoute() {
-  const passiveEntry = useSearchParams().get("observe") === "1";
-  return <LibraryMcpsView key={passiveEntry ? "observe" : "manage"} passiveEntry={passiveEntry} />;
+  const params = useSearchParams();
+  const passiveEntry = params.get("observe") === "1";
+  const initialPlugin = passiveEntry ? null : params.get("plugin");
+  const intent = params.get("connect");
+  const initialConnect: ConnectEntry | null = initialPlugin && isCuratedCatalogService(initialPlugin)
+    ? intent === "login" ? "login" : intent === "1" ? "connect" : null : null;
+  const entryKey = passiveEntry ? "observe" : initialConnect ? `${initialConnect}:${initialPlugin}` : initialPlugin || "manage";
+  return <LibraryMcpsView key={entryKey} passiveEntry={passiveEntry} initialPlugin={initialPlugin} initialConnect={initialConnect} />;
 }
 
 function stubListing(slug: string): MarketplaceListing {
   return { slug, name: slug, nameEn: slug, tagline: "", taglineEn: "", trustGrade: "unknown", installCount: 0, manifestUrl: "" };
 }
 
-function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
+function LibraryMcpsView({ passiveEntry, initialPlugin, initialConnect }: { passiveEntry: boolean; initialPlugin: string | null; initialConnect: ConnectEntry | null }) {
   const { t, locale } = useT();
   const ko = locale === "ko";
   const [type, setType] = useState<ItemType>("plugin");
   const [scope, setScope] = useState<Scope>(passiveEntry ? "mine" : "discover");
-  const [route, setRoute] = useState<Route>({ kind: "browse" });
   const [catalogRequested, setCatalogRequested] = useState(!passiveEntry);
   const brandMap = usePluginBrandMap({ enabled: catalogRequested });
   const hub = usePluginCatalog({ enabled: catalogRequested });
+  const [route, setRoute] = useState<Route>(() => initialPlugin && hub.listings.some((listing) => listing.slug === initialPlugin)
+    ? { kind: "plugin", slug: initialPlugin }
+    : { kind: "browse" });
   const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -95,6 +114,8 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
   const [connecting, setConnectingState] = useState<InstalledMcpServer | null>(null);
   const [connectMode, setConnectMode] = useState<"login" | "connect">("connect");
   const setConnecting = (server: InstalledMcpServer | null, mode: "login" | "connect" = "connect") => { setConnectMode(mode); setConnectingState(server); };
+  const [installReview, setInstallReview] = useState<string | null>(null);
+  const handledConnectEntry = useRef(false);
   const [skillModal, setSkillModal] = useState<SkillRef | null>(null);
   const [keyStep, setKeyStep] = useState<{ state: KeyStepState; serverIds: string[] } | null>(null);
   const [loginStep, setLoginStep] = useState<LoginStepState | null>(null);
@@ -157,9 +178,9 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    void refresh(!passiveEntry && !initialConnect);
     void refreshCatalog();
-  }, [refresh, refreshCatalog]);
+  }, [refresh, refreshCatalog, passiveEntry, initialConnect]);
 
   /* Skill bundles have no registry row; the bundle marker is read through the manifest preview. */
   useEffect(() => {
@@ -345,6 +366,21 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
     const listing = listingBySlug.get(slug);
     return [...(pluginServers.get(slug) ?? []), ...(listing ? matchingStandalone(listing) : [])];
   }, [listingBySlug, pluginServers, matchingStandalone]);
+
+  useEffect(() => {
+    if (!initialConnect || handledConnectEntry.current || !loaded || loadFailed || route.kind !== "plugin" || route.slug !== initialPlugin) return;
+    const listing = listingBySlug.get(route.slug);
+    if (!listing) return;
+    handledConnectEntry.current = true;
+    const rows = connectorsOfPlugin(route.slug);
+    if (!rows.length && !listing.connectSetupRequired && listing.manifestUrl) {
+      setInstallReview(route.slug);
+      return;
+    }
+    if (rows.length !== 1 || !isKnownCatalogOAuthServer(rows[0], route.slug)) return;
+    setConnectMode(rows[0].enabled ? initialConnect : "connect");
+    setConnectingState(rows[0]);
+  }, [initialConnect, initialPlugin, route, loaded, loadFailed, listingBySlug, connectorsOfPlugin]);
   const installedPluginSlugs = useMemo(() => {
     const slugs = new Set<string>(pluginServers.keys());
     for (const [slug, present] of Object.entries(skillInstalls)) if (present) slugs.add(slug);
@@ -445,9 +481,17 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
   const sidebarEmpty = sidebarGroups.every((group) => group.items.length === 0);
 
   /* ── browse content ───────────────────────────────────────────── */
+  const rowProblem = (rowServers: InstalledMcpServer[]): string | undefined => {
+    for (const server of rowServers) {
+      const state = connectionState(server, statuses[server.id], loadFailed);
+      if (state === "login" || state === "keys" || state === "rejected" || state === "down") return connectionLabel(state, ko);
+    }
+    return undefined;
+  };
   const pluginCard = (listing: MarketplaceListing, frame: LogoFrame = "card"): CardItem => ({
     key: listing.slug, icon: <ToolLogo slug={listing.slug} name={listing.nameEn || listing.name} frame={frame} brandColor={listing.brandColor} brandMap={brandMap} />,
     name: listingName(listing, ko), description: listingTagline(listing, ko), maker: listing.developer || listing.ownerName,
+    category: categoryLabel(listing.category, ko),
     installed: hub.installedKnown && pluginInstalled(listing), onOpen: () => openPlugin(listing.slug),
   });
   const connectorCard = (entry: McpToolCatalogEntry): CardItem => {
@@ -455,6 +499,7 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
     return {
       key: entry.id, icon: <ToolLogo catalogId={entry.id} name={entry.nameEn || entry.name} frame="card" brandColor={entry.brandColor} brandMap={brandMap} />,
       name: ko ? entry.name : entry.nameEn || entry.name, description: ko ? entry.description : entry.descriptionEn || entry.description,
+      category: categoryLabel(entry.category, ko),
       installed: !!server, onOpen: () => server ? openConnector(server) : setRoute({ kind: "catalogConnector", id: entry.id }),
     };
   };
@@ -465,51 +510,37 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
       maker: listing?.developer || listing?.ownerName, installed: !!skillInstalls[skill.pluginSlug], onOpen: () => openSkill(skill, "skills"),
     };
   };
-  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-
-  const pluginGroups = groupByCategory(pluginMatches.filter((listing) => !listing.featured), ko);
-  const featuredPlugins = pluginMatches.filter((listing) => listing.featured);
-  const heroSlides: HeroSlide[] = type === "plugin"
-    ? pluginGroups.slice(0, 4).map(([category, rows]) => ({
-      key: category, eyebrow: "Agentlas Hub", title: category, subtitle: ko ? `플러그인 ${rows.length}개` : `${rows.length} plugins`,
-      icons: rows.slice(0, 6).map((listing, index) => <ToolLogo key={listing.slug} slug={listing.slug} name={listing.nameEn || listing.name} frame="hero" size={HERO_SIZES[index % HERO_SIZES.length]} brandColor={listing.brandColor} brandMap={brandMap} />),
-      onExplore: () => scrollTo(`cat-plugin-${category}`),
-    }))
-    : type === "connector"
-      ? [...new Set(connectorMatches.map((entry) => entry.category))].map((category) => {
-        const rows = connectorMatches.filter((entry) => entry.category === category);
-        const title = categoryLabel(category, ko);
-        return {
-          key: category, eyebrow: "Agentlas", title, subtitle: ko ? `커넥터 ${rows.length}개` : `${rows.length} connectors`,
-          icons: rows.slice(0, 6).map((entry, index) => <ToolLogo key={entry.id} catalogId={entry.id} name={entry.nameEn || entry.name} frame="hero" size={HERO_SIZES[index % HERO_SIZES.length]} brandColor={entry.brandColor} brandMap={brandMap} />),
-          onExplore: () => scrollTo("cat-connector-all"),
-        };
-      }).sort((left, right) => right.icons.length - left.icons.length).slice(0, 4)
-      : [];
+  const featuredPlugins = RECOMMENDED_PLUGIN_SLUGS.flatMap((slug) => {
+    const listing = listingBySlug.get(slug);
+    if (!listing) return [];
+    const item = pluginCard(listing);
+    return [{ ...item, problem: item.installed ? rowProblem(connectorsOfPlugin(slug)) : undefined }];
+  });
+  const featuredConnectors = RECOMMENDED_CONNECTOR_IDS.flatMap((id) => {
+    const entry = connectorCatalog.find((candidate) => candidate.id === id);
+    if (!entry) return [];
+    const item = connectorCard(entry);
+    return [{ ...item, problem: item.installed ? rowProblem(visible.filter((server) => server.catalogId === id)) : undefined }];
+  });
+  const searchResults = ko ? "검색 결과" : "Search results";
 
   const discover = type === "plugin" ? <>
-    <Hero slides={heroSlides} ko={ko} />
-    <CardSection ko={ko} title={ko ? "추천 플러그인" : "Featured plugins"} items={featuredPlugins.map((listing) => pluginCard(listing))} />
-    {pluginGroups.map(([category, rows]) => <CardSection key={category} id={`cat-plugin-${category}`} ko={ko} title={category} items={rows.map((listing) => pluginCard(listing))} />)}
+    {needle
+      ? <CardSection key="plugin-results" ko={ko} title={searchResults} items={pluginMatches.map((listing) => pluginCard(listing))} limit={12} />
+      : <>
+          <FeaturedTools key="plugins" ko={ko} title={ko ? "추천 플러그인" : "Featured plugins"} items={featuredPlugins} />
+          {groupByCategory(pluginMatches, ko).map(([category, rows]) => <CardSection key={category} ko={ko} title={category} items={rows.map((listing) => pluginCard(listing))} />)}
+        </>}
     {pluginMatches.length === 0 && <Empty text={needle ? ko ? `“${query.trim()}”과 맞는 플러그인이 없어요.` : `No plugins match “${query.trim()}”.` : ko ? "카탈로그를 불러오는 중…" : "Loading the catalog…"} />}
   </> : type === "connector" ? <>
-    <Hero slides={heroSlides} ko={ko} />
-    <CardSection id="cat-connector-all" ko={ko} title={ko ? "인기 커넥터" : "Popular connectors"} items={connectorMatches.map(connectorCard)} />
+    {!needle && <FeaturedTools key="connectors" ko={ko} title={ko ? "추천 커넥터" : "Featured connectors"} items={featuredConnectors} />}
+    <CardSection key={needle ? "connector-results" : "connector-catalog"} ko={ko} title={needle ? searchResults : ko ? "모든 커넥터" : "All connectors"} items={connectorMatches.map(connectorCard)} />
     {connectorMatches.length === 0 && <Empty text={needle ? ko ? `“${query.trim()}”과 맞는 커넥터가 없어요.` : `No connectors match “${query.trim()}”.` : ko ? "커넥터 카탈로그를 읽지 못했어요." : "The connector catalog is unavailable."} />}
   </> : <>
     <CardSection ko={ko} title={ko ? "스킬" : "Skills"} items={skillMatches.map(skillCard)} />
     {skillMatches.length === 0 && <Empty text={ko ? "표시할 스킬이 없어요." : "No skills to show."} />}
   </>;
 
-  /** What is wrong with a row's connections, for the badge in "Mine": the first server that needs a sign-in or a key, or whose key was refused or whose service is down.
-   * Not "unverified" or "pending" (a plugin that opens its browser only when needed is neither broken nor checked): those say nothing here. */
-  const rowProblem = (rowServers: InstalledMcpServer[]): string | undefined => {
-    for (const server of rowServers) {
-      const state = connectionState(server, statuses[server.id], loadFailed);
-      if (state === "login" || state === "keys" || state === "rejected" || state === "down") return connectionLabel(state, ko);
-    }
-    return undefined;
-  };
   const mineItems: CardItem[] = type === "plugin"
     ? installedPluginSlugs.map((slug) => { const listing = listingBySlug.get(slug); const problem = rowProblem(pluginServers.get(slug) ?? []); return listing ? { ...pluginCard(listing, "row"), problem } : { problem, key: slug, icon: <ToolLogo slug={slug} name={slug} frame="row" brandMap={brandMap} />, name: slug, installed: true, onOpen: () => openPlugin(slug) }; })
     : type === "connector"
@@ -621,7 +652,7 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
       </aside>
       <div className={styles.main}>
         {route.kind === "browse" ? <div className={styles.browse}>
-          <h1 className={styles.title}>{ko ? "사용자 지정" : "Customize"}</h1>
+          <h1 className={styles.title}>{ko ? "도구 라이브러리" : "Tool library"}</h1>
           <div className={styles.toolbarRow}>
             <div className={styles.tabsGroup}>
               <div className={styles.typeTabs} role="tablist" aria-label={ko ? "종류" : "Type"}>
@@ -647,6 +678,8 @@ function LibraryMcpsView({ passiveEntry }: { passiveEntry: boolean }) {
         </>}
       </div>
       {skillModal && <SkillModal ko={ko} skill={skillModal} onClose={() => setSkillModal(null)} onOpenFull={() => { const skill = skillModal; setSkillModal(null); openSkill(skill, "plugin"); }} />}
+      {installReview && <PluginPickerDialog ko={ko} initialSlugs={[installReview]} onClose={() => setInstallReview(null)}
+        onCompleted={(result) => { setInstallReview(null); void finishInstall(result); }} />}
       {connecting && <AuthorizeDialog name={serverName(connecting)} mode={connectMode} recheck={connectionState(connecting, statuses[connecting.id], false) === "ready"} logo={<ToolLogo catalogId={connecting.catalogId} name={connecting.nameEn || connecting.name} frame="hero" brandMap={brandMap} />} ko={ko} run={connectServer} setupLink={connecting.envKeys.length ? { label: ko ? "저장된 키·연결 확인" : "Review saved keys and connections", href: "/library/env" } : undefined} onClose={() => { setConnecting(null); void refresh(); }} onDone={() => { setConnecting(null); void refresh(); }} />}
       {loginStep && <LoginStep ko={ko} state={loginStep} brandMap={brandMap} onAdvance={setLoginStep}
         onDone={(result, keyQueue) => { setLoginStep(null); if (keyQueue.length > 0) { setKeyStep({ state: { queue: keyQueue, index: 0, result }, serverIds: [] }); return; } void finishInstall(result); }} />}

@@ -7,11 +7,10 @@ import { developmentEffectsSuppressed } from "../development-effect-policy";
 // 5초 폴링 등)도 프로바이더당 최소 10초 간격으로 묶어 rate-limit 자체를 유발하지 않게 한다.
 //
 // API 키형(DeepSeek·GLM·Pi 등)은 구독 rate-limit 창이 없어(키 과금) 여기서 다루지 않고,
-// Grok CLI는 실제 추론에서 확인된 402 소진 상태만 별도 어댑터가 표시하고,
-// 로컬(Ollama)은 무제한 — 둘 다 대시보드 "연결" 칩은 runtime.detect가 담당한다.
+// 로컬(Ollama)은 무제한 — 대시보드 "연결" 칩은 runtime.detect가 담당한다.
 // 향후 프로바이더는 이 배열에 어댑터만 추가하면 됨.
 import { forgetRuntimeAccountCache } from "../runtime/runtime-account";
-import { emitRuntimeSignal } from "../runtime/runtime-signals";
+import { emitRuntimeSignal, onRuntimeSignal } from "../runtime/runtime-signals";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +25,9 @@ import { getDb } from "../store/db";
 import { claudeUsageIdentityFile, currentClaudeUsageAccountFingerprint, getClaudeUsage } from "./claude";
 import { codexAuthFile, currentCodexUsageAccountFingerprint, getCodexUsage } from "./codex";
 import { currentKimiUsageAccountFingerprint, currentKimiUsageCredentialFingerprint, getKimiUsage, kimiUsageIdentityFiles } from "./kimi";
+import { getAntigravityUsage } from "./antigravity";
+import { getGrokUsage } from "./grok";
+import { isCliQuotaProvider, type CliQuotaProviderId } from "./cli-quota";
 import { localTokensForAsync } from "./local-logs";
 import { UsageRetryGate } from "./retry-policy";
 import { userDataPath } from "../runtime-paths";
@@ -50,6 +52,8 @@ const lastResult = new Map<string, { usage: ProviderUsage; at: number }>();
 const lastGood = new Map<string, { usage: ProviderUsage; at: number }>();
 const backoffUntil = new Map<string, number>();
 const providerFetchInFlight = new Map<string, Promise<ProviderUsage | null>>();
+const cliQuotaReadVersion = new Map<CliQuotaProviderId, number>();
+let cliQuotaSnapshotVersion = 0;
 const explicitRetryGate = new UsageRetryGate(FORCE_MIN_MS);
 const explicitRetryInFlight = new Map<UsageRetryProviderId, Promise<UsageRetryResult>>();
 
@@ -99,7 +103,7 @@ function loadLastGood(): void {
       { usage: ProviderUsage; at: number }
     >;
     for (const [id, entry] of Object.entries(raw)) {
-      if (entry?.usage && typeof entry.at === "number") {
+      if (entry?.usage && typeof entry.at === "number" && !isCliQuotaProvider(id)) {
         entry.usage = { ...entry.usage, windows: entry.usage.windows.filter(window => isSupportedProviderUsageWindow(window, id)) };
         lastGood.set(id, entry);
       }
@@ -118,11 +122,19 @@ function saveLastGood(): void {
   }
 }
 
-const ADAPTERS: Array<{ id: UsageRetryProviderId; fn: () => Promise<ProviderUsage | null> }> = [
+type UsageAdapterId = UsageRetryProviderId | CliQuotaProviderId;
+
+const ADAPTERS: Array<{ id: UsageAdapterId; fn: () => Promise<ProviderUsage | null> }> = [
   { id: "claude-code", fn: getClaudeUsage },
   { id: "codex", fn: getCodexUsage },
   { id: "kimi", fn: getKimiUsage },
+  { id: "antigravity", fn: getAntigravityUsage },
+  { id: "grok", fn: getGrokUsage },
 ];
+
+onRuntimeSignal(({ kind, runtime }) => {
+  if (kind === "signed-in" && runtime && isCliQuotaProvider(runtime)) invalidateUsage(runtime);
+});
 
 /** 로컬 로그는 토큰 절대량만 안다. 구독 사용률을 추정하거나 옛 서버 %를 복사하지 않는다. */
 async function localFallback(id: string, base: ProviderUsage | null, now: number): Promise<ProviderUsage | null> {
@@ -148,7 +160,7 @@ async function localFallback(id: string, base: ProviderUsage | null, now: number
 }
 
 /**
- * Owner 2026-10-16: "사용량을 제때제때 갈아끼워줘야지". Only Agentlas's own login button invalidated usage
+ *
  * (ipc.ts runtime:openCliLogin), so a sign-in made outside it — a terminal `claude` login, the vendor's own app — left the
  * previous account's figures in place until a usage screen happened to be opened. Production: Claude switched accounts at
  * 13:21Z while usage-last-good still held the old account's weekly 100% read at 08:18Z.
@@ -443,6 +455,14 @@ export function startUsageAccountWatch(
  *  lastGood(마지막 정상 수치)은 지우지 않는다 — 여전히 유효한 표시 폴백이다. */
 export function invalidateUsage(providerId?: string): void {
   cache = null;
+  // These CLI allocations do not identify the account. A known sign-in also
+  // invalidates reads already in flight, without opening credential stores.
+  for (const id of ["antigravity", "grok"] as const) {
+    if (providerId && id !== providerId) continue;
+    cliQuotaReadVersion.set(id, (cliQuotaReadVersion.get(id) ?? 0) + 1);
+    cliQuotaSnapshotVersion += 1;
+    providerFetchInFlight.delete(id);
+  }
   if (providerId) {
     lastResult.delete(providerId);
     backoffUntil.delete(providerId);
@@ -455,6 +475,9 @@ export function invalidateUsage(providerId?: string): void {
 /** Runtime eligibility uses the same observed quota and native credits as the dashboard. */
 export function peekProviderQuotaExhausted(providerId: string, now = Date.now(), model?: string): boolean {
   if (developmentEffectsSuppressed()) return false;
+  // A model pool or included weekly balance is useful for display. It does
+  // not establish admission for an individual model or optional paid usage.
+  if (isCliQuotaProvider(providerId)) return false;
   loadLastGood();
   const entry = lastResult.get(providerId) ?? lastGood.get(providerId);
   if (providerId === "codex" && !codexAccountMatches(entry?.usage)) return false;
@@ -484,7 +507,7 @@ function kimiCredentialMatches(usage: ProviderUsage | undefined): boolean {
 }
 
 async function fetchProvider(
-  id: UsageRetryProviderId,
+  id: UsageAdapterId,
   fn: () => Promise<ProviderUsage | null>,
   now: number,
   force: boolean,
@@ -528,6 +551,7 @@ async function fetchProvider(
   const existingFetch = providerFetchInFlight.get(id);
   if (existingFetch) return existingFetch;
 
+  const cliVersion = isCliQuotaProvider(id) ? cliQuotaReadVersion.get(id) : undefined;
   const task = (async (): Promise<ProviderUsage | null> => {
     let usage: ProviderUsage | null = null;
     try {
@@ -536,6 +560,14 @@ async function fetchProvider(
       usage = null;
       // Renderer에는 원문을 반환하지 않지만 main 진단 로그에는 오류 원인을 남긴다.
       console.warn(`[usage] adapter ${id} threw:`, err instanceof Error ? err.message : err);
+    }
+    if (isCliQuotaProvider(id)) {
+      if (cliVersion !== cliQuotaReadVersion.get(id)) return null;
+      // With no provider-owned account fingerprint, only use short-lived
+      // in-memory observations. Never revive disk data or another account's quota.
+      if (usage) lastResult.set(id, { usage, at: now });
+      else lastResult.delete(id);
+      return usage;
     }
     if (!usage) {
       // A disconnected account cannot keep granting eligibility from its disk cache.
@@ -648,6 +680,7 @@ async function buildUsageSnapshot(options?: {
   if (!forced && cache && now - cache.at < TTL_MS) {
     return withSubscriptionCreditPolicy(cache.snapshot);
   }
+  const cliVersion = cliQuotaSnapshotVersion;
   const results = await Promise.allSettled(ADAPTERS.map((adapter) => fetchProvider(
     adapter.id,
     adapter.fn,
@@ -662,9 +695,8 @@ async function buildUsageSnapshot(options?: {
     providers,
     fetchedAt: now,
     // `modelRoleUsage` (the seven-day split of observed tokens by role) is not computed any more: the Dashboard that showed it is gone and nothing else reads it
-    // (not the phone, not the terminal, not the app-control catalog's consumers). The field stays optional in the shape, so an older reader sees it absent (desktop 3).
   };
-  cache = { snapshot, at: now };
+  if (cliVersion === cliQuotaSnapshotVersion) cache = { snapshot, at: now };
   return withSubscriptionCreditPolicy(snapshot);
 }
 

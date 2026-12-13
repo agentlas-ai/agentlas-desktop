@@ -10,6 +10,7 @@
  *   - Privacy: a sign-in, password, payment / checkout or 2FA page is never captured for the phone: the event goes out with image null and reason "sensitive_page" (and no page title, the url cut to its origin).
  *   - Cost: nothing runs unless a phone is attached (`following()`), a run's capture starts only after one of ITS browser tool calls finished, and a run stops polling 15 s after its last browser activity.
  */
+import { canonicalAgentlasBrowserToolName } from "../../shared/graph-browser-observation";
 import { createHash } from "node:crypto";
 
 export const LIVE_CARD_MIN_INTERVAL_MS = 2_000;
@@ -57,13 +58,14 @@ export function isSensitiveBrowserPage(input: { url?: string | null; title?: str
   if (input.ladderBlocked === true) return true;
   const title = typeof input.title === "string" ? input.title : "";
   if (title && SENSITIVE_TITLE.test(title)) return true;
+  if (/(?:api[ _-]?keys?|access[ _-]?tokens?|credentials?|secret[ _-]?keys?|비밀\s?키|액세스\s?토큰|API\s?키)/iu.test(title + " " + (input.url ?? ""))) return true;
   const raw = typeof input.url === "string" ? input.url : "";
   if (!raw) return false;
   try {
     const url = new URL(raw);
     if (SENSITIVE_HOST.test(url.hostname)) return true;
-    if (SENSITIVE_PATH.test(url.pathname)) return true;
-    for (const key of url.searchParams.keys()) if (/^(?:password|passwd|otp|code|token|login|signin)$/iu.test(key)) return true;
+    if (SENSITIVE_PATH.test(url.pathname) || SENSITIVE_PATH.test(url.hash.slice(1))) return true;
+    for (const key of url.searchParams.keys()) if (/^(?:password|passwd|otp|code|token|key|secret|access_token|login|signin)$/iu.test(key)) return true;
   } catch { return true; } // a url that cannot be read is not shown
   return false;
 }
@@ -89,7 +91,7 @@ export const LIVE_CARD_CALL_OPEN_WINDOW_MS = 5 * 60_000;
 
 /** A browser tool call (as the run recorded it: name + args JSON) reduced to the agentlas-browser tool and its parsed args; the call_mcp_tool envelope is opened. null = not a browser call. */
 export function normalizeBrowserCall(name: unknown, argsJson: unknown): { tool: string; args: Record<string, unknown> } | null {
-  let tool = typeof name === "string" ? name : "";
+  let tool = typeof name === "string" ? canonicalAgentlasBrowserToolName(name) : "";
   let args: Record<string, unknown> = {};
   try { const parsed = typeof argsJson === "string" && argsJson ? JSON.parse(argsJson) : {}; if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as Record<string, unknown>; } catch { args = {}; }
   if (tool === "call_mcp_tool") {
@@ -126,7 +128,7 @@ export function browserActionTitle(tool: string, args: Record<string, unknown>, 
 
 export interface LiveCardDeps {
   /** One capture of the run's current browser page at the given size/quality (task-frame.ts captureTaskBrowserFrame). */
-  capture(chatId: string, picture: { width: number; quality: number }): Promise<LiveCardCapture>;
+  capture(chatId: string, picture: { width: number; quality: number }, runId: string): Promise<LiveCardCapture>;
   emit(frame: LiveCardFrame, chatId: string): void;
   /** True while a phone is attached and could show the card; false = nothing is captured. */
   following(): boolean;
@@ -153,10 +155,11 @@ export function createLiveCard(deps: LiveCardDeps) {
   };
   function clearRun(runId: string): void { const r = runs.get(runId); r?.timer?.cancel(); r?.openTimer?.cancel(); runs.delete(runId); setLiveFrameOfRun(runId, null); }
 
-  async function capturePicture(chatId: string): Promise<{ cap: LiveCardCapture; image: string | null; tooLarge: boolean } | null> {
+  async function capturePicture(chatId: string, runId: string): Promise<{ cap: LiveCardCapture; image: string | null; tooLarge: boolean } | null> {
     let last: LiveCardCapture | null = null;
     for (const step of LIVE_CARD_PICTURE_STEPS) {
-      const cap = await deps.capture(chatId, step);
+      const cap = await deps.capture(chatId, step, runId);
+      if (isSensitiveBrowserPage(cap)) return { cap, image: null, tooLarge: false };
       if (!cap.available || !cap.dataUrl) return last ? { cap: last, image: null, tooLarge: true } : null;
       last = cap;
       if (dataUrlBytes(cap.dataUrl) <= LIVE_CARD_MAX_IMAGE_BYTES) return { cap, image: cap.dataUrl, tooLarge: false };
@@ -190,8 +193,13 @@ export function createLiveCard(deps: LiveCardDeps) {
     try {
       // A human check is up: never capture it (its picture is the check); say so.
       if (deps.humanCheck?.(r.chatId) === true) { emitStatic(runId, r, "human_check", r.openUrl); return; }
-      const probe = await capturePicture(r.chatId);
-      if (!probe || r.ended) return;
+      const probe = await capturePicture(r.chatId, runId);
+      if (r.ended || r.callOpen || !deps.following()) return;
+      if (deps.humanCheck?.(r.chatId) === true) { emitStatic(runId, r, "human_check", r.openUrl); return; }
+      if (!probe) {
+        if (r.lastKey !== null) emitStatic(runId, r, "loading", "");
+        return;
+      }
       const { cap, image, tooLarge } = probe;
       const sensitive = isSensitiveBrowserPage({ url: cap.url, title: cap.title, ladderBlocked: deps.ladderBlocked?.(r.chatId) === true });
       const frame: LiveCardFrame = sensitive
@@ -206,7 +214,12 @@ export function createLiveCard(deps: LiveCardDeps) {
       setLiveFrameOfRun(runId, frame);
       deps.emit(frame, r.chatId);
     } catch { /* a capture that fails is no frame */ }
-    finally { r.busy = false; schedule(runId); }
+    finally {
+      r.busy = false;
+      // Offline or unlinked pages must not schedule a zero-delay loop.
+      r.lastAt = now();
+      if (!r.ended && !r.callOpen) schedule(runId);
+    }
   }
 
   function schedule(runId: string): void {
@@ -242,6 +255,7 @@ export function createLiveCard(deps: LiveCardDeps) {
       const r = stateOf(runId, chatId);
       if (r.ended) return;
       r.action = info.action.replace(/\s+/gu, " ").trim().slice(0, STEP_MAX);
+      r.timer?.cancel(); r.timer = null;
       r.callOpen = true; r.openUntil = now() + LIVE_CARD_CALL_OPEN_WINDOW_MS; r.openUrl = info.url ?? "";
       r.activeUntil = r.openUntil;
       emitStatic(runId, r, deps.humanCheck?.(chatId) === true ? "human_check" : "loading", r.openUrl);

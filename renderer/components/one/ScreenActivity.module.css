@@ -1,0 +1,30 @@
+.card {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid var(--paper-edge);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--paper) 40%, transparent);
+  color: var(--ink-soft);
+  line-height: 1.4;
+  font-size: 12px;
+}
+.card[data-large="true"] { width: min(100%, 360px); padding: 13px; border-radius: 18px; }
+.head, .app { display: flex; align-items: center; min-width: 0; gap: 10px; }
+.head > svg, .icon, .thumb, .head > button { flex: none; }
+.icon { object-fit: contain; }
+.copy { min-width: 0; flex: 1; }
+.title { font-size: 14px; font-weight: 500; color: var(--ink); }
+.app, .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app { gap: 4px; margin-top: 1px; color: var(--work-muted, var(--ink-soft)); }
+.card[data-large="true"] .head { gap: 13px; }
+.card[data-large="true"] .title { color: var(--ink-soft); }
+.thumb, .preview { display: block; object-fit: cover; outline: 1px solid var(--paper-edge); outline-offset: -1px; }
+.thumb { width: 60px; height: 40px; border-radius: 9px; }
+.preview { width: 100%; aspect-ratio: 2.02; border-radius: 14px; margin-top: 12px; object-fit: contain; background: var(--fill-1); }
+.head button, .card select { color: var(--ink); background: var(--fill-1); font: inherit; border: 1px solid var(--paper-edge); border-radius: 9px; padding: 6px 9px; cursor: pointer; }
+.card select { width: 100%; margin-top: 10px; }
+.head button:hover { background: var(--paper-edge); }
+.card > span { display: block; margin-top: 8px; }

@@ -316,10 +316,11 @@
 
 /* 아래 동작 줄: 이유·힌트(왼쪽 회색) · [건너뛰기] · [제출 ⌘↵] — 오른쪽 정렬, 위 구분선 없음. 좁을 때만 두 줄로 접힌다. */
 .actionRow {
+  container-type: inline-size;
   flex: none;
   display: grid;
   gap: 8px;
-  padding: 4px var(--ask-row-pad-x) var(--ask-row-pad-x);
+  padding: 4px var(--ask-row-pad-x) var(--ask-action-pad-bottom, var(--ask-row-pad-x));
 }
 
 .actionNotice {
@@ -351,6 +352,12 @@
 
 .actionReason:empty { visibility: hidden; }
 
+/* Keep Skip and Submit together when the hint needs a row of its own. */
+@container (max-width: 360px) {
+  .actionReason { flex-basis: 100%; }
+  .actionReason:empty { display: none; }
+}
+
 .actionSecondary,
 .actionPrimary {
   flex: 0 0 auto;
@@ -374,7 +381,7 @@
 
 .actionSecondary:hover:not(:disabled) { background: var(--ask-secondary-hover); }
 
-/* 주 단추: 어두운 단추(오너 2026-09-27 "검은 알약" → Claude Code 카드의 반경 8 단추) + 키캡 ⌘ ↵. 어두운 테마에서는 밝은 단추. */
+/* */
 .actionPrimary {
   padding-right: 6px;
   background: var(--ask-primary-bg);
@@ -439,12 +446,12 @@
 }
 
 /*
- * One focus mark per control (owner 2026-09-27: "두줄 검정 테두리 너무 촌스러").
+ *
  * The global keyboard baseline in globals.css (`:where(button, …, input):focus-visible`,
  * 2px accent outline, !important for inputs) stacked a second line on top of the row's own
  * state. Here the outline is off and each control shows a single mark:
  *   - option rows: hover background + a 2px blue bar on the left edge (the radio's colour)
- *   - the Other input: none — the caret shows focus (owner 2026-10-04)
+ *
  *   - the two buttons: one inner 1px ring
  * Keyboard focus stays visible.
  */

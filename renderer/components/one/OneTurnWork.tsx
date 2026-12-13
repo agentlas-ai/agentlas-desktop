@@ -19,6 +19,7 @@ import {
 } from "@/components/Icon";
 import type { OneActivityState } from "@/lib/one-activity";
 import type { OneThreadRunBlock } from "@/lib/one-thread-work";
+import { ScreenActivity } from "./ScreenActivity";
 import { ToolObservation } from "../ToolObservation";
 import { toolObservationAction } from "@/lib/tool-observation";
 import { toolchainSourcesOf, type ToolchainSourceRef } from "@/lib/toolchain-source";
@@ -26,6 +27,7 @@ import { navigate } from "@/lib/navigation";
 import {
   CONNECTED_TOOL_LABEL,
   buildOneWorkPresentation,
+  exploreEntryLabel,
   terminalFailureCopy,
   cellVerb,
   cellObject,
@@ -342,8 +344,8 @@ function WorkRow({ cell, locale }: { cell: OneWorkCell; locale: "ko" | "en" }) {
               <span className={styles.exploreList}>
                 {cell.entries.map((entry, index) => (
                   <span key={`${entry.op}:${index}`} className={styles.exploreLine}>
-                    <span className={styles.exploreOp}>
-                      {entry.op === "read" ? (ko ? "읽음" : "Read") : entry.op === "list" ? (ko ? "목록" : "List") : (ko ? "검색" : "Search")}
+                    <span className={styles.exploreOp} data-status={entry.status}>
+                      {exploreEntryLabel(entry, locale)}
                     </span>
                     <span className={styles.exploreTarget}>{entry.label}</span>
                     {entry.origin && <ToolOriginBadge origin={entry.origin} locale={locale} />}
@@ -688,6 +690,7 @@ export function OneTurnWorkDividers({ presentation }: { presentation: OneWorkPre
 export function OneTurnWork({
   state,
   artifactScope,
+  screenScope = artifactScope,
   busy,
   preparing = false,
   startedAt,
@@ -707,6 +710,7 @@ export function OneTurnWork({
 }: {
   state: OneActivityState;
   artifactScope?: { chatId: string; runId: string };
+  screenScope?: { chatId: string; runId: string } | null;
   /** True only for the live run this block belongs to. */
   busy: boolean;
   /** Main preflight before a run id exists — no rows yet, just the live headline. */
@@ -728,7 +732,7 @@ export function OneTurnWork({
   interruptionCause?: OneThreadRunBlock["interruptionCause"];
   /**
    * Main 이 직접 끊은 실행(앱 종료·Goal 일시정지/삭제). 실행 오류가 아니므로 붉은 "실패" 대신
-   * 무엇 때문에 멈췄는지를 중립 톤으로 적는다(오너 2026-09-26 "붉은 칩 뭐지").
+   *
    */
   hostStopCause?: OneThreadRunBlock["hostStopCause"];
   /**
@@ -763,7 +767,6 @@ export function OneTurnWork({
   const loginWaiting = !active && (runStatus === "waiting_input"
     || state.items.some(item => item.kind === "run" && item.status === "waiting_input"));
   // The process rows (thoughts, tool calls, notes) start folded, while the run works and after it settles; the live
-  // headline still says what is happening now, and the chevron opens the rows (owner 2026-10-05: reasoning entries
   // are collapsed by default). A manual toggle holds while that run receives more events; a new run or its
   // settlement folds them again.
   const [expanded, setExpanded] = useState(false);
@@ -918,6 +921,11 @@ export function OneTurnWork({
         </button>
       ) : (
         <div className={styles.summary} data-static="true" data-terminal={active ? undefined : terminalState}>{summaryContent}</div>
+      )}
+      {screenScope && !loginWaiting && !steeringInterrupted && !hostStop && !recovered && (
+        <ScreenActivity key={JSON.stringify([screenScope.chatId, screenScope.runId])} {...screenScope}
+          step={planEntries.find(entry => entry.status === "in_progress")?.activeText}
+          items={state.items} active={active && runStatus !== "cancelling"} stopped={failed || runStatus === "cancelling"} ko={ko} />
       )}
       {/* Outside the fold: where the answer came from stays visible after the block collapses. */}
       {toolchainSources.length > 0 && (

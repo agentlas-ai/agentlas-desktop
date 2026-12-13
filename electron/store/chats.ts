@@ -265,7 +265,7 @@ export function listRecentOneChats(limit = 50): Chat[] {
            ORDER BY chat_messages.created_at DESC, chat_messages.rowid DESC
            LIMIT 1) AS last_message_preview,
          /*
-          * 세션 목록의 "최근" 은 화면에 보이는 줄이 마지막으로 생긴 시각이다(오너 2026-09-28
+          *
           * "최근 대화가 가장 위로"). updated_at 은 모델 선택·목표 결속·연속 모드 같은 조용한
           * 상태 변경에도 움직여서, 새 줄 없이 방이 맨 위로 튀었다. 보이는 줄 = 사용자/에이전트
           * 말 + 구조적 표식이 있는 시스템 줄(자동화 보고 등). 표식 없는 시스템 줄은 One 화면이
@@ -292,7 +292,7 @@ export function listRecentOneChats(limit = 50): Chat[] {
 
 /**
  * The personal One's own conversation (one_supervisor_conversations, the supervisor binding) is not a One home session
- * (owner 2026-10-16: "supervisor one은 따로 one 세션에 표기하지마"). It opens from the personal One entry; work it hands
+ *
  * off runs in a task chat of its own, which stays listed. Decided by the binding row only, never by title or text.
  */
 /** Whether this chat is the personal One's own conversation, by the same binding row as the One session list. */
@@ -1227,7 +1227,6 @@ function writeChatMessage(
     : null;
   // 앱이 쓴 안내(hostNotice 를 요청한 줄)는 작업 보고가 아니다. assistant 역할이면 안내 칸은 저장되지
   // 않지만, 여기서 "검증 전" 표를 달면 결속될 실행이 없어 영원히 대기로 남는다
-  // (오너 녹화 2026-09-26: 목표 대화의 안내 말풍선마다 "Verification pending").
   const goalId = role === "assistant" && !options?.hostNotice && !options?.noGoalResult ? getChat(chatId)?.goalId : null;
   const goalResult: GoalResultPresentation | undefined = goalId ? { goalId, runId: null, status: "pending" } : undefined;
   let persistedImageUrls: string[] | undefined;
@@ -1472,7 +1471,7 @@ function storedGoalResults(chatId: string, messageIds: string[]): Map<string, Go
  * and read by message id with the (chat, kind) index like goal_result_presentation. A row older than its retention, or from before this
  * existed, simply means "the whole text": nothing reads a missing row as an error.
  */
-export interface StoredAnswerStart { at: number; len: number; tailHash: number | null }
+export interface StoredAnswerStart { at: number; len: number; tailHash: number | null; answerRunId?: string }
 
 export function recordAnswerStart(p: { chatId: string; runId: string; messageId: string; text: string; from: number }): boolean {
   if (!p.chatId || !p.runId || !p.messageId || p.messageId.length > 256 || !Number.isInteger(p.from) || p.from <= 0 || p.from >= p.text.length) return false;
@@ -1489,13 +1488,17 @@ export function storedAnswerStarts(chatId: string, messageIds: readonly string[]
   const result = new Map<string, StoredAnswerStart>();
   if (!chatId || messageIds.length === 0) return result;
   try {
-    const rows = getDb().prepare(`SELECT payload_json FROM run_events WHERE chat_id = ? AND kind = 'answer_start'
+    const rows = getDb().prepare(`SELECT run_id, payload_json FROM run_events WHERE chat_id = ? AND kind = 'answer_start'
       AND json_extract(payload_json, '$.messageId') IN (${messageIds.map(() => "?").join(",")}) ORDER BY rowid ASC`)
-      .all(chatId, ...messageIds) as { payload_json: string }[];
+      .all(chatId, ...messageIds) as { run_id: string; payload_json: string }[];
     for (const row of rows) {
       const value = JSON.parse(row.payload_json) as Record<string, unknown>;
       if (typeof value.messageId === "string" && Number.isInteger(value.at) && Number.isInteger(value.len)) {
+        // A second owner makes the display hint ambiguous even if a later row repeats the first.
+        const prior = result.get(value.messageId);
+        const sameRun = !prior || prior.answerRunId === row.run_id;
         result.set(value.messageId, { at: value.at as number, len: value.len as number,
+          ...(sameRun && row.run_id ? { answerRunId: row.run_id } : {}),
           tailHash: typeof value.tailHash === "number" ? value.tailHash : null });
       }
     }
@@ -1853,7 +1856,7 @@ function readChatMessageKeyset(
 }
 
 /**
- * What a One teammate said and was asked inside group rooms, newest `limit` rows, for its 1:1 seat view (owner 2026-10-13:
+ *
  * the seat shows the room work too, marked with the room). Work handed out in a room runs in a division session under that
  * room, which inherits the room's seat, so the agent's solo seat alone never reaches it.
  */
@@ -1941,6 +1944,17 @@ function createSettledHostNoticeProjector(chatId: string, notices: ReadonlyArray
 }
 
 function projectChatMessageRows(chatId: string, rows: MessageRow[]): StoredChatEntry[] {
+  // A current-turn send stores its identity alongside the user row, in the same
+  // transaction. Recover it for both desktop and mirrored history, including
+  // older messages. Keep the original row and any explicit client id intact.
+  const missing = rows.filter(row => row.role === "user" && !row.client_intent_id).map(row => row.id);
+  const steerIds = new Map<string, string>();
+  if (missing.length) {
+    const links = getDb().prepare(`SELECT message_id, intent_id FROM invocation_current_turn_steers
+      WHERE chat_id = ? AND message_id IN (SELECT value FROM json_each(?))`)
+      .all(chatId, JSON.stringify(missing)) as Array<{ message_id: string; intent_id: string }>;
+    for (const link of links) steerIds.set(link.message_id, link.intent_id);
+  }
   const imageUrls = listChatMessageImageUrls(rows.map((row) => row.id));
   const goalResults = storedGoalResults(chatId, rows.filter((row) => row.role === "assistant").map((row) => row.id));
   const legacyResults = legacyGoalResults(chatId, rows.filter((row) => row.role === "assistant" && !goalResults.has(row.id)).map((row) => row.id));
@@ -1949,6 +1963,7 @@ function projectChatMessageRows(chatId: string, rows: MessageRow[]): StoredChatE
   const projectSettledNotice = createSettledHostNoticeProjector(chatId, parsedNotices, rows.map((row) => row.text));
   return rows.map((r, index) => {
     const hostNotice = projectSettledNotice(projectDispatchNotice(parsedNotices[index]));
+    const clientIntentId = r.client_intent_id ?? steerIds.get(r.id);
     return {
       id: r.id,
       durableMessageId: r.id,
@@ -1956,7 +1971,7 @@ function projectChatMessageRows(chatId: string, rows: MessageRow[]): StoredChatE
         ? { goalResult: goalResults.get(r.id) ?? legacyResults.get(r.id) } : {}),
       role: r.role,
       ...(r.role === "assistant" && r.speaker_agent_id ? { speakerAgentId: r.speaker_agent_id } : {}),
-      ...(r.client_intent_id ? { clientIntentId: r.client_intent_id } : {}),
+      ...(clientIntentId ? { clientIntentId } : {}),
       text: r.role === "assistant" ? stripWatchMarker(r.text) : r.text,   // a server-owned watch check answers with a machine marker first line: the person never sees it (one/watch-marker.ts); the stored text keeps it
       createdAt: r.created_at,
       ...(hostNotice ? { hostNotice } : {}),

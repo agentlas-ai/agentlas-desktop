@@ -145,7 +145,7 @@ export function FinanceWorkChat({ ownerScope, provisionProject, listAnalysts, on
     return () => { epoch.current += 1; refreshSequence.current += 1; };
   }, [ownerScope, attempt]);
 
-  const newConversation = useCallback(async () => {
+  const newConversation = useCallback(async (title?: string) => {
     if (!project || project.ownerScope !== owner.current || creatingRef.current) return;
     const generation = epoch.current, capturedOwner = project.ownerScope;
     const current = () => epoch.current === generation && owner.current === capturedOwner;
@@ -156,11 +156,11 @@ export function FinanceWorkChat({ ownerScope, provisionProject, listAnalysts, on
     refreshSequence.current += 1;
     creatingRef.current = true; setCreating(true); setError("");
     try {
-      const target = await bridge.tasks.createProject({ projectId: project.projectId });
+      const target = await bridge.tasks.createProject({ projectId: project.projectId, ...(title ? { title } : {}) });
       if (!current()) return;
       const created = await bridge.chats.get(target.chatId);
       if (!current()) return;
-      if (!created || created.projectId !== project.projectId || created.kind !== "user" || created.archivedAt) throw new Error("finance_work_chat_mismatch");
+      if (!created || (title && created.title !== title) || created.projectId !== project.projectId || created.kind !== "user" || created.archivedAt) throw new Error("finance_work_chat_mismatch");
       setChats(previous => financeProjectChats([created, ...previous.filter(chat => chat.id !== created.id)], project.projectId));
       financeRememberWorkChat(capturedOwner, project.projectId, created.id);
       activeChat.current = created.id; refreshSequence.current += 1;

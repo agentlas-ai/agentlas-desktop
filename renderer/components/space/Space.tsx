@@ -4,7 +4,7 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { ipc } from "@/lib/ipc";
 import { useT } from "@/lib/i18n";
 import { homeBridge, rowDisplayName, type HomeTreeParticipant } from "@/lib/home-tree";
-import { homeParticipantName } from "@shared/home-tree";
+import { homeParticipantName, homeRowAgentNames } from "@shared/home-tree";
 import { taskTitleForDisplay } from "@/lib/task-title";
 import { useRunningChats } from "@/lib/running-chats";
 import { subscribeStoreChanges } from "@/lib/store-change-bus";
@@ -13,7 +13,7 @@ import {
   useSpaceLayout, useSpaceNotice,
 } from "@/lib/space-store";
 import { forgetPaneDrafts } from "@/lib/pane-drafts";
-import { closeNewChatStart, takeFirstMessage, useNewChatStart } from "@/lib/new-chat-start";
+import { closeNewChatStart, takeFirstMessage, useNewChatStart, type FirstMessage } from "@/lib/new-chat-start";
 import { chatBelongsToOne } from "@shared/chat-surface";
 import {
   blockStillApplies, clampColumnShare, closeOtherPanes, closeTab, columnLineEnds, columnShareBounds, columnSplit, coverPaneId, dropChats, paneCapacity, relabelTabs,
@@ -24,7 +24,7 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { AgentAvatar } from "../AgentAvatar";
 import { WorkChatSurface } from "../TaskCockpit";
 import { OneConversationPane, forgetOneComposerDrafts } from "../one/OneConversationPane";
-import { IconChat, IconChevronDown, IconClose, IconCode, IconMoreHorizontal, IconPanelRight, IconUsers } from "../Icon";
+import { IconChevronDown, IconClose, IconCode, IconMoreHorizontal, IconPanelRight } from "../Icon";
 import { WorkspacePaneProvider, type PaneActions, type WorkspacePane } from "./pane-context";
 import { PinIcon } from "./PinIcon";
 import { NewChatStart } from "./NewChatStart";
@@ -44,7 +44,7 @@ import styles from "./Space.module.css";
  * existence are re-read when the store says that chat changed (coalesced), never on a clock.
  */
 
-type ChatInfo = { state: "ok"; title: string; kind: "room" | "work"; group: boolean; members: number; names: string[]; agentIds: string[] } | { state: "failed" };
+type ChatInfo = { state: "ok"; title: string; kind: "room" | "work"; group: boolean; members: number; names: string[]; seeds: string[]; agentIds: string[] } | { state: "failed" };
 
 /** Existence, kind and display name of the chats in Space - read when a tab appears and when the store says one changed. */
 function useSpaceChatInfo(openKey: string, locale: SpaceLocale) {
@@ -78,7 +78,15 @@ function useSpaceChatInfo(openKey: string, locale: SpaceLocale) {
       const raw = row ? (row.kind === "work" ? taskTitleForDisplay(row.title, localeRef.current) : row.title) : (kind === "work" ? taskTitleForDisplay(chat.title, localeRef.current) : chat.title);
       const title = !raw || raw === "New chat" ? (row ? rowDisplayName(row, fallback, localeRef.current ? "ko" : "en") : fallback) : raw;
       kinds.set(result.id, kind);
-      next.set(result.id, { state: "ok", title, kind, group: row?.kind === "group", members: row?.kind === "group" ? Math.max(row.memberCount, row.agentNames.length) : 0, names: kind === "room" && row ? row.agentNames.slice(0, 3) : [], agentIds: kind === "room" && row ? (row.agentIds ?? []).slice(0, 3) : [] });
+      const room = kind === "room" ? row : undefined;
+      next.set(result.id, {
+        state: "ok", title, kind,
+        group: room?.kind === "group",
+        members: room?.kind === "group" ? Math.max(room.memberCount, room.agentNames.length) : 0,
+        names: room ? homeRowAgentNames(room, localeRef.current ? "ko" : "en").slice(0, 3) : [],
+        seeds: room?.agentNames.slice(0, 3) ?? [],
+        agentIds: room?.agentIds?.slice(0, 3) ?? [],
+      });
     }
     setInfo((previous) => {
       if (previous.size === next.size && [...next].every(([id, value]) => { const before = previous.get(id); return before && JSON.stringify(before) === JSON.stringify(value); })) return previous;
@@ -129,16 +137,19 @@ function useSpaceChatInfo(openKey: string, locale: SpaceLocale) {
 }
 
 
-/** The head's first mark (workspace-v3-two): a group or 1:1 room shows its member faces (24px, one overlapped line); a Work session shows the terminal mark.
- *  A room whose members are not known yet keeps the icon, so the head never jumps in width for long. */
 const TerminalMark = () => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.8" y="2.5" width="12.4" height="11" rx="2.2" stroke="currentColor" strokeWidth="1.3" /><path d="M4.6 6.2l2.2 1.8-2.2 1.8M8.6 10h2.8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-const KindIcon = ({ kind, group, names, agentIds = [] }: { kind: "room" | "work"; group: boolean; names: string[]; agentIds?: string[] }) => {
-  if (kind === "work") return <TerminalMark />;
-  if (names.length === 0) return group ? <IconUsers size={14} /> : <IconChat size={14} />;
-  // A group room is marked by the same orange tag as its sidebar row; the overlapped faces were unreadable at 24px.
-  if (group) return <span className={styles.agentTag}>[Agent]</span>;
-  return <span className={styles.paneFaces} data-faces={group ? "group" : "solo"}>{names.map((name, index) => <AgentAvatar key={`${name}:${index}`} name={name} agentId={agentIds[index] || undefined} size={24} />)}</span>;
-};
+function RoomFaces({ room, locale }: { room: Extract<ChatInfo, { state: "ok" }>; locale: SpaceLocale }) {
+  const faces = room.names.map((name, i) => ({ name, seed: room.seeds[i], id: room.agentIds[i] })).filter(face => face.name);
+  const extra = room.members - faces.length;
+  const label = [...faces.map(face => face.name), ...(extra > 0 ? [spaceCopy(locale).members(room.members)] : [])].join(", ");
+  if (!label) return null;
+  return (
+    <span className={styles.paneFaces} data-faces={room.group ? "group" : "solo"} role="img" aria-label={label} title={label}>
+      {faces.map(({ name, seed, id }, i) => <AgentAvatar key={id || i} name={name} seedName={seed} agentId={id || undefined} size={22} />)}
+      {extra > 0 ? <span className={styles.extra}>{faces.length ? "+" : ""}{extra}</span> : null}
+    </span>
+  );
+}
 
 const PaneBody = memo(function PaneBody({ tab, paneId, entry, focused, locale, onRetry, onClose }: {
   tab: SpaceTab; paneId: string; entry: ChatInfo | undefined; focused: boolean; locale: SpaceLocale; onRetry: (id: string) => void; onClose: (chatId: string) => void;
@@ -148,29 +159,30 @@ const PaneBody = memo(function PaneBody({ tab, paneId, entry, focused, locale, o
   // the old one stays in the left list. A refusal throws and the conversation says so in its own words.
   // The first message the New chat start screen made (a Work session sends it itself; an Agent Chat room by its own send): taken once when this pane draws that chat (nothing is sent for any other chat).
   // Kept with the chat it was made for: a pane that later shows another chat (a replaced tab) never hands it this chat's first message.
-  const [held, setHeld] = useState<{ chatId: string; text: string } | null>(null);
+  const [held, setHeld] = useState<{ chatId: string; text: FirstMessage } | null>(null);
   useEffect(() => { const text = takeFirstMessage(tab.chatId); if (text) setHeld({ chatId: tab.chatId, text }); }, [tab.chatId]);
   const firstMessage = held && held.chatId === tab.chatId ? held.text : null;
   const start = useNewChatStart();
   const paneGeneration = useRef(0);
   useLayoutEffect(() => () => { paneGeneration.current++; }, [tab.chatId, paneId, focused, start]);
-  const onNewSession = useCallback(async () => {
+  const onNewSession = useCallback(async (title?: string) => {
     const generation = paneGeneration.current;
     const api = ipc();
     const chat = api ? await api.chats.get(tab.chatId) : null;
     if (generation !== paneGeneration.current) return;
     if (!api || !chat || chat.id !== tab.chatId) throw new Error("chat_unavailable");
-    const created = await api.chats.create({ agentId: chat.agentId, projectId: chat.projectId, firmId: chat.firmId, continueFromChatId: chat.id });
+    const created = await api.chats.create({ agentId: chat.agentId, projectId: chat.projectId, firmId: chat.firmId, continueFromChatId: chat.id, ...(title ? { title } : {}) });
     if (generation !== paneGeneration.current) return;
-    if (!created?.id || created.id === chat.id || created.agentId !== chat.agentId || (created.projectId ?? null) !== (chat.projectId ?? null) || (created.firmId ?? null) !== (chat.firmId ?? null)) throw new Error("chat_create_receipt_mismatch");
+    if (!created?.id || created.id === chat.id || (title && created.title !== title) || created.agentId !== chat.agentId || (created.projectId ?? null) !== (chat.projectId ?? null) || (created.firmId ?? null) !== (chat.firmId ?? null)) throw new Error("chat_create_receipt_mismatch");
     openChatInSpace({ chatId: created.id, kind: "work" }, "replace-pane", paneId);
   }, [tab.chatId, paneId]);
   if (!entry) return <p className={styles.note} role="status">{copy.loading}</p>;
   if (entry.state === "failed") return <div className={styles.note} role="alert">{copy.failed}<br /><button type="button" onClick={() => onRetry(tab.chatId)}>{copy.retry}</button></div>;
-  if (entry.kind === "work") return <div style={{ flex: 1, minHeight: 0, display: "flex" }}><WorkChatSurface chatId={tab.chatId} embedded scopeActive={focused} onNewSession={onNewSession} startPrompt={firstMessage} /></div>;
+  if (entry.kind === "work") return <div style={{ flex: 1, minHeight: 0, display: "flex" }}><WorkChatSurface chatId={tab.chatId} embedded scopeActive={focused} onNewSession={onNewSession}
+    onResumeChat={id => openChatInSpace({ chatId: id, kind: "work" }, "replace-pane", paneId)} startPrompt={firstMessage} /></div>;
   return (
     <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateRows: "minmax(0, 1fr)" }}>
-      <OneConversationPane chatId={tab.chatId} paneId={paneId} focused={focused} onClose={onClose} startPrompt={firstMessage} />
+      <OneConversationPane chatId={tab.chatId} paneId={paneId} focused={focused} onClose={onClose} startPrompt={typeof firstMessage === "string" ? firstMessage : null} />
     </div>
   );
 });
@@ -301,22 +313,18 @@ export function Space() {
     const known = info.get(chatId);
     const renameItem: SpaceMenuItem = { id: "rename", label: listCopy(locale).rename, dividerBefore: true,
       onSelect: () => setRenaming({ chatId, current: known?.state === "ok" && known.title.trim() !== "New chat" ? known.title.trim() : "" }) };
-    if (menu.kind === "title" && menuIsGroup && members.length > 0) {
-      // The room's own member dialog (the one the "N명" mark opens) adds members; when the room has not drawn it, the person is told instead of nothing happening.
+    const pinItem: SpaceMenuItem = { id: "pin", label: pinned.has(chatId) ? copy.unpin : copy.pin, onSelect: () => updateSpaceLayout((source) => togglePin(source, chatId)) };
+    if (menu.kind === "title" && menuIsGroup) {
+      // Membership is managed for the whole room, never by opening a private thread.
       const addMembers = () => { const button = document.querySelector<HTMLElement>(`[data-space-body="${pane.id}"] [data-one-taskforce-badge]`)?.closest("button"); if (button) button.click(); else say(ko ? "멤버 관리를 열지 못했어요." : "Could not open the member list."); };
       return [
-        ...members.map((member, index): SpaceMenuItem => ({
-          id: `member-${member.agentId}`, label: homeParticipantName(member, locale) ?? (ko ? "삭제된 에이전트" : "Removed agent"), icon: <AgentAvatar name={member.name ?? "?"} size={20} />,
-          badge: index === 0 ? (ko ? "팀장" : "lead") : undefined, onSelect: () => undefined,
-        })),
-        { id: "add-member", label: ko ? "멤버 추가" : "Add member", dividerBefore: true, onSelect: addMembers },
-        renameItem,
+        pinItem, { ...renameItem, dividerBefore: false },
+        { id: "add-member", label: copy.manageMembers, dividerBefore: true, onSelect: addMembers },
         { id: "change-lead", label: ko ? "팀장 바꾸기" : "Change lead", disabled: members.length < 2, onSelect: () => { const anchor = menu.anchor; const box = anchor?.getBoundingClientRect(); setMenu({ x: box?.left ?? menu.x, y: box?.bottom ?? menu.y, paneId: menu.paneId, kind: "lead", anchor }); } },
       ];
     }
     if (menu.kind === "title") {
-      const isPinned = pinned.has(chatId);
-      return [{ id: "pin", label: isPinned ? copy.unpin : copy.pin, onSelect: () => updateSpaceLayout((source) => togglePin(source, chatId)) }, { ...renameItem, dividerBefore: false }];
+      return [pinItem, { ...renameItem, dividerBefore: false }];
     }
     // The conversation's own rows first (New session, Clear history, the two panels the old head held), then the pane's.
     const actions = resolvePaneActions(pane.id, info.get(chatId), paneActions[pane.id]);
@@ -325,7 +333,6 @@ export function Space() {
     if (actions.viewer) own.push({ id: "side-panel", label: actions.viewer.open ? copy.sidePanelClose : copy.sidePanelOpen, onSelect: () => actions.viewer?.toggle() });
     if (actions.session) own.push({ id: "new-session", label: copy.newSession, dividerBefore: own.length > 0, onSelect: () => actions.session?.("new") });
     if (actions.session && actions.canClear) own.push({ id: "clear-history", label: copy.clearHistory, disabled: actions.busy, onSelect: () => actions.session?.("clear") });
-    if (actions.sessions) own.push({ id: "agent-sessions", label: copy.agentSessions, onSelect: () => actions.sessions?.() });
     return [
       ...own,
       { id: "close", label: copy.closePane, dividerBefore: own.length > 0, onSelect: () => closeChat(chatId) },
@@ -467,24 +474,13 @@ function DraftPane({ across, projectId, locale, fills = false, onStarted, onClos
  * and whose file this change does not touch) - its own two buttons, pressed. The room's buttons are looked up when the person acts (a click, the menu
  * opening), never watched: nothing here observes the conversation or runs on a clock.
  */
-interface ResolvedPaneActions { sessions?: () => void; session?: (action: "new" | "clear") => void; canClear: boolean; busy: boolean; viewer?: { toggle: () => void; enabled: boolean; open: boolean } }
+interface ResolvedPaneActions { session?: (action: "new" | "clear") => void; canClear: boolean; busy: boolean; viewer?: { toggle: () => void; enabled: boolean; open: boolean } }
 const roomButton = (paneId: string, selector: string): HTMLButtonElement | null => (typeof document === "undefined" ? null : document.querySelector<HTMLButtonElement>(`[data-space-body="${paneId}"] ${selector}`));
-/** Presses the old head's Task menu and then one of its rows (the row exists only after the menu opened, so this waits for two frames - an event, not a poll). */
-function pressRoomTaskMenu(paneId: string, rowPattern: RegExp): void {
-  const toggle = roomButton(paneId, "[data-one-task-menu] > button");
-  if (!toggle) return;
-  toggle.click();
-  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-    const row = [...document.querySelectorAll<HTMLButtonElement>(`[data-space-body="${paneId}"] [data-one-task-menu] [role="menuitem"]`)].find((item) => rowPattern.test(item.textContent ?? ""));
-    if (row) row.click(); else toggle.click();
-  }));
-}
 function resolvePaneActions(paneId: string, entry: ChatInfo | undefined, registered: PaneActions | undefined): ResolvedPaneActions {
   if (entry?.state === "ok" && entry.kind === "work") return { session: registered?.session, canClear: Boolean(registered?.session), busy: Boolean(registered?.busy), viewer: registered?.viewer };
   const fresh = roomButton(paneId, "[data-one-new-session-header]");
   return {
     session: fresh ? () => fresh.click() : undefined, canClear: false, busy: false,
-    sessions: () => pressRoomTaskMenu(paneId, /agent sessions|에이전트 세션/i),
     viewer: { toggle: () => roomButton(paneId, "[data-one-output-toggle]")?.click(), enabled: true, open: false },
   };
 }
@@ -501,7 +497,7 @@ const PaneView = memo(function PaneView({ pane, index, across, canOpenNew, focus
   const entry = info.get(active.chatId);
   const ok = entry?.state === "ok" ? entry : null;
   const title = ok?.title ?? copy.newChat;
-  const sub = ok && ok.kind === "room" ? (ok.group ? copy.members(ok.members) : copy.oneToOne) : null;
+  const isRoom = (ok?.kind ?? active.kind) === "room";
   const resolved = resolvePaneActions(pane.id, entry, registered);
   const chatIdNow = active.chatId;
   const paneContext = useMemo<WorkspacePane>(() => ({ paneId: pane.id, chatId: chatIdNow, setActions: (actions) => setActions(pane.id, actions) }), [pane.id, chatIdNow, setActions]);
@@ -512,17 +508,14 @@ const PaneView = memo(function PaneView({ pane, index, across, canOpenNew, focus
       onPointerDownCapture={() => { if (!focused) updateSpaceLayout((source) => setFocus(source, pane.id)); }}
       onFocusCapture={() => { if (!focused) updateSpaceLayout((source) => setFocus(source, pane.id)); }}>
       <header className={styles.paneHead} data-space-pane-head={pane.id} data-covered={cover ? "true" : undefined} inert={cover ? true : undefined}>
-        <span className={styles.paneKind} aria-hidden="true">{running.has(active.chatId) ? <span className={styles.running} role="img" aria-label={copy.running} /> : <KindIcon kind={active.kind} group={ok?.group ?? false} names={ok?.names ?? []} agentIds={ok?.agentIds ?? []} />}</span>
+        {running.has(active.chatId) ? <span className={styles.running} role="img" aria-label={copy.running} /> : !isRoom ? <span className={styles.paneKind} aria-hidden="true"><TerminalMark /></span> : null}
         <button type="button" className={styles.paneTitle} aria-haspopup="menu" title={title} data-space-pane-title={pane.id} onClick={open("title")}>
+          {isRoom ? <span className={styles.agentTag}>[Agents]</span> : null}
           <span className={styles.paneTitleText}>{title}</span>
           {pinned.has(active.chatId) ? <span className={styles.pinMark} aria-label={copy.pinned}><PinIcon size={11} /></span> : null}
           <IconChevronDown size={14} />
         </button>
-        {sub && ok?.group ? (
-          // The members of a group: the old head's "Manage Taskforce members" button is pressed (it is not drawn in a pane).
-          <button type="button" className={`${styles.paneSub} ${styles.paneSubButton}`} data-space-pane-sub={pane.id} title={copy.manageMembers}
-            onClick={() => document.querySelector<HTMLElement>(`[data-space-body="${pane.id}"] [data-one-taskforce-badge]`)?.closest("button")?.click()}>{sub}</button>
-        ) : sub ? <span className={styles.paneSub} data-space-pane-sub={pane.id}>{sub}</span> : null}
+        {ok?.kind === "room" ? <RoomFaces room={ok} locale={locale} /> : null}
         <span className={styles.paneSpacer} />
         {resolved.viewer ? (
           <button type="button" className={styles.paneIcon} aria-label={copy.panel} title={copy.panel} aria-pressed={resolved.viewer.open} disabled={!resolved.viewer.enabled} data-space-pane-panel={pane.id} data-active={resolved.viewer.open ? "true" : undefined}

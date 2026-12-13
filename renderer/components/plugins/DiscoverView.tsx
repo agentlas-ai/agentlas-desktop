@@ -1,13 +1,10 @@
 "use client";
 
-// 탐색 (Claude): featured hero carousel + bordered card grids.
-// 내 항목 (ChatGPT): two-column rows with a right-side action.
 import { useState, type ReactNode } from "react";
-import { IconCheck, IconChevronLeft, IconChevronRight, IconMoreHorizontal, IconPlus } from "@/components/Icon";
+import { IconCheck, IconMoreHorizontal, IconPlus } from "@/components/Icon";
+import { ConnectorCarousel } from "@/components/connectors/ConnectorCarousel";
 import { IconArrowRightSmall } from "./DetailParts";
 import styles from "./ToolsUi.module.css";
-
-export interface HeroSlide { key: string; eyebrow: string; title: string; subtitle?: string; icons: ReactNode[]; onExplore: () => void }
 
 export interface CardItem {
   key: string;
@@ -15,6 +12,7 @@ export interface CardItem {
   name: string;
   description?: string;
   maker?: string;
+  category?: string;
   installed: boolean;
   /** What is wrong with this installed row's connection, in words ("Sign-in needed", "Key needed"); the row shows it as a badge. Nothing when it is fine. */
   problem?: string;
@@ -22,26 +20,37 @@ export interface CardItem {
   onAdd?: () => void;
 }
 
-export function Hero({ slides, ko }: { slides: HeroSlide[]; ko: boolean }) {
-  const [index, setIndex] = useState(0);
-  if (!slides.length) return null;
-  const at = Math.min(index, slides.length - 1);
-  const slide = slides[at];
-  const step = (delta: number) => setIndex((at + delta + slides.length) % slides.length);
-  return <>
-    <div className={styles.hero}>
-      <p className={styles.heroEyebrow}>{slide.eyebrow}</p>
-      <h2 className={styles.heroTitle}>{slide.title}</h2>
-      {slide.subtitle && <p className={styles.heroSub}>{slide.subtitle}</p>}
-      <div className={styles.heroIcons}>{slide.icons.slice(0, 6).map((icon, position) => <span key={position}>{icon}</span>)}</div>
-      <button type="button" className={styles.heroCta} onClick={slide.onExplore}>{ko ? "탐색" : "Explore"}</button>
-      {slides.length > 1 && <>
-        <button type="button" className={styles.heroArrow} data-side="left" aria-label={ko ? "이전" : "Previous"} onClick={() => step(-1)}><IconChevronLeft size={18} /></button>
-        <button type="button" className={styles.heroArrow} data-side="right" aria-label={ko ? "다음" : "Next"} onClick={() => step(1)}><IconChevronRight size={18} /></button>
-      </>}
-    </div>
-    {slides.length > 1 && <div className={styles.dots}>{slides.map((entry, position) => <button key={entry.key} type="button" className={styles.dot} data-active={position === at} aria-label={entry.title} onClick={() => setIndex(position)} />)}</div>}
-  </>;
+export function FeaturedTools({ title, items, ko }: { title: string; items: CardItem[]; ko: boolean }) {
+  if (!items.length) return null;
+  const cards = items.map((item) => {
+    const action = item.installed ? (ko ? "관리" : "Manage") : (ko ? "상세 보기" : "View details");
+    const status = item.problem || (item.installed ? (ko ? "설치됨" : "Installed") : null);
+    return {
+      id: item.key,
+      content: <button type="button" className={styles.featuredCard} onClick={item.onOpen}
+        aria-label={ko ? [item.name, status, action].filter(Boolean).join(", ") : [action, item.name, status].filter(Boolean).join(", ")}>
+        <span className={styles.featuredHeading}>
+          {item.icon}
+          <span className={styles.featuredTitle}>
+            <span className={styles.featuredName} title={item.name}>{item.name}</span>
+            {item.maker && <span className={styles.featuredMaker} title={item.maker}>{item.maker}</span>}
+          </span>
+        </span>
+        {item.description && <span className={styles.featuredDescription} title={item.description}>{item.description}</span>}
+        <span className={styles.featuredFooter}>
+          <span className={styles.featuredMetadata}>
+            {status
+              ? <span className={styles.featuredStatus} data-problem={!!item.problem} title={status}>
+                  {!item.problem && <IconCheck size={12} />}{status}
+                </span>
+              : item.category}
+          </span>
+          <span className={styles.featuredAction}>{action}<IconArrowRightSmall size={14} /></span>
+        </span>
+      </button>,
+    };
+  });
+  return <ConnectorCarousel title={title} locale={ko ? "ko" : "en"} items={cards} layout="grid" />;
 }
 
 export function CardSection({ id, title, items, ko, limit = 6 }: { id?: string; title: string; items: CardItem[]; ko: boolean; limit?: number }) {

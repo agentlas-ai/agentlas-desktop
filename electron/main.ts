@@ -79,6 +79,10 @@ import { closeOnePersonalIntegrations, invalidateOnePersonalIntegrations, config
 import { configureDevelopmentEffectPolicy, developmentEffectPolicyRequested, developmentEffectsSuppressed, developmentIpcBoundary, developmentRendererRequestAllowed, reachQaAdmission } from "./development-effect-policy";
 import { openRendererLink } from "./renderer-link-open";
 import { installConnectorRouteInMain } from "./connectors/main-wiring";
+import { createDesktopGoogleConnections, isDesktopGoogleCallback } from "./connectors/desktop-google-connections";
+import { createDesktopGoogleServerApps } from "./one/desktop-google-server-apps";
+import { configureDesktopGoogleApps } from "./one/server-apps-host";
+import { realServerAppsExtras } from "./one/server-apps-real";
 import { listPendingAskUserRequests, submitAskUserAnswer } from "./confirm/ask-user";
 import { buildAppMenu } from "./menu";
 import { closeStore, getDb, initStore, openedStorePath, resolveStorePath, runPostContinuityStoreRepairs, STORE_SCHEMA_VERSION, takeStoreSetAsideNotice } from "./store/db";
@@ -143,12 +147,17 @@ import { disposeAppFactoryLivePreviews } from "./app-factory/live-preview";
 import { disposeSiteAgentAppRuntimes } from "./site/agent-app-runtime";
 import {
   bootAuthFromKeychain,
+  fetchWithHubSession,
   getAuthSession,
+  getAuthenticatedSessionBinding,
+  getSessionCookieHeader,
   onAuthSessionInvalidated,
+  onAuthSessionOwnershipChanged,
   onAuthSessionRestored,
   renewAgingSession,
   SESSION_RENEW_CHECK_MS,
   retryTemporaryAuthRestore,
+  webBaseUrl,
   type AuthRestoreResult,
 } from "./auth";
 import {
@@ -468,7 +477,6 @@ function initializeInstallIdentity(): InstallIdentity {
     // Windows: the process AppUserModelID must equal the one electron-builder stamps on the NSIS
     // Start-menu/desktop shortcuts (appId). Electron's default (electron.app.<name>) has no shortcut,
     // so toasts were not shown, a pinned icon did not merge with the window, and Action Center
-    // clicks did not route (Windows audit 2026-10-24, ui.md #2). Before any window or notification.
     const appUserModelId = windowsAppUserModelId(process.platform, identity.channel);
     if (appUserModelId) app.setAppUserModelId(appUserModelId);
     const userDataDir = candidateQaUserDataDir ?? identity.userDataOverride
@@ -738,7 +746,7 @@ async function openOneFromNotification(input: { taskId?: string; chatId?: string
   await openOneWindow({ taskId });
 }
 /**
- * A notification click opens the place it came from (owner 2026-10-24, ui.md #12): a Work chat opens its
+ *
  * Work room in the main window, anything else opens One (notification-target.ts).
  */
 /** "work" and "room" (an Agent Chat room that is not the personal agent's own) open in Space; "one" opens One. */
@@ -823,7 +831,7 @@ function appWindowStates(): Array<{ window: "main" | "one"; focused: boolean; vi
  * can emit the same notification twice in this process.
  */
 /*
- * 실행이 끝나면 알린다 — 소리·앱 흔들기 (오너 2026-09-07).
+ *
  *
  * 이 자리를 고른 이유: onSettled 는 One 과 Work 가 **같이 지나는 단 하나의 종료 지점**이다
  * (invocation/service.ts publishSettled). 표면마다 따로 달면 한쪽만 울리고 그 차이는
@@ -921,7 +929,6 @@ function startRunAlertBridge(): void {
     }
   });
   // A card the HOST wrote (askOwnerOnce, harness/owner-ask.ts) has no run settlement to ring from: it reports through the owner-ask seam
-  // and rings by the same rule as a model's question card — "Needs your input", whatever the length (owner 2026-10-20).
   const stopOwnerAsk = onOwnerAsk((ask) => {
     try {
       const settings = getRunAlerts();
@@ -1091,16 +1098,70 @@ void singleInstanceLockPromise.then((acquired) => {
  * 바깥에서 온 URL 로 창을 항해시키지 않는다.
  */
 const PLUGIN_DEEP_LINK_RE = /^agentlas:\/\/plugin\/([a-z0-9][a-z0-9-]{0,63})\/([a-z0-9][a-z0-9-]{0,79})\/?$/i;
+const DESKTOP_GOOGLE_CONNECTIONS_PATH = "/api/desktop/google-connections";
+function desktopGoogleConnectionsEndpoint(suffix: "" | "/tools" = ""): URL {
+  const url = new URL(`${DESKTOP_GOOGLE_CONNECTIONS_PATH}${suffix}`, webBaseUrl());
+  if (url.protocol !== "https:" || url.username || url.password) throw new Error("invalid_google_connections_endpoint");
+  return url;
+}
+async function requestDesktopGoogleConnections(url: URL, body: Record<string, unknown> | undefined, timeoutMs: number) {
+  const cookie = getSessionCookieHeader();
+  if (!cookie) throw new Error("sign_in_required");
+  return fetchWithHubSession(cookie, url.href, {
+    method: body ? "POST" : "GET",
+    redirect: "error",
+    headers: { accept: "application/json", "content-type": "application/json", "x-agentlas-client": "desktop", origin: url.origin },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }, timeoutMs);
+}
+const desktopGoogleServerApps = createDesktopGoogleServerApps({
+  sessionKey: () => {
+    const binding = getAuthenticatedSessionBinding();
+    return binding ? JSON.stringify([binding.userId, binding.workspaceId, binding.sessionId]) : null;
+  },
+  request: ({ body, rev, waitMs }) => {
+    const url = desktopGoogleConnectionsEndpoint("/tools");
+    if (rev) url.searchParams.set("rev", rev);
+    return requestDesktopGoogleConnections(url, body, waitMs);
+  },
+  computerHas: async () => realServerAppsExtras({ files: () => null }).computerHas(),
+});
+const desktopGoogleConnections = createDesktopGoogleConnections({
+  binding: getAuthenticatedSessionBinding,
+  request: (body) => requestDesktopGoogleConnections(desktopGoogleConnectionsEndpoint(), body, 20_000),
+  expectedCallback: () => `${desktopGoogleConnectionsEndpoint().href}/callback`,
+  openExternal: (url) => shell.openExternal(url),
+  connected: () => { void desktopGoogleServerApps.refresh(true).catch(() => undefined); },
+  changed: () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send("googleConnections:changed");
+    }
+  },
+});
 // A link that arrives before the main window shows a product document becomes that window's first screen,
 // ahead of the remembered one (mainWindowInitialRoute); delivered once, by whichever comes first.
 let pendingDeepLinkRoute: string | null = null;
 function routeAgentlasDeepLink(rawUrl: string): void {
   if (developmentEffectsSuppressed()) return;
   const trimmed = rawUrl.trim();
+  const google = desktopGoogleConnections.acceptCallback(trimmed);
+  if (google.handled) {
+    if (google.accepted) {
+      leaveBackgroundHold();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      } else if (shellReadyForWindows) {
+        void createWindow({ initialRoute: "/dashboard" }).catch(() => console.warn("[google-connections] dashboard open failed"));
+      }
+    }
+    return;
+  }
   const match = PLUGIN_DEEP_LINK_RE.exec(trimmed);
   if (!match) {
-    // 모르는 모양은 열지 않는다 — 바깥 입력이 임의 경로를 열 수 없다. (회사 링크 agentlas://company/… 는 폐지)
-    // 다만 조용히 버리지 않는다: 로그에 한 줄, 사람에게 한 번 알린다(같은 말을 macOS·Windows·Linux 모두에서).
+    // 모르는 모양은 열지 않는다 — 바깥 입력이 임의 경로를 열 수 없다. (회사 링크 agentlas://company/… 는 2026-10-28 폐지)
+    // 다만 조용히 버리지 않는다: 로그에 한 줄, 사람에게 한 번 알린다(DX7-B B7, 같은 말을 macOS·Windows·Linux 모두에서).
     console.info("[protocol] link not opened (not a link this app acts on)", deepLinkRefusedLogShape(trimmed));
     try {
       if (Notification.isSupported()) {
@@ -1169,9 +1230,11 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
     console.info("[quit] a launch arrived while quitting; Agentlas starts again after this exit");
     return;
   }
-  if (argv.includes("--one") || argv.includes("--one-only") || oneOnlyLaunch) { void openOneFromNotification(); return; }
   // Windows/Linux 는 두 번째 인스턴스의 argv 에 URL 을 실어 보낸다.
   const link = argv.find((arg) => typeof arg === "string" && arg.startsWith("agentlas://"));
+  // Finish a login launched by the main window even when this process originally opened only One.
+  if (link && isDesktopGoogleCallback(link)) { routeAgentlasDeepLink(link); return; }
+  if (argv.includes("--one") || argv.includes("--one-only") || oneOnlyLaunch) { void openOneFromNotification(); return; }
   if (link) routeAgentlasDeepLink(link);
   // The owner launched it: the window is theirs, also when it arrives before startup can show one (the start then ends with the window).
   backgroundStartPending = false;
@@ -1258,7 +1321,7 @@ function registerRendererProtocol(): void {
       }
       if (url.hostname === "chat-attachment") {
         const id = url.pathname.replace(/^\//, "");
-        // media-carousel ?w=<px> is a transcript thumbnail (a picture resized, a video's first frame), and a video is
+        // media-carousel 2026-11-03: ?w=<px> is a transcript thumbnail (a picture resized, a video's first frame), and a video is
         // served by byte range so it plays and seeks (electron/media/chat-attachment-response.ts).
         return serveChatAttachmentRequest(id, url.searchParams.get("w"), request.headers.get("range"), readChatMessageAttachment);
       }
@@ -1698,7 +1761,7 @@ function stopQuitServices(): Promise<void> {
   try { stopOneBriefingScheduler(); } catch {}
   try { stopOneImport?.(); } catch {}
   // Its timer must not outlive closeStore: the defect-report flush threw "The database connection is not open" 11 s into a
-  // quit (UTC; found by the monitoring peer session).
+  // quit (2026-10-05 12:55 UTC; found by the monitoring peer session).
   try { stopDefectReportFlush(); } catch {}
   try { stopBrowserOrphanSweep(); } catch {}
   try { stopBrowserApprovalServer(); } catch {}
@@ -2010,7 +2073,7 @@ function finishQuitCleanup(options: { preserveUpdater?: boolean } = {}): Promise
     await clock.step("store", () => {
       try { closeStore(); } catch (error) { console.error("[store] close failed", error); }
     });
-    // Agentlas 2.0 one VACUUM of the memory root through the engine, after every connection of ours is closed (only with the migration on, and only if this run deleted or moved rows).
+    // Agentlas 2.0 WP-F3: one VACUUM of the memory root through the engine, after every connection of ours is closed (only with the migration on, and only if this run deleted or moved rows).
     if (firstRunMigrationEnabled()) {
       await clock.step("first-run-vacuum", async () => {
         try {
@@ -2219,7 +2282,7 @@ async function resolveOrdinaryQuit(): Promise<void> {
     const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : undefined;
     const options = {
       type: "question" as const, message: text.message, detail: text.detail, buttons: text.buttons,
-      // The focused button is the one Enter presses: never the one that stops the running work (Alt+F4 opened this prompt
+      // The focused button is the one Enter presses: never the one that stops the running work (Windows human test 2026-11-18: Alt+F4 opened this prompt
       // with "Stop work and quit" focused). "Keep running in background" loses nothing and the work ends the app by itself.
       defaultId: QUIT_PROMPT_CHOICES.indexOf("background"), cancelId: QUIT_PROMPT_CHOICES.indexOf("cancel"), noLink: true,
     };
@@ -2248,7 +2311,7 @@ async function resolveOrdinaryQuit(): Promise<void> {
 // windows. On macOS, a native credential lookup can outlive every visible
 // window and prevent `will-quit` from being reached at all.
 app.on("before-quit", (event) => {
-  // A startup recovery judgment still running must not hold the quit (trial D10: the quit waited 30 s and more for a model).
+  // A startup recovery judgment still running must not hold the quit (O57 trial D10: the quit waited 30 s and more for a model).
   cancelStartupRecovery();
   void flushUsageEvents();
   // Quit policy first (quit-policy.ts): decide once what this quit does to the
@@ -2325,7 +2388,7 @@ class StartupAbandonedForQuit extends Error {
 }
 
 app.whenReady().then(async () => {
-  // Every start printed "MaxListenersExceededWarning: 11 resume listeners added to [PowerMonitor]" (trial, repair 8 R5). Not a leak: each of the app's wake-from-sleep readers (the briefing
+  // Every start printed "MaxListenersExceededWarning: 11 resume listeners added to [PowerMonitor]" (O57 trial, repair 8 R5). Not a leak: each of the app's wake-from-sleep readers (the briefing
   // scheduler, the four unattended memory jobs, the phone relay, reach, the One home, the context platform, the org seat, the mail sync, the goal signals, the external-writer gate ...) attaches ONCE
   // (the ones with a lifecycle remove theirs in their own stop(); none attaches twice; ten attach points in the source, the four unattended memory jobs share one: thirteen listeners once everything runs). Node's default cap is 10; the cap is about twice the count, so a real leak still warns.
   try { powerMonitor.setMaxListeners(POWER_MONITOR_LISTENER_CAP); } catch { /* no power events here */ }
@@ -2359,7 +2422,6 @@ app.whenReady().then(async () => {
   };
   // Product sessions older installs wrote into the person's Codex/Claude/Copilot homes move to the product stores, once.
   if (!developmentEffectsSuppressed()) scheduleLegacyProductSessionMove();
-  // Records every change to the Agentlas browser's Google sign-in cookies (names and causes only) — owner 2026-10-13.
   installGoogleSessionTrace("persist:agentlas-browser-default");
   void trimOversizedSessionCaches(["persist:agentlas-browser-default"]);
   // 4-tier model catalog (PRD 2026-08-15 D-4): wire the context-window resolver
@@ -2474,6 +2536,29 @@ app.whenReady().then(async () => {
     const initialLink = process.argv.find((arg) => typeof arg === "string" && (arg.startsWith("agentlas://plugin/") || arg.startsWith("agentlas://company/")));
     if (initialLink) routeAgentlasDeepLink(initialLink);
   }
+  // The dashboard renderer can see connection status and request a login. Authorization codes remain in Main.
+  function assertGoogleConnectionsWindow(event: Electron.IpcMainInvokeEvent) {
+    if (developmentEffectsSuppressed() || assertTrustedSitePublishIpcSender(event) !== mainWindow) {
+      throw new Error("google_connections_window_required");
+    }
+  }
+  ipcMain.handle("googleConnections:read", (event) => {
+    assertGoogleConnectionsWindow(event);
+    return desktopGoogleConnections.read();
+  });
+  ipcMain.handle("googleConnections:start", (event, id, refreshPicker) => {
+    assertGoogleConnectionsWindow(event);
+    return desktopGoogleConnections.start(id, refreshPicker);
+  });
+  ipcMain.handle("googleConnections:cancel", (event) => {
+    assertGoogleConnectionsWindow(event);
+    desktopGoogleConnections.cancel();
+  });
+  configureDesktopGoogleApps(desktopGoogleServerApps);
+  onAuthSessionOwnershipChanged(() => {
+    desktopGoogleConnections.reset();
+    desktopGoogleServerApps.reset();
+  });
   // [보안] 권한 deny — 우리 렌더러가 실제로 쓰는 건 clipboard(복사 버튼)뿐. device/sensor 류
   // (geolocation/media/usb/serial/hid/midi/display-capture 등)는 main-side에서 거부하고,
   // clipboard·notifications 등 무해한 권한은 허용한다(부작용 없이 공격면만 닫음).
@@ -2503,7 +2588,6 @@ app.whenReady().then(async () => {
     if (Notification.isSupported()) { const setAside = takeStoreSetAsideNotice(); if (setAside) retainNotification(new Notification({ ...setAside, silent: true })).show(); }
     const { initializeVideoJobs } = await import("./multimodal/video");
     initializeVideoJobs();
-    // Storage budget for every user (owner 2026-10-16): intermediates, run detail, CLI transcripts, low-disk notice.
     startStorageMaintenance({
       busy: () => invocationService.activeChatIds().length > 0,
       notifyLowDisk: ({ freeBytes, footprintBytes, freedBytes }) => {
@@ -2761,7 +2845,6 @@ app.whenReady().then(async () => {
     }});
   } catch (error) { console.error("[toolchain] personal native owner unavailable:", error instanceof Error ? error.message : error); }
   registerIpcHandlers();
-  // API first, macro second. Off unless AGENTLAS_CONNECTOR_ROUTE_V1=1 (then: the enforcement gate, measured roads reported to the places link, the account-connections rows).
   // A browser road is not reported until the window host hands in `browserSession` (work-live-view.ts nativeSessions): not measured, so never claimed.
   installConnectorRouteInMain(ipcMain);
   registerOnePersonalIntegrationMainIpc({ipc:ipcMain,assertTrustedSender:assertTrustedSitePublishIpcSender,isOwnerWindow:window=>window===mainWindow||window===getOneWindow(),gmailSourceOwner:nativeGmailSourceOwner,historyWorkOwner:nativeHistoryWorkOwner,lifetime:{ready:()=>!nativePersonalCleanupUnknown&&!nativePersonalShutdown.signal.aborted,currentEpoch:()=>nativePersonalEpoch}});
@@ -2889,7 +2972,6 @@ app.whenReady().then(async () => {
     }
   });
   // Chat rows the background service commits (daemon-hosted One, room and Goal turns) reach the same broadcast.
-  // On until the service is proven gone, back on at its first sign (store/external-writer-gate.ts, P5-2).
   try {
     externalWriterGate = createExternalWriterGate(createExternalChatWatch(getDb), async () => (await import("./daemon/app-launcher")).desktopDaemonAbsent(desktopDaemonClientOptions()));
     externalWriterGate.servicePresent();
@@ -2995,7 +3077,7 @@ app.whenReady().then(async () => {
     console.error("[architecture] backfillEntityKinds failed:", err);
   }
   traceStartup("entity-kinds-ready");
-  // schedules saved before the project stamp get the project of the conversation that made them (their own monitor.originChatId); standalone ones stay.
+  // R2-J: schedules saved before the project stamp get the project of the conversation that made them (their own monitor.originChatId); standalone ones stay.
   try {
     const { getDb: scopeGetDb } = require("./store/db") as typeof import("./store/db");
     const { backfillAutomationProjects } = require("./scope/backfill-automation-project") as typeof import("./scope/backfill-automation-project");
@@ -3004,7 +3086,7 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error("[scope] schedule project backfill failed:", err);
   }
-  // a schedule a group-room member made reported into the member's hidden session; point it at the room (scope/repoint-room-member-schedules.ts).
+  // L4 D61: a schedule a group-room member made reported into the member's hidden session; point it at the room (scope/repoint-room-member-schedules.ts).
   try {
     const { getDb: repointGetDb } = require("./store/db") as typeof import("./store/db");
     const { repointRoomMemberSchedules } = require("./scope/repoint-room-member-schedules") as typeof import("./scope/repoint-room-member-schedules");
@@ -3017,7 +3099,6 @@ app.whenReady().then(async () => {
   // the routes. Synchronous, no table, nothing to do (and nothing read) when no route points at a missing path.
   try {
     if ((await import("./store/db")).openedStoreMigrationRole() !== "follower") (await import("./agents/home-move")).repairInterruptedMoves();
-    // Desktop repair 6 (first run B8): a second Main (follower) used to skip the whole repair, so an interrupted root move (the journal is a file in the agent home, not a row of the
     // app DB) stayed unsettled until an owner-role start. The journal's own writer check (journalOwnerBusy) already keeps a live mover's journal alone, so this is safe for any role.
     else (await import("./agents/root-move")).recoverAgentRootMove();
   } catch (err) {
@@ -3054,12 +3135,12 @@ app.whenReady().then(async () => {
       const homeMoveReport = await step("agent-home-move", async () => (await import("./agents/home-move")).runAgentHomeMovePass({ signal }));
       // The engine registry is told afterwards and apart from this chain: an engine that does not answer must not hold up the steps below.
       void import("./agents/home-move").then((move) => move.syncMovedFoldersWithEngine({ signal })).catch(() => undefined);
-      // Agentlas 2.0 once at start, after the folder merge (a merged store may carry words forgotten elsewhere): finish the forgets a crash or a lagging store left — blank rows, log files,
+      // Agentlas 2.0 WP-D14b: once at start, after the folder merge (a merged store may carry words forgotten elsewhere): finish the forgets a crash or a lagging store left — blank rows, log files,
       // search indexes, MEMORY.md — and retry the project deletions that were not finished. Nothing is opened while the layout switch is off or nothing was ever forgotten. No timer.
       await step("memory-forget-catch-up", async () => (await import("./memory/forget-stores")).runStartupForgetCatchUp());
       const definitions = await step("route-definition-backfill", backfillLegacyLocalRouteDefinitionHashes)
         ?? { updated: 0, failed: 0 };
-      // Agentlas 2.0 promoted experience chips become agent memory before anything can delete an agent (the candidate rows go with it).
+      // Agentlas 2.0 O16: promoted experience chips become agent memory before anything can delete an agent (the candidate rows go with it).
       // Dedupe below is the first step here that can; the steps before it only update rows or move folders. Groups of rows, the event loop
       // handed back between them; one marker row, so a second run finds nothing to do.
       const chipReport = await step("experience-chips-to-agent-memory", async () => (await import("./memory/chip-absorb")).absorbPromotedExperienceChips());
@@ -3091,7 +3172,7 @@ app.whenReady().then(async () => {
           deferred: experience.deferred,
         });
       }
-      // Agentlas 2.0 the first-run migration continues from here (the One drawer's last import, the engine's steps, the harness cleanup, the end notice).
+      // Agentlas 2.0 WP-F3: the first-run migration continues from here (the One drawer's last import, the engine's steps, the harness cleanup, the end notice).
       // Off by default (migration/gate.ts): nothing below runs, and this chain is what it was.
       if (firstRunMigrationEnabled()) {
         const { startFirstRunMigration, noteLegacySteps } = await import("./migration/first-run");
@@ -3508,7 +3589,7 @@ app.whenReady().then(async () => {
     console.error("[invocation] queued steer recovery failed", error);
   }
   try {
-    // a run a dead process left running (no terminal event, alive nowhere) gets its one turn-outcome line, once (the marker is the time of the last sweep).
+    // R1 rule 4: a run a dead process left running (no terminal event, alive nowhere) gets its one turn-outcome line, once (the marker is the time of the last sweep).
     const { sweepRunsLeftRunning } = await import("./invocation/turn-outcome-line");
     const swept = sweepRunsLeftRunning({ db: getDb(), isLive: (runId) => (getInvocationRunReceipt(runId)?.status ?? "") === "running" });
     if (swept > 0) console.info("[invocation] runs cut by the last close got their line", { swept });
@@ -3516,7 +3597,7 @@ app.whenReady().then(async () => {
     console.error("[invocation] turn-outcome start sweep failed", error);
   }
   try {
-    // (uncertain effects): a change the last close cut off mid-call (no settle in the effect ledger) leaves one "could not confirm" card in its conversation, once
+    // R1 rule 4 (uncertain effects): a change the last close cut off mid-call (no settle in the effect ledger) leaves one "could not confirm" card in its conversation, once
     // (the marker is the time of the last start; a conversation with a run alive in the daemon is skipped). Same pattern as the sweep above.
     const { reconcileEffectsLeftUncertain } = await import("./harness/turn-receipts");
     const { uncertainEffects } = await import("./harness/effect-ledger");
@@ -3660,7 +3741,6 @@ app.whenReady().then(async () => {
   }
   startAutomationScheduler(); // 자동화 스케줄러 — 60초마다 due 자동화를 백그라운드로 실행
   // A sign-in made outside Agentlas (terminal, the vendor's app) re-reads that provider's usage within 30 s instead of
-  // whenever a usage screen is next opened (owner 2026-10-16), and screens holding the old figures re-read too.
   void import("./usage")
     .then(({ startUsageAccountWatch }) => startUsageAccountWatch((providerId) => {
       clearDetectCache();
@@ -3706,7 +3786,6 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error("[diagnostics] resource sampler start failed:", err);
   }
-  // 다시 나타난 학습의 변경안을 유휴 때 미리 만들어 둔다. 반영은 오너가 diff를 보고 승인할 때만.
   try {
     const { startLearningProposer } = await import("./agents/learning-proposer");
     startLearningProposer();
@@ -3742,7 +3821,7 @@ app.whenReady().then(async () => {
     const { runOneImportInBackground, startOneImportScheduler, stopOneImportScheduler } =
       await import("./memory/one-import");
     stopOneImport = stopOneImportScheduler;
-    // Agentlas 2.0 with the first-run migration on, the drawer is imported once by the migration (step 3') and retired; there is no start-up call here and no
+    // Agentlas 2.0 WP-F3: with the first-run migration on, the drawer is imported once by the migration (step 3') and retired; there is no start-up call here and no
     // five-minute timer. The timer's start also resumed the automatic curation, which stays at this lifecycle boundary.
     const oneImportRetiredByMigration = (await import("./migration/start-guard")).firstRunStartRefusal() === null;
     // Boot-only import measured a 73-block backlog while the app stayed open —

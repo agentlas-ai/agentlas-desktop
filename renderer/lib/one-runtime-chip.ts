@@ -27,11 +27,6 @@ export function observedRunDiffersFromRequest(run: ObservedComposerRun, request:
     || Boolean(run.model && request.model && run.model !== request.model);
 }
 
-export function composerModelLabel(requested: string, running: string | null, locale: "ko" | "en", lastRan?: string | null): string {
-  if (running) return locale === "ko" ? `현재 실행 ${running} · 다음 요청 ${requested}` : `Running ${running} · Next request ${requested}`;
-  return lastRan ? locale === "ko" ? `직전 실행 ${lastRan} · 다음 요청 ${requested}` : `Last ran ${lastRan} · Next request ${requested}` : requested;
-}
-
 /** Bounded Main observations; stale responses never paint another session or claim a model is still running. */
 export function useObservedComposerRun(chatId: string | null): ObservedComposerRun | null {
   const [observation, setObservation] = useState<{ chatId: string; run: ObservedComposerRun | null } | null>(null);

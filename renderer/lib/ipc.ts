@@ -11,6 +11,7 @@ import type {
   FsPathGrant,
 } from "./types";
 import type { SiteActivityEvent } from "@shared/site-studio";
+import type { RendererRuntimeAccountIpc } from "@shared/runtime-connect";
 import {
   connectIpcCacheToStoreEvents,
   invalidateIpcCache,
@@ -88,6 +89,8 @@ interface AgentlasFilesBridge {
   grantForPastedImage?: (file: File) => Promise<FsPathGrant | null>;
 }
 
+type RendererAgentlasIpc = AgentlasIpc & { runtime: RendererRuntimeAccountIpc };
+
 declare global {
   interface Window {
     agentlas: AgentlasIpc;
@@ -97,8 +100,8 @@ declare global {
   }
 }
 
-let cachedBridge: AgentlasIpc | null = null;
-let cachedBridgeSource: AgentlasIpc | null = null;
+let cachedBridge: RendererAgentlasIpc | null = null;
+let cachedBridgeSource: RendererAgentlasIpc | null = null;
 
 /**
  * Renderer 어디서나 호출. SSR 시점에는 window가 없으므로 client-only.
@@ -108,11 +111,11 @@ let cachedBridgeSource: AgentlasIpc | null = null;
  * 한해 in-flight dedup + 짧은 TTL을 적용해, 재방문 화면이 스피너 대신 방금 본
  * 데이터를 즉시 그린다. 그 외 메서드는 그대로 통과한다.
  */
-export function ipc(): AgentlasIpc | null {
+export function ipc(): RendererAgentlasIpc | null {
   if (typeof window === "undefined") return null;
   // Surface-specific components own their own failure UX. A Work IPC failure
   // must never be converted into a hidden One turn or One decision request.
-  const raw = window.agentlas ?? null;
+  const raw = (window.agentlas ?? null) as RendererAgentlasIpc | null;
   if (!raw) return null;
   if (!cachedBridge || cachedBridgeSource !== raw) {
     // preload/HMR/test bridge identity가 바뀌면 이전 브릿지의 결과와 in-flight 요청을

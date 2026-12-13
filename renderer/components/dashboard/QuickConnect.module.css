@@ -1,0 +1,9 @@
+.googleLogo {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--paper-edge), 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
+}

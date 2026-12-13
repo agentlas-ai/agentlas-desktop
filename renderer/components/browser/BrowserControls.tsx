@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { BrowserAutofill } from "./BrowserAutofill";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconArrowLeft, IconChevronRight, IconClose, IconFileUp, IconMoreHorizontal, IconRefresh, IconDownload, IconTrash, IconLock, IconLibrary } from "@/components/Icon";
+import { IconArrowLeft, IconChevronRight, IconClose, IconMoreHorizontal, IconRefresh, IconDownload, IconTrash, IconLock, IconLibrary } from "@/components/Icon";
 import type { BrowserDevicePreset, BrowserDownloadSummary, BrowserDurableHistoryEntry, BrowserUiAPI, BrowserUiTarget } from "@shared/browser-ui";
 import menu from "@/components/PanelPopover.module.css";
 import styles from "./TaskBrowser.module.css";
@@ -139,8 +139,11 @@ export function BrowserControls({ target, ko, onImport, onNavigate, onPrepareOve
   const zoomBy = (action: "in" | "out" | "reset") => void run(async (api, target) => { const result = await api.zoom({ ...target, action }); if (result.ok) setZoom(result.percent ?? null); return result; }, true);
 
   return <span ref={root} className={styles.controls}>
-    <button type="button" title={ko ? "다운로드" : "Downloads"} aria-label={ko ? "다운로드" : "Downloads"} onClick={event => void open(panel === "downloads" ? null : "downloads", event.currentTarget)}><IconFileUp size={16} style={{ transform: "rotate(180deg)" }} /></button>
-    <button className={styles.menuTrigger} type="button" title={ko ? "브라우저 메뉴" : "Browser menu"} aria-label={ko ? "브라우저 메뉴" : "Browser menu"} aria-haspopup="menu" aria-expanded={panel === "menu"} onClick={event => panel === "menu" ? close() : void open("menu", event.currentTarget)}><IconMoreHorizontal size={17} /></button>
+    <button type="button" title={ko ? "다운로드" : "Downloads"} aria-label={ko ? "다운로드" : "Downloads"} onClick={event => void open(panel === "downloads" ? null : "downloads", event.currentTarget)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <path d="M3 12h18M11 7.5h2M11 16.5h2" />
+    </svg></button>
+    <button type="button" title={ko ? "브라우저 메뉴" : "Browser menu"} aria-label={ko ? "브라우저 메뉴" : "Browser menu"} aria-haspopup="menu" aria-expanded={panel === "menu"} onClick={event => panel === "menu" ? close() : void open("menu", event.currentTarget)}><IconMoreHorizontal size={17} /></button>
     {panel === "menu" && <div className={`${menu.panelPopover} ${styles.controlPopover} ${styles.browserMenu}`} role="menu" aria-label={ko ? "브라우저 메뉴" : "Browser menu"}>
       <button className={menu.panelMenuRow} role="menuitem" type="button" disabled={!target} onClick={() => setPanel("find")}>{ko ? "페이지에서 찾기" : "Find in page"}</button>
       <button className={menu.panelMenuRow} role="menuitem" type="button" disabled={!target} onClick={() => void run((api, target) => api.print(target))}>{ko ? "인쇄" : "Print"}</button>

@@ -55,9 +55,9 @@ export function emptyHomeLayout(): HomeLayout {
   return { v: 1, space: { focus: null, panes: [] }, pinned: [], order: {} };
 }
 
-/** The group a list row belongs to for ordering: `<projectId|none>:<chats|work>`. */
-export function groupKeyOf(projectId: string | null | undefined, kind: "solo" | "group" | "work"): string {
-  return `${projectId || "none"}:${kind === "work" ? "work" : "chats"}`;
+/** All conversations in a project share the same drag and manual sort order. */
+export function groupKeyOf(projectId: string | null | undefined): string {
+  return `${projectId || "none"}:work`;
 }
 
 // ---------------------------------------------------------------- weights: one column line
@@ -144,7 +144,13 @@ export function normalizeHomeLayout(raw: unknown): HomeLayout {
       if (Object.keys(layout.order).length >= HOME_ORDER_GROUPS_MAX || budget <= 0) break;
       if (!isSafeId(key)) continue;
       const ids = readIds(value, budget);
-      if (ids.length) { layout.order[key] = ids; budget -= ids.length; }
+      if (!ids.length) continue;
+      // Older layouts saved two lists. Keep each manual order intact, most recently edited list first.
+      const group = key.replace(/:chats$/, ":work");
+      const previous = layout.order[group] ?? [];
+      const merged = [...new Set([...ids, ...previous])];
+      layout.order[group] = merged;
+      budget -= merged.length - previous.length;
     }
   }
 

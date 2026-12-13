@@ -5,6 +5,7 @@ import { probeClaudeCode, probeClaudeEfforts } from "./claude-code";
 import { canonicalRuntimeBackend } from "../../shared/runtime-backends";
 import { runtimeMatchesSelection as exactRuntimeMatchesSelection } from "../../shared/runtime-selection";
 import { ollamaModelListIncludes, ollamaModelNamesEqual } from "../../shared/runtime-connect";
+import { BYOK_BACKENDS_ALL } from "../../shared/models";
 import { byokDiscoveryIdentity, fetchByokModelDiscovery } from "./providers";
 import { allocationAdvertisement } from "./model-advertisement";
 import { clearCodexBinCache, probeCodex } from "./codex";
@@ -27,7 +28,7 @@ import { probeLMStudio } from "./lmstudio";
 import { probeMLX } from "./mlx";
 import { observeManagedLocalRuntime, probeManagedLocalRuntime } from "../local-model-hub/runtime-adapter";
 import { hasApiKey } from "../secrets/vault";
-import { isRuntimeCredentialUnavailable, probeRuntimeCredentialAccess, type RuntimeCredentialProbe } from "./credential-access";
+import { isRuntimeCredentialUnavailable, probeRuntimeCredentialAccess } from "./credential-access";
 import {
   AGENTLAS_SERVING_DEFAULT_MODEL,
   AGENTLAS_SERVING_MODELS,
@@ -624,18 +625,8 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     lmstudio,
     mlx,
     managedLocal,
-    anthropicByok,
-    openaiByok,
-    googleByok,
-    glmByok,
-    kimiByok,
-    deepseekByok,
-    minimaxByok,
-    xaiByok,
-    openrouterByok,
-    upstageByok,
-    customByok,
     claudeEfforts,
+    apiKeyAccess,
   ] = await Promise.all([
     claudeCodeDisabled ? Promise.resolve(null) : probeClaudeCode(),
     codexDisabled ? Promise.resolve(null) : probeCodex(),
@@ -650,18 +641,8 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     lmstudioDisabled ? Promise.resolve(null) : probeLMStudio(),
     mlxDisabled ? Promise.resolve(null) : probeMLX(),
     agentlasLocalDisabled || observationOnly ? Promise.resolve(null) : probeManagedLocalRuntime(),
-    probeRuntimeCredentialAccess(() => hasApiKey("anthropic")),
-    probeRuntimeCredentialAccess(() => hasApiKey("openai")),
-    probeRuntimeCredentialAccess(() => hasApiKey("google")),
-    probeRuntimeCredentialAccess(() => hasApiKey("glm")),
-    probeRuntimeCredentialAccess(() => hasApiKey("kimi")),
-    probeRuntimeCredentialAccess(() => hasApiKey("deepseek")),
-    probeRuntimeCredentialAccess(() => hasApiKey("minimax")),
-    probeRuntimeCredentialAccess(() => hasApiKey("xai")),
-    probeRuntimeCredentialAccess(() => hasApiKey("openrouter")),
-    probeRuntimeCredentialAccess(() => hasApiKey("upstage")),
-    probeRuntimeCredentialAccess(() => hasApiKey("custom")),
     claudeCodeDisabled ? Promise.resolve([]) : probeClaudeEfforts(),
+    Promise.all(BYOK_BACKENDS_ALL.map((backend) => probeRuntimeCredentialAccess(() => hasApiKey(backend)))),
   ]);
 
   const list: RuntimeStatus[] = [];
@@ -980,13 +961,8 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     });
   }
 
-  const credentialProbes = {
-    anthropic: anthropicByok, openai: openaiByok, google: googleByok,
-    glm: glmByok, kimi: kimiByok, deepseek: deepseekByok, minimax: minimaxByok,
-    xai: xaiByok, openrouter: openrouterByok, upstage: upstageByok, custom: customByok,
-  };
-  const apiRuntimes = await Promise.all((Object.keys(credentialProbes) as Array<keyof typeof credentialProbes>).map(async (backend): Promise<RuntimeStatus | null> => {
-    const access = credentialProbes[backend];
+  const apiRuntimes = await Promise.all(BYOK_BACKENDS_ALL.map(async (backend, index): Promise<RuntimeStatus | null> => {
+    const access = apiKeyAccess[index];
     if (access.status === "missing") return null;
     const selectedModel = byokModelOf(backend, active)?.trim() || undefined;
     const base: RuntimeStatus = {

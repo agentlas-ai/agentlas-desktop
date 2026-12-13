@@ -1,6 +1,5 @@
 // 작성창 하단 툴바를 한 줄로 지킨다 — 넘치면 칩 글자를 우선순위대로 접어 아이콘만 남긴다.
 //
-// 오너 2026-10-23: 우측 패널로 대화 열이 좁아지면 "Running sonnet · Next request …" 칩이 뭉개지다 못해 중지·마이크·
 // 보내기가 둘째 줄로 떨어졌다("이런 디테일 주의 — 무조건 한 줄, 알아서 다 아이콘으로"). 폭 문턱(@container)은 칩이 몇 개
 // 켜져 있는지, 모델 이름이 얼마나 긴지 모른다. 그래서 문턱 대신 실제로 넘치는지를 재서 한 단계씩 접는다.
 //
@@ -25,6 +24,12 @@ export function applyToolbarFitLevel(toolbar: HTMLElement, level: number): void 
  * 칩 묶음이 따로 넘칠 수 있어(왼쪽 묶음이 오른쪽 묶음 자리로 파고든다) [data-fit-box] 표시가 있는 상자도 함께 잰다.
  */
 export function toolbarOverflows(toolbar: HTMLElement): boolean {
+  // An anchored menu may extend beyond a non-shrinking row. Measure the last
+  // group in normal flow so opening the menu cannot move its own trigger.
+  const end = toolbar.lastElementChild;
+  if (end?.hasAttribute("data-fit-end")) {
+    return end.getBoundingClientRect().right > toolbar.getBoundingClientRect().right + 1;
+  }
   if (toolbar.scrollWidth > toolbar.clientWidth + 1) return true;
   const boxes = toolbar.querySelectorAll<HTMLElement>("[data-fit-box]");
   for (let i = 0; i < boxes.length; i += 1) {

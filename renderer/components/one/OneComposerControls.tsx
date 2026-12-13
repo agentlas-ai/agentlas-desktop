@@ -1,7 +1,8 @@
 "use client";
 
+import { positionComposerMenu } from "../composer/position-menu";
 import { AGENT_PICK_ATTRS } from "../../lib/composer-agent-pick";
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   IconAtSign,
@@ -12,7 +13,6 @@ import {
   IconFileText,
   IconFolder,
   IconLayers,
-  IconRoute,
   IconSearch,
   IconShield,
   IconSparkles,
@@ -24,11 +24,12 @@ import { ContextBreakdown } from "@/components/ContextBreakdown";
 import type { ChatAlwaysApprovalControl } from "@/lib/use-chat-always-approval";
 import { sameRuntimeIdentity, selectionText } from "@shared/runtime-selection";
 import type { RuntimeStatus } from "@shared/types";
-import { platformOfNavigator, unconfinedWriteWarning } from "@shared/runtime-confinement";
+import { ComposerModelMenu } from "./ComposerModelMenu";
+import modelCss from "./ComposerModelMenu.module.css";
 import { tFor } from "@/lib/i18n";
 import styles from "./OneShell.module.css";
 
-export type OneComposerMenuKey = "plus" | "agents" | "model" | "effort" | "permission" | "context";
+export type OneComposerMenuKey = "plus" | "agents" | "model" | "permission" | "context";
 export type OnePermissionMode = "auto" | "read" | "write" | "full";
 
 export type OneComposerModelOption = {
@@ -38,7 +39,7 @@ export type OneComposerModelOption = {
   runtime: RuntimeStatus;
   /**
    * 벤더 로고 주소. 없으면 기본 아이콘을 그린다 — 모르는 벤더에 아무 로고나 붙이지 않는다.
-   * 값을 만드는 곳은 목록을 만드는 쪽이다(오너 지시 2026-08-24: "모델 명과 모델 로고").
+   *
    */
   logo?: string | null;
 };
@@ -88,7 +89,9 @@ type Props = {
   contextChatId?: string | null;
   /** Optional exact trigger for a picker outside the conversation composer. */
   anchor?: HTMLElement | null;
-  /** Drawn in a Workspace pane (F-D5): the "+" menu has the same rows and words as a work conversation's (files, folder, plugins, Plan, Goal, Agent). Absent = unchanged. */
+  /** The current pane owns its own buttons, even when several chats are open. */
+  toolbar?: HTMLElement | null;
+  /** Drawn in a Workspace pane (F-D5): the "+" menu works with the members of the room. Absent = unchanged. */
   paneShape?: boolean;
   onMenuChange: (menu: OneComposerMenuKey | null) => void;
   onAttach: () => void;
@@ -105,9 +108,11 @@ type Props = {
   mentionQuery?: string | null;
   /** The row Enter would pick (arrow keys move it), by agent id. Only read with `mentionQuery`. */
   activeAgentId?: string | null;
-  onSelectModel: (runtime: RuntimeStatus, id: string) => void;
+  onSelectModel: (runtime: RuntimeStatus, id: string, effort?: string) => void;
+  onViewUsage: () => void;
+  onResetModel?: () => void;
   selectionIntentId?: string;
-  onSelectEffort: (id: string, runtime: RuntimeStatus | null, intentId?: string) => void;
+
   onSelectPermission: (permission: OnePermissionMode) => void;
   onToggleTurnOption: (key: OneTurnOptionKey) => void;
 };
@@ -132,6 +137,7 @@ export function OneComposerControls({
   localFilesConnected,
   contextChatId,
   anchor,
+  toolbar,
   paneShape,
   onMenuChange,
   onAttach,
@@ -143,7 +149,8 @@ export function OneComposerControls({
   mentionQuery = null,
   activeAgentId = null,
   onSelectModel,
-  onSelectEffort,
+  onViewUsage,
+  onResetModel,
   selectionIntentId,
   onSelectPermission,
   onToggleTurnOption,
@@ -151,72 +158,26 @@ export function OneComposerControls({
   const [query, setQuery] = useState("");
   const brandMap = usePluginBrandMap();
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
-  const [popoverPosition, setPopoverPosition] = useState({
-    left: 12,
-    bottom: 156,
-    width: 390,
-    maxHeight: 420,
-    top: undefined as number | undefined,
-  });
+  const panelRef = useRef<HTMLElement>(null);
+  const preferredWidth = { plus: 300, permission: 340, agents: 320, model: 319, context: 390 }[activeMenu];
   useEffect(() => setQuery(""), [activeMenu]);
   useEffect(() => setPortalHost(document.body), []);
   useLayoutEffect(() => {
-    if (!portalHost) return;
-
-    const updatePosition = () => {
-      const triggerKey = activeMenu === "agents" ? "plus" : activeMenu;
-      const trigger = anchor ?? document.querySelector<HTMLElement>(`[data-one-composer-trigger="${triggerKey}"]`)
-        ?? document.querySelector<HTMLElement>('[data-one-composer-trigger="plus"]');
-      const composer = anchor ?? document.querySelector<HTMLElement>('[data-one-composer="true"]');
-      if (!trigger || !composer) return;
-
-      const composerRect = composer.getBoundingClientRect();
-      const viewportMargin = window.innerWidth <= 700 ? 10 : 24;
-      const preferredWidth = activeMenu === "effort" ? 240
-        : activeMenu === "plus" ? 300
-          : activeMenu === "permission" ? 340
-            : activeMenu === "agents" ? 320
-              : 390;
-      const width = Math.min(
-        preferredWidth,
-        window.innerWidth - viewportMargin * 2,
-      );
-      const left = Math.min(
-        Math.max(viewportMargin, composerRect.left),
-        Math.max(viewportMargin, window.innerWidth - viewportMargin - width),
-      );
-      let bottom = Math.max(viewportMargin, window.innerHeight - composerRect.top + 10);
-      let maxHeight = Math.min(540, Math.max(180, composerRect.top - viewportMargin - 10));
-      let top: number | undefined;
-      if (anchor) {
-        const above = Math.max(0, composerRect.top - viewportMargin - 10);
-        const below = Math.max(0, window.innerHeight - composerRect.bottom - viewportMargin - 10);
-        const opensBelow = below > above;
-        if (opensBelow) { top = composerRect.bottom + 10; bottom = 0; }
-        maxHeight = Math.min(540, opensBelow ? below : above);
-      }
-      setPopoverPosition({ left, bottom, width, maxHeight, top });
-    };
-
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePosition);
-    const composer = anchor ?? document.querySelector<HTMLElement>('[data-one-composer="true"]');
-    if (composer) observer?.observe(composer);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-      observer?.disconnect();
-    };
-  }, [activeMenu, portalHost, anchor]);
+    const panel = panelRef.current;
+    const key = activeMenu === "agents" ? "plus" : activeMenu;
+    const trigger = anchor ?? toolbar?.querySelector<HTMLElement>(`[data-one-composer-trigger="${key}"]`)
+      ?? toolbar?.querySelector<HTMLElement>('[data-one-composer-trigger="plus"]');
+    if (!panel || !trigger) return;
+    const start = trigger.closest("[data-new-chat-start]");
+    const side = key === "model" ? start ? "bottom-start" : "top-start"
+      : start ? "bottom" : key === "plus" ? "top-start" : "top";
+    return positionComposerMenu(trigger, panel, side);
+  }, [activeMenu, portalHost, anchor, toolbar]);
   useLayoutEffect(() => {
     if (!portalHost || activeMenu !== "permission") return;
-    const option = document.querySelector<HTMLElement>(
-      '[data-one-composer-popover="permission"] [data-one-permission-option][data-selected="true"]',
-    ) ?? document.querySelector<HTMLElement>(
-      '[data-one-composer-popover="permission"] [data-one-permission-option]',
-    );
+    const panel = panelRef.current;
+    const option = panel?.querySelector<HTMLElement>('[data-one-permission-option][data-selected="true"]')
+      ?? panel?.querySelector<HTMLElement>("[data-one-permission-option]");
     option?.focus({ preventScroll: true });
   }, [activeMenu, portalHost, permission]);
   const mentionMode = activeMenu === "agents" && mentionQuery !== null;
@@ -231,7 +192,7 @@ export function OneComposerControls({
   const filteredModels = useMemo(() => {
     const seen = new Set<string>();
     return models.filter((item) => {
-      if (normalizedQuery && !`${item.label} ${item.tag ?? ""}`.toLocaleLowerCase().includes(normalizedQuery)) return false;
+      if (normalizedQuery && !`${item.label} ${item.id} ${item.tag ?? ""}`.toLocaleLowerCase().includes(normalizedQuery)) return false;
       const key = oneComposerModelOptionKey(item.runtime, item.id);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -242,30 +203,26 @@ export function OneComposerControls({
     () => agents.filter((item) => !normalizedQuery || (mentionMode ? item.name : `${item.name} ${item.tagline}`).toLocaleLowerCase().includes(normalizedQuery)),
     [agents, normalizedQuery, mentionMode],
   );
-  const efforts = (runtime?.efforts ?? []).filter((item) => (
-    !normalizedQuery || `${item.label} ${item.id}`.toLocaleLowerCase().includes(normalizedQuery)
-  ));
   const permissions = permissionOptions.filter((item) => (
     !normalizedQuery || `${item.ko} ${item.en} ${item.descriptionKo} ${item.descriptionEn}`.toLocaleLowerCase().includes(normalizedQuery)
   ));
 
   const popover = (
     <section
-      className={styles.composerPopover}
+      className={activeMenu === "model" ? `${styles.composerPopover} ${modelCss.panel}` : styles.composerPopover}
       id="one-composer-popover"
       data-one-composer-popover={activeMenu}
       role="dialog"
-      style={{
-        "--one-composer-popover-left": `${popoverPosition.left}px`,
-        "--one-composer-popover-bottom": `${popoverPosition.bottom}px`,
-        "--one-composer-popover-width": `${popoverPosition.width}px`,
-        "--one-composer-popover-max-height": `${popoverPosition.maxHeight}px`,
-        ...(anchor ? { top: popoverPosition.top, bottom: popoverPosition.top === undefined ? undefined : "auto",
-          maxHeight: popoverPosition.maxHeight, display: "flex", flexDirection: "column" } : {}),
-      } as CSSProperties}
-      aria-label={locale === "ko" ? "입력 설정" : "Composer settings"}
+      ref={panelRef}
+      style={{ width: `min(${preferredWidth}px, var(--menu-space-x, calc(100vw - 20px)))` }}
+      aria-label={activeMenu === "model" ? (locale === "ko" ? "모델" : "Model") : locale === "ko" ? "입력 설정" : "Composer settings"}
     >
-      {activeMenu === "context" ? (
+      {activeMenu === "model" ? (
+        <ComposerModelMenu key={JSON.stringify([contextChatId, selectionIntentId])} ko={locale === "ko"}
+          rows={filteredModels.map(item => ({ ...item, key: oneComposerModelOptionKey(item.runtime, item.id) }))}
+          runtime={runtime} selectedId={effectiveModelId} write={permission === "write"}
+          query={query} search={setQuery} select={onSelectModel} usage={onViewUsage} reset={onResetModel} />
+      ) : activeMenu === "context" ? (
         <div data-one-context-breakdown="true" style={{ padding: "14px 16px", minWidth: 240 }}>
           <ContextBreakdown chatId={contextChatId ?? null} locale={locale} fallbackLabel="—" fallbackNote="" />
         </div>
@@ -275,8 +232,6 @@ export function OneComposerControls({
           <ComposerRow icon={<IconFolder size={15} />} title={locale === "ko" ? "폴더 연결" : "Connect folder"} checked={localFilesConnected} compactDetails onClick={onAddFolder} />
           {localFilesConnected ? <ComposerRow icon={<IconShield size={15} />} title={locale === "ko" ? "폴더 연결 해제" : "Disconnect folder"} compactDetails onClick={onClearFolder} /> : null}
           <ComposerRow icon={<IconLayers size={15} />} title={locale === "ko" ? "도구" : "Tools"} trailing={<IconChevronRight size={13} />} compactDetails onClick={onOpenPlugins} />
-          <div className={styles.composerPopoverDivider} />
-          <ComposerRow icon={<IconAtSign size={15} />} title={locale === "ko" ? "에이전트" : "Agent"} subtitle={locale === "ko" ? "이 턴에만 수동으로 추가" : "One-turn manual override"} compactDetails onClick={() => onMenuChange("agents")} />
         </div>
       ) : activeMenu === "plus" ? (
         <div className={styles.composerPopoverList}>
@@ -351,7 +306,7 @@ export function OneComposerControls({
       ) : (
         <>
           <header className={styles.composerPopoverHeader}>
-            <strong id="one-composer-popover-title">{activeMenu === "agents" ? (locale === "ko" ? "에이전트" : "Agents") : activeMenu === "model" ? (locale === "ko" ? "모델" : "Models") : activeMenu === "effort" ? (locale === "ko" ? "추론 강도" : "Reasoning effort") : (locale === "ko" ? "실행 모드" : "Execution mode")}</strong>
+            <strong id="one-composer-popover-title">{activeMenu === "agents" ? (locale === "ko" ? "에이전트" : "Agents") : (locale === "ko" ? "실행 모드" : "Execution mode")}</strong>
           </header>
           {activeMenu !== "permission" && !mentionMode && <label className={styles.composerPopoverSearch}>
               <IconSearch size={15} />
@@ -359,32 +314,13 @@ export function OneComposerControls({
             </label>}
           <div className={styles.composerPopoverDivider} />
           <div className={styles.composerPopoverScroll} data-one-composer-scroll={activeMenu}
-            {...(activeMenu === "agents" ? AGENT_PICK_ATTRS : {})}
-            style={anchor ? { minHeight: 0, maxHeight: "none", flex: "1 1 auto" } : undefined}>
+            {...(activeMenu === "agents" ? AGENT_PICK_ATTRS : {})}>
             {activeMenu === "agents" && filteredAgents.map((item) => (
               <ComposerRow key={item.id} icon={<IconAtSign size={15} />} title={item.name} subtitle={item.tagline} compactDetails checked={mentionMode ? undefined : item.selected}
                 active={mentionMode && item.id === activeAgentId} onClick={() => onToggleAgent(item.id, item.name)} />
             ))}
             {mentionMode && filteredAgents.length === 0 && (
               <p style={{ margin: 0, padding: "8px 12px", opacity: 0.7, fontSize: 12 }}>{locale === "ko" ? "맞는 에이전트가 없어요." : "No matching agent."}</p>
-            )}
-            {activeMenu === "model" && (
-              <>
-                {filteredModels.map((item) => (
-                  <ComposerRow key={oneComposerModelOptionKey(item.runtime, item.id)} icon={item.logo
-                    ? /* eslint-disable-next-line @next/next/no-img-element */
-                      <img src={item.logo} alt="" className={styles.modelLogo} />
-                    : <IconSparkles size={15} />} title={item.label} subtitle={[item.tag, unconfinedWriteWarning(item.runtime, permission === "write" ? "write" : undefined, platformOfNavigator(typeof navigator === "undefined" ? "" : navigator.platform), locale === "ko" ? "ko" : "en")].filter(Boolean).join(" · ") || undefined} checked={sameRuntimeIdentity(runtime, item.runtime) && effectiveModelId === item.id} onClick={() => onSelectModel(item.runtime, item.id)} />
-                ))}
-              </>
-            )}
-            {activeMenu === "effort" && (
-              <>
-                <ComposerRow icon={<IconRoute size={15} />} title={locale === "ko" ? "기본" : "Default"} checked={!runtime?.effort} onClick={() => onSelectEffort("", runtime, selectionIntentId)} />
-                {efforts.map((item, index) => (
-                  <ComposerRow key={item.id} icon={<span className={styles.effortBars} aria-hidden="true">{[0, 1, 2, 3].map(bar => <i key={bar} data-filled={bar <= Math.round(index * 3 / Math.max(1, efforts.length - 1)) ? "true" : "false"} />)}</span>} title={item.label} checked={runtime?.effort === item.id} onClick={() => onSelectEffort(item.id, runtime, selectionIntentId)} />
-                ))}
-              </>
             )}
             {activeMenu === "permission" && permissions.map((item) => (
               <ComposerRow

@@ -6,6 +6,7 @@
  *   projectId: a project id -> that project (the row's "+")     null -> No project     "current" -> the project of the conversation on screen
  */
 import { useSyncExternalStore } from "react";
+import type { ChatFileDraft } from "./chat-files";
 
 export type NewChatStartRequest = { projectId: string | null | "current"; projectName?: string | null };
 export type NewChatStartState = (NewChatStartRequest & { nonce: number }) | null;
@@ -26,13 +27,40 @@ export function useNewChatStart(): NewChatStartState {
  * (a start whose pane was never drawn is dropped, oldest first); taking one removes it, so a reload never sends it again.
  */
 const MAX_PENDING = 4;
-const pendingFirst = new Map<string, string>();
-export function holdFirstMessage(chatId: string, text: string): void {
+export type FirstPhoto = { file: File; draft: ChatFileDraft };
+export type FirstCommand = { name: string; source: string; sessionTag?: string };
+export type DraftPermission = "read" | "write" | "full";
+export type FirstPhotoMessage = {
+  chatId: string;
+  text: string;
+  command?: FirstCommand;
+  permissions?: DraftPermission;
+  planMode?: boolean;
+  takePhotos: () => FirstPhoto[];
+  takeTextOnly?: () => boolean;
+};
+export type FirstMessage = string | FirstPhotoMessage;
+const pendingFirst = new Map<string, FirstMessage>();
+export function holdFirstMessage(chatId: string, text: string, photos: FirstPhoto[] = [], command?: FirstCommand, permissions: DraftPermission = "write", planMode = false): void {
   pendingFirst.delete(chatId);
-  pendingFirst.set(chatId, text);
+  // A pane may remount its composer. Only the original chat can consume the files,
+  // and a consumed photo message can never turn into a text-only replay.
+  const pending = photos.slice();
+  // A picked project command needs a fresh catalog check in the created chat,
+  // even if no files or non-default settings accompany the first message.
+  let textOnly = !pending.length && (planMode || command !== undefined || permissions !== "write");
+  pendingFirst.set(chatId, pending.length || textOnly ? {
+    chatId, text, command, permissions, ...(planMode ? { planMode } : {}),
+    takePhotos: () => pending.splice(0),
+    takeTextOnly: () => {
+      if (!textOnly) return false;
+      textOnly = false;
+      return true;
+    },
+  } : text);
   while (pendingFirst.size > MAX_PENDING) { const oldest = pendingFirst.keys().next().value; if (oldest === undefined) break; pendingFirst.delete(oldest); }
 }
-export function takeFirstMessage(chatId: string): string | null {
+export function takeFirstMessage(chatId: string): FirstMessage | null {
   const text = pendingFirst.get(chatId);
   if (text === undefined) return null;
   pendingFirst.delete(chatId);

@@ -135,10 +135,13 @@ video.thumb { background: #000; pointer-events: none; }
   touch-action: pan-y;
 }
 .viewerBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; font-size: 13px; }
-.viewerTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .86; }
+.viewerTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .86; }
 .viewerCount { flex: 0 0 auto; font-variant-numeric: tabular-nums; opacity: .7; }
 .viewerStage { position: relative; min-height: 0; overflow: hidden; display: grid; place-items: center; padding: 0 64px; }
 .viewerImage, .viewerVideo { display: block; max-width: calc(100vw - 140px); max-height: calc(100vh - 128px); width: auto; height: auto; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.viewerImage { cursor: zoom-in; touch-action: none; }
+.viewerImage[data-zoomed="true"] { cursor: grab; }
+.viewerImage[data-zoomed="true"]:active { cursor: grabbing; }
 .viewerVideo { background: #000; }
 .viewerFile { display: grid; gap: 10px; justify-items: center; text-align: center; font-size: 14px; }
 .viewerFile button { padding: 8px 14px; border: 1px solid rgba(255, 255, 255, .4); border-radius: 999px; background: transparent; color: #fff; cursor: pointer; }
@@ -155,6 +158,8 @@ video.thumb { background: #000; pointer-events: none; }
   cursor: pointer;
 }
 .viewerNav { position: absolute; top: 50%; margin-top: -20px; }
+.viewerImage[data-zoomed="true"] ~ .viewerNav { background: rgba(24, 24, 28, .72); box-shadow: 0 0 0 1px rgba(255, 255, 255, .28); }
+.viewerImage[data-zoomed="true"] ~ .viewerNav:is(:hover, :focus-visible):enabled { background: rgba(24, 24, 28, .92); outline: 2px solid white; }
 .viewerNav[data-dir="prev"] { left: 14px; }
 .viewerNav[data-dir="next"] { right: 14px; }
 .viewerNav:disabled { opacity: .2; cursor: default; }

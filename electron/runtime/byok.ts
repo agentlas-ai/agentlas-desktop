@@ -10,6 +10,8 @@ import { createHash } from "node:crypto";
 import { prepareCompressedJsonRequest } from "../../shared/http-request-compression";
 import { requestCompressionNetworkState } from "../net/system-network-core";
 import { currentHistoryRuntimeFence, withCurrentHistoryProvider } from "../one/history-runtime-fences";
+import { API_GATEWAYS, gatewayChatBaseUrl, isApiGatewayBackend, type ApiGatewayBackend } from "../../shared/api-gateways";
+import { gatewayModelWire } from "./providers";
 // BYOK 직접 API 러너 — Anthropic Messages / OpenAI Chat Completions / Google Generative API.
 // Node 20+ 글로벌 fetch + ReadableStream으로 SSE 파싱. 외부 SDK 의존성 없음.
 //
@@ -698,6 +700,7 @@ async function runAnthropicMessagesInner(
     const sentEffectBody = JSON.stringify(outgoingBody());
     const sentEffectProof = delivery.anthropicProof(sentEffectBody, messages);
     const originalRequest: RequestInit = {
+      ...(isApiGatewayBackend(backend) ? { redirect: "error" as const } : {}),
       method: "POST",
       headers,
       signal: req.signal,
@@ -1181,6 +1184,41 @@ async function runOpenAICompatible(
   }
 
   return runOpenAiCompletionWithMainToolLoop(backend, baseUrl, providerLabel, key, req, events);
+}
+
+/** The same BYOK credentials and host-owned tool loop serve each approved gateway wire. */
+export async function runGatewayByok(
+  backend: ApiGatewayBackend, req: RunnerRequest, events: RunnerEvents,
+): Promise<RunnerResult> {
+  const noModel = byokNoModel(backend, req);
+  if (noModel) return noModel;
+  if (req.signal?.aborted) throw abortReasonError(req);
+  const model = resolveModel(backend, req);
+  const gateway = API_GATEWAYS[backend];
+  const key = await readKeyBeforeDispatch(backend);
+  if (!key) return byokCredentialMissing(req.locale === "ko"
+    ? `${gateway.label} API 키가 없습니다. 설정에서 키를 저장하세요.`
+    : `Missing ${gateway.label} API key. Save it in Settings.`);
+
+  const wire = await gatewayModelWire(backend, model).catch(() => null);
+  if (req.signal?.aborted) throw abortReasonError(req);
+  if (wire === "chat") {
+    return runOpenAiCompletionWithMainToolLoop(
+      backend, gatewayChatBaseUrl(backend, model), gateway.label, key, req, events,
+    );
+  }
+  if (wire === "messages" && gateway.messagesUrl?.endsWith("/v1/messages")) {
+    const baseUrl = gateway.messagesUrl.slice(0, -"/v1/messages".length);
+    const headers: Record<string, string> = backend === "bedrock"
+      ? { "x-api-key": key } : { authorization: `Bearer ${key}` };
+    return runAnthropicMessages(backend, baseUrl, headers, req, events);
+  }
+  return refusedBeforeDispatch({
+    kind: "refused", runtime: "byok", source: "marker", providerCode: "gateway_model_wire_unavailable",
+    message: req.locale === "ko"
+      ? `${gateway.label}에서 이 모델에 지원되는 요청 방식을 확인하지 못했어요. 설정에서 모델 목록을 다시 불러오거나 다른 모델을 선택하세요.`
+      : `Could not verify a supported API for this ${gateway.label} model. Refresh the model list in Settings or pick another model.`,
+  });
 }
 
 function makeOpenAICompatibleByok(

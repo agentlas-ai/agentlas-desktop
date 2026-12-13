@@ -56,6 +56,25 @@ export function agentlasFirstRunModel(credits: { authenticated: boolean; plan?: 
 
 export type RuntimeAuthState = "signed-in" | "signed-out" | "not-installed" | "unknown";
 
+export type SwitchableRuntimeAccount = "claude-code" | "codex";
+
+export function isSwitchableRuntimeAccount(kind: unknown): kind is SwitchableRuntimeAccount {
+  return kind === "claude-code" || kind === "codex";
+}
+
+/** Provider-reported identity for the owner window only. No credential or workspace ID. */
+export interface RuntimeAccountIdentity {
+  email: string | null;
+  id: string | null;
+}
+
+export interface RuntimeAccountIdentitySnapshot {
+  kind: SwitchableRuntimeAccount;
+  state: RuntimeAuthState;
+  identity: RuntimeAccountIdentity | null;
+  checkedAt: string;
+}
+
 export interface RuntimeAuthProbe {
   kind: ConnectableRuntime;
   state: RuntimeAuthState;
@@ -73,7 +92,7 @@ export interface RuntimeAuthProbe {
 
 export type RuntimeConnectStep = "checking" | "installing" | "login" | "verifying" | "done";
 export type RuntimeConnectPhase = "running" | "done" | "failed" | "cancelled";
-export type RuntimeConnectReasonCode =
+type PublicRuntimeConnectReasonCode =
   | "install_network"
   | "install_failed"
   | "install_timeout"
@@ -87,7 +106,9 @@ export type RuntimeConnectReasonCode =
   | "probe_unavailable"
   | "cancelled";
 
-export interface RuntimeConnectSnapshot {
+export type RuntimeConnectReasonCode = PublicRuntimeConnectReasonCode | "account_unchanged" | "account_unverified" | "runtime_busy";
+
+export interface RuntimeConnectSnapshot<Reason extends RuntimeConnectReasonCode = RuntimeConnectReasonCode> {
   kind: ConnectableRuntime;
   sessionId: string;
   step: RuntimeConnectStep;
@@ -96,7 +117,7 @@ export interface RuntimeConnectSnapshot {
   endedAt: string | null;
   /** 가린 로그 꼬리(최근 40줄). */
   log: string[];
-  reasonCode: RuntimeConnectReasonCode | null;
+  reasonCode: Reason | null;
   message: string | null;
   /** CLI 가 찍은 공식 로그인 주소(브라우저가 안 열렸을 때 다시 열기용). */
   loginUrl: string | null;
@@ -105,6 +126,24 @@ export interface RuntimeConnectSnapshot {
   partialInstall: boolean;
   /** 우리가 설치하지 않는 런타임의 공식 설치 명령/주소. */
   manualInstall: string | null;
+}
+
+export type PublicRuntimeConnectSnapshot = RuntimeConnectSnapshot<PublicRuntimeConnectReasonCode>;
+
+export interface RendererRuntimeAccountIpc {
+  accountIdentity?: (kind: SwitchableRuntimeAccount, force?: boolean) => Promise<RuntimeAccountIdentitySnapshot>;
+  connectStart?: {
+    (kind: ConnectableRuntime): Promise<PublicRuntimeConnectSnapshot>;
+    (kind: ConnectableRuntime, options: { switchAccount?: boolean }): Promise<RuntimeConnectSnapshot>;
+  };
+  connectCancel?: {
+    (kind: ConnectableRuntime): Promise<PublicRuntimeConnectSnapshot | null>;
+    (kind: ConnectableRuntime, options: { switchAccount?: boolean }): Promise<RuntimeConnectSnapshot | null>;
+  };
+  onConnectEvent?: {
+    (handler: (snapshot: PublicRuntimeConnectSnapshot) => void): () => void;
+    (handler: (snapshot: RuntimeConnectSnapshot) => void, options: { switchAccount?: boolean }): () => void;
+  };
 }
 
 /** contact@example.com → co***@e***.com. 이메일이 아니면 앞 2글자만 남긴다. */

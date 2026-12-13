@@ -33,7 +33,12 @@ registerDeclaredPromptModule(SERVER_APPS_DEFINITIONS_MODULE);
 registerDeclaredPromptModule(SERVER_APPS_JUDGMENT_LINE_MODULE);
 
 type McpResult = { content: Array<{ type: "text"; text: string }>; isError?: true; structuredContent?: unknown };
-interface Snapshot { tools: readonly BridgeTool[]; byName: ReadonlyMap<string, BridgeTool>; list: readonly object[] }
+interface Snapshot {
+  tools: readonly BridgeTool[];
+  byName: ReadonlyMap<string, BridgeTool>;
+  googleByName: ReadonlyMap<string, ServerApps>;
+  list: readonly object[];
+}
 const snapshots = new Map<string, Snapshot>();
 
 /**
@@ -51,6 +56,29 @@ const defaultProvider = (): ServerApps | null => {
 };
 let provider: () => ServerApps | null = defaultProvider;
 export function currentServerApps(): ServerApps | null { try { return provider(); } catch { return null; } }
+let desktopGoogleApps: { current(): ServerApps | null; refresh(): Promise<void> } | null = null;
+
+/** Installed by Desktop Main only. The Home provider remains unchanged. */
+export function configureDesktopGoogleApps(provider: NonNullable<typeof desktopGoogleApps>): void {
+  desktopGoogleApps = provider;
+}
+
+async function visibleServerAppTools(chatId: string) {
+  const home = currentServerApps();
+  const google = desktopGoogleApps?.current();
+  const source = home ?? google;
+  const googleByName = new Map<string, ServerApps>();
+  if (!source) return { tools: [], googleByName };
+  const computer = await source.computerHas();
+  const serverFirst = serverFirstConnectorIds(computer, chatId);
+  const homeState = home?.snapshot();
+  const googleState = google?.snapshot();
+  const tools = homeState ? bridgeTools(homeState, computer, serverFirst) : [];
+  if (!google || !googleState) return { tools, googleByName };
+  const googleTools = bridgeTools(googleState, computer, serverFirst);
+  for (const tool of googleTools) googleByName.set(tool.name, google);
+  return { tools: [...tools.filter((tool) => !googleByName.has(tool.name)), ...googleTools], googleByName };
+}
 
 /** What a refusal tells the model, in a fixed sentence per closed word (never a sentence of the server or of the app). */
 const NEXT: Readonly<Record<string, string>> = Object.freeze({
@@ -106,17 +134,12 @@ export interface ServerAppsHostToolServer extends HostToolServer {
 }
 
 export async function mintServerAppsHostToolServer(input: ServerAppsMintInput): Promise<ServerAppsHostToolServer | null> {
-  const apps = currentServerApps();
-  if (!apps) return null;
-  // The stored list answers only while the home stands and nothing refused this computer (server-apps.ts snapshot): memory only, no request.
-  const state = apps.snapshot();
-  if (!state) return null;
+  if (!currentServerApps()?.snapshot() && !desktopGoogleApps?.current()?.snapshot()) return null;
   // The caller is read from the host's rows for this very run. Anything but the personal agent's own conversation gets nothing, not even a process.
   const { resolveToolCaller } = await import("../harness/tool-caller");
   const who = await resolveToolCaller({ chatId: input.chatId, runId: input.runId });
   if (who.kind !== "personal") return null;
-  const computer = await apps.computerHas();
-  const tools = bridgeTools(state, computer, serverFirstConnectorIds(computer, input.chatId));
+  const { tools, googleByName } = await visibleServerAppTools(input.chatId);
   if (!tools.length) return null;
   const control = await import("../turn-tools/control-server");
   const capability = await control.createServerAppsCapability({
@@ -126,12 +149,12 @@ export async function mintServerAppsHostToolServer(input: ServerAppsMintInput): 
   const capabilityId = capability.binding.capabilityId;
   const statusTool: BridgeTool = { name: SERVER_APPS_STATUS_TOOL, connectorId: "server-apps", tool: SERVER_APPS_STATUS_TOOL, appName: "Connected apps", description: SERVER_APPS_STATUS_DESCRIPTION,
     inputSchema: SERVER_APPS_STATUS_INPUT_SCHEMA as unknown as Record<string, unknown>, readOnly: true, destructive: false };
-  const all = [...tools, statusTool];
+  const all = tools.some((tool) => !googleByName.has(tool.name)) ? [...tools, statusTool] : tools;
   const byName = new Map(all.map((tool) => [tool.name, tool] as const));
-  snapshots.set(capabilityId, { tools: all, byName, list: Object.freeze(all.map((tool) => Object.freeze({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: annotationsOf(tool) }))) });
+  snapshots.set(capabilityId, { tools: all, byName, googleByName, list: Object.freeze(all.map((tool) => Object.freeze({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: annotationsOf(tool) }))) });
   // TR-desktop 4 (M2a): a read is the host's OWN word. A server app's `readOnly` is a declaration of someone else's server (the web list passes an outside MCP server's `readOnlyHint` on), and a local app's declaration never makes a read
   // either (local-tool-loop.ts `admittedMcpRead`: only the host's closed table does). So only the host's own status tool is declared read here; every other tool of a server app goes through the approval rule like an app installed on this computer.
-  declareHostReadTools(capabilityId, [SERVER_APPS_STATUS_TOOL]);
+  declareHostReadTools(capabilityId, byName.has(SERVER_APPS_STATUS_TOOL) ? [SERVER_APPS_STATUS_TOOL] : []);
   declareHostToolMarks(capabilityId, all.filter((tool) => !tool.readOnly).map((tool) => [tool.name, annotationsOf(tool)] as const));
   declareHostCostHosts(capabilityId, all.filter((tool) => tool.costsMoneyHosts?.length).map((tool) => [tool.name, tool.costsMoneyHosts as string[]] as const));
   const declarations: HostToolDeclaration[] = all.map((tool) => ({ name: tool.name, description: tool.description, group: { id: tool.connectorId, label: tool.appName }, fields: [], artifactKinds: [], effect: tool.readOnly ? "read" as const : "effect" as const }));
@@ -161,16 +184,13 @@ export async function mintServerAppsHostToolServer(input: ServerAppsMintInput): 
 export async function prepareServerAppsTurn(input: { chatId: string; runId: string; phoneOrigin: boolean }): Promise<{ candidates: Array<{ id: string; name: string; description: string; origin: "local" }> }> {
   const none = { candidates: [] };
   const apps = currentServerApps();
-  if (!apps) return none;
-  if (!input.phoneOrigin && !apps.snapshot()) return none;
+  if (!desktopGoogleApps && (!apps || (!input.phoneOrigin && !apps.snapshot()))) return none;
   const { resolveToolCaller } = await import("../harness/tool-caller");
   const who = await resolveToolCaller({ chatId: input.chatId, runId: input.runId });
   if (who.kind !== "personal") return none;
-  if (input.phoneOrigin) apps.signal("phone");
-  const state = apps.snapshot();
-  if (!state) return none;
-  const computer = await apps.computerHas();
-  const tools = bridgeTools(state, computer, serverFirstConnectorIds(computer, input.chatId));
+  if (input.phoneOrigin) apps?.signal("phone");
+  await desktopGoogleApps?.refresh();
+  const { tools } = await visibleServerAppTools(input.chatId);
   const by = new Map<string, { id: string; name: string; n: number }>();
   for (const tool of tools) {
     const row = by.get(tool.connectorId) ?? { id: tool.connectorId, name: tool.appName, n: 0 };
@@ -187,12 +207,13 @@ export async function handleServerAppsOperation(binding: { capabilityId: string;
   if (operation === "server_apps_tools") return { tools: snap.list };
   const current = (): boolean => { try { return !binding.admissionCurrent || binding.admissionCurrent(); } catch { return false; } };
   if (!current()) return refusal("tools_unavailable");
-  const apps = currentServerApps();
-  if (!apps) return refusal("tools_unavailable");
   const reading = operation === "server_apps_status";
   const name = reading ? SERVER_APPS_STATUS_TOOL : typeof args.name === "string" ? args.name : "";
   const tool = snap.byName.get(name);
   if (!tool) return refusal("tool_unknown");
+  const google = snap.googleByName.get(name);
+  const apps = google ?? currentServerApps();
+  if (!apps) return refusal("tools_unavailable");
   // The server's declaration decides only the OWNER-TURN rule below (a woken turn reads: the design of the connected apps); it never decides whether the approval window is raised (TR-desktop 4, M2a: only the status tool is a host read).
   const effect = tool.readOnly ? "read" : "effect";
   // Every call: who is calling now, and may they do this (read for the personal agent; a change also needs the turn the owner wrote).

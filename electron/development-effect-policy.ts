@@ -147,7 +147,7 @@ const DEVELOPMENT_LOCAL_IPC_CHANNELS = new Set([
   "oneSupervisor:budgets", "oneContext:snapshot", "oneContext:revoke",
   "oneHarness:getResult", "oneProfile:get", "oneProfile:origin",
   "oneWindow:getState", "oneWindow:open", "oneWindow:hide", "oneWindow:setAlwaysOnTop", "oneWindow:showMain",
-  "tasks:list", "tasks:get", "tasks:getProjection", "tasks:listProjections", "projects:list", "projects:get",
+  "tasks:list", "tasks:get", "tasks:getProjection", "tasks:listProjections", "projects:list", "projects:get", "projects:mentionFiles",
   "invoke:activeChats", "confirm:listPending", "browser:listPendingApprovals", "oneOrg:get",
   "automations:chatActivity", "workLiveView:listTabs",
   "fs:listDirectory", "fs:readTextFile", "chatFiles:listGroup", "oneArtifacts:issuePreview",

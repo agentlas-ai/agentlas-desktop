@@ -1,4 +1,3 @@
-// 런타임 한 개 연결 — 확인 → 설치 → 로그인 → 확인 → 완료 (오너 2026-09-29).
 //
 // "연결됨"·설치됨 초록불은 **살아 있는 확인** 뒤에만 켠다: 런타임 자체의 인증 상태 명령
 // (codex login status · claude auth status) 또는 로그인해야만 답하는 서버 호출
@@ -12,9 +11,10 @@ import { StringDecoder } from "node:string_decoder";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentRunCwd, killCliTree, spawnCli, withCliPath } from "./exec";
+import { agentRunCwd, killCliTree, spawnCli, waitForCliTreeTermination, withCliPath } from "./exec";
 import { observeCliExecutableIdentity } from "./cli-executable-identity";
 import { probeKimiAuth } from "./kimi-auth";
+import { providerIdentity, readCodexAccount, switchCodexAccount } from "./codex-account";
 import {
   augmentedEnv,
   installCli,
@@ -25,11 +25,13 @@ import {
 } from "./install-cli";
 import type {
   ConnectableRuntime,
+  RuntimeAccountIdentitySnapshot,
+  SwitchableRuntimeAccount,
   RuntimeAuthProbe,
   RuntimeConnectReasonCode,
   RuntimeConnectSnapshot,
 } from "../../shared/runtime-connect";
-import { CONNECTABLE_RUNTIMES, maskAccount } from "../../shared/runtime-connect";
+import { CONNECTABLE_RUNTIMES, isSwitchableRuntimeAccount, maskAccount } from "../../shared/runtime-connect";
 import { grokListingSignedOut, parseAgyModels } from "../../shared/model-discovery";
 import { manualSetupFor, manualSetupText, setupOsFromNodePlatform } from "../../shared/runtime-manual-setup";
 import { cliUserHome } from "./product-home-identity";
@@ -88,6 +90,7 @@ interface AuthProbeContext {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   signal?: AbortSignal;
+  silentLogin?: boolean;
 }
 
 function run(binary: string, args: string[], timeoutMs: number, context: AuthProbeContext = {}): Promise<{ code: number | null; out: string; ms: number; error?: string }> {
@@ -97,8 +100,16 @@ function run(binary: string, args: string[], timeoutMs: number, context: AuthPro
     let settled = false;
     let child: ChildProcess | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stoppingLogin = false;
     const stop = (reason: "aborted" | "timeout") => {
-      if (settled) return;
+      if (settled || stoppingLogin) return;
+      if (context.silentLogin && child?.pid) {
+        stoppingLogin = true;
+        const stopped = waitForCliTreeTermination(child);
+        killCliTree(child, 250);
+        void stopped.then(() => finish(null, reason));
+        return;
+      }
       finish(null, reason);
       if (child) killCliTree(child, 250);
     };
@@ -113,17 +124,23 @@ function run(binary: string, args: string[], timeoutMs: number, context: AuthPro
     if (context.signal?.aborted) { finish(null, "aborted"); return; }
     try {
       child = spawnCli(binary, args, { env: context.env ?? augmentedEnv(), ...(context.cwd ? { cwd: context.cwd } : {}),
-        stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
+        stdio: [context.silentLogin ? "pipe" : "ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
     } catch {
       finish(null, "spawn-failed");
       return;
     }
     const stdoutDecoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
-    child.stdout?.on("data", (c: Buffer) => { const text = stdoutDecoder.write(c); if (out.length < 64_000) out += text; });
-    child.stderr?.on("data", (c: Buffer) => { const text = stderrDecoder.write(c); if (out.length < 64_000) out += text; });
-    child.on("error", () => finish(null, "spawn-failed"));
-    child.on("close", (code) => finish(code));
+    if (context.silentLogin) {
+      child.stdout?.resume();
+      child.stderr?.resume();
+      child.stdin?.on("error", () => {});
+    } else {
+      child.stdout?.on("data", (c: Buffer) => { const text = stdoutDecoder.write(c); if (out.length < 64_000) out += text; });
+      child.stderr?.on("data", (c: Buffer) => { const text = stderrDecoder.write(c); if (out.length < 64_000) out += text; });
+    }
+    child.on("error", () => { if (!stoppingLogin) finish(null, "spawn-failed"); });
+    child.on("close", (code) => { if (!stoppingLogin) finish(code); });
     timer = setTimeout(() => stop("timeout"), timeoutMs);
     context.signal?.addEventListener("abort", onAbort, { once: true });
     if (context.signal?.aborted) onAbort();
@@ -229,6 +246,92 @@ export async function probeRuntimeAuth(kind: ConnectableRuntime, context: AuthPr
   };
 }
 
+function claudeStatusJson(output: string): {
+  loggedIn?: boolean; email?: unknown; accountId?: unknown; authMethod?: string; apiProvider?: string;
+} | null {
+  try {
+    return JSON.parse(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
+  } catch {
+    return null;
+  }
+}
+
+async function readProviderAccount(
+  kind: SwitchableRuntimeAccount, binary: string, env: NodeJS.ProcessEnv, signal?: AbortSignal,
+): Promise<RuntimeAccountIdentitySnapshot> {
+  const checkedAt = new Date().toISOString();
+  if (kind === "codex") return { kind, checkedAt, ...await readCodexAccount(binary, env, signal) };
+  const result = await run(binary, ["auth", "status", "--json"], PROBE_TIMEOUT_MS, { cwd: agentRunCwd(), env, signal });
+  const status = claudeStatusJson(result.out);
+  if (!result.error && status?.loggedIn === false) return { kind, checkedAt, state: "signed-out", identity: null };
+  if (result.code !== 0 || status?.loggedIn !== true) return { kind, checkedAt, state: "unknown", identity: null };
+  const identity = status.authMethod === "claude.ai" && (!status.apiProvider || status.apiProvider === "firstParty")
+    ? providerIdentity(status.email, status.accountId) : null;
+  return { kind, checkedAt, state: "signed-in", identity };
+}
+
+const providerAccountReads = new Map<SwitchableRuntimeAccount, Promise<RuntimeAccountIdentitySnapshot>>();
+
+export async function runtimeAccountIdentity(kind: SwitchableRuntimeAccount, force = false): Promise<RuntimeAccountIdentitySnapshot> {
+  const binary = binaryFor(kind);
+  if (!binary) return { kind, state: "not-installed", identity: null, checkedAt: new Date().toISOString() };
+  const pending = providerAccountReads.get(kind);
+  if (!force && pending) return pending;
+  const task = readProviderAccount(kind, binary, augmentedEnv())
+    .finally(() => { if (providerAccountReads.get(kind) === task) providerAccountReads.delete(kind); });
+  providerAccountReads.set(kind, task);
+  return task;
+}
+
+function invalidateRuntimeConnectProbes(kind: ConnectableRuntime): void {
+  if (isSwitchableRuntimeAccount(kind)) providerAccountReads.delete(kind);
+  probeCache.delete(kind);
+  probeInFlight.delete(kind);
+}
+
+async function changeProviderAccount(
+  kind: SwitchableRuntimeAccount,
+  input: { signal: AbortSignal; login: () => void; verifying: () => void },
+  deps: { tryAcquire: () => (() => void) | null; open: (url: string) => Promise<void>; committed: (kind: SwitchableRuntimeAccount) => void },
+): Promise<RuntimeConnectReasonCode | null> {
+  const release = deps.tryAcquire();
+  if (!release) return "runtime_busy";
+  try {
+    const binary = binaryFor(kind);
+    if (!binary) return "login_spawn_failed";
+    const env = augmentedEnv();
+    const previous = await readProviderAccount(kind, binary, env, input.signal);
+    if (input.signal.aborted) return "cancelled";
+    input.login();
+    if (kind === "codex") {
+      const result = await switchCodexAccount({ binary, env, signal: input.signal, timeoutMs: loginTimeoutMs(), open: deps.open });
+      if (result !== "done") return result;
+    } else {
+      const result = await run(binary, ["auth", "login", "--claudeai"], loginTimeoutMs(),
+        { cwd: agentRunCwd(), env, signal: input.signal, silentLogin: true });
+      if (result.code !== 0) return result.error === "timeout" ? "login_timeout"
+        : result.error === "spawn-failed" ? "login_spawn_failed" : "login_exited";
+    }
+    // Provider persisted a login even if the following account read is inconclusive.
+    invalidateRuntimeConnectProbes(kind);
+    deps.committed(kind);
+    if (input.signal.aborted) return "cancelled";
+    input.verifying();
+    const next = await readProviderAccount(kind, binary, env, input.signal);
+    if (!next.identity || next.state !== "signed-in") return "account_unverified";
+    if (previous.state === "signed-out") return null;
+    if (previous.identity?.id && next.identity.id) {
+      return previous.identity.id === next.identity.id ? "account_unchanged" : null;
+    }
+    if (previous.identity?.email && next.identity.email) {
+      return previous.identity.email.toLowerCase() === next.identity.email.toLowerCase() ? "account_unchanged" : null;
+    }
+    return "account_unverified";
+  } finally {
+    release();
+  }
+}
+
 /* ── 시작할 때·실행 전에 쓰는 캐시 ─────────────────────── */
 
 const probeCache = new Map<ConnectableRuntime, RuntimeAuthProbe>();
@@ -241,8 +344,8 @@ export function probeRuntimeAuthCached(kind: ConnectableRuntime, force = false):
   const running = probeInFlight.get(kind);
   if (running) return running;
   const task = probeRuntimeAuth(kind)
-    .then((probe) => { probeCache.set(kind, probe); return probe; })
-    .finally(() => probeInFlight.delete(kind));
+    .then((probe) => { if (probeInFlight.get(kind) === task) probeCache.set(kind, probe); return probe; })
+    .finally(() => { if (probeInFlight.get(kind) === task) probeInFlight.delete(kind); });
   probeInFlight.set(kind, task);
   return task;
 }
@@ -282,6 +385,9 @@ export interface RuntimeConnectDeps {
   emit: (snapshot: RuntimeConnectSnapshot) => void;
   /** 로그인 프로세스 정리(기본: 프로세스 그룹째). 계약 테스트가 가짜로 바꾼다. */
   killLogin?: (child: ChildProcess | null) => void;
+  switchAccount?: (
+    kind: SwitchableRuntimeAccount, input: { signal: AbortSignal; login: () => void; verifying: () => void },
+  ) => Promise<RuntimeConnectReasonCode | null>;
 }
 
 function killProcessTree(child: ChildProcess | null): void {
@@ -323,7 +429,7 @@ export function createRuntimeConnector(deps: RuntimeConnectDeps) {
     } finally { failing.delete(s); }
   }
 
-  async function drive(kind: ConnectableRuntime, sessionId: string): Promise<void> {
+  async function drive(kind: ConnectableRuntime, sessionId: string, switching: boolean): Promise<void> {
     const plan = PLANS[kind];
     const session = sessions.get(kind)!;
     const alive = () => sessions.get(kind) === session && session.snap.sessionId === sessionId && session.snap.phase === "running";
@@ -334,6 +440,16 @@ export function createRuntimeConnector(deps: RuntimeConnectDeps) {
       if (alive()) fail(kind, reason, message, extra);
     };
     if (!alive()) return;
+    if (switching && isSwitchableRuntimeAccount(kind) && deps.switchAccount) {
+      const failure = await deps.switchAccount(kind, {
+        signal: session.abort.signal,
+        login: () => publishCurrent({ step: "login" }),
+        verifying: () => publishCurrent({ step: "verifying" }),
+      });
+      if (failure) failCurrent(failure, "");
+      else publishCurrent({ step: "done", phase: "done", endedAt: new Date().toISOString() });
+      return;
+    }
 
     // ① 확인 중
     let probe = await deps.probe(kind);
@@ -456,7 +572,7 @@ export function createRuntimeConnector(deps: RuntimeConnectDeps) {
   }
 
   return {
-    start(kind: ConnectableRuntime): RuntimeConnectSnapshot {
+    start(kind: ConnectableRuntime, options?: { switchAccount?: boolean }): RuntimeConnectSnapshot {
       const current = sessions.get(kind);
       if (current && current.snap.phase === "running") return current.snap;
       const sessionId = `${kind}-${Date.now()}-${++seq}`;
@@ -467,8 +583,10 @@ export function createRuntimeConnector(deps: RuntimeConnectDeps) {
       };
       sessions.set(kind, { snap, abort: new AbortController(), login: null });
       deps.emit(snap);
-      void drive(kind, sessionId).catch((error) => {
-        if (sessions.get(kind)?.snap.sessionId === sessionId) fail(kind, "probe_failed", error instanceof Error ? error.message : String(error));
+      void drive(kind, sessionId, options?.switchAccount === true).catch((error) => {
+        if (sessions.get(kind)?.snap.sessionId === sessionId) {
+          fail(kind, "probe_failed", options?.switchAccount ? "" : error instanceof Error ? error.message : String(error));
+        }
       });
       return snap;
     },
@@ -499,8 +617,19 @@ export function setRuntimeConnectEmitter(fn: (snapshot: RuntimeConnectSnapshot) 
   emitter = fn;
 }
 
-export function defaultRuntimeConnector(openExternal: (url: string) => void, onDone: (kind: ConnectableRuntime) => void) {
+export function defaultRuntimeConnector(
+  openExternal: (url: string) => Promise<void>,
+  onDone: (kind: ConnectableRuntime) => void,
+  accountSwitch?: {
+    tryAcquire: (kind: SwitchableRuntimeAccount) => (() => void) | null;
+    committed: (kind: SwitchableRuntimeAccount) => void;
+    emit: (snapshot: RuntimeConnectSnapshot) => void;
+  },
+) {
   return createRuntimeConnector({
+    switchAccount: accountSwitch ? (kind, input) => changeProviderAccount(kind, input, {
+      tryAcquire: () => accountSwitch.tryAcquire(kind), committed: accountSwitch.committed, open: openExternal,
+    }) : undefined,
     probe: (kind) => probeRuntimeAuthCached(kind, true),
     install: (kind, opts) => installCli(kind, opts),
     spawnLogin: (kind, args) => {
@@ -514,12 +643,15 @@ export function defaultRuntimeConnector(openExternal: (url: string) => void, onD
       }
     },
     terminalLogin: (kind) => openCliLogin(kind as Parameters<typeof openCliLogin>[0]),
-    openExternal,
+    openExternal: (url) => { void openExternal(url).catch(() => undefined); },
     loginTimeoutMs,
     pollMs: POLL_MS,
     emit: (snapshot) => {
-      if (snapshot.phase === "done") onDone(snapshot.kind);
-      emitter(snapshot);
+      if (accountSwitch) accountSwitch.emit(snapshot);
+      else {
+        if (snapshot.phase === "done") onDone(snapshot.kind);
+        emitter(snapshot);
+      }
     },
   });
 }

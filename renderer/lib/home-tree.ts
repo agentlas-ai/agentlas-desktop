@@ -41,8 +41,7 @@ export function homeRowHref(row: HomeTreeRow): string {
 export interface HomeTreeGroup {
   /** `null` = No Project. */
   projectId: string | null;
-  agentChats: HomeTreeRow[];
-  workSessions: HomeTreeRow[];
+  rows: HomeTreeRow[];
 }
 
 const byNewest = (a: HomeTreeRow, b: HomeTreeRow): number => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? -1 : 1);
@@ -56,16 +55,16 @@ export function groupHomeRows(rows: readonly HomeTreeRow[], projectIds: readonly
   const groups = new Map<string | null, HomeTreeGroup>();
   const ensure = (id: string | null) => {
     let group = groups.get(id);
-    if (!group) groups.set(id, group = { projectId: id, agentChats: [], workSessions: [] });
+    if (!group) groups.set(id, group = { projectId: id, rows: [] });
     return group;
   };
   for (const id of projectIds) ensure(id);
   ensure(null);
   for (const row of rows) {
     const group = ensure(row.projectId && known.has(row.projectId) ? row.projectId : null);
-    (row.kind === "work" ? group.workSessions : group.agentChats).push(row);
+    group.rows.push(row);
   }
-  for (const group of groups.values()) { group.agentChats.sort(byNewest); group.workSessions.sort(byNewest); }
+  for (const group of groups.values()) group.rows.sort(byNewest);
   return [...projectIds.map((id) => groups.get(id)!), groups.get(null)!];
 }
 
@@ -95,6 +94,7 @@ export function patchHomeRows(current: readonly HomeTreeRow[], result: HomeRowsB
 export function sameRow(a: HomeTreeRow, b: HomeTreeRow): boolean {
   return a.id === b.id && a.kind === b.kind && a.projectId === b.projectId && a.title === b.title && a.taskId === b.taskId
     && a.memberCount === b.memberCount && a.updatedAt === b.updatedAt
+    && (a.agentIds?.join("\u0000") ?? "") === (b.agentIds?.join("\u0000") ?? "")
     && a.agentNames.length === b.agentNames.length && a.agentNames.every((name, i) => name === b.agentNames[i])
     && (a.agentNamesEn?.join("\u0000") ?? "") === (b.agentNamesEn?.join("\u0000") ?? "");
 }

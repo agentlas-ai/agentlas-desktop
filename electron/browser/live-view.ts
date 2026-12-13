@@ -1,4 +1,5 @@
 import http from "node:http";
+import { isSensitiveBrowserPage } from "./live-card";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -964,7 +965,18 @@ export async function captureBrowserLiveFrame(
     // A task-scoped request must fail empty instead of silently showing an
     // unrelated tab left over from another task.
     if (!target) return unavailable("no-page", viewportMode);
+    // Inline and mirrored cards must not guess between two tabs or show
+    // the result of a navigation that raced the capture.
+    if (thumbnail && pages.filter(page => matchUrl(page.url) === preferred).length !== 1) return unavailable("no-page", viewportMode);
+    if (thumbnail && isSensitiveBrowserPage(target)) {
+      return { ...unavailable("no-page", viewportMode), url: displayUrl(target.url), title: target.title };
+    }
+    if (thumbnail && actionUrl(target.url) !== actionUrl(preferredUrl)) return unavailable("no-page", viewportMode);
     const screenshot = await captureTarget(target.socketUrl, viewportMode, thumbnail);
+    if (thumbnail) {
+      const after = (await fetchTargets(port)).map(t => verifiedTarget(t, port)).find(t => t?.id === target.id);
+      if (!after || after.url !== target.url || after.title !== target.title) return unavailable("no-page", viewportMode);
+    }
     return {
       available: true,
       dataUrl: `data:image/jpeg;base64,${screenshot.data}`,

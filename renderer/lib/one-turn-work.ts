@@ -38,6 +38,8 @@ export type OneWorkCellStatus = "running" | "completed" | "failed" | "cancelled"
 
 export interface OneWorkExploreEntry {
   op: "read" | "list" | "search";
+  /** A group may contain both finished and still running calls. */
+  status?: OneWorkCellStatus;
   /** "a.ts, b.ts" · "src/" · "query in path" — already joined for display. */
   label: string;
   toolName?: string;
@@ -45,6 +47,17 @@ export interface OneWorkExploreEntry {
   callId?: string;
   /** Why this one call failed (the tool's own error, first line): a failed Read/List/Search row names its reason instead of a bare "Failed". */
   failure?: string;
+}
+
+const exploreLabels = {
+  read: { running: ["읽는 중", "Reading"], completed: ["읽음", "Read"], failed: ["읽기 실패", "Read failed"], cancelled: ["읽기 취소", "Read cancelled"] },
+  list: { running: ["목록 조회 중", "Listing"], completed: ["목록", "List"], failed: ["목록 조회 실패", "List failed"], cancelled: ["목록 조회 취소", "List cancelled"] },
+  search: { running: ["검색 중", "Searching"], completed: ["검색", "Search"], failed: ["검색 실패", "Search failed"], cancelled: ["검색 취소", "Search cancelled"] },
+} as const;
+
+export function exploreEntryLabel(entry: OneWorkExploreEntry, locale: "ko" | "en"): string {
+  const status = entry.status ?? (entry.failure ? "failed" : "completed");
+  return exploreLabels[entry.op][status][locale === "ko" ? 0 : 1];
 }
 
 export interface OneWorkEditFile {
@@ -351,7 +364,7 @@ function sameCellActor(cell: OneWorkCell, item: OneActivityItem): boolean {
  * 캡처를 저장했습니다"). The screen folds these into one quiet line per turn;
  * the rows themselves stay in the ledger and open from that line.
  *
- * Owner 2026-09-29 "말풍선 4개가 뭐여": every browser turn stacked 2 + N such
+ *
  * rows (Thread Marketing ledger: runtime-selected + mcp-selection-undecided on
  * every run, native-browser-capture-bound ×2–6 on browser runs, all level=info).
  * Decided by the typed level and activity code only — never by the wording.
@@ -434,6 +447,7 @@ function pushExplore(cells: OneWorkCell[], item: OneActivityItem, entries: OneWo
   const failure = failedCallReason(item);
   const observedEntries = entries.map((entry) => ({
     ...entry,
+    status,
     ...(failure ? { failure } : {}),
     ...(item.tool?.name ? { toolName: item.tool.name } : {}),
     ...(item.tool?.origin ? { origin: item.tool.origin } : {}),

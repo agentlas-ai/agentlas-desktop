@@ -1,22 +1,21 @@
-/* The New chat start screen: the personal agent's composer (a round + beside a thin-bordered pill that holds the text and the mic, the send arrow only when there is something to send), two drop-downs under it on the left, the personal agent's model and effort chips on the right. Tokens only. */
-.start { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 24px 20px 12vh; background: var(--paper, #fcfcfb); overflow: auto; }
-.column { width: min(740px, 100%); display: flex; flex-direction: column; gap: 10px; }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 0 4px; }
-.drops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+/* The New chat start screen (F-D6): the personal agent's composer (a round + beside a thin-bordered pill that holds the text and the mic, the send arrow only when there is something to send), two drop-downs under it on the left, the personal agent's model and effort chips on the right. Tokens only. */
+.start { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 24px var(--chat-column-inset, 16px) 12vh; background: var(--paper, #fcfcfb); overflow: auto; }
+.column { width: min(var(--chat-column-width, 740px), 100%); display: flex; flex-direction: column; gap: 10px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px; }
+.drops { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dropWrap { position: relative; }
 .drop { display: inline-flex; align-items: center; gap: 7px; max-width: 240px; min-height: 36px; padding: 0 12px; border: 1px solid var(--paper-edge); border-radius: 10px; background: var(--paper, #fff); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .drop:hover, .drop[aria-expanded="true"] { background: var(--paper-3, #f3f3f1); }
 .drop:disabled { cursor: default; opacity: .6; }
 .drop:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 1px; }
 .dropText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: min(340px, 80vw); display: flex; flex-direction: column; padding: 6px; border: 1px solid var(--paper-edge); border-radius: 14px; background: var(--paper, #fff); box-shadow: 0 14px 38px rgba(20, 25, 20, 0.12); }
-.menuWide { min-width: 280px; }
-/* Project drop-down: three fixed rows on top, then only the project list scrolls. 320px at most (PROJECT_MENU_PX in NewChatStart.tsx),
+.menu { position: absolute; z-index: 30; top: 0; left: 0; width: max-content; min-width: min(240px, var(--menu-space-x, 100vw)); max-width: min(340px, var(--menu-space-x, 100vw)); max-height: var(--menu-space-y, 85vh); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; padding: 6px; border: 1px solid var(--paper-edge); border-radius: 14px; background: var(--paper, #fff); box-shadow: 0 14px 38px rgba(20, 25, 20, 0.12); }
+.menuWide { min-width: min(280px, var(--menu-space-x, 100vw)); }
+/*
    about half of what the unbounded list used to take; the wheel scrolls the list and never the screen behind it. */
-.projectMenu { width: 300px; max-height: min(320px, 70vh); }
+.projectMenu { width: 300px; max-height: min(320px, 70vh, var(--menu-space-y, 100vh)); }
 .menuFixed { flex: 0 0 auto; display: flex; flex-direction: column; }
 .menuScroll { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
-.projectMenu.menuUp { top: auto; bottom: calc(100% + 6px); }
 .item { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
 .item:hover, .item:focus-visible { background: var(--paper-3, #f3f3f1); outline: none; }
 .item:disabled { color: var(--muted, #999); cursor: default; background: transparent; }
@@ -28,7 +27,7 @@
 .agents { display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; }
 .box { flex: 0 0 18px; width: 18px; height: 18px; display: inline-grid; place-items: center; border: 1px solid var(--paper-edge-strong, var(--paper-edge)); border-radius: 5px; color: var(--paper, #fff); }
 .box[data-checked="true"] { background: var(--ink); border-color: var(--ink); }
-.note { margin: 0; padding: 8px 12px; color: var(--muted-deep); font-size: 12.5px; line-height: 1.5; }
+.note { margin: 0; padding: 8px 12px; color: var(--ink-soft); font-size: 12.5px; line-height: 1.5; }
 .status { margin: 0; color: var(--muted-deep); font-size: 12.5px; }
 .error { margin: 0; padding: 8px 12px; border: 1px solid var(--paper-edge); border-radius: 10px; background: var(--paper-2, #f6f6f4); color: var(--ink); font-size: 12.5px; line-height: 1.5; }
 .envBody { display: flex; flex-direction: column; gap: 14px; }
@@ -36,7 +35,7 @@
 .envDrop strong { color: var(--ink); font-size: 14px; }
 .github { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px; border: 0; border-top: 1px solid var(--paper-edge); background: transparent; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
 .github:hover { background: var(--paper-3, #f3f3f1); }
-/* The composer is the personal agent's (PersonalOneWorkspace.module.css.composer): the pill is drawn behind the grid cells it spans, so it grows around the text. */
+/* The composer is the personal agent's (PersonalOneWorkspace.module.css .composer): the pill is drawn behind the grid cells it spans, so it grows around the text. */
 .composer { position: relative; width: 100%; min-height: 42px; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 28px; grid-template-areas: "plus text mic send"; align-items: end; column-gap: 0; }
 .composer::before { content: ""; grid-column: 2 / 5; grid-row: 1 / -1; align-self: stretch; margin-left: 8px; border: 1px solid color-mix(in srgb, var(--ink) 12%, var(--paper-edge)); border-radius: 21px; background: var(--paper, #fff); pointer-events: none; }
 .composer:focus-within::before { border-color: color-mix(in srgb, var(--ink) 28%, var(--paper-edge)); }
@@ -56,15 +55,13 @@
 /* With nothing to send there is no send arrow, so the mic takes its place at the pill's right edge. */
 .composer[data-ready="false"] .voice { grid-column: 3 / 5; justify-self: end; }
 .composer[data-ready="false"] .send { display: none; }
-/* Up from the + like the personal agent's own + menu. */
-.menuUp { top: auto; bottom: calc(100% + 10px); }
-/* The model and effort chips under the pill (the personal agent's.composerFoot.trail). */
+/* The model and effort chips under the pill (the personal agent's .composerFoot .trail). */
 .trail { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
 .trail [data-one-composer-trigger] { min-height: 28px; height: 28px; padding: 0 9px; border: 0; border-radius: 14px; background: transparent; color: var(--muted-deep); font-size: 12px; line-height: 16px; gap: 5px; }
 .trail [data-one-composer-trigger]:hover, .trail [data-one-composer-trigger][aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 8%, var(--paper, #fff)); color: var(--ink); }
 .trail [data-one-composer-trigger] span { max-width: 120px; }
 .trail [data-one-composer-trigger][data-failed="true"] { color: var(--danger); }
-/* One box like Claude / Codex: the text on top, then a tool row inside the same box — "+" at the left, mic and Send at the right. */
+/* */
 .composer { grid-template-columns: 44px minmax(0, 1fr) auto 44px; grid-template-areas: "text text text text" "plus . mic send"; align-items: center; min-height: 0; }
 .composer::before { grid-column: 1 / -1; grid-row: 1 / -1; margin-left: 0; border-radius: 20px; box-shadow: 0 6px 20px rgba(15, 18, 20, 0.06), 0 1px 2px rgba(15, 18, 20, 0.04); }
 .input { min-height: 52px; padding: 14px 18px 6px; }
@@ -72,3 +69,24 @@
 .voice { margin: 0 4px 8px 0; }
 .send { margin: 0 0 8px; translate: -6px 0; }
 .composer[data-ready="false"] .voice { grid-column: 3 / 5; margin-right: 12px; }
+.composer[data-photos="true"] { grid-template-areas: "photos photos photos photos" "text text text text" "plus . mic send"; }
+.photos { grid-area: photos; position: relative; min-width: 0; padding: 12px 14px 0; }
+
+/* New Work drafts use the same measured fit steps as an open conversation.
+   Keep each group at intrinsic width so shrinking cannot hide an overflow. */
+.drops, .trail { flex: none; }
+.trail [data-one-composer-trigger] { display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.trail [data-access="full"] { color: var(--danger); }
+.row[data-fit~="1"] [data-fit-chip="model"] small { display: none; }
+.row[data-fit~="2"] [data-start-session] > :not(:first-child),
+.row[data-fit~="3"] [data-access] > span,
+.row[data-fit~="4"] [data-start-project] > :not(:first-child),
+.row[data-fit~="5"] [data-fit-chip="model"] > :not(:first-child),
+.row[data-fit~="6"] [data-work-plan] > :not(:first-child) { display: none; }
+.row[data-fit~="2"] [data-start-session],
+.row[data-fit~="3"] [data-access],
+.row[data-fit~="4"] [data-start-project],
+.row[data-fit~="5"] [data-fit-chip="model"],
+.row[data-fit~="6"] [data-work-plan] { width: 34px; height: 34px; min-height: 34px; padding: 0; justify-content: center; }
+.row[data-fit~="7"], .row[data-fit~="7"] .drops { gap: 2px; }
+.row[data-fit~="7"] .drop, .row[data-fit~="7"] .trail [data-fit-chip] { width: 28px; }

@@ -740,6 +740,7 @@ export type RuntimeBackend =
   | "minimax"
   | "xai"
   | "openrouter"
+  | import("./api-gateways").ApiGatewayBackend
   | "cursor"
   // Agentlas 서빙 — 우리 서버가 모델을 고른다. 사용자가 고르는 것은 세기뿐이다.
   | "agentlas";
@@ -940,6 +941,14 @@ export interface AskUserRequestEvent {
 }
 
 export interface RuntimeCommand {
+  /** Display-only argument syntax. Never append it to the submitted command. */
+  argumentHint?: string;
+  /** Exact Work picker hint only. Selection and dispatch always use name. */
+  skillAlias?: string;
+  /** Explicit picker only. A partial catalog must never infer a unique alias. */
+  skillAliasGroup?: { name: string; size: number };
+  /** Opaque binding of a session-advertised command, compared on selection and send. */
+  sessionTag?: string;
   /** "/deploy", "/frontend:component" 등 (앞에 / 포함) */
   name: string;
   description: string;
@@ -2854,6 +2863,8 @@ export interface BrowserCdpHostFailureDiagnostic {
   stderrTruncated?: boolean;
 }
 export interface BrowserLiveFrame {
+  /** Present only on a filtered, run-bound transcript preview. */
+  previewRunId?: string;
   available: boolean;
   dataUrl: string | null;
   targetId: string | null;
@@ -5660,6 +5671,8 @@ export interface ProviderUsage {
   windows: UsageWindow[];
   /** 조회 시각(epoch ms). */
   fetchedAt: number;
+  /** Provider-reported reset even when it omits a usage percentage (epoch ms). */
+  nextResetAt?: number;
   /** Provider credits are separate from the Agentlas AI credit balance. */
   credits?: ProviderUsageCredits;
   extraUsage?: ProviderUsageExtraUsage;
@@ -7247,7 +7260,7 @@ export interface AgentlasIpc {
     revertHome: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     /** "Start here" (design 5.8.9): a takeover claim against a living home on another computer. Only REQUESTS (the yes is the Main confirmation window's; `reauth_required` is reported by oneHome.status.pendingReauth). `home_is_server` = use startMoveHere. */
     startHere: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
-    /** Audit 59 F-1: the answer to a move that waits with `home_key_changed` ("the home's key is not the one this computer wrote down"): only REQUESTS (the yes is the Main confirmation window's, kind `acceptHomeKey`); on yes this computer takes the key the pointer shows for that home. `no_such_request` = nothing waits for it. */
+    /* */
     acceptHomeKey: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
     /** The one question about an `away` computer's old records when the home waited its way in or was never seen: [send] (the yes is the Main confirmation window's; it also confirms an unconfirmed home) - nothing is sent before it. */
     sendLeftover: () => Promise<{ ok: boolean; code?: string; requestId?: string }>;
@@ -7673,16 +7686,16 @@ export interface AgentlasIpc {
       (kind?: null, force?: boolean): Promise<import("./runtime-connect").RuntimeAuthProbe[]>;
     };
     /** 연결 팝업 — 확인 → 설치 → 로그인(브라우저) → 확인 → 완료. 진행은 onConnectEvent 로 온다. */
-    connectStart?: (kind: import("./runtime-connect").ConnectableRuntime) => Promise<import("./runtime-connect").RuntimeConnectSnapshot>;
-    connectCancel?: (kind: import("./runtime-connect").ConnectableRuntime) => Promise<import("./runtime-connect").RuntimeConnectSnapshot | null>;
-    connectGet?: (kind: import("./runtime-connect").ConnectableRuntime) => Promise<import("./runtime-connect").RuntimeConnectSnapshot | null>;
-    onConnectEvent?: (handler: (snapshot: import("./runtime-connect").RuntimeConnectSnapshot) => void) => () => void;
+    connectStart?: (kind: import("./runtime-connect").ConnectableRuntime) => Promise<import("./runtime-connect").PublicRuntimeConnectSnapshot>;
+    connectCancel?: (kind: import("./runtime-connect").ConnectableRuntime) => Promise<import("./runtime-connect").PublicRuntimeConnectSnapshot | null>;
+    connectGet?: (kind: import("./runtime-connect").ConnectableRuntime) => Promise<import("./runtime-connect").PublicRuntimeConnectSnapshot | null>;
+    onConnectEvent?: (handler: (snapshot: import("./runtime-connect").PublicRuntimeConnectSnapshot) => void) => () => void;
     /** CLI를 최신으로 업데이트 — 미설치면 설치, npm 관리본은 재설치, claude는 self-updater. */
     updateCli: (
       kind: "claude-code" | "codex" | "antigravity" | "kimi" | "grok",
     ) => Promise<{ ok: boolean; message: string; command?: string }>;
     /** CLI(Claude/Codex/Antigravity)의 커스텀 슬래시 명령을 스캔 — 매 호출마다 최신. */
-    listCommands: () => Promise<RuntimeCommand[]>;
+    listCommands: (scope?: { chatId?: string; projectId?: string }) => Promise<RuntimeCommand[]>;
     /** 런타임의 모델 목록을 실시간 조회 — BYOK는 provider /models API, ollama는 동적, CLI는 카탈로그.
      *  하드코딩 대신 실제 소스에서 가져와 자동 동기화 (5분 캐시). */
     listModels: (sel: {
@@ -8117,7 +8130,7 @@ export interface AgentlasIpc {
     /** Capture the current task's already-open page when supplied; never navigates. */
     captureLiveFrame: (preferredUrl?: string, viewport?: BrowserLiveViewport) => Promise<BrowserLiveFrame>;
     /** Main resolves this task's observed browser source from durable tool receipts. */
-    captureTaskFrame: (chatId: string) => Promise<BrowserLiveFrame>;
+    captureTaskFrame: (chatId: string, runId?: string) => Promise<BrowserLiveFrame>;
     /** Start a persistent, task-scoped CDP screencast. It never selects an unrelated tab. */
     startLiveView: (preferredUrl: string, viewport?: BrowserLiveViewport) => Promise<BrowserLiveSessionResult>;
     stopLiveView: (sessionId: string) => Promise<{ ok: boolean }>;
@@ -8130,6 +8143,7 @@ export interface AgentlasIpc {
     revealPreview: () => Promise<{ ok: boolean }>;
   };
   projects: {
+    mentionFiles: (id: string) => Promise<string[]>;
     list: () => Promise<Project[]>;
     /** Create (or reuse) the project for a folder already persisted by Main for this chat. */
     createFromWorkspace: (input: {

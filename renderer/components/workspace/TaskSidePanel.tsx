@@ -429,9 +429,9 @@ export function OneActivityTimeline({
   const [expanded, setExpanded] = useState(active);
   const manualDisclosureRef = useRef(false);
   /*
-   * ★증거는 다 갖되, 한 번에 다 그리지는 않는다 (오너 실사용 2026-09-08: "48G 맥에서 렉").
    *
-   * 실측: 오너 저장소의 한 대화에 실행 이벤트 21,412개, **한 실행에 6,725개**가 붙어 있다.
+   *
+   *
    * 이 목록은 상한이 없다 — 예전에 12개에서 조용히 잘라 긴 실행을 감사할 수 없게 만든
    * 적이 있어 일부러 뺐다. 그 판단은 옳았다. 문제는 **조용히 버린 것**이었지 상한 자체가
    * 아니었다.
@@ -1094,7 +1094,13 @@ function TaskSidePanelContent({
   requestOpenRef.current = onRequestOpen;
   const nativeBrowserObservedRef = useRef(onBrowserObserved);
   nativeBrowserObservedRef.current = onBrowserObserved;
+  // Returning from another rail view should resume the chosen tab. This component
+  // is keyed by chat and workspace. A new presentation supersedes the old choice.
+  const [browserChoice, setBrowserChoice] = useState<{ viewId: string; presentationId?: string }>();
   const [presentedBrowser, setPresentedBrowser] = useState<{ viewId: string; id: string }>();
+  const rememberBrowserTab = useCallback((viewId: string) => {
+    setBrowserChoice({ viewId, presentationId: presentedBrowser?.id });
+  }, [presentedBrowser?.id]);
   useEffect(() => {
     if (!screenChatId) return;
     let disposed = false;
@@ -1125,7 +1131,6 @@ function TaskSidePanelContent({
     });
     return () => { disposed = true; off?.(); };
   }, [screenChatId, browserScopeKey, observeRailTab, selectRailView]);
-  // 이 대화(Work 는 프로젝트까지)에 걸린 자동화 — 있을 때만 "자동화" 탭이 선다(오너 2026-09-28).
   const automationSnapshot = useAutomationChatActivity({ chatId: screenChatId ?? null });
   const hasAutomations = (automationSnapshot?.automations.length ?? 0) > 0;
   const automationRunning = automationTabRunning(automationSnapshot);
@@ -1145,7 +1150,6 @@ function TaskSidePanelContent({
     window.addEventListener(AUTOMATION_TAB_OPEN_EVENT, open);
     return () => window.removeEventListener(AUTOMATION_TAB_OPEN_EVENT, open);
   }, [screenChatId, openRailTab]);
-  // 이 대화의 목표 — 목표가 있으면 "목표" 탭이 선다(선택은 빼앗지 않는다). 목표 칩의 편집이 이 탭을 연다(오너 2026-09-28).
   const goalPanel = useGoalPanel(screenChatId ?? null);
   const hasGoal = goalPanel.view !== null;
   useEffect(() => {
@@ -1167,7 +1171,6 @@ function TaskSidePanelContent({
     return () => window.removeEventListener(GOAL_PANEL_OPEN_EVENT, open);
   }, [screenChatId, openRailTab, goalPanel.refresh]);
   // 이 대화의 산출물(차트·시각물·파일 칩·실행 결과) — 하나라도 있으면 "산출물" 탭이 선다(선택은 빼앗지 않는다).
-  // 대화 안 차트의 "패널에서 열기" 가 이 탭을 연다(오너 2026-09-29 비주얼라이즈).
   const artifactsRail = useArtifactsRail(screenChatId ?? null);
   const hasArtifacts = artifactsRailCount({ items, files: artifactsRail.files, visuals: artifactsRail.visuals }) > 0
     || (earlierOutputs?.count ?? 0) > 0;
@@ -1211,6 +1214,7 @@ function TaskSidePanelContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveDocuments.sessions]);
   const closeRailTab = useCallback((view: OutputRailView, manual = true) => {
+    if (view === "browser") setBrowserChoice(undefined);
     if (manual) {
       dismissedTabsRef.current.add(view);
       writeRailDismissals(dismissalScope, dismissedTabsRef.current);
@@ -1507,7 +1511,7 @@ function TaskSidePanelContent({
     observeRailTab("result");
   }, [result, resultKey, observeRailTab]);
   /*
-   * 폭을 저 혼자 넓히던 자리(제거, 오너 지시 2026-08-24 "디폴트로 접히고
+   *
    * 켜져도 지금의 반만"). 넓은 산출물이 뜰 때마다 화면의 43% 로 벌어지고
    * 그 값이 저장까지 돼서, 기본 폭을 아무리 줄여도 다음 실행이 다시
    * 579px 로 되돌려 놓았다(실측). 폭은 이제 사람이 끌 때만 바뀐다.
@@ -1683,11 +1687,9 @@ function TaskSidePanelContent({
     window.addEventListener(RAIL_OPEN_BROWSER_EVENT, open);
     return () => window.removeEventListener(RAIL_OPEN_BROWSER_EVENT, open);
   }, [reopenRailTab]);
-  // Owner 2026-10-13 (Yotube vs Thread Marketing): an open panel with no view drew a blank 300px column beside the
   // chat. With nothing to show it takes no space; it reappears as soon as a view, file or worker opens.
   const empty = openTabs.length === 0 && chatFileTabs.length === 0 && !workerSelection && !result;
   useEffect(() => { onEmptyChange?.(Boolean(visible) && empty); }, [visible, empty, onEmptyChange]);
-  // Owner 2026-10-17 (Yotube teammate seat): the panel toggle did nothing while no view was open, and the "+" that adds
   // a view lives inside the panel. A deliberate open shows the activity view; a restored or automatic open of an empty
   // panel still takes no space (the 2026-10-13 rule above).
   const handledOpenRequestRef = useRef(openRequest ?? 0);
@@ -1697,6 +1699,19 @@ function TaskSidePanelContent({
     handledOpenRequestRef.current = request;
     if (visible && empty) openRailTab("activity");
   }, [openRequest, visible, empty, openRailTab]);
+  const browserActive = railView === "browser" && !!screenChatId;
+  const priorBrowserWidth = useRef<number | null>(null);
+  const expanded = width != null && width >= maxWidth;
+  const toggleBrowserWidth = () => {
+    if (expanded) {
+      if (priorBrowserWidth.current != null && onRestorePreferredWidth) onRestorePreferredWidth();
+      else onResize?.(clampWidth(priorBrowserWidth.current ?? Math.min(defaultWidth, maxWidth - 80)));
+      priorBrowserWidth.current = null;
+    } else {
+      priorBrowserWidth.current = width ?? defaultWidth;
+      (onRequestReadableWidth ?? onResize)?.(maxWidth);
+    }
+  };
   if (!visible || empty) return null;
   return (
     <aside
@@ -1764,48 +1779,56 @@ function TaskSidePanelContent({
           }}
         />
       )}
-      <nav className={styles.artifactTabs} aria-label={locale === "ko" ? "출력 보기" : "Output views"} role="tablist">
+      <nav className={styles.artifactTabs} data-browser={browserActive} aria-label={locale === "ko" ? "출력 보기" : "Output views"} role="tablist">
         <div className={styles.artifactTabList}>
-          {openTabs.filter((view) => view !== "browser" || !screenChatId || railView !== "browser").map((view) => (
-            <span key={view} className={styles.artifactTab} data-active={railView === view ? "true" : "false"}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={railView === view}
-                onClick={() => selectRailView(view)}
-              >
-                <RailTabIcon view={view} />
-                {railTabLabel(view, locale)}
-                {view === "automation" && automationRunning && <AutomationTabLiveDot locale={locale} />}
-              </button>
-              {view !== "activity" && <button
-                type="button"
-                className={styles.artifactTabClose}
-                aria-label={locale === "ko" ? `${railTabLabel(view, locale)} 닫기` : `Close ${railTabLabel(view, locale)}`}
-                onClick={() => view === "worker" ? closeWorkerTab() : closeRailTab(view)}
-              >
-                <IconClose size={11} />
-              </button>}
-            </span>
-          ))}
-          {chatFileTabs.length > 0 && <ChatFileTabs
-            inline
-            tabs={chatFileTabs.map((file) => ({ id: file.tabId, name: file.name, provenance: file.provenance }))}
-            activeId={railView === "result" ? activeChatFileTabId : null}
-            locale={locale}
-            onSelect={selectChatFileTab}
-            onClose={closeChatFileTab}
-          />}
-          <div ref={setBrowserHeaderHost} className={styles.browserTabHost} />
+          <div className={styles.railTabStrip}>
+            {openTabs.filter((view) => !browserActive || (view !== "browser" && view !== "activity")).map((view) => (
+              <span key={view} className={styles.artifactTab} data-active={railView === view ? "true" : "false"}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={railView === view}
+                  onClick={() => selectRailView(view)}
+                >
+                  <RailTabIcon view={view} />
+                  {railTabLabel(view, locale)}
+                  {view === "automation" && automationRunning && <AutomationTabLiveDot locale={locale} />}
+                </button>
+                {view !== "activity" && <button
+                  type="button"
+                  className={styles.artifactTabClose}
+                  aria-label={locale === "ko" ? `${railTabLabel(view, locale)} 닫기` : `Close ${railTabLabel(view, locale)}`}
+                  onClick={() => view === "worker" ? closeWorkerTab() : closeRailTab(view)}
+                >
+                  <IconClose size={11} />
+                </button>}
+              </span>
+            ))}
+            {chatFileTabs.length > 0 && <ChatFileTabs
+              inline
+              tabs={chatFileTabs.map((file) => ({ id: file.tabId, name: file.name, provenance: file.provenance }))}
+              activeId={railView === "result" ? activeChatFileTabId : null}
+              locale={locale}
+              onSelect={selectChatFileTab}
+              onClose={closeChatFileTab}
+            />}
+            <div ref={setBrowserHeaderHost} className={styles.browserTabHost} />
+          </div>
           <span className={styles.artifactAddWrap}>
             <button
               type="button"
               ref={addMenuButtonRef}
+              title={browserActive ? (locale === "ko" ? "개요 및 보기 추가" : "Overview and more views") : undefined}
               aria-label={locale === "ko" ? "보기 추가" : "Add view"}
               aria-haspopup="menu"
               aria-expanded={addMenuOpen}
               onClick={() => setAddMenuOpen((value) => !value)}
-            ><IconPlus size={15} /></button>
+            >{browserActive ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" aria-hidden="true">
+                <path d="M20.5 11V6a2.5 2.5 0 0 0-2.5-2.5H5A2.5 2.5 0 0 0 2.5 6v10A2.5 2.5 0 0 0 5 18.5h6" />
+                <rect x="14" y="14" width="8" height="6.5" rx="1.6" />
+              </svg>
+            ) : <IconPlus size={15} />}</button>
             {addMenuOpen && createPortal(
               <div ref={addMenuRef} className={`${panelMenu.panelPopover} ${styles.artifactAddMenu}`} role="menu"
                 aria-label={locale === "ko" ? "보기 추가" : "Add view"}
@@ -1824,7 +1847,7 @@ function TaskSidePanelContent({
                     type="button"
                     role="menuitem"
                     className={panelMenu.panelMenuRow}
-                    disabled={view !== "browser" && openTabs.includes(view)}
+                    disabled={view !== "browser" && !(browserActive && view === "activity") && openTabs.includes(view)}
                     onClick={() => { setAddMenuOpen(false); if (view === "browser" && (openTabs.includes("browser") || (!preferredBrowserUrl && !presentedBrowser))) { setBrowserNewTabUrl(undefined); setBrowserNewTabRequest((value) => value + 1); } openRailTab(view); }}
                   >
                     <span className={panelMenu.panelMenuIcon} aria-hidden="true">{view === "terminal" ? <IconCode size={16} /> : view === "browser" ? <IconNetwork size={16} /> : view === "goal" ? <IconTarget size={16} /> : view === "automation" ? <IconRefresh size={16} /> : view === "artifacts" || view === "result" ? <IconFileUp size={16} /> : view === "document" ? <IconFileText size={16} /> : view === "screen" ? <IconExpand size={16} /> : <IconClock size={16} />}</span>
@@ -1876,7 +1899,22 @@ function TaskSidePanelContent({
             </div>
           </details>}
 
-          {onClose && <button type="button" onClick={onClose} aria-label={locale === "ko" ? "출력 패널 접기" : "Collapse output panel"}><IconClose size={15} /></button>}
+          {browserActive && onResize && width != null && maxWidth > minWidth && (
+            <button type="button" onClick={toggleBrowserWidth}
+              aria-label={expanded ? (locale === "ko" ? "브라우저 너비 복원" : "Restore browser width") : (locale === "ko" ? "브라우저 펼치기" : "Expand browser")}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={expanded ? "M20 4l-6 6m0-5v5h5M4 20l6-6m-5 0h5v5" : "M4 15v5h5m-5 0 6-6m4-4 6-6m-5 0h5v5"} />
+              </svg>
+            </button>
+          )}
+          {onClose && <button type="button" onClick={onClose} aria-label={locale === "ko" ? "출력 패널 접기" : "Collapse output panel"}>
+            {browserActive ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                <rect x="2.5" y="3.5" width="19" height="17" rx="3" />
+                <path d="M16.5 9v6" />
+              </svg>
+            ) : <IconClose size={15} />}
+          </button>}
         </div>
       </nav>
       {openTabs.length === 0 && chatFileTabs.length === 0 && (
@@ -1981,6 +2019,8 @@ function TaskSidePanelContent({
         )}
         {openTabs.includes("browser") && railView === "browser" && <div className={styles.browserPane}>
           {screenChatId ? <TaskBrowser onAnnotation={onBrowserAnnotation} key={screenChatId} active={railView === "browser"} locale={locale} preferredUrl={preferredBrowserUrl} taskScopeId={screenChatId}
+            initialTabId={browserChoice?.presentationId === presentedBrowser?.id ? browserChoice?.viewId : undefined}
+            onTabSelected={rememberBrowserTab}
             presentation={presentedBrowser} headerHost={browserHeaderHost} onActivate={() => selectRailView("browser")} onDismiss={() => closeRailTab("browser")}
             newTabRequest={browserNewTabRequest > browserNewTabConsumedRef.current ? browserNewTabRequest : 0}
             newTabUrl={browserNewTabUrl}

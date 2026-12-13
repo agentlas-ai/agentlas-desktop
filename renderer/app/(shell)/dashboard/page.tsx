@@ -1,9 +1,7 @@
 // Dashboard (Agentlas 2.0, F-D2). One column of cards in the shape of mockups/dashboard-final:
 //   Work in progress (cards, newest left, a red dot + words where a chat waits for the owner)
-//   left  : Models (Orchestrator, Worker, Multimodal: [model][effort] lines). Below it stays empty on purpose (owner: "뭐 넣지 흠 - 나중에").
-//   right : the readiness card (only while something needs doing), Connections and usage, Agent Hub.
-//   bottom: the waiting-for-you inbox (only while something waits), full width, one compact line per question.
-// The org chart, the summary strip, the project cards and the Recent tasks list are gone: where each of their jobs lives now is in
+//   left  : Models and browser connection shortcuts.
+//   right : the readiness card (only while the owner has something to do), Connections and usage, Agent Hub.
 // docs/Agentlas2.0/evidence/frontend/F-D2/. Every card reads through the shared caches and signals; nothing here polls an unchanged state.
 "use client";
 import { useEffect } from "react";
@@ -13,7 +11,7 @@ import { HubBorrowRoom } from "@/components/dashboard/HubBorrowRoom";
 import { EngineUsage } from "@/components/EngineUsage";
 import { RuntimeControl } from "@/components/dashboard/RuntimeControl";
 import { RuntimeReadiness } from "@/components/dashboard/RuntimeReadiness";
-import { ConfirmRequests } from "@/components/dashboard/ConfirmRequests";
+import { QuickConnect } from "@/components/dashboard/QuickConnect";
 import { FirstRunLine } from "@/components/dashboard/FirstRunLine";
 import { OneHomeKeepCard } from "@/components/one/OneHomeKeepCard";
 import { WorkInProgress } from "@/components/dashboard/WorkInProgress";
@@ -38,6 +36,7 @@ export default function DashboardPage() {
             <div className={s.grid}>
               <div className={s.col} data-testid="dashboard-left">
                 <RuntimeControl />
+                <QuickConnect />
               </div>
               <div className={s.col} data-testid="dashboard-right">
                 {/* The readiness card is the top of this column and exists only while the owner has something to do. */}
@@ -46,8 +45,6 @@ export default function DashboardPage() {
                 <div className={`${s.card} ${s.hub}`} data-tour-id="dashboard.hub"><HubBorrowRoom /></div>
               </div>
             </div>
-            {/* Waiting for you: the bottom of the page, the full width so usage is in view without scrolling past it. */}
-            <ConfirmRequests />
           </div>
         </div>
       </div>

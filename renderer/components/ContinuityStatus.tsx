@@ -146,12 +146,7 @@ export function ContinuityStatus({ chatId, locale, detail = false, embedded = fa
   const nextSchedule = independent.filter((row) => row.enabled && row.nextRunAt && Number.isFinite(Date.parse(row.nextRunAt)))
     .sort((a, b) => Date.parse(a.nextRunAt!) - Date.parse(b.nextRunAt!))[0];
   const nextGoal = snapshot.goal?.wait?.state === "pending" ? when(snapshot.goal.wait.nextCheckAt, locale) : null;
-  const model = snapshot.modelHandoff;
   const strategy = snapshot.goal?.episodeStrategy;
-  const modelStatus = model ? model.state === "applied"
-    ? (ko ? "다음 모델 적용 검증" : "Next model verified")
-    : model.state === "claimed" ? (ko ? "모델 인계 중" : "Model handoff in progress")
-      : (ko ? "다음 모델 적용 대기" : "Next model pending") : null;
   const observedAt = when(snapshot.observedAt, locale);
   const latestProgress = when(snapshot.freshness.lastDurableEventAt, locale);
   const claimedWaitNeedsReview = snapshot.goal?.runStatus === "blocked" && (
@@ -182,7 +177,6 @@ export function ContinuityStatus({ chatId, locale, detail = false, embedded = fa
     unverifiedSchedules.length > 0 && <span key="unverified">{ko ? "자동화 연결 확인 필요" : "Goal link unverified"} {unverifiedSchedules.length}</span>,
     surface && surface.automation.held > 0 && <span key="held">{ko ? "보류된 자동화" : "Held automations"} {surface.automation.held}</span>,
     surface && surface.automation.reconciliationHold > 0 && <span key="reconcile">{ko ? "자동화 조정 보류" : "Automation reconciliation hold"} {surface.automation.reconciliationHold}</span>,
-    modelStatus && <span key="model">{modelStatus} · {model?.requested.model ?? model?.requested.kind}</span>,
     strategy?.state === "changed" && <span key="strategy">{ko ? "검증 결과에 따라 다음 행동 변경" : "Next action changed after verification"} · {nextActionLabel(strategy.nextAction, ko)}</span>,
   ].filter(Boolean);
   // The Overview's detail view says only what a person can act on or wait for: a Goal, a schedule, a run in progress. A chat with none of them
@@ -201,7 +195,6 @@ export function ContinuityStatus({ chatId, locale, detail = false, embedded = fa
       {snapshot.automations.map((row) => <AutomationStrategyPanel key={row.automationId} automationId={row.automationId} locale={locale} />)}
     </div>;
   }
-  // Without a Goal the compact bar only said "연결된 Goal 없음" above every Work composer (owner 2026-10-04: a state the
   // user has no use for). It shows only when there are schedules to report, headed by them.
   if (!detail && !snapshot.goal && !scheduleLine.length && !snapshot.automations.length) return null;
   return <details className={detail ? styles.detail : styles.compact} open={detail || undefined} data-continuity-status={detail ? "detail" : "compact"}
@@ -225,7 +218,6 @@ export function ContinuityStatus({ chatId, locale, detail = false, embedded = fa
       {unverifiedSchedules.length > 0 && <span>{ko ? "자동화 연결 확인 필요" : "Goal link unverified"} {unverifiedSchedules.length}</span>}
       {surface && surface.automation.held > 0 && <span>{ko ? "보류된 자동화" : "Held automations"} {surface.automation.held}</span>}
       {surface && surface.automation.reconciliationHold > 0 && <span>{ko ? "자동화 조정 보류" : "Automation reconciliation hold"} {surface.automation.reconciliationHold}</span>}
-      {modelStatus && <span>{modelStatus} · {model?.requested.model ?? model?.requested.kind}</span>}
       {strategy?.state === "changed" && <span>{ko ? "검증 결과에 따라 다음 행동 변경" : "Next action changed after verification"} · {nextActionLabel(strategy.nextAction, ko)}</span>}
     </div>
     {!error && claimedWaitNeedsReview && <p className={styles.review} data-goal-claimed-wait-review="true">
@@ -239,7 +231,6 @@ export function ContinuityStatus({ chatId, locale, detail = false, embedded = fa
     </p>}
     {detail && <div className={styles.detailRows}>
       {snapshot.invocation && <p>{ko ? "이번 실행" : "This run"} · {runPhaseWords(snapshot.invocation.phase, ko)}
-        {snapshot.invocation.model?.model && ` · ${ko ? "실행 선택 모델" : "Selected run model"} ${snapshot.invocation.model.model}`}
         {when(snapshot.invocation.phaseAt, locale) && ` · ${when(snapshot.invocation.phaseAt, locale)}`}</p>}
       {snapshot.automations.map((row) => <p key={row.automationId} data-automation-id={row.automationId}>
         {row.relationship === "goal-bound" ? (ko ? "Goal 연계 예약" : "Goal-linked schedule")
@@ -251,7 +242,6 @@ export function ContinuityStatus({ chatId, locale, detail = false, embedded = fa
         {row.nextRunAt && ` · ${ko ? "다음 예정" : "Next expected"} ${when(row.nextRunAt, locale)}`}
         {row.enabled && !row.nextRunAt && row.lastRunStatus === "error" && ` · ${ko ? "최근 오류 후 다음 시각 없음 · 실행 내역 확인" : "No next time after recent error · check run history"}`}
       </p>)}
-      {model && <p>{ko ? "Goal 모델 변경" : "Goal model change"} · {modelStatus} · {model.requested.model ?? model.requested.kind}</p>}
       {strategy && <p data-episode-strategy={strategy.state}>{ko ? "이번 주기 검증 경로" : "Episode verification route"} · {strategy.state === "changed"
         ? (ko ? "다음 행동 변경" : "next action changed") : strategy.state === "unknown" ? (ko ? "증거 미확정 · 자동 변경 없음" : "evidence inconclusive · no automatic change") : (ko ? "기존 행동 유지" : "existing action retained")}
         {` · ${nextActionLabel(strategy.nextAction, ko)} · ${ko ? "통과" : "passed"} ${strategy.metrics.passed}, ${ko ? "증거 미확정" : "inconclusive"} ${strategy.metrics.inconclusive}`}

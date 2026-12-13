@@ -289,14 +289,14 @@
   --rd-shadow-3: 0 8px 18px -4px rgba(20, 22, 45, 0.08), 0 36px 80px -16px rgba(20, 22, 45, 0.22);
 
   /* ── Color (브랜드 팔레트로 매핑) ───────────────────────── */
-  /* ★ 디자인 색의 정본은 이 블록(과 아래 다크 블록)뿐이다 — 제품 결정.
+  /*
      renderer 어디에도 색 코드를 직접 쓰지 않는다(npm run gate:colour-tokens 가 막는다).
      토큰은 두 종류: 테마를 따라 뒤집히는 --ink/--paper 계열(종이 위 글자·표면)과,
      어디서든 같은 값인 --black/--white 계열(사용자 말풍선·주 버튼 같은 어두운 물체와 그 위 글자). */
   --ink: #001519;            /* Midnight */
   --ink-soft: #51504e;       /* Eve */
   --paper: #ffffff;          /* 화이트 — 사이드바·챗 등 chrome 표면 */
-  --paper-2: #fcfcfc;        /* neutral near-white — 화이트에 가깝게 */
+  --paper-2: #fcfcfc;        /* */
   --paper-edge: #eeeeec;     /* 아주 연한 neutral 헤어라인 */
   --paper-3: #f6f6f5;        /* 눌린 상태·보조 패널 표면 */
   --paper-edge-strong: #dcdedb; /* 입력창·카드 테두리 */
@@ -318,8 +318,8 @@
   --warn: #9c8430;           /* 주의(amber-deep) */
   --warn-soft: #fbf5df;
   --info: #5d7a76;           /* 정보(blue-deep) */
-  /* 주의 점 — 화면 밖에서 사용자를 기다리는 것(승인·질문·안 본 결과). 팔레트의 blue-deep 은
-     회청록이라 눈에 안 띈다. 진짜 파랑 하나만 따로 둔다.
+  /*
+     회청록이라 눈에 안 띈다(오너 2026-09-29 "파란동그라미"). 진짜 파랑 하나만 따로 둔다.
      사이드바 바탕(#f6f6f5) 대비 4.1:1, 흰 바탕 4.4:1. */
   --attention: #2a78d6;
   --info-soft: #eaf0ef;
@@ -435,7 +435,7 @@
   --popup-radius: 18px;
   --popup-backdrop: color-mix(in srgb, var(--ink) 24%, transparent);
   --popup-shadow: inset 0 1px 0 var(--white-soft), 0 4px 12px color-mix(in srgb, var(--ink) 7%, transparent), 0 24px 64px -16px color-mix(in srgb, var(--ink) 22%, transparent);
-  /* Popups are plain white; the 10-09 redesign had tinted them with a green gradient. */
+  /* */
   --popup-card-bg: var(--paper);
   --popup-control-bg: linear-gradient(155deg, color-mix(in oklch, var(--green) 18%, var(--paper)), color-mix(in oklch, var(--green) 42%, var(--paper)));
 }
@@ -688,7 +688,7 @@ button {
   padding: 0;
 }
 
-/* ── Button rule — the ONE place (F-C1) ─────────────────────────────────────────────
+/*
    A button label never wraps (a Korean label never breaks inside a word), side padding is at least 16px
    (10px for small buttons), height at least 28px, and a label that cannot fit is cut at the end instead of
    growing a second line. The five button families take this rule instead of repeating it per screen:
@@ -744,7 +744,7 @@ a:hover {
 }
 
 /*
- * ★그런데 위 규칙은 **인라인 style 을 못 이긴다** (키보드 실측).
+ * ★그런데 위 규칙은 **인라인 style 을 못 이긴다** (키보드 실측 2026-09-08).
  *   이 앱의 입력칸 상당수가 style={{ outline: "none" }} 로 쓰여 있고, 인라인은
  *   어떤 선택자보다 세다 — 그래서 전역 초점 링이 17자리에서 조용히 죽어 있었다.
  *   문서 스튜디오의 제목·본문·도표 메모, 자동화 만들기의 입력칸들이 그랬다.
@@ -753,7 +753,7 @@ a:hover {
  *   감싼 상자가 대신 표시를 내는 곳(작성창 등)은 data-focus-ring="wrapper" 로
  *   빠진다 — 거기는 이미 보이고, 안쪽에 링을 더 그리면 지저분해진다.
  *
- * ★제품 결정: "입력창 누를 때 테두리 나오게 하지마 — 모든 곳에서".
+ *
  *   글자를 넣는 칸은 마우스로 눌러도 브라우저가 :focus-visible 로 친다. 그래서 위의 키보드용
  *   링이 클릭할 때마다 작성창 안에 검은 네모로 그려졌다(One 개인 대화 작성창 스크린샷).
  *   글자 입력칸·선택칸과 그 칸을 감싼 검색·작성 상자는 초점이 와도 테두리·링을 그리지 않는다 —
@@ -767,7 +767,7 @@ a:hover {
 
 /*
  * ★마우스를 올려도 **아무 반응이 없는 단추**가 화면마다 수십 개였다
- *   (실제로 hover 시켜 재 봄,: One 8 / Work 11 / 대시보드 11 / 설정 12).
+ *   (실제로 hover 시켜 재 봄, 2026-09-08: One 8 / Work 11 / 대시보드 11 / 설정 12).
  *   전역 button 리셋이 네이티브 hover 를 없앴는데, 그 뒤로 각 화면이 자기 hover 를
  *   따로 쓰지 않으면 그 단추는 그냥 죽은 글자로 보인다. 초점 링과 같은 계열의 구멍이다.
  *
@@ -1961,7 +1961,7 @@ button[data-dashboard-import="true"]:disabled {
 
 /* The text keeps a usable width (220px, or the whole row beside the paperclip when the row is narrower); Send and the graph-edit
    pill (.automation-architect-actions) move together to their own line, right-aligned, instead of squeezing it. In one row they took
-   ~280px: a 316px row left the text 68px, and a 246px row pushed the buttons out of the canvas. */
+   ~280px: a 316px row left the text 68px, and a 246px row pushed the buttons out of the canvas (owner 2026-10-30). */
 .automation-architect-input-row textarea {
   flex: 1 1 min(220px, calc(100% - 46px));
   min-width: 0;
@@ -2212,7 +2212,7 @@ button[data-dashboard-import="true"]:disabled {
   position: relative;
   z-index: 1;
   pointer-events: auto;
-  /* ★"작성창과 같은 폭"은 상수로 두면 반드시 어긋난다 (실측 QA 창 1450px:
+  /* ★"작성창과 같은 폭"은 상수로 두면 반드시 어긋난다 (실측 QA 2026-09-08, 창 1450px:
      작성창 495px / 칩 432px = 63px 어긋남). 어긋난 자리가 셋이었다:
        ① 여기 기본값 920px — One 의 .composer 는 나중 규칙에서 min(720px,100%) 로
           바뀌었는데 이 숫자만 옛 값(920)에 멈춰 있었다.
@@ -2234,8 +2234,42 @@ button[data-dashboard-import="true"]:disabled {
   margin-top: 6px;
 }
 
+.tool-approval-closed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.tool-approval-closed > span { flex: 1 1 12em; overflow-wrap: anywhere; }
+.tool-approval-closed > button {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--paper-edge);
+  border-radius: 9px;
+  background: var(--paper-3);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.tool-approval-closed > button:hover { background: var(--fill-1); }
+.tool-approval-closed > button:focus-visible { outline: 2px solid var(--info); }
+
+/* Keep the action surface distinct from the quiet transcript in dark mode. */
+:root[data-theme="dark"] .tool-approval-chip {
+  background: var(--rd-surface-2);
+  border-color: var(--rd-hair-2);
+}
+:root[data-theme="dark"] .tool-approval-chip-codebox { background: var(--paper); }
+:root[data-theme="dark"] .tool-approval-chip .tool-approval-chip-action:is([data-sel="true"], :hover, :focus-visible):not(:disabled) {
+  background: var(--rd-accent-soft);
+}
+
 /* Live tool permission: a card at the composer's width, never a full-width ask sheet (docs/DESIGN-ASK-CARD.md).
-   Design request ("승인카드 디자인이 좀 애매하다 — 코덱스나 클로드코드 앱의 승인카드를 따라해라"): one card sits right above the
+   Owner 2026-10-27 ("승인카드 디자인이 좀 애매하다 — 코덱스나 클로드코드 앱의 승인카드를 따라해라"): one card sits right above the
    composer — a question line, the command/target as a monospace block (folded to 4 lines), then numbered rows with the
    shortcut on the right. Body-size type, a 1px border and the composer's own surface; several approvals take turns ("1/3")
    instead of stacking. Shared by ToolApprovalCard and BrowserActionApprovalSheet through components/ApprovalPrompt. */
@@ -2490,7 +2524,7 @@ button[data-dashboard-import="true"]:disabled {
   white-space: nowrap;
 }
 
-/* "아니오, 그리고 대신 이렇게 하세요" (Claude Code·Codex 의 마지막 선택지): 거절 행 바로 아래, 번호 칸과 같은 격자에 앉는다.
+/*
    닫혀 있을 때는 흐린 안내 한 줄, 열리면 한 줄 입력. 높이는 안내 줄(28px)→입력 줄(34px)로 한 번만 바뀐다(Tab 으로 연 순간). */
 .tool-approval-chip .tool-approval-chip-note-open {
   display: grid;
@@ -2626,7 +2660,7 @@ button[data-dashboard-import="true"]:disabled {
   color: var(--muted-deep);
 }
 /* ★`.automation-issue-log-list li b { width: 34px }` 가 이 줄의 단계 이름까지 34px 로
-   잘라 "피드 …"만 보였다(실렌더). 같은 ul 을 쓰는 대가 — 명시도를 올린다. */
+   잘라 "피드 …"만 보였다(실렌더 2026-08-09). 같은 ul 을 쓰는 대가 — 명시도를 올린다. */
 .automation-issue-log-list li.automation-activity-row b,
 .automation-activity-row b {
   width: auto;
@@ -2653,7 +2687,7 @@ button[data-dashboard-import="true"]:disabled {
 /* 접었을 때 되펴는 손잡이 — 접힌 열은 존재를 알릴 방법이 있어야 한다.
    기다리는 결정이 있으면 숫자로 부른다(접어 둔 채 잊히면 안 된다). */
 /* 상세 열은 320px 다 — 결정 버튼 세 개를 한 줄에 세우면 "승인하고 이 / 어서 실행"으로
-   쪼개진다. 주 버튼은 한 줄 전체, 보조 둘은 나란히(실렌더). */
+   쪼개진다. 주 버튼은 한 줄 전체, 보조 둘은 나란히(실렌더 2026-08-09). */
 .automation-inspector-column [data-testid^="node-failure-"] > div:last-of-type {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2707,7 +2741,7 @@ button[data-dashboard-import="true"]:disabled {
 .automation-inspector-bar { position: sticky; top: 0; z-index: 2; min-height: 48px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--rd-hair); background: var(--rd-surface); }
 .automation-inspector-bar span { font-size: 12px; font-weight: 750; }
 /* 피츠의 법칙: 글리프 하나짜리 버튼은 실측 4×17px 이었다 — 조준해야 눌리는 크기다.
-   보이는 크기는 그대로 두고 히트 영역만 28×28 로 넓힌다(실측). */
+   보이는 크기는 그대로 두고 히트 영역만 28×28 로 넓힌다(실측 2026-08-09). */
 .automation-inspector-bar button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; border: 0; background: transparent; color: var(--rd-ink-3); font-size: 11px; cursor: pointer; }
 .automation-inspector-bar button:hover { color: var(--rd-ink); }
 .automation-node-empty { min-height: 48px; border-bottom: 1px solid var(--rd-hair); }
@@ -3114,7 +3148,7 @@ button[data-toggle-state="on"] {
 .project-sidebar-list .project-sidebar-collapse:focus-visible { background: var(--rd-surface-2); color: var(--rd-ink); }
 .project-sidebar-list .project-sidebar-task { min-height: 30px; padding-left: 34px; color: var(--rd-ink-3); font-size: 11px; }
 .project-sidebar-list .project-sidebar-task::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--rd-hair-2); margin-left: -14px; }
-/* 화면 밖에서 사용자를 기다리는 대화 — 행 끝의 파란 점(AttentionDot, lib/attention). */
+/* */
 .project-sidebar-list .project-sidebar-task .project-sidebar-task-dot { margin-left: auto; overflow: visible; }
 .project-sidebar-list .project-sidebar-empty { min-height: 74px; justify-content: center; border: 1px dashed var(--rd-hair); color: var(--rd-ink-3); text-align: center; }
 .project-sidebar-rules { margin: 0 12px 8px; min-height: 36px; display: flex; align-items: center; gap: 9px; padding: 7px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink-2); font: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
@@ -3633,12 +3667,12 @@ button[data-toggle-state="off"] {
 /* Web design.md alignment: keep portal body on Agentlas paper/.rd tokens.
    Pinterest refs only inform layout density, not palette. */
 /*
- * ★대시보드 토큰(--dash-*)이.dashboard-root 안에서만 정의돼 있었다 (실측).
+ * ★대시보드 토큰(--dash-*)이 .dashboard-root 안에서만 정의돼 있었다 (실측 2026-09-08).
  *   그런데 그 토큰을 쓰는 부품(모델 고르기 단추 등)은 **다른 화면에서도 쓰인다.**
  *   자동화 새로 만들기 화면에서 재 보니 `border: 1px solid var(--dash-line)` 전체가
  *   무효가 돼 **테두리 굵기 0** — 누를 수 있는 단추가 그냥 글자 한 줄로 보였고,
  *   초점 링(box-shadow)도 같은 이유로 사라져 키보드로 어디 있는지 알 수 없었다.
- *   기본값을 뿌리에 둔다..dashboard-root 는 그대로 덮어쓴다.
+ *   기본값을 뿌리에 둔다. .dashboard-root 는 그대로 덮어쓴다.
  */
 :root {
   --dash-bg: var(--white);
@@ -3674,7 +3708,7 @@ button[data-toggle-state="off"] {
   --dash-shadow: var(--rd-shadow-1);
 }
 
-/* 대시보드 캔버스는 라이트에서 퓨어 화이트. 다크모드는.rd 다크 배경 유지. */
+/* 대시보드 캔버스는 라이트에서 퓨어 화이트. 다크모드는 .rd 다크 배경 유지. */
 :root[data-theme="dark"] .dashboard-root {
   --dash-bg: var(--rd-bg);
 }
@@ -3710,7 +3744,7 @@ button[data-toggle-state="on"] {
   color: var(--rd-accent);
 }
 
-/* Build surface — Agentlas Web design.md: legacy paper body,.rd tokens. */
+/* Build surface — Agentlas Web design.md: legacy paper body, .rd tokens. */
 .build-root {
   position: relative;
   flex: 1;
@@ -5802,8 +5836,13 @@ button[data-toggle-state="on"] {
 /* Codex desktop transcript geometry: one centered 740px reading column and
    plain assistant turns (identity belongs to the task header, not every row). */
 /* The ONE reading-column width of a conversation (messages, approval record lines, the live automation rows, the "scheduled" strip): every line that sits in the
-   conversation takes this token and centers in it; none carries a width of its own (two system lines ran outside the column). */
-:root { --chat-column-width: 740px; }
+   conversation takes this token and centers in it; none carries a width of its own (L4: two system lines ran outside the column). */
+:root { --chat-column-width: 740px; --chat-column-inset: 16px; }
+/* Measure against the pane before any scrollbar gutters are reserved. */
+.agentlas-chat-stream { container-type: inline-size; }
+.agentlas-chat-stream-scroll > .agentlas-chat-message-anchor {
+  max-width: calc(100cqi - 2 * var(--chat-column-inset));
+}
 .agentlas-chat-message-anchor {
   width: min(var(--chat-column-width), 100%);
   margin-inline: auto;
@@ -5827,7 +5866,10 @@ button[data-toggle-state="on"] {
 
 /* An empty draft keeps its one-row height (ChatInput: "a wrapping placeholder is not content"), so a long placeholder (the steering
    line "Running — add the next instruction…") had its second line cut off under the row in a narrow window. It stays on its one
-   line instead, clipped at the edge, as the split-pane composer's does. */
+   line instead, clipped at the edge, as the split-pane composer's does (owner 2026-10-30). */
+/* Native sizing preserves the caret and its scroll position through edits and pane resizes.
+   Leave an empty draft at rows=1 even if the placeholder is longer. */
+.chat-input-shell textarea[data-chat-input]:not(:placeholder-shown) { field-sizing: content; }
 .chat-input-shell textarea[data-chat-input]::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .chat-input-shell[data-has-progress="true"] {
@@ -5853,7 +5895,7 @@ button[data-toggle-state="on"] {
 }
 
 .chat-composer-progress {
-  width: min(100%, 740px);
+  width: min(100%, var(--chat-column-width));
   min-width: 0;
   min-height: 36px;
   margin: 0 auto -1px;
@@ -5937,7 +5979,7 @@ button[data-toggle-state="on"] {
 .chat-composer-goal {
   background: color-mix(in srgb, var(--paper-2) 72%, var(--paper));
 }
-.chat-composer-goal-stack { width: min(100%, 740px); margin: 0 auto; }
+.chat-composer-goal-stack { width: min(100%, var(--chat-column-width)); margin: 0 auto; }
 .chat-composer-goal-stack > .chat-composer-goal { width: 100%; }
 .chat-composer-goal-editor { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--paper-edge); border-radius: 9px; background: var(--paper); }
 .chat-composer-goal-editor textarea { width: 100%; min-height: 76px; resize: vertical; box-sizing: border-box; border: 1px solid var(--paper-edge); border-radius: 7px; padding: 8px; color: var(--ink); background: var(--paper); font: inherit; line-height: 1.45; }
@@ -5960,7 +6002,7 @@ button[data-toggle-state="on"] {
 }
 
 .chat-steering-draft {
-  width: min(100%, 740px);
+  width: min(100%, var(--chat-column-width));
   min-width: 0;
   min-height: 40px;
   margin: 0 auto 6px;
@@ -6133,7 +6175,7 @@ button[data-toggle-state="on"] {
   white-space: nowrap;
 }
 
-/* "▾ HEP로 실행": a one-message menu next to Send; it leaves no chip behind. */
+/* "▾ HEP로 실행" (WP-D10): a one-message menu next to Send; it leaves no chip behind. */
 .chat-input-hep-caret {
   width: 22px; height: 38px; flex-shrink: 0; margin-right: -4px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -6284,39 +6326,39 @@ button[data-toggle-state="on"] {
 /* 하단 툴바 접기 — useToolbarFit 이 넘치는 만큼만 [data-fit] 단계를 올린다(data-fit="1 2 3" = 3 단계, [data-fit~="n"] = n 단계 이상).
    오너 2026-10-23: 폭 문턱(@container 560px)은 칩이 몇 개 켜졌는지 몰라 모델·작업량 칩은 안 줄고 보내기·중지가 둘째 줄로 떨어졌다.
    접는 순서는 덜 중요한 것부터 — 1 보조 칩(맥락 글자·계획·목표) → 2 맥락 % → 3 작업량 → 4 권한 → 5 모델 이름 →
-   6 여백·단추 크기 → 7 마지막 보루(왼쪽 칩 묶음만 옆으로 밀기). 글자를 접은 칩은 아이콘 하나가 되고, 이름은 title·aria-label 에 남는다. */
-.chat-input-toolbar[data-fit~="1"] .chat-input-hep-label,
-.chat-input-toolbar[data-fit~="1"] .chat-input-context-label {
+   6 여백·단추 크기 → 7 마지막 보루(도구 줄 가로 스크롤). 글자를 접은 칩은 아이콘 하나가 되고, 이름은 title·aria-label 에 남는다. */
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] .chat-input-hep-label,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] .chat-input-context-label {
   display: none;
 }
-.chat-input-toolbar[data-fit~="1"] .chat-input-context-icon {
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] .chat-input-context-icon {
   display: block;
 }
-.chat-input-toolbar[data-fit~="1"] [data-fit-chip="mode"] {
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] [data-fit-chip="mode"]:not([data-goal-chip]) {
   width: 30px !important;
   max-width: 30px;
   padding: 0 !important;
   gap: 0 !important;
   justify-content: center;
 }
-.chat-input-toolbar[data-fit~="1"] [data-fit-chip="mode"] [data-fit-label],
-.chat-input-toolbar[data-fit~="1"] [data-fit-chip="mode"] > svg:last-child {
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] [data-fit-chip="mode"] [data-fit-label],
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] [data-fit-chip="mode"] > svg:last-child {
   display: none;
 }
-.chat-input-toolbar[data-fit~="2"] .chat-input-context-percent,
-.chat-input-toolbar[data-fit~="2"] .chat-input-context-chevron {
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="2"] .chat-input-context-percent,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="2"] .chat-input-context-chevron {
   display: none;
 }
-.chat-input-toolbar[data-fit~="2"] [data-fit-chip="context"] {
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="2"] [data-fit-chip="context"] {
   width: 30px !important;
   max-width: 30px;
   padding: 0 !important;
   gap: 0 !important;
   justify-content: center;
 }
-.chat-input-toolbar[data-fit~="3"] [data-fit-chip="effort"],
-.chat-input-toolbar[data-fit~="4"] [data-fit-chip="permission"],
-.chat-input-toolbar[data-fit~="5"] [data-fit-chip="model"] {
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="3"] [data-fit-chip="effort"],
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="4"] [data-fit-chip="permission"],
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="5"] [data-fit-chip="model"] {
   width: 30px !important;
   min-width: 30px;
   max-width: 30px;
@@ -6324,35 +6366,34 @@ button[data-toggle-state="on"] {
   gap: 0 !important;
   justify-content: center;
 }
-.chat-input-toolbar[data-fit~="3"] [data-fit-chip="effort"] [data-fit-label],
-.chat-input-toolbar[data-fit~="3"] [data-fit-chip="effort"] > svg:last-child,
-.chat-input-toolbar[data-fit~="4"] [data-fit-chip="permission"] [data-fit-label],
-.chat-input-toolbar[data-fit~="4"] [data-fit-chip="permission"] > svg:last-child,
-.chat-input-toolbar[data-fit~="5"] [data-fit-chip="model"] [data-fit-label],
-.chat-input-toolbar[data-fit~="5"] [data-fit-chip="model"] > svg:last-child {
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="3"] [data-fit-chip="effort"] [data-fit-label],
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="3"] [data-fit-chip="effort"] > svg:last-child,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="4"] [data-fit-chip="permission"] [data-fit-label],
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="4"] [data-fit-chip="permission"] > svg:last-child,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="5"] [data-fit-chip="model"] [data-fit-label],
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="5"] [data-fit-chip="model"] > svg:last-child {
   display: none;
 }
-.chat-input-toolbar[data-fit~="6"],
-.chat-input-toolbar[data-fit~="6"] .chat-input-tools-left,
-.chat-input-toolbar[data-fit~="6"] .chat-input-tools-right {
-  gap: 2px !important;
+/* Use the available width, including any active mode, before shortening a label. */
+:is(.chat-input-toolbar, .chat-input-chip-dock) [data-fit-label] { max-width: none; }
+:is(.chat-input-toolbar, .chat-input-chip-dock) [data-fit-chip] { flex: none; }
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] :is([data-work-plan], [data-goal-chip-open]) > svg:first-child,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="2"] .chat-input-context-icon svg,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="3"] [data-fit-chip="effort"] > svg:first-child,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="4"] [data-fit-chip="permission"] > svg:first-child,
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="5"] [data-fit-chip="model"] > svg:first-child {
+  display: block !important;
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
-.chat-input-toolbar[data-fit~="6"] .chat-input-stop-button,
-.chat-input-toolbar[data-fit~="6"] .chat-input-send-button {
-  width: 32px !important;
-  height: 32px !important;
-  flex-basis: 32px;
+:is(.chat-input-toolbar, .chat-input-chip-dock) [data-goal-chip] { padding: 0 !important; gap: 0 !important; }
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="1"] [data-goal-chip-open] {
+  width: 24px !important; padding: 0 !important; justify-content: center;
 }
-.chat-input-toolbar[data-fit~="6"] .chat-input-voice button {
-  width: 32px;
-  min-height: 32px;
-}
-.chat-input-toolbar[data-fit~="7"] .chat-input-tools-left {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.chat-input-toolbar[data-fit~="7"] .chat-input-tools-left::-webkit-scrollbar {
-  display: none;
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="6"] { gap: 1px !important; }
+:is(.chat-input-toolbar, .chat-input-chip-dock)[data-fit~="7"] {
+  justify-content: flex-start; overflow-x: auto; scrollbar-width: thin;
 }
 
 /* ==== IMPORTED FROM WEB ====
@@ -8386,7 +8427,7 @@ button[data-toggle-state="on"] {
   color: var(--muted-deep);
 }
 /*
- * ★Tab 으로 여기 들어와도 **아무 표시가 안 났다** (키보드 실측).
+ * ★Tab 으로 여기 들어와도 **아무 표시가 안 났다** (키보드 실측 2026-09-08).
  *   input 이 outline:none 이고 감싼 상자에는 :focus-within 이 없었다 — 깜빡이는
  *   커서 말고는 초점이 어디 있는지 알 길이 없다. 채팅 작성창(.chat-input-shell)과
  *   Hub 검색(.hub-borrow-search)은 이미 같은 규칙을 갖고 있다. 모양을 맞춘다.
@@ -8511,7 +8552,7 @@ button[data-toggle-state="on"] {
    * ★ 창 최상단 34px 는 비워 두어야 한다.
    *
    * macOS 는 titleBarStyle "hiddenInset" 이라 본문이 창 꼭대기까지 올라오고, 그 자리에
-   * 신호등 버튼이 떠 있다. 사이드바는.sidenav-drag 로, 각 화면은 자기 헤더로 그 띠를
+   * 신호등 버튼이 떠 있다. 사이드바는 .sidenav-drag 로, 각 화면은 자기 헤더로 그 띠를
    * 비워 둔다. 이 알림만 그 규칙 밖에 있었다 — 본문 맨 위에 끼어들면서 10px 만 띄워서,
    * 신호등과 겹치고 위쪽이 잘려 보였다. 사이드바와 같은 34px 를 앞에 둔다.
    */
@@ -9091,7 +9132,7 @@ button[data-toggle-state="on"] {
  * never steals that canvas width again. */
 @media (max-width: 820px) {
   /* The Work panel is a rail here, never hidden: hiding it left the Work room with no way back (Windows retest 2,
-   *, 1024x768 at 125 %). Expanded, it is an overlay like the SideNav's. */
+   * 2026-10-24, 1024x768 at 125 %). Expanded, it is an overlay like the SideNav's. */
   .project-sidebar[data-compact="true"][data-compact-open="true"] {
     position: fixed;
     inset: 0 auto 0 0;
@@ -9841,7 +9882,7 @@ button[data-toggle-state="on"] {
 }
 .automation-session-ask-options button:hover { border-color: var(--info); color: var(--info); }
 
-/* 말로 고치기 바텀시트 — 캔버스 하단 고정. 반드시 불투명. */
+/* */
 .automation-flow-bottomsheet {
   position: absolute;
   bottom: 14px;
@@ -9859,7 +9900,7 @@ button[data-toggle-state="on"] {
 }
 
 /* ── 연결(엣지) 설정 패널 — 노드 인스펙터와 같은 자리·같은 격 ──
-   이 클래스들이 없어서 반복 상한 패널이 맨 HTML 스켈레톤으로 떴다. */
+   이 클래스들이 없어서 반복 상한 패널이 맨 HTML 스켈레톤으로 떴다(오너 실측 2026-08-08). */
 .automation-node-panel {
   width: 320px;
   flex-shrink: 0;
@@ -9952,7 +9993,7 @@ button[data-toggle-state="on"] {
 }
 
 /* ── 프로젝트 채팅 빈 화면 + 스트림 컨트롤 ────────────────────────────────
-   실측: 이 클래스들이 마크업에는 있는데 규칙이 0건이라, 프로젝트
+   실측(2026-08-08): 이 클래스들이 마크업에는 있는데 규칙이 0건이라, 프로젝트
    작업 화면 위쪽이 맨 HTML(제목·목록만 있는 스켈레톤)으로 떴다. 그래프
    자동화 패널에서 나왔던 결함과 같은 모양 — 클래스 이름만 있고 스타일이 없는
    블록. 형제 표면을 훑어 같은 계열을 함께 채운다.
@@ -10087,22 +10128,11 @@ button[data-toggle-state="on"] {
   opacity: 0.55;
   cursor: default;
 }
-/* A Work pane's composer while a run goes: the stop button keeps the corner and the steering send and the mic move left of it. Space.module.css puts the
-   send and the stop button at right:10px (mic at right:50px), so the later send button covered the stop button and a pane's run could not be stopped
-   from its own composer (the source shows the same overlap on every OS). */
-.chat-input-shell[data-pane-composer="true"]:has(.chat-input-stop-button) .chat-input-send-button { right: 52px !important; }
-.chat-input-shell[data-pane-composer="true"]:has(.chat-input-stop-button) .chat-input-voice > * { right: 94px !important; }
-/* While a run goes the corner holds three buttons (mic 94, send 52, stop 10), but the chip row still kept only 80px clear, so the mic sat on
-   the permission chip. The row keeps 130px clear then. Attribute twice to beat Space.module.css's own padding. */
-.chat-input-shell[data-pane-composer="true"][data-pane-composer="true"]:has(.chat-input-stop-button) .chat-input-toolbar { padding-right: 130px !important; }
-/* The attribute twice: Space.module.css sets this padding with the same specificity and !important, so a tie went to whichever sheet came last (Windows 2.0.6: the placeholder still ran ~10px under the mic). */
-.chat-input-shell[data-pane-composer="true"]:has(.chat-input-stop-button) textarea[data-chat-input][data-chat-input] { padding-right: 134px !important; }
-/* Bottom-right corner, not the middle: in a narrow pane a long message fills the width and a centred button sat on its text. */
+/* Work and One put navigation in its own row inside the active pane. */
 .agentlas-chat-latest-button {
-  position: absolute;
-  right: 14px;
-  bottom: 10px;
-  z-index: 4;
+  flex: none;
+  align-self: center;
+  margin: 10px 0;
   display: grid;
   place-items: center;
   width: 34px;
@@ -10119,7 +10149,12 @@ button[data-toggle-state="on"] {
   cursor: pointer;
 }
 .agentlas-chat-latest-button:hover {
-  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--paper-edge));
+  color: var(--accent-strong, var(--accent));
+}
+.agentlas-chat-latest-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .agentlas-chat-streaming-cursor {
   display: inline-block;
@@ -10139,7 +10174,7 @@ button[data-toggle-state="on"] {
 
 /* ── 호스트 고지 행 (agentlas-chat-notice) ────────────────────────────────
    모델의 답이 아니라 **호스트가 하는 말**이라, 말풍선 본문과 다른 표면을 쓴다.
-   실측: 예전에는 이 문장들이 답변 텍스트에 이어붙거나 대입돼서
+   실측(2026-08-08): 예전에는 이 문장들이 답변 텍스트에 이어붙거나 대입돼서
    "에이전트가 그렇게 말했다"로 읽혔다. 심각도는 색이 말하고, 기계 원문은 접힌다.
    ★클래스를 쓰면 규칙도 같이 쓴다 — 규칙 없는 클래스가 스켈레톤 화면을 만든다. */
 .agentlas-chat-notices {
@@ -10280,6 +10315,9 @@ button[data-toggle-state="on"] {
   cursor: pointer;
   transition: width 90ms ease-out, opacity 90ms ease-out;
 }
+@container (max-width: 792px) {
+  .agentlas-chat-outline-tick:not(:hover):not(:focus-visible) { max-width: 6px; }
+}
 .agentlas-chat-outline-tick:hover,
 .agentlas-chat-outline-tick:focus-visible {
   background: var(--accent);
@@ -10300,7 +10338,7 @@ button[data-toggle-state="on"] {
   text-align: left;
 }
 
-/* ★바텀시트는 터미널이다 — 사용자 지시 "바텀시트 전체를 터미널처럼 쓰라고".
+/*
    `.automation-session-panel` 의 `width: 300px` + 오른쪽 테두리는 세션이 **독립 열**이던
    시절의 값이다. 하단 패널로 임베드하면서 그 폭을 안 풀어, 왼쪽 300px 에 글이 갇히고
    오른쪽 절반이 죽은 공간으로 남았다(녹화 실측). 분할 주의 효과(HE.md) 정면 위반 —
@@ -10321,7 +10359,7 @@ button[data-toggle-state="on"] {
   width: 100%;
 }
 
-/* ★하단 탭 바 — VS Code 터미널 탭.
+/*
    대화·로그·상세가 세 자리에 흩어져 같은 실행을 세 번 다르게 설명하던 것을
    한 섹션 세 탭으로 접었다. 한 번에 하나만 보이고, 주의가 필요한 탭은 스스로 부른다. */
 .automation-bottom-tabs {
@@ -10401,7 +10439,7 @@ button[data-toggle-state="on"] {
 /* ★하단 [상세] 탭에 들어가는 패널들 — 팔레트·노드 설정·노드 정보.
    셋 다 오른쪽 열 시절의 고정폭(260/320/300)과 왼쪽 테두리를 그대로 갖고 있어서,
    전폭 바텀시트 안에서 왼쪽 3분의 1만 쓰고 나머지는 빈칸이었다
-. 폭은 패널이 정한다. */
+   (오너 지적 2026-08-09: "오른쪽은 왜 빈칸임?"). 폭은 패널이 정한다. */
 .automation-embedded-panel {
   width: 100%;
   min-width: 0;
@@ -10511,13 +10549,13 @@ button[data-toggle-state="on"] {
   font-size: 1.05em;
 }
 
-/* ── 묻는 카드(ask card) 토큰 — 사용자 지시 ──────────────────────
+/*
  * 승인이든 질문이든 "사람에게 무언가 고르게 하는 자리"는 앱 어디서나 같은
- * 모양이어야 한다. 아래 값은 사용자가 준 참조 화면을 픽셀로 재서 넣은 것이다
+ *
  * ("사진이랑 1픽셀도 다르지 않게"). 측정 근거는 docs/DESIGN-ASK-CARD.md.
  */
 :root {
-  /* 지시: 질문 카드는 Claude Code 데스크탑 질문 카드 모양 — 참조 캡처(output/question-card-redesign-20261024)를
+  /*
    * 픽셀로 잼: 반경 12, 테두리 #ebebeb(= --paper-edge), 머리 줄 #f3f3f3(≈ --paper-3) 44px, 보기 줄 여백 16, 라디오 20px·고르면
    * 5.5px 파란 테두리(--attention), 줄 사이 1px 구분선, 단추 높이 30·반경 8(#f2f2f2 / #181818 ≈ --black), 카드 밑 주황 상태 칩. */
   /* 카드: 테두리 1px, 반경 12px, 거의 보이지 않는 그림자(참조 카드는 그림자가 없다 — 작성창 위에 떠 있어 1px 만 남긴다). */
@@ -10549,9 +10587,9 @@ button[data-toggle-state="on"] {
   --ask-index-size: 26px;
   --ask-index-bg: #f3f3f3;
   --ask-index-bg-active: #e8e8e8;
-  /* 보조 글자는 어느 상태 배경(카드 흰색·호버·고른 보기)에서도 4.5:1 이상이다(WCAG AA). 사용자 참조 화면에서 잰 옛 값은
+  /*
    * #888889(카드 3.54:1, 고른 보기 3.0:1)·#8d8e8f(3.28:1, 비활성 보내기 단추 2.78:1)·#6b7176(번호 4.45:1)이라 작은 글자가 읽히지 않았다
-   * (F42 실앱 측정: 라이트 글자 14개 중 9개 미달). 같은 계열에서 한 단계만 짙게 했다. */
+   * (F42 실앱 측정 2026-10-21: 라이트 글자 14개 중 9개 미달). 같은 계열에서 한 단계만 짙게 했다. */
   --ask-index-ink: #5f656a;
   --ask-index-gap: 11px;
 
@@ -10570,7 +10608,7 @@ button[data-toggle-state="on"] {
   --ask-footer-size: 12px;
   --ask-skip-ink: #4a5054;
   --ask-skip-line: #e2e4e5;
-  /* 키보드 초점 한 줄(1px) — 두 줄 검정 테두리 대신. */
+  /* */
   --ask-focus-ring: #9b9fa3;
 
   /* 카드 높이 상한 — 보기가 많아도 대화 영역을 눌러 버리지 않는다. 넘치면 보기 목록만 스크롤한다. */
@@ -10579,11 +10617,11 @@ button[data-toggle-state="on"] {
   --ask-selected-ring: color-mix(in srgb, var(--ask-title-ink) 58%, transparent);
   /* "기타"(직접 입력) 줄의 점선 윤곽. */
   --ask-other-line: color-mix(in srgb, var(--ask-title-ink) 20%, transparent);
-  /* 보낼 수 있는 상태의 주 단추 — 어두운 알약. */
+  /* */
   --ask-primary-bg: var(--black);
   --ask-primary-ink: var(--white);
 
-  /* Claude Code 카드 구조: 머리 줄 · 줄 구분선 · 왼쪽 표식 · 단추 · 키캡 · 상태 칩. */
+  /* Claude Code 카드 구조(2026-10-24): 머리 줄 · 줄 구분선 · 왼쪽 표식 · 단추 · 키캡 · 상태 칩. */
   --ask-head-bg: var(--paper-3);
   --ask-head-pad-y: 12px;
   --ask-row-pad-x: 16px;
@@ -10614,7 +10652,7 @@ button[data-toggle-state="on"] {
 }
 
 /* 어두운 테마 — 위 값은 밝은 종이 위에 고정한 글자색(#191a1c 등)이라 어두운 카드(--paper #131419) 위에서는 보이지
- * 않았다( 실측: 보기 글자 rgb(25,26,28) 대 카드 rgb(19,20,25)). 같은 이름을 테마 토큰으로 다시 매긴다.
+ * 않았다(2026-10-20 실측: 보기 글자 rgb(25,26,28) 대 카드 rgb(19,20,25)). 같은 이름을 테마 토큰으로 다시 매긴다.
  * 주 단추는 어두운 카드 위에서 어두운 알약이 묻히므로 밝은 알약으로 뒤집는다. */
 :root[data-theme="dark"] {
   --ask-title-ink: var(--ink);
@@ -10638,7 +10676,7 @@ button[data-toggle-state="on"] {
   --ask-status-bg: color-mix(in srgb, var(--rd-warn) 12%, transparent);
 }
 
-/* ── 팝업 크기 체계 — 제품 결정 ────────────────────────────────
+/*
  * 팝업1이 가장 큰 것, 팝업2는 그 가로의 70%, 팝업3은 50%.
  * 내용이 적은 창이 화면을 다 먹지 않게 하는 유일한 기준이다
  * (실측: 도구 창이 size="full" 로 화면 전체를 먹고 내용은 위 30%뿐이었다).
@@ -10660,7 +10698,7 @@ button[data-toggle-state="on"] {
   }
 }
 
-/* ── 보고서 문서 토큰 — 사용자 지시 ──────────────────────────────
+/*
  * 시카고/서브스택 계열의 "읽는 문서". 대화 거품과 다른 활자 위계를 갖는다.
  * 규격 문서: docs/DESIGN-DOCUMENT-CARD.md
  */
@@ -10689,9 +10727,19 @@ button[data-toggle-state="on"] {
   --doc-para-gap: 15px;
 }
 
+/* Keep one full option and both actions reachable on short displays. */
+@media (max-height: 520px) {
+  :root {
+    --ask-head-pad-y: 8px;
+    --ask-row-pad-y: 10px;
+    --ask-action-pad-bottom: 6px;
+  }
+  .agentlas-chat-latest-button { margin-block: 4px; }
+}
+
 /* Shared One/Work composer decision placement. Cards retain their own request lifecycle. */
 .composer-decision-stack {
-  width: min(100%, 740px);
+  width: min(100%, var(--chat-column-width));
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -10729,7 +10777,7 @@ button[data-toggle-state="on"] {
   }
 }
 
-/* Sidebar top rows like Claude's: "New chat" and "Dashboard" are plain rows (icon + words, left-aligned), not an outlined button. */
+/* */
 .project-sidebar:not([data-collapsed="true"]) .project-sidebar-new { margin: 0 12px 16px; min-height: 36px; justify-content: flex-start; gap: 9px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink); font-weight: 550; }
 .project-sidebar:not([data-collapsed="true"]) .project-sidebar-new:hover, .project-sidebar:not([data-collapsed="true"]) .project-sidebar-new:focus-visible { background: var(--rd-surface-2); }
 .project-sidebar:not([data-collapsed="true"]) .project-sidebar-dashboard { margin: 0 12px 0; min-height: 36px; font-weight: 550; color: var(--rd-ink); }
@@ -10739,7 +10787,7 @@ button[data-toggle-state="on"] {
 .rd .chip { font-family: inherit; }
 .sidenav-item, .sidenav-item:hover, .sidenav-item:focus-visible { text-decoration: none; }
 
-/* ── Claude's composer ─────────────────────────────────────
+/*
    One rounded box in a single row: "+" at the left, the text, then stop / mic / send at the right. The model, effort and permission chips
    are drawn in a quiet line UNDER the box, outside it, right-aligned (ChatInput portals them into .chat-input-chip-dock; their state and menus
    stay where they were). A growing draft keeps "+" and the send buttons on the last line. A split-pane composer keeps its own layout. */
@@ -10775,20 +10823,21 @@ button[data-toggle-state="on"] {
 .chat-input-shell:not([data-pane-composer="true"]) .chat-input-hep-caret { order: 4; flex: 0 0 auto; align-self: center; }
 .chat-input-shell:not([data-pane-composer="true"]) .chat-input-send-button { order: 5; flex: 0 0 auto; align-self: center; width: 34px !important; height: 34px !important; box-shadow: none !important; }
 .chat-input-chip-dock {
-  width: min(100%, 740px);
+  width: min(100%, var(--chat-column-width));
   margin: 6px auto 0;
   padding: 0 12px;
   box-sizing: border-box;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 2px 14px;
+  justify-content: flex-start;
+  gap: 2px 10px;
   color: var(--muted-deep);
   font-size: 13px;
 }
+.chat-input-chip-dock::before { content: ""; margin-right: auto; }
 .chat-input-chip-dock:empty { display: none; }
-.chat-input-chip-dock button,
+.chat-input-chip-dock button:not(:where([data-popover-kind] button, [data-one-composer-trigger="model"])),
 .chat-input-chip-dock .chat-input-chip {
   height: 26px !important;
   min-width: 0;
@@ -10801,9 +10850,38 @@ button[data-toggle-state="on"] {
   font-weight: 400 !important;
   cursor: pointer;
 }
-.chat-input-chip-dock button:hover { color: var(--ink) !important; }
-.chat-input-chip-dock button svg { display: none; }
+.chat-input-chip-dock button:not(:where([data-popover-kind] button, [data-one-composer-trigger="model"])):hover { color: var(--ink) !important; }
+.chat-input-chip-dock button:not(:where([data-popover-kind] button, [data-one-composer-trigger="model"])) svg { display: none; }
+.chat-input-chip-dock button[data-work-plan] {
+  color: var(--ink) !important;
+  font-weight: 600 !important;
+}
+.chat-input-chip-dock:not([data-fit~="1"]) button[data-work-plan] > svg:last-child { display: block; }
 .chat-input-chip-dock .chat-input-context-control { display: inline-flex; }
+[data-goal-chip] button[role="switch"] {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; min-height: 26px; padding: 0 5px; border: none; border-radius: 999px;
+  cursor: pointer; background: transparent;
+}
+[data-goal-chip] button[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+[data-goal-chip] button[role="switch"]:disabled { cursor: default; opacity: .6; }
+.composer-mode-track {
+  --track-width: 36px; --track-height: 20px;
+  display: inline-block; flex: none; width: var(--track-width); height: var(--track-height);
+  border-radius: 999px; background: var(--muted-deep); position: relative;
+}
+.composer-mode-track[data-compact="true"] { --track-width: 30px; --track-height: 18px; }
+.composer-mode-track[data-on="true"] { background: var(--accent); }
+.composer-mode-track::after {
+  content: ""; position: absolute; inset: 2px auto auto 2px;
+  width: calc(var(--track-height) - 4px); height: calc(var(--track-height) - 4px);
+  border-radius: 50%; background: white; box-shadow: 0 1px 2px rgba(0,0,0,.18);
+}
+.composer-mode-track[data-on="true"]::after { transform: translateX(calc(var(--track-width) - var(--track-height))); }
+@media (prefers-reduced-motion: no-preference) {
+  .composer-mode-track { transition: background-color 140ms; }
+  .composer-mode-track::after { transition: transform 140ms; }
+}
 
 /* The dock reads model, then permission, then the context meter (Claude: "Opus 5.5 중간   권한 무시   ○"). */
 .chat-input-chip-dock > [data-popover-trigger="permission"] { order: 2; }
