@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.31 — 2026-12-13
+## 2.0.32 — 2026-12-13
 
 - Connect API providers independently and choose models by name, ID, and provider. The dashboard shows Antigravity usage, available Grok reset information, and a compact More control.
 - The dashboard opens frequently used connectors directly and shows verified connection status. Claude Code and Codex show the active account, with account switching from the dashboard.

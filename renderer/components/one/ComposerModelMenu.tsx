@@ -80,7 +80,12 @@ export function ComposerModelMenu({ ko, rows, runtime, selectedId, write, query,
       if (!choices.length) return;
       event.preventDefault();
       const index = choices.indexOf(event.target as HTMLButtonElement);
-      choices[(index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length].focus();
+      const direction = event.key === "ArrowDown" ? 1 : -1;
+      if (index < 0) {
+        choices[direction === 1 ? 0 : choices.length - 1].focus();
+        return;
+      }
+      choices[(index + direction + choices.length) % choices.length].focus();
     }
   }}>
     {focused && destination ? <>
