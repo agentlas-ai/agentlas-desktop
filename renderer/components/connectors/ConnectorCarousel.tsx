@@ -1,7 +1,8 @@
 "use client";
 
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { IconChevronLeft, IconChevronRight } from "@/components/Icon";
+import { IconCheck, IconChevronLeft, IconChevronRight } from "@/components/Icon";
+import featured from "@/components/plugins/ToolsUi.module.css";
 import styles from "./ConnectorCarousel.module.css";
 
 const PAGE_SIZE = 4;
@@ -104,23 +105,34 @@ export function ConnectorCarousel({ title, locale, items, action, footer, layout
 export interface ConnectorCarouselCardProps {
   name: string;
   logo: ReactNode;
+  maker: string;
   state?: { label: string; tone: "neutral" | "positive" | "pending" | "muted" };
-  detail?: string;
+  detail: string;
+  metadata?: ReactNode;
   action?: ReactNode;
 }
 
-export function ConnectorCarouselCard({ name, logo, state, detail, action }: ConnectorCarouselCardProps) {
+export function ConnectorCarouselCard({ name, logo, maker, state, detail, metadata, action }: ConnectorCarouselCardProps) {
+  const connected = state?.tone === "positive";
   return (
-    <article className={styles.card}>
-      <div className={styles.cardHeader}>
-        <div className={styles.logo} aria-hidden="true">{logo}</div>
-        {state && <span className={styles.state} data-tone={state.tone}>{state.label}</span>}
+    <article className={`${featured.featuredCard} ${styles.connectorCard}`}>
+      <div className={featured.featuredHeading}>
+        <span className={styles.cardLogo} aria-hidden="true">{logo}</span>
+        <div className={featured.featuredTitle}>
+          <h3 className={featured.featuredName} title={name}>{name}</h3>
+          <span className={`${featured.featuredMaker} ${styles.cardMaker}`} title={maker}>{maker}</span>
+        </div>
       </div>
-      <div className={styles.cardText}>
-        <h3 className={styles.name}>{name}</h3>
-        {detail && <p className={styles.detail} title={detail}>{detail}</p>}
+      <p className={featured.featuredDescription} title={detail}>{detail}</p>
+      <div className={featured.featuredFooter}>
+        <div className={`${featured.featuredMetadata} ${styles.cardMetadata}`}>
+          {state && !connected && <span>{state.label}</span>}
+          {metadata}
+        </div>
+        <div className={styles.cardAction}>
+          {connected ? <span className={featured.featuredStatus}><IconCheck size={13} />{state.label}</span> : action}
+        </div>
       </div>
-      {action && <div className={styles.cardAction}>{action}</div>}
     </article>
   );
 }

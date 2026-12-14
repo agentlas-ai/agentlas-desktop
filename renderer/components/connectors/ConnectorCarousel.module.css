@@ -36,8 +36,7 @@
 
 .pager { gap: 2px; }
 
-.arrow,
-.cardAction > :is(a, button) {
+.arrow {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -45,15 +44,11 @@
   border: 1px solid var(--paper-edge-strong);
   border-radius: 6px;
   background: var(--paper);
-  color: var(--ink);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
   text-decoration: none;
-}
-
-.arrow {
   width: 27px;
   height: 27px;
   padding: 0;
@@ -65,12 +60,6 @@
   color: var(--muted);
   cursor: default;
   opacity: 0.55;
-}
-
-.cardAction > :is(a, button) {
-  min-height: 27px;
-  padding: 4px 8px;
-  white-space: nowrap;
 }
 
 .sectionAction > :is(a, button) {
@@ -91,17 +80,14 @@
 .sectionAction > :is(a, button) > svg { width: 12px; height: 12px; }
 .sectionAction > :is(a, button):is(:hover, :focus-visible) { color: var(--ink); text-decoration: underline; }
 
-.arrow:not([aria-disabled="true"]):hover,
-.cardAction > :is(a, button):hover:not(:disabled) { background: var(--fill-1); }
+.arrow:not([aria-disabled="true"]):hover { background: var(--fill-1); }
 
 .arrow:focus-visible,
 .sectionAction > :is(a, button):focus-visible,
-.cardAction > :is(a, button):focus-visible {
+.connectorCard :is(a, button):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-
-.cardAction > button:disabled { opacity: 0.55; }
 
 .count {
   min-width: 39px;
@@ -148,94 +134,34 @@
 
 .item { min-width: 0; }
 
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  height: 100%;
-  padding: 10px;
-  box-sizing: border-box;
-  border: 1px solid var(--paper-edge);
-  border-radius: 8px;
-  background: var(--paper-2);
+.viewport .connectorCard {
+  --tl-card-line: var(--paper-edge-strong);
+  cursor: default;
 }
 
-.cardHeader {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 5px;
-  min-height: 36px;
-}
-
-.logo {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-}
-
-.state {
+.viewport .connectorCard:hover { border-color: var(--tl-card-line); box-shadow: none; }
+.cardLogo { display: flex; flex: none; }
+.connectorCard .cardMaker { white-space: normal; overflow-wrap: anywhere; }
+.connectorCard :is(h3, p) { margin: 0; }
+.connectorCard :is(a, button):focus-visible { outline-offset: 1px; }
+.cardMetadata { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.cardAction { flex: none; margin-inline-start: auto; }
+.cardAction > :is(a, button), .cardMetadata > button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
-  min-height: 16px;
-  color: var(--muted-deep);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.state::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  flex: none;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.state[data-tone="positive"] { color: var(--ok); }
-.state[data-tone="pending"] { color: var(--warn); }
-.state[data-tone="muted"] { color: var(--muted); }
-
-.cardText {
-  display: grid;
-  min-width: 0;
-  align-content: start;
-  gap: 3px;
-  flex: 1;
-}
-
-.name {
-  margin: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 680;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
 }
-
-.detail {
-  min-width: 0;
-  margin: 0;
-  color: var(--muted-deep);
-  font-size: 11px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.cardAction {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.viewport .cardAction > :is(a, button):focus-visible { outline-offset: 1px; }
+.cardAction > button:disabled, .cardMetadata > button:disabled { opacity: 0.55; }
+.cardAction > :is(a, button):hover:not(:disabled), .cardMetadata > button:hover:not(:disabled) { color: var(--accent); }
 
 .footer {
   display: grid;
@@ -268,5 +194,4 @@
 @container connector-carousel (max-width: 340px) {
   .header { gap: 6px; }
   .controls { gap: 4px; }
-  .state { font-size: 9px; }
 }

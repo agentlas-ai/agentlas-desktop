@@ -2,10 +2,10 @@ import { getBundledHubManifest } from "@shared/bundled-hub-catalog";
 import type { InstalledMcpServer } from "@/lib/types";
 
 export const curatedCatalogServices = [
-  { id: "slack", name: "Slack", ko: "팀 대화와 채널", en: "Team messages and channels" },
-  { id: "notion", name: "Notion", ko: "페이지와 데이터베이스", en: "Pages and databases" },
-  { id: "linear", name: "Linear", ko: "이슈와 프로젝트", en: "Issues and projects" },
-  { id: "figma", name: "Figma", ko: "디자인 파일과 사양", en: "Design files and specs" },
+  { id: "notion", name: "Notion", maker: "Notion", ko: "Notion 페이지와 데이터베이스를 검색하고 편집해요.", en: "Search and update Notion pages and databases." },
+  { id: "slack", name: "Slack", maker: "Slack (Salesforce)", ko: "채널을 읽고 대화 기록을 검색해요.", en: "Read channels and search Slack conversations." },
+  { id: "linear", name: "Linear", maker: "Linear", ko: "이슈와 프로젝트를 찾아서 관리해요.", en: "Find and manage issues and projects." },
+  { id: "figma", name: "Figma", maker: "Figma", ko: "디자인 파일과 사양을 살펴봐요.", en: "Explore design files and specs." },
 ] as const;
 
 export function isCuratedCatalogService(slug: string) {

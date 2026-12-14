@@ -24,7 +24,7 @@ declare global {
 }
 
 const googleServices = [
-  { id: "google-drive-files", ko: "Google Drive", en: "Google Drive", summaryKo: "선택한 파일과 문서", summaryEn: "Selected files and documents" },
+  { id: "google-drive-files", ko: "Google Drive", en: "Google Drive", summaryKo: "선택한 Google Drive 파일을 찾고 읽어요.", summaryEn: "List, search, and read selected Google Drive files." },
   { id: "gmail-read", ko: "Gmail 읽기", en: "Gmail read", summaryKo: "받은 메일 검색과 읽기", summaryEn: "Search and read email" },
   { id: "gmail-send", ko: "Gmail 보내기", en: "Gmail send", summaryKo: "메일 작성과 발송", summaryEn: "Write and send email" },
 ] as const;
@@ -39,7 +39,7 @@ const GITHUB_SITE = "github.com";
 function GmailLogo() {
   return (
     <span className={styles.googleLogo}>
-      <svg width="23" height="18" viewBox="52 42 88 66" aria-hidden="true">
+      <svg width="28" height="21" viewBox="52 42 88 66" aria-hidden="true">
         {/* Google Gmail brand colours. */}
         <path fill="#4285F4" d="M58 108h14V74L52 59v43c0 3.32 2.69 6 6 6" />
         <path fill="#34A853" d="M120 108h14c3.32 0 6-2.69 6-6V59l-20 15" />
@@ -87,7 +87,7 @@ function googleState(snapshot: DesktopGoogleConnectionsSnapshot | null, row: Des
 function catalogState(state: CatalogConnectorState | undefined, ko: boolean): CardState {
   switch (state) {
     case "connected": return { label: ko ? "연결됨" : "Connected", tone: "positive" };
-    case "authorized": return { label: ko ? "인증 저장됨" : "Sign-in saved", tone: "positive" };
+    case "authorized": return { label: ko ? "인증 저장됨" : "Sign-in saved", tone: "pending" };
     case "enabled": return { label: ko ? "켜짐" : "Enabled", tone: "neutral" };
     case "sign_in": return { label: ko ? "로그인 필요" : "Sign-in needed", tone: "pending" };
     case "off": return { label: ko ? "꺼짐" : "Off", tone: "muted" };
@@ -204,10 +204,6 @@ export function QuickConnect() {
     setNotice(null);
     const unavailableMessage = ko ? "GitHub 페이지를 열지 못했어요." : "Could not open GitHub.";
     try {
-      if (githubConnected) {
-        await reloadGitHub();
-        return;
-      }
       const browser = ipc()?.browser;
       if (!browser) throw new Error("browser_unavailable");
       const sites = await browser.listSites();
@@ -252,53 +248,50 @@ export function QuickConnect() {
       ? { label: ko ? "로그인 필요" : "Sign-in needed", tone: "pending" }
       : github?.site?.session.status === "valid"
         ? { label: ko ? "로그인 확인 필요" : "Sign-in unverified", tone: "muted" } : undefined;
-  const githubAction = githubConnected ? (ko ? "다시 확인" : "Recheck") : (ko ? "브라우저 로그인" : "Browser sign-in");
+  const connectLabel = ko ? "연결" : "Connect";
+  const googleItems = googleServices.map(({ id, ko: korean, en, summaryKo, summaryEn }) => {
+    const row = google?.connections.find((connection) => connection.id === id);
+    const refreshPicker = id === "google-drive-files" && row?.state === "connected";
+    const name = ko ? korean : en;
+    const metadata = refreshPicker ? <button type="button" disabled={opening !== null || !!phase}
+      onClick={() => void startGoogle(id, true)}>{ko ? "파일 선택" : "Choose files"}</button> : undefined;
+    return { id, content: <ConnectorCarouselCard name={name} maker={row?.accountLabel ?? "Google"}
+      logo={id === "google-drive-files" ? <ToolLogo slug="google-drive" name="Google Drive" frame="card" brandMap={brandMap} /> : <GmailLogo />}
+      state={googleState(google, row, id, ko)} metadata={metadata} detail={ko ? summaryKo : summaryEn}
+      action={<button type="button" disabled={!row?.available || opening !== null || !!phase}
+        aria-label={`${name} · ${connectLabel}`} aria-busy={opening === id || google?.pending?.id === id || undefined}
+        onClick={() => void startGoogle(id, false)}>{connectLabel}<IconChevronRight size={13} /></button>}
+    /> };
+  });
+  const githubItem = { id: "github", content: <ConnectorCarouselCard name="GitHub" maker="GitHub"
+    logo={<ToolLogo slug="github-mcp" name="GitHub" frame="card" brandMap={brandMap} />} state={githubState}
+    detail={ko ? "저장소, 이슈, 풀 리퀘스트를 열어요." : "Open repositories, issues, and pull requests."}
+    action={<button type="button" disabled={opening !== null} aria-label={`GitHub · ${connectLabel}`}
+      aria-busy={opening === GITHUB_SITE || undefined} onClick={() => void openGitHub()}>
+      {connectLabel}<IconExternalLink size={12} />
+    </button>}
+  /> };
+  const catalogItems = curatedCatalogServices.map(({ id, name, maker, ko: koDetail, en: enDetail }) => {
+    const state = catalog[id];
+    const entry = state === "sign_in" || state === "authorized" ? "login" : "1";
+    return { id, content: <ConnectorCarouselCard name={name} maker={maker}
+      logo={<ToolLogo slug={id} name={name} frame="card" brandMap={brandMap} />}
+      state={catalogState(state, ko)} detail={ko ? koDetail : enDetail}
+      action={<Link href={`/library/mcps?plugin=${id}&connect=${entry}`} aria-label={`${name} · ${connectLabel}`}>
+        {connectLabel}<IconChevronRight size={13} />
+      </Link>}
+    /> };
+  });
 
   return (
     <ConnectorCarousel
       title={ko ? "자주 쓰는 커넥터" : "Frequently used connectors"}
       locale={locale}
+      layout="grid"
       action={<Link href="/library/mcps" aria-label={ko ? "더보기 · MCP·플러그인" : "More · MCP and plugins"}>
         {ko ? "더보기" : "More"}<IconChevronRight size={14} />
       </Link>}
-      items={[
-        ...googleServices.map(({ id, ko: korean, en, summaryKo, summaryEn }) => {
-          const row = google?.connections.find((connection) => connection.id === id);
-          const refreshPicker = id === "google-drive-files" && row?.state === "connected";
-          const canStart = row?.available && (row.state !== "connected" || refreshPicker);
-          const name = ko ? korean : en;
-          const action = refreshPicker ? (ko ? "파일 선택" : "Choose files")
-            : row?.state === "reconnect" ? (ko ? "다시 연결" : "Reconnect") : (ko ? "연결" : "Connect");
-          return { id, content: <ConnectorCarouselCard name={name}
-            logo={id === "google-drive-files" ? <ToolLogo slug="google-drive" name="Google Drive" brandMap={brandMap} /> : <GmailLogo />}
-            state={googleState(google, row, id, ko)}
-            detail={row?.accountLabel ?? (ko ? summaryKo : summaryEn)}
-            action={canStart ? <button type="button" disabled={opening !== null || !!phase}
-              aria-label={`${name} · ${action}`} aria-busy={opening === id || google?.pending?.id === id || undefined}
-              onClick={() => void startGoogle(id, refreshPicker)}>{action}</button> : null}
-          /> };
-        }),
-        { id: "github", content: <ConnectorCarouselCard name="GitHub"
-          logo={<ToolLogo slug="github-mcp" name="GitHub" brandMap={brandMap} />} state={githubState}
-          detail={ko ? "저장소와 이슈" : "Repositories and issues"}
-          action={<button type="button" disabled={opening !== null} aria-label={`GitHub · ${githubAction}`}
-            aria-busy={opening === GITHUB_SITE || undefined} onClick={() => void openGitHub()}>
-            {githubAction}{!githubConnected && <IconExternalLink size={12} />}
-          </button>}
-        /> },
-        ...curatedCatalogServices.map(({ id, name, ko: koDetail, en: enDetail }) => {
-          const state = catalog[id];
-          const manage = state === "connected" || state === "authorized";
-          const label = manage ? (ko ? "관리" : "Manage") : state === "sign_in" ? (ko ? "로그인" : "Sign in") : (ko ? "연결" : "Connect");
-          const href = `/library/mcps?plugin=${id}${manage ? "" : state === "sign_in" ? "&connect=login" : "&connect=1"}`;
-          return { id, content: <ConnectorCarouselCard name={name}
-            logo={<ToolLogo slug={id} name={name} brandMap={brandMap} />}
-            state={catalogState(state, ko)}
-            detail={ko ? koDetail : enDetail}
-            action={<Link href={href} aria-label={`${name} · ${label}`}>{label}<IconChevronRight size={13} /></Link>}
-          /> };
-        }),
-      ]}
+      items={[googleItems[0], githubItem, ...catalogItems.slice(0, 2), ...googleItems.slice(1), ...catalogItems.slice(2)]}
       footer={warning ? <>
         {phase && <p role="status">
           {pendingLabel} {waiting && <button type="button" onClick={() => void window.agentlasGoogleConnections?.cancel().catch(() => undefined)}>{ko ? "취소" : "Cancel"}</button>}

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.33 — 2026-12-14
+
+- Dashboard reasoning controls use the available width so their labels can wrap, and usage rows show the remaining percentage and reset time together.
+- The account switch control uses a compact icon with an accessible label.
+- Frequently used connectors appear in a 2×2 card grid with a Connected status or a Connect action.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.32 — 2026-12-13
 
 - Connect API providers independently and choose models by name, ID, and provider. The dashboard shows Antigravity usage, available Grok reset information, and a compact More control.

@@ -490,9 +490,9 @@ export function EngineUsage() {
     const isLocalTokens = w.unit === "tokens" && w.used != null && Math.round(w.usedPercent) === 0;
     if (isLocalTokens) return `${formatTokens(w.used ?? 0)} ${ko ? "토큰" : "tok"}`;
     const left = 100 - Math.max(0, Math.min(100, Math.round(w.usedPercent)));
-    const pct = ko ? `${left}% 남음` : `${left}% left`;
+    const pct = `${left}%`;
     const reset = formatReset(w.resetAt, ko);
-    return reset ? `${pct} · ${ko ? `${reset} 뒤 초기화` : `resets in ${reset}`}` : pct;
+    return reset ? `${pct} ${reset}` : pct;
   }
 
   const [apiOpen, setApiOpen] = useState(false);
@@ -568,9 +568,10 @@ export function EngineUsage() {
     } else if (connected) mid = <span className={s.cstate} title={tipParts.join(" · ")}>{statusText(e, u)}</span>;
     else mid = <span className={s.cstate}>{pick(ko, e.auth === "cli" ? COPY.notInstalled : COPY.notSetUp)}</span>;
     const switchButton = accountKind && probe?.state === "signed-in" && ipc()?.runtime.accountIdentity ? (
-      <button type="button" className={s.cact} disabled={busy !== null || connect !== null}
+      <button type="button" className={s.accountSwitch} disabled={busy !== null || connect !== null}
         aria-label={ko ? `${rowLabel(e)} 계정 전환` : `Switch ${rowLabel(e)} account`}
-        onClick={() => void connectCli(e, true)}>{pick(ko, COPY.switchAccount)}</button>
+        title={pick(ko, COPY.switchAccount)}
+        onClick={() => void connectCli(e, true)}><IconRefresh size={15} /></button>
     ) : null;
     const act = refused ? (
       <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => { setBusy(e.id); void loadConnections(true).finally(() => setBusy(null)); }}>{pick(ko, COPY.checkAgain)}</button>

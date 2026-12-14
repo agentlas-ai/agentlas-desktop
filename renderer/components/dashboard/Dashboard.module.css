@@ -202,7 +202,7 @@
 .roleHead svg { color: var(--ink-soft); flex: none; }
 .roleHead .statusDot { margin-left: auto; }
 .mline {
-  --effort-width: 96px;
+  --effort-width: clamp(130px, 42%, 180px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--effort-width);
   gap: 8px;
@@ -226,8 +226,9 @@
 .orderHint svg { flex: none; }
 .mline[data-with-switch="true"] { grid-template-columns: minmax(0, 1fr) var(--effort-width) auto; }
 .eff { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; align-items: center; min-width: 0; }
-.eff[data-x="true"] { grid-template-columns: minmax(0, 1fr) 24px; }
-.eff .effortSelect { height: 42px; width: 100%; font-size: 13px; font-weight: 550; padding: 0 10px; }
+.mline[data-handle="true"] .eff { grid-template-columns: minmax(0, 1fr) 24px; }
+.eff .effortSelect { min-height: 42px; width: 100%; font-size: 13px; font-weight: 550; padding: 6px 10px; }
+.effortSelect > span { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .eff .xBtn { width: 24px; height: 24px; }
 .mline :global(.dashboard-runtime-model-picker) { min-width: 0; }
 .mline :global(.dashboard-runtime-model-picker-trigger) {
@@ -372,7 +373,7 @@
 .bar { flex: 1; min-width: 24px; height: 4px; border-radius: 2px; background: var(--paper-3); overflow: hidden; }
 .bar > i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .bar[data-hot="true"] > i { background: var(--warn); }
-.num { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; text-align: right; font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+.num { flex: 0 0 auto; min-inline-size: 7.5ch; font-variant-numeric: tabular-nums; text-align: right; font-size: 12px; font-weight: 600; color: var(--ink-soft); white-space: nowrap; }
 .cstate { min-width: 0; font-size: 12.5px; color: var(--muted-deep); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cstate[data-tone="warn"] { color: var(--warn); display: flex; align-items: center; gap: 6px; }
 .cstate[data-tone="error"] { color: var(--danger); }
@@ -395,6 +396,20 @@
 }
 .cact:hover:not(:disabled), .cact:focus-visible { background: var(--fill-1); }
 .cact:disabled { opacity: 0.5; cursor: default; }
+.accountSwitch {
+  display: inline-grid;
+  place-items: center;
+  justify-self: end;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border: 1px solid var(--paper-edge);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-soft);
+}
+.accountSwitch:hover:not(:disabled), .accountSwitch:focus-visible { background: var(--fill-1); color: var(--ink); }
+.accountSwitch:disabled { opacity: 0.5; }
 .cacts { display: flex; gap: 8px; justify-self: end; }
 .cacts[data-stacked="true"] { display: grid; justify-items: end; gap: 4px; }
 .cnote {
@@ -554,8 +569,7 @@
 .agentTag { color: var(--agent-tag-orange, #e8590c); font-weight: 650; }
 :global(:root[data-theme="dark"]) .agentTag { color: var(--agent-tag-orange, #ff8a3d); }
 
-/* A connection's state wraps to a second line instead of being cut mid-word ("계정 사…", "96% 남음 · 6…"). */
+/* Connection status can wrap while quota values stay on one line. */
 .cstate { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; word-break: keep-all; }
 /* One name column as wide as the longest runtime name, so every state starts on the same line. */
 .crow { grid-template-columns: 8px 20px minmax(88px, 26%) minmax(0, 1fr) auto; }
-.num { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }
