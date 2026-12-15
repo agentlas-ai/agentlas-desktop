@@ -1,5 +1,5 @@
 // The real services behind the questions of the Rust authority port (authority-rust.ts). Kept apart so the driver and its test load without Electron.
-import type { RustAuthorityInstance } from "./authority-rust";
+import type { RustAuthorityInstance, RustRequestFacts } from "./authority-rust";
 import { answerOneDispatchQuestion } from "../one/team-dispatch";
 import { performOneMobileSuggestionAction } from "../one/mobile-suggestions";
 import { retryPrejudgeOneDecision } from "../one/judged-decision";
@@ -14,7 +14,10 @@ import { readMobileOneAvatar } from "./one-avatar-preview";
 import { phoneOriginForRun } from "../one/personal-one-phone-origin";
 import { getDb } from "../store/db";
 import { addOneOperatingPrinciple, deleteOneOperatingPrinciple, getOneProfile, updateOneOperatingPrinciple, updateOneProfile } from "../store/one-profile";
-import { listRecentOneArtifactsForMobile } from "../store/run-events";
+import { latestOneArtifactBindingInRun, listRecentOneArtifactsForMobile } from "../store/run-events";
+import { latestOneArtifactBindingOfPath, readOneArtifactImagePreview } from "../one/artifact-preview";
+import { readBoundChatMessageAttachment } from "../store/chat-message-attachments";
+import { chatAttachmentPreview } from "../media/attachment-preview";
 import { projectOneProfileForDevice } from "../../shared/one-profile";
 import { oneSupervisor as localOneSupervisor, supervisorRunsInDaemon } from "../one/supervisor";
 import { oneSupervisorEndpoint } from "../one/supervisor-native-runtime";
@@ -23,7 +26,12 @@ import { attachChatToProject } from "../chat/chat-moves";
 import { captureInvocationWorkspaceBinding } from "../invocation/workspace-binding";
 import { clearDetectCache, detectRuntimes, resolveRolePoolPicks, setActiveRuntime } from "../runtime/detect";
 import { cliModels, runtimeUsesEngineModelSetting } from "../../shared/models";
-import { createChat, getChat, getChatWorkingFolder, removeChat, setChatWorkingFolder } from "../store/chats";
+import { appendChatMessage, createChat, getChat, getChatWorkingFolder, removeChat, setChatContinuousMode, setChatRuntimeSelection, setChatWorkingFolder } from "../store/chats";
+import { chatFileDisplayImages, chatFilePrompt, validateChatAttachmentSelection } from "../store/chat-message-attachments";
+import { markOwnerSpoke } from "../invocation/owner-spoke";
+import { normalizeRemoteInvocationPermission } from "../invocation/workspace-binding";
+import { autoResolveOneTeamPreflight, prepareOneTeamPreflight } from "../one/team-preflight";
+import { randomUUID } from "node:crypto";
 import { buildWorkbenchAvailable } from "../hephaestus/build-workbench-ipc";
 import { getBillingCredits } from "../billing";
 import { getEngineToggles } from "../hephaestus/supervisor";
@@ -36,6 +44,13 @@ import { getFreshProjectAgentLimitGrant } from "../billing";
 import { isOneInvocationChat } from "../store/run-events";
 import { oneDispatchRoomUpdatedAt, readOneDispatchResultPage } from "../one/dispatch-presentation";
 import { getAuthenticatedActorIds, getAuthenticatedSessionBinding } from "../auth";
+import { admitAnswer, appWideScopeStamp, scopeOfChat } from "../scope/scope-gate";
+import { closeQuestionCard } from "../chat/closed-question-cards";
+import { closeQuestionFromPhone } from "../chat/phone-question-close";
+import { listPendingToolApprovals, noteToolApprovalHandler, resolveToolApprovalFrom } from "../runtime/tool-approval";
+import { resolveBrowserApprovalWithOwnerNote, resolveToolApprovalWithOwnerNote } from "../runtime/tool-approval-owner-note";
+import { listRuntimeAskUserRequests, submitRuntimeAskUserAnswer } from "../confirm/ask-user-runtime";
+import { browserResolveApproval, listPendingBrowserApprovals, type BrowserPermissionDecision } from "../browser/connect";
 import { listUiInstances } from "../harness/ui-instances";
 import { mergeMobileInlineUiTranscript } from "./finance-ui-transcript";
 import { projectMobileBridgeHistory } from "./projector";
@@ -64,7 +79,13 @@ type Fn = (...args: unknown[]) => unknown;
 const oneSupervisorMethod = (name: string): ((...a: unknown[]) => unknown) =>
   (...a) => ((supervisorRunsInDaemon() ? localOneSupervisor() : oneSupervisorEndpoint()) as unknown as Record<string, (...x: unknown[]) => unknown>)[name](...a);
 
-export function realHostFunctions(inst: RustAuthorityInstance): Record<string, Fn> {
+/** A picture row `{ mediaType, bytes: Buffer }` as the wire carries it: the buffer as `{"$u8": base64}`. */
+function pictureOnWire(row: unknown): unknown {
+  const r = row as { bytes?: unknown } | null;
+  return r && typeof r === "object" && r.bytes instanceof Uint8Array ? { ...r, bytes: { $u8: Buffer.from(r.bytes).toString("base64") } } : row;
+}
+
+export function realHostFunctions(inst: RustAuthorityInstance, req?: RustRequestFacts): Record<string, Fn> {
   const f = (fn: unknown): Fn => fn as Fn;
   const fns: Record<string, Fn> = {
     agentUsability: f(agentUsability), usabilityEnforced: f(usabilityEnforced), attachChatToProject: f(attachChatToProject),
@@ -110,6 +131,22 @@ export function realHostFunctions(inst: RustAuthorityInstance): Record<string, F
     "oneSupervisor.control": (...a) => oneSupervisorMethod("control")(...a),
     "oneSupervisor.stopReply": (...a) => oneSupervisorMethod("stopReply")(...a),
     "oneSupervisor.appearance": (...a) => oneSupervisorMethod("appearance")(...a),
+    // `chat.question.close`, `browser.resolveApproval`, `runtime.resolveToolApproval`: the original passes callbacks built from the request (the claimed chat,
+    // the phone's device, whether the approval is held natively); they are built here from the same request facts.
+    ...approvalHostFunctions(inst, req),
+    // one.artifact.imagePreview, chat.attachment.imagePreview: a picture's bytes cross as `{"$u8": base64}` (the wire is JSON; the Rust side reads the text back)
+    // one.invoke.start: a new One conversation with the phone's first turn (every call is a plain service of the original, in its order)
+    appendChatMessage: f(appendChatMessage), setChatContinuousMode: f(setChatContinuousMode), setChatRuntimeSelection: f(setChatRuntimeSelection),
+    chatFileDisplayImages: f(chatFileDisplayImages), chatFilePrompt: f(chatFilePrompt), validateChatAttachmentSelection: f(validateChatAttachmentSelection),
+    markOwnerSpoke: f(markOwnerSpoke), normalizeRemoteInvocationPermission: f(normalizeRemoteInvocationPermission),
+    prepareOneTeamPreflight: f(prepareOneTeamPreflight), autoResolveOneTeamPreflight: f(autoResolveOneTeamPreflight), randomUUID: () => randomUUID(),
+    latestOneArtifactBindingInRun: f(latestOneArtifactBindingInRun), latestOneArtifactBindingOfPath: f(latestOneArtifactBindingOfPath), readOneArtifactImagePreview: f(readOneArtifactImagePreview),
+    readBoundChatMessageAttachment: (...a) => pictureOnWire((readBoundChatMessageAttachment as Fn)(...a)),
+    chatAttachmentPreview: async (...a) => pictureOnWire(await (chatAttachmentPreview as Fn)(...a)),
+    // chat.attachments.*: `attachmentUploads.<m>` is the instance's own upload table (the prefix rule below)
+    // harness.read / harness.command: the owner surface's capability port, and (for `thread.read`) the original's own answer-only cut of the saved text
+    "harness/capability-ports.callHarnessPort": async (...a) => (await import("../harness/capability-ports")).callHarnessPort(...(a as Parameters<typeof import("../harness/capability-ports").callHarnessPort>)),
+    answerOnlyThreadRead: async (result) => (await import("./authority")).answerOnlyThreadRead(result),
     "oneSupervisor.snapshot": (...a) => oneSupervisorMethod("snapshot")(...a),
     "oneSupervisor.send": (...a) => oneSupervisorMethod("send")(...a),
     // one.supervisor.snapshot / send: the inline-card merge answers its map as a list of pairs (the wire is JSON), the projection takes it back as a map
@@ -132,4 +169,40 @@ export function realHostFunctions(inst: RustAuthorityInstance): Record<string, F
     setModelRoleMembers: f(setModelRoleMembers), testMobileConnector: f(testMobileConnector), workRuntimeCommands: f(workRuntimeCommands),
   };
   return fns;
+}
+
+const claimedChatOf = (params: unknown): string | null => {
+  const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+  const direct = typeof p.chat === "string" ? p.chat : "";
+  const scope = p.scope as Record<string, unknown> | null | undefined;
+  const nested = scope && typeof scope === "object" && !Array.isArray(scope) && typeof scope.chat === "string" ? scope.chat : "";
+  const claimed = direct || nested;
+  return claimed.length > 0 && claimed.length <= 256 ? claimed : null;
+};
+
+function approvalHostFunctions(inst: RustAuthorityInstance, req: RustRequestFacts | undefined): Record<string, Fn> {
+  const claimedChat = claimedChatOf(req?.params);
+  return {
+    listRuntimeAskUserRequests: (...a) => (listRuntimeAskUserRequests as unknown as Fn)(...a), submitRuntimeAskUserAnswer: (...a) => (submitRuntimeAskUserAnswer as unknown as Fn)(...a),
+    appWideScopeStamp: (...a) => (appWideScopeStamp as unknown as Fn)(...a), listPendingBrowserApprovals: (...a) => (listPendingBrowserApprovals as unknown as Fn)(...a),
+    listPendingToolApprovals: (...a) => (listPendingToolApprovals as unknown as Fn)(...a), noteToolApprovalHandler: (...a) => (noteToolApprovalHandler as unknown as Fn)(...a),
+    closeQuestionFromPhone: (input) => closeQuestionFromPhone(input as Parameters<typeof closeQuestionFromPhone>[0], {
+      chatArchived: (id) => { const chat = getChat(id); return chat ? Boolean(chat.archivedAt) : null; },
+      messageOfChat: (id, messageId) => (getDb().prepare("SELECT role, text FROM chat_messages WHERE id = ? AND chat_id = ?").get(messageId, id) as { role: string; text: string } | undefined) ?? null,
+      admit: (id) => admitAnswer(scopeOfChat(id), { account: appWideScopeStamp().account, surface: "phone", deviceTrusted: true, claimedChat }).ok,
+      close: (item) => { closeQuestionCard(item); },
+    }),
+    resolveBrowserApprovalWithOwnerNote: (input) => {
+      const i = input as { decision: BrowserPermissionDecision; requestId: string };
+      return resolveBrowserApprovalWithOwnerNote({ ...(input as object), resolve: () => browserResolveApproval(i.requestId, i.decision) } as Parameters<typeof resolveBrowserApprovalWithOwnerNote>[0]);
+    },
+    resolveToolApprovalWithOwnerNote: (input) => {
+      const i = input as { decision: "allow_once" | "allow_session" | "allow_always" | "deny"; requestId: string };
+      const native = inst.options.nativeToolApprovals;
+      const nativeOwned = native?.has(i.requestId) === true;
+      return resolveToolApprovalWithOwnerNote({ ...(input as object), resolve: () => nativeOwned
+        ? native!.resolve(req?.context, i.requestId, i.decision) as Awaited<ReturnType<typeof resolveToolApprovalFrom>>
+        : resolveToolApprovalFrom(i.requestId, i.decision, { account: appWideScopeStamp().account, surface: "phone", deviceTrusted: true, claimedChat }, undefined, "phone") } as Parameters<typeof resolveToolApprovalWithOwnerNote>[0]);
+    },
+  };
 }

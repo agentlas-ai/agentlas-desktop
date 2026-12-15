@@ -34,6 +34,7 @@ import {
 import { sweepOrphanedRunChildren } from "../runtime/spawn-registry";
 import { sweepUnusedAgents } from "../archive/auto-archive";
 import { startResourceSampler } from "../diagnostics/resource-sampler";
+import { assertRustCoreAvailable } from "../rust-core/gate";
 import { drainRunChildrenForHostShutdown, liveRunChildCount } from "../runtime/exec";
 import { drainInvocationService } from "../runtime/invocation-lifecycle";
 import { MainInvocationLifetime, admitMainAutomation, captureMainRootContinuation } from "../runtime/scheduled-root-context";
@@ -953,6 +954,8 @@ export async function startDaemon(options: DaemonStartupOptions = {}): Promise<v
   recordServicePhase("identity_ready");
   console.log(`[agentlasd] identity ready: ${installIdentity.channel}`);
   console.log(`[agentlasd] user data: ${userDataDir()}`);
+  // Loads the Rust core now so the first diagnostics line shows its real state; an unavailable addon is reported once and never ends the service (no restart loop).
+  assertRustCoreAvailable();
   startResourceSampler({ role: "daemon", directory: path.join(userDataDir(), "diagnostics"), idle: () => agentResidencySnapshot().inUse === 0 });
   serviceHeartbeat = setInterval(() => {
     lastHeartbeatAtMs = Date.now();

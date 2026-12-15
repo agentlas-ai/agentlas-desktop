@@ -787,8 +787,8 @@ jobs:
           app="$(cd "$app" && pwd)"  # require() reads a relative path as a module name
           addon="$app/Contents/Resources/native/agentlas-core/agentlas-core.node"
           if [ ! -f "$addon" ]; then
-            echo "::notice::This package ships without the Rust addon (TypeScript path)."
-            exit 0
+            echo "::error::This package ships without the Rust addon (the Rust core is required; afterPack should have refused it)."
+            exit 1
           fi
           runner=(env ELECTRON_RUN_AS_NODE=1)
           if [ "${{ matrix.arch }}" = "x64" ] && [ "$(uname -m)" = "arm64" ]; then

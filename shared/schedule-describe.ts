@@ -38,6 +38,46 @@ const CRON_NICKNAMES: Record<string, string> = {
   "@hourly": "0 * * * *",
 };
 
+/** A cron field made of whole numbers only: `5`, `1,15`, `4-8`, `1,3-5` -> the numbers as runs `[from, to]` (a single number is `[n, n]`), or null for anything else (`*`, steps, names, `L`). */
+function numberRuns(field: string, min: number, max: number): Array<[number, number]> | null {
+  if (!/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(field)) return null;
+  const runs: Array<[number, number]> = [];
+  for (const part of field.split(",")) {
+    const [a, b] = part.split("-");
+    const from = Number(a);
+    const to = b === undefined ? from : Number(b);
+    if (from < min || to > max || to < from) return null;
+    runs.push([from, to]);
+  }
+  return runs;
+}
+
+/**
+ * The shapes the plain branches above do not name but that are still dates and times written as numbers (`10 9,18 4-8 10 *`: 9:10 and 18:10 on October 4 to 8): said as
+ * month, day and times, each as the person reads them. Null when a field is not whole numbers (steps, names, weekdays together with a day) - the caller keeps its own answer then.
+ */
+function describeCalendarSets(mm: string, hh: string, dom: string, month: string, dow: string, ko: boolean): string | null {
+  if (dow !== "*" || !/^\d+$/.test(mm) || Number(mm) > 59) return null;
+  const hours = numberRuns(hh, 0, 23);
+  if (hours === null || hours.some(([from, to]) => from !== to)) return null; // a range of hours is "every hour of ...", which only the plain branches say
+  const days = dom === "*" ? "*" : numberRuns(dom, 1, 31);
+  const months = month === "*" ? "*" : numberRuns(month, 1, 12);
+  if (days === null || months === null || (days === "*" && months === "*")) return null;
+  const join = (runs: Array<[number, number]>, one: (n: number) => string, range: (a: number, b: number) => string, sep: string): string =>
+    runs.map(([a, b]) => (a === b ? one(a) : range(a, b))).join(sep);
+  const times = hours.map(([hour]) => (ko ? koClock(String(hour), mm) : `${String(hour).padStart(2, "0")}:${mm.padStart(2, "0")}`));
+  if (ko) {
+    const monthText = months === "*" ? "" : `${join(months, (n) => `${n}`, (a, b) => `${a}~${b}`, "·")}월`;
+    const dayText = days === "*" ? "" : `${join(days, (n) => `${n}`, (a, b) => `${a}~${b}`, "·")}일`;
+    const where = months === "*" ? `매월 ${dayText}` : days === "*" ? `${monthText} 매일` : `${monthText} ${dayText}`;
+    return `${where} ${times.join(", ")}`;
+  }
+  const monthText = months === "*" ? "" : join(months, (n) => EN_MONTH[n - 1], (a, b) => `${EN_MONTH[a - 1]}–${EN_MONTH[b - 1]}`, ", ");
+  const dayText = days === "*" ? "" : join(days, (n) => `${n}`, (a, b) => `${a}–${b}`, ", ");
+  const where = months === "*" ? `Monthly on day ${dayText}` : days === "*" ? `Daily in ${monthText}` : `${monthText} ${dayText}`;
+  return `${where} at ${times.join(", ")}`;
+}
+
 /** 사람이 읽을 스케줄 설명(표시 전용, 파싱 아님). locale=ko|en. */
 export function describeSchedule(spec: ScheduleSpec, locale: "ko" | "en" = "en"): string {
   const ko = locale === "ko";
@@ -127,7 +167,7 @@ export function describeCronExpression(
         ? `매년 ${monthNumber}월 ${Number(dom)}일 ${koAt}`
         : `Every year on ${EN_MONTH[monthNumber - 1]} ${Number(dom)} at ${time}`;
     }
-    return null;
+    return describeCalendarSets(mm, hh, dom, month, dow, ko);
   }
 
   // ── 그 달의 N번째·마지막 요일, 그 달의 마지막 날 ─────────────────────────
@@ -205,7 +245,7 @@ export function describeCronExpression(
       ? (ko ? "매시 정각" : "Hourly, on the hour")
       : (ko ? `매시 ${mm}분` : `Hourly at :${mm.padStart(2, "0")}`);
   }
-  return null;
+  return describeCalendarSets(mm, hh, dom, month, dow, ko);
 }
 
 /**

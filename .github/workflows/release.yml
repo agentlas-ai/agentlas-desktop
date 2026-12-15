@@ -62,8 +62,8 @@ jobs:
     env:
       # Public verification keys only; absence blocks packaging before release.
       AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON: ${{ vars.AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON }}
-      # Windows and Linux packages ship without the Rust addon (TypeScript path); the signed Mac workflow keeps it required.
-      AGENTLAS_REQUIRE_RUST_ADDON: "0"
+      # Windows and Linux packages ship the reviewed Rust addon (build-resources/native/agentlas-core/{win,linux}-x64, pinned in manifest.json);
+      # afterPack requires it (AGENTLAS_REQUIRE_RUST_ADDON is not "0") and the load steps below run it from the packaged app.
       HEPHAESTUS_REF: os-v1.2.102
       HEPHAESTUS_COMMIT: 8384888ee2b5927e54171bdacae787f2c123f74d
       HEPHAESTUS_ASSET_NAME: agentlas-os-runtime-v1.2.102.tar.gz
@@ -327,6 +327,53 @@ jobs:
           node scripts/run-private-release-gate.cjs PORTABLE_PACKAGE_STAMP -- bash -e -o pipefail -s <<'AGENTLAS_PRIVATE_STAGE'
           node scripts/stamp-update-feeds.mjs --release-dir=release --require
           AGENTLAS_PRIVATE_STAGE
+
+      # Load proof for the shipped Rust addon, from the package that was just built. The path handed to require() is ABSOLUTE
+      # (a relative path is read as a module name). The result is also written to a file because the
+      # Windows Electron binary is a GUI-subsystem program whose stdout is not guaranteed to reach a shell.
+      - name: Load the shipped Rust addon from the Windows package
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          exe="$(cd release/win-unpacked && pwd)/Agentlas.exe"
+          addon="$(cd release/win-unpacked/resources/native/agentlas-core && pwd)/agentlas-core.node"
+          test -f "$exe"
+          test -f "$addon" || { echo "::error::the Windows package ships without the Rust addon"; exit 1; }
+          exe="$(cygpath -m "$exe")"; addon="$(cygpath -m "$addon")"; out="$(cygpath -m "$RUNNER_TEMP")/rust-addon-load.txt"
+          rm -f "$out"
+          ELECTRON_RUN_AS_NODE=1 "$exe" -e '
+            const fs = require("node:fs");
+            const [addon, out] = process.argv.slice(1);
+            const core = require(addon);
+            const info = JSON.parse(core.coreInfo());
+            const want = { runtime: ["runtimeCall"], one: ["oneCall", "longrunCall"], bridge: ["bridgeAuthority"] };
+            for (const [g, names] of Object.entries(want)) for (const n of names) {
+              if (typeof core[n] !== "function" || !(info.groups?.[g] ?? []).includes(n)) throw new Error("addon lacks " + g + "." + n);
+            }
+            fs.writeFileSync(out, "rust addon loads " + process.platform + " " + process.arch + " " + Object.keys(core).length + " exports\n");
+          ' "$addon" "$out"
+          test -s "$out" || { echo "::error::the Rust addon did not load from the Windows package"; exit 1; }
+          cat "$out"
+
+      - name: Load the shipped Rust addon from the Linux package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          dir="$(cd release/linux-unpacked && pwd)"
+          addon="$dir/resources/native/agentlas-core/agentlas-core.node"
+          test -f "$addon" || { echo "::error::the Linux package ships without the Rust addon"; exit 1; }
+          # The app binary is the one executable at the top that is neither a helper nor a library.
+          mapfile -t exes < <(find "$dir" -maxdepth 1 -type f -perm -u+x ! -name '*.so*' ! -name 'chrome-sandbox' ! -name 'chrome_crashpad_handler' ! -name '*.sh')
+          [ "${#exes[@]}" -eq 1 ] || { echo "::error::expected one app binary in $dir, found ${#exes[@]}: ${exes[*]}"; exit 1; }
+          ELECTRON_RUN_AS_NODE=1 "${exes[0]}" -e '
+            const core = require(process.argv[1]);
+            const info = JSON.parse(core.coreInfo());
+            const want = { runtime: ["runtimeCall"], one: ["oneCall", "longrunCall"], bridge: ["bridgeAuthority"] };
+            for (const [g, names] of Object.entries(want)) for (const n of names) {
+              if (typeof core[n] !== "function" || !(info.groups?.[g] ?? []).includes(n)) throw new Error("addon lacks " + g + "." + n);
+            }
+            console.log("rust addon loads", process.platform, process.arch, Object.keys(core).length, "exports");
+          ' "$addon"
 
       - name: Verify Windows Authenticode signatures and the update feed (release gate)
         if: runner.os == 'Windows'

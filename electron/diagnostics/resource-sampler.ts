@@ -3,6 +3,7 @@ import path from "node:path";
 import v8 from "node:v8";
 import vm from "node:vm";
 import inspector from "node:inspector";
+import { rustDiagnostics } from "../rust-core/gate";
 
 /**
  * Local resource evidence for one host process. Nothing here leaves the machine.
@@ -176,6 +177,9 @@ export function resourceSample(role: ResourceSamplerRole, cpuPrevious: NodeJS.Cp
   const cpu = process.cpuUsage(cpuPrevious);
   let hostMetrics: Record<string, unknown> = {};
   try { hostMetrics = extra?.() ?? {}; } catch { /* a host metric is optional */ }
+  // The Rust core's state and gate counters of THIS process (Main and the daemon each write their own line). A failure here never costs the line.
+  let rustCore: unknown = null;
+  try { rustCore = rustDiagnostics(); } catch { rustCore = { error: "rust_diagnostics_failed" }; }
   return JSON.stringify({
     schemaVersion: "agentlas.resource-sample.v1",
     at: new Date().toISOString(),
@@ -189,6 +193,7 @@ export function resourceSample(role: ResourceSamplerRole, cpuPrevious: NodeJS.Cp
     arrayBuffersMb: megabytes(memory.arrayBuffers),
     heapLimitMb: megabytes(heap.heap_size_limit),
     cpuPercent: elapsedMs > 0 ? Math.round(((cpu.user + cpu.system) / 1_000 / elapsedMs) * 1_000) / 10 : 0,
+    rustCore,
     ...hostMetrics,
   });
 }

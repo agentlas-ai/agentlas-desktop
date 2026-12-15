@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.35 — 2026-12-15
+
+- The Rust core now ships on Windows and Linux as well as macOS, so all three platforms run the same core.
+- More requests from the mobile app are answered by the Rust core.
+- Diagnostics now show the health of the Rust core.
+- Fixes: schedules that run on a list of months or days are described in plain words instead of the raw cron line.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.34 — 2026-12-15
 
 - On macOS (Apple silicon and Intel), a native Rust core now answers mobile bridge requests, runtime decisions and personal-agent work.

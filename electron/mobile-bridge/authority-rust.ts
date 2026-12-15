@@ -16,6 +16,9 @@ import { withMobileRequestTiming } from "./request-timing";
 export const WIRED: ReadonlySet<string> = new Set([
   "one.org.get", "one.org.add", "one.org.openMember", "one.org.markRead", "one.front.get", "one.front.set", "one.avatar.get", "one.avatar.set", "one.artifacts.recent", "one.profile.get", "one.profile.update", "one.supervisor.receipt", "one.supervisor.control", "one.supervisor.stopReply", "one.supervisor.appearance", "one.phoneTool.pending", "one.phoneTool.answer", "one.decision.clarify", "one.decision.clarifyAnswer", "one.decision.retryReview", "one.suggestions.act", "one.dispatch.answerQuestion", "one.dispatch.resultPage",
   "invoke.historyPage", "one.supervisor.historyPage", "one.supervisor.snapshot", "one.supervisor.send",
+  "device.revokeSelf", "notifications.register", "notifications.unregister", "snapshot.get", "runtime.submitUserInput", "chat.question.close", "browser.resolveApproval", "runtime.resolveToolApproval",
+  "one.invoke.start", "build.active", "build.status", "build.cancel", "chat.file.open", "chat.file.prepare", "chat.file.chunk", "chat.file.close", "legacy.video.list", "legacy.video.releaseList", "legacy.video.open", "legacy.video.prepare", "legacy.video.chunk", "legacy.video.close",
+  "one.artifact.imagePreview", "chat.attachments.begin", "chat.attachments.chunk", "chat.attachments.finish", "chat.attachment.imagePreview", "harness.read", "harness.command",
   "billing.credits", "hephaestus.engineToggles",
   "hub.borrowable.list", "hub.search", "hub.detail", "hub.install", "hub.invoke",
   "workspace.setProject", "workspace.clear", "composer.context",
@@ -31,12 +34,16 @@ export const WIRED: ReadonlySet<string> = new Set([
 ]);
 
 /** What the authority hands over: the instance members the questions and the configuration read (the class keeps them private). */
-export type HostFunctions = (inst: RustAuthorityInstance) => Record<string, (...args: unknown[]) => unknown>;
+/** `req` is the request being answered: a few services of the original take callbacks built from its params and context (a claimed chat, a device), which cannot cross the wire. */
+export interface RustRequestFacts { params: unknown; context: unknown }
+export type HostFunctions = (inst: RustAuthorityInstance, req: RustRequestFacts) => Record<string, (...args: unknown[]) => unknown>;
 export interface RustAuthorityInstance {
   hostId: string;
   disposed: boolean;
   options: { mailAccountGuard?: (deviceId: string) => unknown; cancelInvocationRun?: unknown; oneSecure?: unknown; intentJudgeAckBoundMs?: number;
-    domainAccountAdmission?: (deviceId: string) => unknown; companionAccountBinding?: (deviceId: string) => unknown };
+    domainAccountAdmission?: (deviceId: string) => unknown; companionAccountBinding?: (deviceId: string) => unknown;
+    revokeDevice?: (deviceId: string, cause?: never) => unknown; mobilePush?: { register(params: unknown, context: unknown): unknown; unregister(params: unknown, context: unknown): unknown };
+    nativeToolApprovals?: { has(id: string): boolean; list(): unknown; resolve(context: unknown, id: string, decision: string): unknown } };
   hasGoalControl: boolean;
   agentMail: Record<string, (...args: unknown[]) => unknown>;
   hubMarket: Record<string, (...args: unknown[]) => unknown>;
@@ -46,6 +53,12 @@ export interface RustAuthorityInstance {
   projectFilePreviews: Record<string, unknown>;
   phoneTools: Record<string, unknown>;
   attachmentUploads?: Record<string, unknown>;
+  /** The authority's one legacy transfers object (built on first call) and whether it is built already. */
+  legacyVideoTransfers?: () => unknown;
+  hasLegacyVideoTransfers?: boolean;
+  /** build.active / build.status / build.cancel: the authority's run table, reached through three methods. */
+  buildRunHost?: { buildActiveRunId(deviceId: string): unknown; buildRunView(runId: string, deviceId: string): unknown; cancelBuildRun(runId: string, deviceId: string): unknown };
+  projectSnapshot(full: boolean): Promise<unknown>;
   deviceConnectionIds: Map<string, Set<string>>;
   emit(event: unknown): void;
   scheduleSnapshotUpdated(id?: string): void;
@@ -56,7 +69,7 @@ type Fn = (...args: unknown[]) => unknown;
 
 /** The real function behind a question: the table above, or a method of the mail / hub-market services (class instances: methods live on the prototype). */
 /** What one request holds between its questions: the diagnostics bracket of a timed read and the admission object a proof opened. */
-interface RequestState { stage?: (name: string) => void; admission?: { assertCurrent?: () => unknown } | null; settle?: { ok: (v: unknown) => void; err: (e: unknown) => void }; bracket?: Promise<unknown> }
+interface RequestState { deviceId?: unknown; stage?: (name: string) => void; admission?: { assertCurrent?: () => unknown } | null; settle?: { ok: (v: unknown) => void; err: (e: unknown) => void }; bracket?: Promise<unknown> }
 
 function resolveQuestion(fns: Record<string, Fn>, inst: RustAuthorityInstance, question: string, state: RequestState): Fn | null {
   // the authority's own members (never in the services table)
@@ -73,9 +86,24 @@ function resolveQuestion(fns: Record<string, Fn>, inst: RustAuthorityInstance, q
   if (question === "options.domainAccountAdmission") return async (deviceId) => { const a = await inst.options.domainAccountAdmission?.(deviceId as string); state.admission = a as RequestState["admission"]; return a ? true : a; };
   if (question === "admission.assertCurrent") return () => state.admission?.assertCurrent?.();
   if (question === "options.companionAccountBinding") return (deviceId) => inst.options.companionAccountBinding?.(deviceId as string);
+  if (question === "options.revokeDevice") return (id, reason) => (inst.options.revokeDevice as ((id: string, cause: unknown) => unknown) | undefined)?.(id as string, reason);
+  if (question === "options.mobilePush.register") return (p, c) => inst.options.mobilePush?.register(p, c);
+  if (question === "options.mobilePush.unregister") return (p, c) => inst.options.mobilePush?.unregister(p, c);
+  if (question === "options.nativeToolApprovals.has") return (id) => inst.options.nativeToolApprovals?.has(id as string);
+  if (question === "options.nativeToolApprovals.list") return () => inst.options.nativeToolApprovals?.list();
+  // `this.phoneTools.revoke((binding) => binding.deviceId === context.deviceId)`: the predicate is built here from the request's own device
+  if (question === "phoneTools.revoke") return () => (inst.phoneTools as { revoke(match: (binding: { deviceId?: unknown }) => boolean): unknown }).revoke((binding) => binding.deviceId === state.deviceId);
+  if (question === "projectSnapshot") return (full) => inst.projectSnapshot(full as boolean);
   if (question === "emit") return (event) => inst.emit(event);
   if (question === "scheduleSnapshotUpdated") return (...a) => inst.scheduleSnapshotUpdated(a[0] as string | undefined);
   if (question === "mailAccountGuard") return (deviceId) => inst.options.mailAccountGuard?.(deviceId as string);
+  if ((question === "buildActiveRunId" || question === "buildRunView" || question === "cancelBuildRun") && inst.buildRunHost) { const host = inst.buildRunHost; return (...a) => (host[question] as Fn)(...a); }
+  // chat.file.* / legacy.video.*: the authority's own transfers object (`new` is its build-once, then each method is a call on it)
+  if (question === "LegacyChatVideoTransfers new") return () => { inst.legacyVideoTransfers?.(); return null; };
+  if (question.startsWith("LegacyChatVideoTransfers#.") && inst.legacyVideoTransfers) {
+    const member = question.slice("LegacyChatVideoTransfers#.".length);
+    return (...a) => { const target = inst.legacyVideoTransfers!() as Record<string, unknown>; const method = target[member]; if (typeof method !== "function") throw new RustAuthorityUnknownQuestion(question); return (method as Fn).apply(target, a); };
+  }
   const own = Object.prototype.hasOwnProperty.call(fns, question) ? fns[question] : undefined;
   if (own) return own;
   if (question === "workspaceV2.read" || question === "workspaceV2.command") { const op = question.slice("workspaceV2.".length); return (...a) => (inst.workspaceV2() as Record<string, Fn>)[op](...a); }
@@ -124,7 +152,7 @@ function connectionLive(inst: RustAuthorityInstance, context: unknown): boolean 
 const toArg = (a: unknown): unknown => (a === null ? undefined : a);
 
 async function run(core: RustCore, inst: RustAuthorityInstance, request: unknown, context: unknown, hostFns: HostFunctions | undefined): Promise<unknown> {
-  const state: RequestState = {};
+  const state: RequestState = { deviceId: (context as { deviceId?: unknown } | null)?.deviceId };
   try {
     const value = await loop(core, inst, request, context, hostFns, state);
     state.settle?.ok(value);
@@ -138,11 +166,12 @@ async function run(core: RustCore, inst: RustAuthorityInstance, request: unknown
 }
 
 async function loop(core: RustCore, inst: RustAuthorityInstance, request: unknown, context: unknown, hostFns: HostFunctions | undefined, state: RequestState): Promise<unknown> {
-  const fns = hostFns ? hostFns(inst) : (await import("./authority-rust-host")).realHostFunctions(inst);
+  const req: RustRequestFacts = { params: (request as { params?: unknown } | null)?.params, context };
+  const fns = hostFns ? hostFns(inst, req) : (await import("./authority-rust-host")).realHostFunctions(inst, req);
   const answers: unknown[] = [];
   const cfg = {
     hostId: inst.hostId, disposed: inst.disposed, hasMailGuard: !!inst.options.mailAccountGuard, hasCancel: !!inst.options.cancelInvocationRun,
-    hasOneSecure: !!inst.options.oneSecure, hasAdmission: !!inst.options.domainAccountAdmission, hasCompanion: !!inst.options.companionAccountBinding, hasGoalControl: inst.hasGoalControl, hasCloudRead: typeof inst.cloudAgentActions.readMyFiles === "function", connectionLive: connectionLive(inst, context), nodeEnv: process.env.NODE_ENV,
+    hasOneSecure: !!inst.options.oneSecure, hasAdmission: !!inst.options.domainAccountAdmission, hasRevokeDevice: !!inst.options.revokeDevice, hasMobilePush: !!inst.options.mobilePush, hasNativeApprovals: !!inst.options.nativeToolApprovals, hasCompanion: !!inst.options.companionAccountBinding, hasGoalControl: inst.hasGoalControl, hasLegacyTransfers: inst.hasLegacyVideoTransfers === true, hasCloudRead: typeof inst.cloudAgentActions.readMyFiles === "function", connectionLive: connectionLive(inst, context), nodeEnv: process.env.NODE_ENV,
     devBootstrapEnv: process.env.AGENTLAS_MOBILE_BRIDGE_DEV_BOOTSTRAP, ackBound: inst.options.intentJudgeAckBoundMs ?? 8000,
   };
   const verdicts = [...inst.verdicts.entries()];

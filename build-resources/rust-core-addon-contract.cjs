@@ -3,10 +3,9 @@
 // package being built, exactly the reviewed binary for its platform and architecture, and that binary must carry every group the
 // desktop calls. Without it a stale or missing addon would pass silently and every call would run the TypeScript path.
 //
-// build-resources/native/agentlas-core/manifest.json (checked in, binaries only, no Rust source):
-//   { "schema": "agentlas.core-addon-manifest.v1", "files": { "<os>-<arch>": { "sha256": "...", "size": N }, ... } }
-// One entry per shipped target directory (`shasum -a 256` and the byte size of each file). A target without an entry ships no addon and
-// its packaging job must set AGENTLAS_REQUIRE_RUST_ADDON=0.
+// build-resources/native/agentlas-core/manifest.json (checked in next to the binaries; no Rust source):
+//   { "schema": "agentlas.core-addon-manifest.v1", "files": { "mac-arm64": { "sha256": "...", "size": N }, "mac-x64": {...}, "win-x64": {...}, "linux-x64": {...} } }
+// Written from the sha256 and byte size of each staged binary. A missing or unreadable manifest rejects the package.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -67,7 +66,10 @@ function verifyPackagedRustAddon(context, resourcesDir) {
   const projectDir = context.packager?.projectDir || process.cwd();
   const dir = targetDir(context.electronPlatformName, context.arch);
   const manifestPath = path.join(projectDir, "build-resources", "native", "agentlas-core", "manifest.json");
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch (error) {
+    throw new Error(`[afterPack] Rust addon manifest is missing or unreadable (rewrite manifest.json after staging the binaries): ${error && error.code ? error.code : "invalid"}`);
+  }
   if (manifest.schema !== SCHEMA) throw new Error("[afterPack] Rust addon manifest has an unknown schema");
   const pin = manifest.files?.[dir];
   if (!pin || !/^[0-9a-f]{64}$/.test(pin.sha256)) throw new Error(`[afterPack] Rust addon manifest has no pin for ${dir}`);

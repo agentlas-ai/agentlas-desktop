@@ -2,12 +2,20 @@
   "schema": "agentlas.core-addon-manifest.v1",
   "files": {
     "mac-arm64": {
-      "sha256": "db213f12406d47130aecdc6ccc9e0e633c95d291f261d280549eda8731cf7483",
-      "size": 9904736
+      "sha256": "d725d5892fbf0808e78c3e65be0b83f093dc21b0555218708d068d6938f1e467",
+      "size": 12072832
     },
     "mac-x64": {
-      "sha256": "a5876ca94a88a927702fbe709e3b11fd815ba68778f3e400d2479a41407e976e",
-      "size": 10783920
+      "sha256": "a40716123455e53f7b373204dc2b7d17301d680df743089c456742a931971abd",
+      "size": 13038576
+    },
+    "win-x64": {
+      "sha256": "01ccd24d0a09bb68456da9021b98f6ce8d0ccb72896db3bd4b431ea0b16e2b1e",
+      "size": 12947456
+    },
+    "linux-x64": {
+      "sha256": "3255b6f82d4b6cc75bcf3dc298f0976f3b30d419fe2cdc6a44cfe623f49cbeee",
+      "size": 14713168
     }
   }
 }

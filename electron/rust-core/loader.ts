@@ -123,5 +123,8 @@ export function rustCoreStatus(): RustCoreStatus {
   return cached.status;
 }
 
+/** The status when a load was already attempted in this process, else null. Never triggers a load (diagnostics must not change when the addon loads). */
+export function rustCoreStatusIfLoaded(): RustCoreStatus | null { return cached ? cached.status : null; }
+
 /** Tests only. */
 export function resetRustCoreForTests(): void { cached = null; }

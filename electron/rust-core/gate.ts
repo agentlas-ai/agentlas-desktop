@@ -15,7 +15,7 @@
 // off for embed (no call site yet); memory on, except where PLATFORM_CAPS says otherwise (win32). A missing addon is `off` for every group, silently,
 // with the reason in `rustCoreStatus()`. A call that WRITES a store goes through `rustCallExclusive`: Rust or TypeScript per call, never both (shadow = TypeScript).
 import { createHash } from "node:crypto";
-import { loadRustCore, rustCoreStatus, type RustCore } from "./loader";
+import { loadRustCore, rustCoreStatus, rustCoreStatusIfLoaded, type RustCore } from "./loader";
 
 export type RustGroup = "context" | "recall" | "embed" | "bridge" | "runtime" | "one" | "memory";
 export type RustMode = "off" | "shadow" | "on";
@@ -39,17 +39,20 @@ export function rustMode(group: RustGroup, env: NodeJS.ProcessEnv = process.env,
 
 export interface RustCounters { calls: number; compared: number; mismatches: number; rustErrors: number; fallbacks: number }
 const counters = new Map<string, RustCounters>();
+const counterGroups = new Map<string, RustGroup>();
+/** The mode in force at the most recent counted call of each function (the diagnostics line names what actually ran, not what the variables say now). */
+const counterModes = new Map<string, RustMode>();
 const reported = new Set<string>();
 
-function counterOf(fn: string): RustCounters {
+function counterOf(fn: string, group: RustGroup): RustCounters {
   let c = counters.get(fn);
-  if (!c) { c = { calls: 0, compared: 0, mismatches: 0, rustErrors: 0, fallbacks: 0 }; counters.set(fn, c); }
+  if (!c) { c = { calls: 0, compared: 0, mismatches: 0, rustErrors: 0, fallbacks: 0 }; counters.set(fn, c); counterGroups.set(fn, group); }
   return c;
 }
 
 export function rustCounters(): Record<string, RustCounters> { return Object.fromEntries(counters); }
 /** Tests only. */
-export function resetRustCountersForTests(): void { counters.clear(); reported.clear(); sampleSeen.clear(); }
+export function resetRustCountersForTests(): void { counters.clear(); counterGroups.clear(); counterModes.clear(); reported.clear(); sampleSeen.clear(); }
 
 const shortHash = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 8);
 
@@ -119,6 +122,82 @@ export function rustFunctionMode(group: RustGroup, fn: string, env: NodeJS.Proce
   return cap !== undefined && MODE_RANK[cap] < MODE_RANK[mode] ? cap : mode;
 }
 
+/**
+ * What an installed app can say about this process's Rust core without a debugger: the addon state (never its path), every group's effective mode, and per
+ * called function the group, the mode in force, and the counters. Written into the resource sampler lines of Main and of the daemon (each process its own
+ * counters: they are memory-only per process). Never loads the addon (a sample must not change when it loads) and never holds text or paths.
+ */
+export interface RustDiagnostics {
+  platform: string;
+  arch: string;
+  addon: { loaded: boolean; available: boolean | null; reason: string | null; version: string | null };
+  groups: Record<string, RustMode>;
+  functions: Record<string, RustCounters & { group: RustGroup; mode: RustMode }>;
+}
+export function rustDiagnostics(): RustDiagnostics {
+  const status = rustCoreStatusIfLoaded();
+  const groups = Object.fromEntries((Object.keys(DEFAULTS) as RustGroup[]).map((g) => [g, rustMode(g)])) as Record<string, RustMode>;
+  const functions: RustDiagnostics["functions"] = {};
+  for (const [fn, c] of counters) {
+    const group = counterGroups.get(fn) as RustGroup;
+    functions[fn] = { group, mode: counterModes.get(fn) ?? rustFunctionMode(group, fn), ...c };
+  }
+  return {
+    platform: process.platform, arch: process.arch,
+    addon: status
+      ? { loaded: status.available, available: status.available, reason: status.reason, version: typeof (status.info as { version?: unknown } | null)?.version === "string" ? (status.info as { version: string }).version : null }
+      : { loaded: false, available: null, reason: "not_loaded_yet", version: null },
+    groups, functions,
+  };
+}
+
+/**
+ * A function whose TypeScript twin is deleted: Rust answers alone, there is no other path. Mode switches do not apply (a group set to off or shadow
+ * cannot bring back code that no longer exists); AGENTLAS_RUST_CORE_PATH=none still means "no addon" and fails here, which is how the tests drive it.
+ * A missing, unloadable or failing addon throws RustCoreRequiredError (message `rust_core_unavailable:<reason>`), counted in rustErrors (never in
+ * fallbacks: nothing was substituted) and visible in the diagnostics line. The throw is a failed call, never a process exit: the caller's own error
+ * path (a failed turn setup) reports it and the host keeps running (see assertRustCoreAvailable for the startup side).
+ */
+export class RustCoreRequiredError extends Error {
+  readonly code: string;
+  constructor(reason: string) { super(`rust_core_unavailable:${reason}`); this.name = "RustCoreRequiredError"; this.code = "rust_core_unavailable"; }
+}
+/** A short token: lower-case letters, digits and underscores only (the loader's reason is prose such as "load failed: ERR_DLOPEN_FAILED"). */
+const reasonToken = (text: string | null | undefined): string => (text ?? "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "unknown";
+
+export function rustRequired<T>(group: RustGroup, fn: string, rust: (core: RustCore) => T): T {
+  const c = counterOf(fn, group);
+  c.calls += 1;
+  counterModes.set(fn, "on");
+  const core = loadRustCore();
+  if (!core) {
+    c.rustErrors += 1;
+    const error = new RustCoreRequiredError(reasonToken(rustCoreStatus().reason));
+    logOnce(`${fn}:required`, `[rust-core] ${fn}: ${error.message} (no TypeScript path exists for this function)`);
+    throw error;
+  }
+  try { return rust(core); } catch (error) {
+    c.rustErrors += 1;
+    const wrapped = new RustCoreRequiredError(`call_failed_${reasonToken((error as { code?: string })?.code ?? "error")}`);
+    logOnce(`${fn}:required`, `[rust-core] ${fn}: ${wrapped.message} (no TypeScript path exists for this function)`);
+    throw wrapped;
+  }
+}
+
+/**
+ * Startup side of the same rule, called once by Main and by the daemon before their first turn. It loads the addon now (so the diagnostics line
+ * shows the real state from the first sample) and reports an unavailable addon once. It never throws and never exits: a host that cannot load the
+ * addon (a damaged install; release packages are refused by afterPack unless the pinned file is inside) keeps running everything that does not need
+ * Rust, every Rust-only call fails with `rust_core_unavailable:<reason>`, and a restart loop (which would also hide the updater that can repair it)
+ * is avoided. Returns the code for the caller to surface; null when the addon is loaded.
+ */
+export function assertRustCoreAvailable(): string | null {
+  if (loadRustCore()) return null;
+  const code = `rust_core_unavailable:${reasonToken(rustCoreStatus().reason)}`;
+  logOnce("startup:required", `[rust-core] ${code} (${process.platform}-${process.arch}); calls that have no TypeScript twin will fail with this code`);
+  return code;
+}
+
 export function rustCall<T>(group: RustGroup, fn: string, ts: () => T, rust: (core: RustCore) => T, options: RustCallOptions<T> = {}): T {
   const mode = rustFunctionMode(group, fn);
   if (mode === "off" || options.eligible === false) return ts();
@@ -126,8 +205,9 @@ export function rustCall<T>(group: RustGroup, fn: string, ts: () => T, rust: (co
   if (!core) return ts();
   // group `one` needs the addon build that carries it (an older build for another platform has no oneCall / longrunCall): no call, no error line
   if (group === "one" && typeof core.oneCall !== "function") return ts();
-  const c = counterOf(fn);
+  const c = counterOf(fn, group);
   c.calls += 1;
+  counterModes.set(fn, mode);
   if (mode === "on") {
     try { return rust(core); } catch (error) {
       c.rustErrors += 1; c.fallbacks += 1;
@@ -164,8 +244,9 @@ export function rustCallExclusive<T>(group: RustGroup, fn: string, ts: () => T, 
   if (rustFunctionMode(group, fn) !== "on" || options.eligible === false) return ts();
   const core = loadRustCore();
   if (!core) return ts();
-  const c = counterOf(fn);
+  const c = counterOf(fn, group);
   c.calls += 1;
+  counterModes.set(fn, "on");
   try { return rust(core); } catch (error) {
     c.rustErrors += 1; c.fallbacks += 1;
     logOnce(`${fn}:error`, `[rust-core] ${fn}: Rust call failed, TypeScript path used (${(error as { code?: string })?.code ?? "error"})`);

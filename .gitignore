@@ -364,3 +364,5 @@ scripts/local/
 !/build-resources/native/agentlas-core/manifest.json
 !/build-resources/native/agentlas-core/mac-arm64/
 !/build-resources/native/agentlas-core/mac-x64/
+!/build-resources/native/agentlas-core/win-x64/
+!/build-resources/native/agentlas-core/linux-x64/

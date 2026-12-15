@@ -3770,6 +3770,8 @@ app.whenReady().then(async () => {
     console.error("[dreaming] scheduler start failed:", err);
   }
   try {
+    // Loads the Rust core now so the first diagnostics line shows its real state; an unavailable addon is reported once and never stops the app.
+    (await import("./rust-core/gate")).assertRustCoreAvailable();
     const { startResourceSampler } = await import("./diagnostics/resource-sampler");
     const { agentResidencySnapshot } = await import("./runtime/agent-residency");
     startResourceSampler({

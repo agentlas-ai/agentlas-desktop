@@ -2760,7 +2760,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     // The Rust port of this method (agentlas-core desktop-bridge authority_wire.rs): off / shadow = the TypeScript path below; see authority-rust.ts.
     const viaRust = await rustAuthorityRequest({
       hostId: this.options.hostIdentity.hostId, disposed: this.disposed, options: this.options, hasGoalControl: !!this.goalControl,
-      agentMail: this.agentMail as never, hubMarket: this.hubMarket as never, cloudAgentActions: this.cloudAgentActions as never, workspaceV2: () => this.workspaceV2() as never, buildV2: this.buildV2 as never, projectFilePreviews: this.projectFilePreviews as never, phoneTools: this.phoneTools as never, attachmentUploads: this.attachmentUploads as never, deviceConnectionIds: this.deviceConnectionIds, emit: (event) => this.emit(event as never),
+      agentMail: this.agentMail as never, hubMarket: this.hubMarket as never, cloudAgentActions: this.cloudAgentActions as never, workspaceV2: () => this.workspaceV2() as never, buildV2: this.buildV2 as never, projectFilePreviews: this.projectFilePreviews as never, phoneTools: this.phoneTools as never, attachmentUploads: this.attachmentUploads as never, legacyVideoTransfers: () => this.legacyVideoTransfers(), buildRunHost: { buildActiveRunId: (d) => this.buildActiveRunId(d), buildRunView: (r, d) => this.buildRunView(r, d), cancelBuildRun: (r, d) => this.cancelBuildRun(r, d) }, hasLegacyVideoTransfers: !!this.legacyChatVideoTransfers, projectSnapshot: (full) => this.projectSnapshot(full), deviceConnectionIds: this.deviceConnectionIds, emit: (event) => this.emit(event as never),
       scheduleSnapshotUpdated: (id) => this.scheduleSnapshotUpdated(id), verdicts: this.mailAccountVerdicts,
     }, request, context);
     if (viaRust.handled) return viaRust.value as MobileBridgeJsonValue;
@@ -3669,25 +3669,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       case "legacy.video.chunk":
       case "legacy.video.close": {
         const principal={deviceId:context.deviceId,connectionId:context.connectionId};
-        const assertCurrent=(subject:{deviceId:string;connectionId:string}):void=>{
-          this.assertAvailable();
-          if(!this.deviceConnectionIds.get(subject.deviceId)?.has(subject.connectionId) || this.options.mailAccountGuard?.(subject.deviceId)!=='ok')throw new Error('legacy_video_unavailable');
-        };
-        const transfers=this.legacyChatVideoTransfers ??= new LegacyChatVideoTransfers(()=>getDb(),assertCurrent,Date.now,(scope,chatId,messageId)=>{
-          const {readOneDispatchResultPage}=require('../one/dispatch-presentation') as typeof import('../one/dispatch-presentation');
-          const result=readOneDispatchResultPage({...scope,chatId,messageId,offset:0});
-          if(!result.available || result.messageId!==messageId)throw new Error('legacy_video_unavailable');
-        },captureMobileFileOwner,chatId=>(require('../fs/access') as typeof import('../fs/access')).chatAssetRoots(chatId),
-        // chat.file.open admits a path exactly as the desktop chat does for a local file link: fs/access, scope chat-assets.
-        (absPath,chatId)=>(require('../fs/access') as typeof import('../fs/access')).resolveFsReadPath(absPath,{kind:'chat-assets',chatId}),
-        // The text a phone sees for a stored row: a teammate result row shows its result (the projector numbers tokens in it).
-        (chatId,text,noticeJson,role)=>{
-          let notice:unknown;try{notice=noticeJson?JSON.parse(noticeJson):undefined}catch{notice=undefined}
-          const {normalizeChatHostNotice}=require('../../shared/chat-host-notice') as typeof import('../../shared/chat-host-notice');
-          const {createOneDispatchNoticeProjector}=require('../one/dispatch-presentation') as typeof import('../one/dispatch-presentation');
-          const projected=createOneDispatchNoticeProjector(chatId)(normalizeChatHostNotice(role,notice));
-          return chatFileSourceText(text,projected);
-        });
+        const transfers=this.legacyVideoTransfers();
         if(request.method.startsWith('chat.file.')){
           // Typed causes (shared/mobile-bridge-refusal.ts): the phone reads the code, never the sentence.
           const typed=(error:unknown):never=>{
@@ -5201,31 +5183,16 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       }
       case "build.active": {
         noParams(request);
-        const current = [...this.buildRuns.entries()]
-          .filter(([, run]) => run.deviceId === context.deviceId && !run.controller.signal.aborted
-            && (run.active || run.status === "awaiting-input"))
-          .sort(([, a], [, b]) => b.startedAt - a.startedAt)[0];
         // Identity only; status/questions use the existing bounded status API.
-        return asJsonValue({ runId: current?.[0] ?? null }, request.method);
+        return asJsonValue({ runId: this.buildActiveRunId(context.deviceId) }, request.method);
       }
       case "build.cancel": {
         const params = guardedParams(request, ["runId"]);
         const runId = requiredIdentifier(params, "runId", RUN_ID_RE);
-        const run = this.buildRunForDevice(runId, context.deviceId);
+        const stopped = this.cancelBuildRun(runId, context.deviceId);
         // The builder lives in this process. A run it does not hold is over (Desktop restarted); cancelling it succeeds.
-        if (!run) return asJsonValue({ runId, stopRequested: true, alreadyTerminal: true }, request.method);
-        const alreadyTerminal = run.status === "done" || run.status === "failed";
-        // Abort even when the runner is cleaning up after a terminal event.
-        run.controller.abort();
-        if (!alreadyTerminal) {
-          run.status = "failed";
-          run.summary = run.locale === "ko" ? "빌드 중지를 요청했습니다." : "Build stop requested.";
-          run.questions = [];
-          run.questionSetId = null;
-          run.refusal = null;
-          this.emitBuildEvent({ runId, kind: "error", status: "failed", text: run.summary });
-        }
-        return asJsonValue({ runId, stopRequested: true, alreadyTerminal }, request.method);
+        if (!stopped) return asJsonValue({ runId, stopRequested: true, alreadyTerminal: true }, request.method);
+        return asJsonValue({ runId, stopRequested: true, alreadyTerminal: stopped.alreadyTerminal }, request.method);
       }
       case "build.answer": {
         const params = guardedParams(request, ["runId", "questionSetId", "answers", "idempotencyKey", "questionSetRevision"]);
@@ -5309,7 +5276,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       case "build.status": {
         const params = guardedParams(request, ["runId", "questionSetRevision"]);
         const runId = requiredIdentifier(params, "runId", RUN_ID_RE);
-        const run = this.buildRunForDevice(runId, context.deviceId);
+        const run = this.buildRunView(runId, context.deviceId);
         // A restart ends every in-flight build; report the fact so the phone leaves "running".
         if (!run) {
           return asJsonValue({
@@ -6033,6 +6000,39 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     });
   }
 
+  /** build.active: the newest live (or question-waiting) run of this device that was not aborted; null when none. A host method of the Rust request driver. */
+  buildActiveRunId(deviceId: string): string | null {
+    const current = [...this.buildRuns.entries()]
+      .filter(([, run]) => run.deviceId === deviceId && !run.controller.signal.aborted
+        && (run.active || run.status === "awaiting-input"))
+      .sort(([, a], [, b]) => b.startedAt - a.startedAt)[0];
+    return current?.[0] ?? null;
+  }
+
+  /** build.status: what the phone reads of one run of this device (undefined when this Desktop does not hold it). */
+  buildRunView(runId: string, deviceId: string): { status: InternalMobileBuildStatus; summary: string | null; questionSetId: string | null; questions: MobileBridgeBuildQuestionDto[]; refusal: MobileBridgeBuildRefusalDto | null } | undefined {
+    const run = this.buildRunForDevice(runId, deviceId);
+    return run && { status: run.status, summary: run.summary, questionSetId: run.questionSetId, questions: run.questions, refusal: run.refusal };
+  }
+
+  /** build.cancel: stop one run of this device; undefined when this Desktop does not hold it. */
+  cancelBuildRun(runId: string, deviceId: string): { alreadyTerminal: boolean } | undefined {
+    const run = this.buildRunForDevice(runId, deviceId);
+    if (!run) return undefined;
+    const alreadyTerminal = run.status === "done" || run.status === "failed";
+    // Abort even when the runner is cleaning up after a terminal event.
+    run.controller.abort();
+    if (!alreadyTerminal) {
+      run.status = "failed";
+      run.summary = run.locale === "ko" ? "빌드 중지를 요청했습니다." : "Build stop requested.";
+      run.questions = [];
+      run.questionSetId = null;
+      run.refusal = null;
+      this.emitBuildEvent({ runId, kind: "error", status: "failed", text: run.summary });
+    }
+    return { alreadyTerminal };
+  }
+
   private buildRunForDevice(runId: string, deviceId: string) {
     const run = this.buildRuns.get(runId);
     return run?.deviceId === deviceId ? run : undefined;
@@ -6448,6 +6448,29 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       // in-process trigger manager is not running, but surface the diagnostic.
       this.onError(errorOf(error));
     }
+  }
+
+  /** The one legacy transfers object of this authority, built on first use (the Rust request driver reaches the same object through this call). */
+  legacyVideoTransfers(): LegacyChatVideoTransfers {
+      const assertCurrent=(subject:{deviceId:string;connectionId:string}):void=>{
+        this.assertAvailable();
+        if(!this.deviceConnectionIds.get(subject.deviceId)?.has(subject.connectionId) || this.options.mailAccountGuard?.(subject.deviceId)!=='ok')throw new Error('legacy_video_unavailable');
+      };
+      return this.legacyChatVideoTransfers ??= new LegacyChatVideoTransfers(()=>getDb(),assertCurrent,Date.now,(scope,chatId,messageId)=>{
+        const {readOneDispatchResultPage}=require('../one/dispatch-presentation') as typeof import('../one/dispatch-presentation');
+        const result=readOneDispatchResultPage({...scope,chatId,messageId,offset:0});
+        if(!result.available || result.messageId!==messageId)throw new Error('legacy_video_unavailable');
+      },captureMobileFileOwner,chatId=>(require('../fs/access') as typeof import('../fs/access')).chatAssetRoots(chatId),
+      // chat.file.open admits a path exactly as the desktop chat does for a local file link: fs/access, scope chat-assets.
+      (absPath,chatId)=>(require('../fs/access') as typeof import('../fs/access')).resolveFsReadPath(absPath,{kind:'chat-assets',chatId}),
+      // The text a phone sees for a stored row: a teammate result row shows its result (the projector numbers tokens in it).
+      (chatId,text,noticeJson,role)=>{
+        let notice:unknown;try{notice=noticeJson?JSON.parse(noticeJson):undefined}catch{notice=undefined}
+        const {normalizeChatHostNotice}=require('../../shared/chat-host-notice') as typeof import('../../shared/chat-host-notice');
+        const {createOneDispatchNoticeProjector}=require('../one/dispatch-presentation') as typeof import('../one/dispatch-presentation');
+        const projected=createOneDispatchNoticeProjector(chatId)(normalizeChatHostNotice(role,notice));
+        return chatFileSourceText(text,projected);
+      });
   }
 
   private assertAvailable(): void {
