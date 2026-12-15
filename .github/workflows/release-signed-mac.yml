@@ -784,6 +784,7 @@ jobs:
         run: |
           app="$(find release -maxdepth 3 -name 'Agentlas.app' -type d -print -quit)"
           test -n "$app"
+          app="$(cd "$app" && pwd)"  # require() reads a relative path as a module name
           addon="$app/Contents/Resources/native/agentlas-core/agentlas-core.node"
           if [ ! -f "$addon" ]; then
             echo "::notice::This package ships without the Rust addon (TypeScript path)."
