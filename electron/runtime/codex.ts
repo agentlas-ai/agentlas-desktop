@@ -8,8 +8,7 @@ import { registerNativeApprovalChildSignal } from "./native-approval-provenance"
 import { prepareRotationHandoff } from "./handoff-facts";
 import { evaluateThreadRotation, flushBeforeRotation, internalCompactionRatio, internalSessionEnabledForChat, internalSessionStatusLine, planInternalSession, recordThreadObservation } from "./internal-session";
 import { reportModelPayload, ledgerFromCliSent, type LedgerHostTurn } from "./model-call-ledger";
-import { codexExecFallbackLedgerValue, codexExecFallbackStatus, codexExecTypedFailure, codexTurnErrorFailure,
-  codexTurnStartRefusalFailure, codexTurnStartRefusalIsBusy, isCodexContextOverflowFailure, isCodexOutputLimitFailure,
+import { codexExecFallbackLedgerValue, codexExecFallbackStatus, codexExecTypedFailure, codexTurnStartRefusalFailure, codexTurnStartRefusalIsBusy, isCodexContextOverflowFailure, isCodexOutputLimitFailure,
   type CodexExecFallback } from "./codex-turn-failure";
 import { OUTPUT_LIMIT_CONTINUATION_MAX_ROUNDS, outputLimitContinuationTurn } from "./output-limit-continuation";
 import { INDETERMINATE_PROOF, readCodexTurnProof, type CodexTurnProof } from "./codex-turn-proof";
@@ -134,7 +133,7 @@ import {
   getRuntimeToolPermissionArbiter,
   type RuntimeToolPermissionAsk,
 } from "./tool-approval";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 
 const KIND = "codex";
@@ -686,30 +685,11 @@ interface CodexUsageBaseline {
   cachedInput: number | null;
 }
 
-/**
- * 누적 카운터 한 칸에서 이번 턴 몫을 뽑는다 — 순수 함수(게이트가 직접 시험한다).
- * baseline 을 모르면 null(=usage 를 비운다). 카운터가 줄었으면 누적의 연속일 수 없으므로
- * 새 epoch의 typed proof 없이는 이번 턴으로 귀속하지 않고 null을 반환한다.
- */
-function deltaFromBaselineTs(reported: number | undefined, baseline: number | null): number | null {
-  if (reported == null || !Number.isSafeInteger(reported) || reported < 0) return null;
-  if (baseline == null || !Number.isSafeInteger(baseline) || baseline < 0) return null;
-  return reported >= baseline ? reported - baseline : null;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type deltaFromBaselineTsSig = (reported: number | undefined, baseline: number | null) => number | null;
 
-/** Native `last` is one response, not the whole tool loop. Subtract only a
- * known baseline belonging to this exact thread; missing fields stay unknown. */
-function codexObservedTurnUsageTs(
-  total: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number } | null,
-  baseline: CodexUsageBaseline,
-): ObservedTokenUsage | undefined {
-  const inputTokens = deltaFromBaseline(total?.inputTokens, baseline.input);
-  const outputTokens = deltaFromBaseline(total?.outputTokens, baseline.output);
-  const cachedInputTokens = deltaFromBaseline(total?.cachedInputTokens, baseline.cachedInput);
-  if (inputTokens === null || outputTokens === null) return undefined;
-  return { inputTokens, outputTokens,
-    ...(cachedInputTokens !== null && cachedInputTokens <= inputTokens ? { cachedInputTokens } : {}) };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexObservedTurnUsageTsSig = (total: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number } | null, baseline: CodexUsageBaseline) => ObservedTokenUsage | undefined;
 
 /** Raw counters at this settled turn boundary. Missing fields invalidate the next baseline. */
 function codexUsageCounters(run: CodexRunResult): {
@@ -752,27 +732,8 @@ function codexFailureFromEventTs(
   return null;
 }
 
-/**
- * True when a `codex exec --json` line has a protocol shape this adapter understands: thread.started with a string id,
- * turn.started/failed, turn.completed with absent-or-object usage, item.started/completed with a typed item object,
- * or a rollout-style event_msg/response_item carrying a typed payload. Wrong-shape JSON is not an event.
- */
-function codexExecEventRecognizedTs(ev: unknown): boolean {
-  if (!ev || typeof ev !== "object" || Array.isArray(ev)) return false;
-  const e = ev as { type?: unknown; thread_id?: unknown; usage?: unknown; item?: unknown; payload?: unknown };
-  const typed = (v: unknown): boolean => Boolean(v) && typeof v === "object" && !Array.isArray(v) && typeof (v as { type?: unknown }).type === "string";
-  switch (e.type) {
-    case "thread.started": return typeof e.thread_id === "string";
-    case "turn.started":
-    case "turn.failed": return true;
-    case "turn.completed": return e.usage === undefined || (Boolean(e.usage) && typeof e.usage === "object");
-    case "item.started":
-    case "item.completed": return typed(e.item);
-    case "event_msg":
-    case "response_item": return typed(e.payload);
-    default: return false;
-  }
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexExecEventRecognizedTsSig = (ev: unknown) => boolean;
 
 /**
  * `item.completed/error` is not a turn terminal. Codex also uses that item for
@@ -811,22 +772,11 @@ function resolveCodexRunFailureTs(input: {
   return input.itemFailure;
 }
 
-/**
- * app-server 의 턴 실패 표식 → RunnerFailure — 순수 함수(게이트가 픽스처 주입).
- *
- * `turn/completed` 는 `turn.status`(completed|failed|interrupted)와, 실패일 때
- * `turn.error{message, codexErrorInfo}` 를 싣는다(실측 스키마). `codexErrorInfo` 는
- * 기계 표식이므로 **문구가 아니라 그 코드로** 종류를 정한다 — 한도 소진이 "실패"로만
- * 보이던 자리를 여기서 되찾는다(exec 경로는 표식이 없어 휴리스틱에 기댔다).
- */
-function codexFailureFromTurnTs(turn: {
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexFailureFromTurnTsSig = (turn: {
   status?: string;
   error?: { message?: unknown; additionalDetails?: unknown; codexErrorInfo?: unknown } | null;
-} | null | undefined): RunnerFailure | null {
-  if (!turn || turn.status !== "failed") return null;
-  // Every CodexErrorInfo of the installed schema has a kind and a providerCode (codex-turn-failure.ts, audit A1 C8.1).
-  return codexTurnErrorFailure(turn.error);
-}
+} | null | undefined) => RunnerFailure | null;
 
 /** True when the host itself ended this exec attempt for total silence (single close-based settlement). */
 function isSilentTimeoutRun(run: { failure?: RunnerFailure }): boolean {
@@ -1564,186 +1514,26 @@ function codexMcpResultFailed(result: unknown): boolean {
   return value.isError === true || value.is_error === true;
 }
 
-function codexToolEventFromItemTs(item: any, completed: boolean): {
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexToolEventFromItemTsSig = (item: any, completed: boolean) => {
   name: string;
   args?: string;
   result?: string;
   isError: boolean;
   artifactPaths?: string[];
-} | null {
-  if (!item || typeof item !== "object") return null;
-  const cut = (s: string, max = 12000): string => (s.length > max ? `${s.slice(0, max)}…` : s);
-  const asText = (value: unknown): string | undefined => {
-    if (value == null) return undefined;
-    if (typeof value === "string") return cut(value);
-    try { return cut(JSON.stringify(value)); } catch { return cut(String(value)); }
-  };
-  const commandArtifactPaths = (): string[] => {
-    if (!completed || item.status === "failed" || item.status === "declined") return [];
-    if (typeof item.exitCode === "number" && item.exitCode !== 0) return [];
-    const cwd = typeof item.cwd === "string" && path.isAbsolute(item.cwd) ? item.cwd : null;
-    const command = typeof item.command === "string" ? item.command : "";
-    const output = typeof item.aggregatedOutput === "string" ? item.aggregatedOutput.slice(0, 64_000) : "";
-    if (!cwd || !command) return [];
-    const paths = new Set<string>();
-    if (output) {
-      for (const line of output.split(/\r?\n/u)) {
-        const match = line.match(/^(.+?\.(?:png|jpe?g|gif|webp|avif|svg)):\s*(?:PNG|JPEG|GIF|WebP|AVIF|SVG)\b.*(?:image|data)/iu);
-        const raw = match?.[1]?.trim().replace(/^['"]|['"]$/g, "");
-        if (!raw || !command.includes(raw)) continue;
-        const candidate = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(cwd, raw);
-        paths.add(candidate);
-        if (paths.size >= 8) break;
-      }
-    }
-    // A dedicated successful copy/move/redirection is structured command
-    // input, unlike a path mentioned in model prose or arbitrary stdout. Main
-    // still re-opens every candidate under the invocation folder or an exact
-    // user-requested standard output folder before One can display it.
-    const collectDestination = (value: string | undefined): void => {
-      if (!value || paths.size >= 8) return;
-      const raw = value.trim().replace(/^['"]|['"]$/g, "");
-      if (!path.isAbsolute(raw) || raw.startsWith("/dev/") || raw.startsWith("/proc/")) return;
-      if (!/\.[A-Za-z0-9]{1,10}$/u.test(raw)) return;
-      paths.add(path.normalize(raw));
-    };
-    for (const match of command.matchAll(/>{1,2}\s*("[^"]+"|'[^']+'|\S+)/gu)) collectDestination(match[1]);
-    for (const match of command.matchAll(/\btee\s+(?:-a\s+)?("[^"]+"|'[^']+'|\S+)/gu)) collectDestination(match[1]);
-    for (const match of command.matchAll(/\b(?:cp|mv)\s+(?:-\S+\s+)*(?:"[^"]+"|'[^']+'|\S+)\s+("[^"]+"|'[^']+'|\S+)/gu)) {
-      collectDestination(match[1]);
-    }
-    for (const match of command.matchAll(/--filename(?:=|\s+)("[^"]+"|'[^']+'|\S+)/gu)) {
-      const raw = match[1]?.trim().replace(/^["']|["']$/g, "");
-      if (!raw) continue;
-      collectDestination(path.isAbsolute(raw) ? raw : path.resolve(cwd, raw));
-    }
-    return [...paths];
-  };
-  switch (item.type) {
-    case "imageView":
-    case "ImageView":
-    case "image_view":
-      return { name: "view_image", args: asText({ path: item.path }), result: completed ? "completed" : undefined,
-        isError: completed && (item.status === "failed" || item.error != null) };
-    case "commandExecution": {
-      const failed = item.status === "failed" || item.status === "declined"
-        || (typeof item.exitCode === "number" && item.exitCode !== 0);
-      const artifactPaths = failed ? [] : commandArtifactPaths();
-      const browserUrl = typeof item.command === "string"
-        ? item.command.match(/(?:playwright_cli\.sh|\$PWCLI|\$\{PWCLI\})[^\n]*?\bopen\s+(https?:\/\/[^\s'";]+)/iu)?.[1]
-        : undefined;
-      return {
-        name: browserUrl ? "browser_navigate" : "bash",
-        args: browserUrl ? asText({ url: browserUrl }) : asText({ command: item.command, cwd: item.cwd }),
-        result: completed
-          ? (asText(item.aggregatedOutput) !== undefined
-            ? `${asText(item.aggregatedOutput)}${typeof item.exitCode === "number" && item.exitCode !== 0 ? `\n[exited with code ${item.exitCode}]` : ""}`
-            : (typeof item.exitCode === "number" ? `exit ${item.exitCode}` : String(item.status ?? "completed")))
-          : undefined,
-        isError: completed && failed,
-        ...(artifactPaths.length > 0 ? { artifactPaths } : {}),
-      };
-    }
-    case "fileChange": {
-      const changes: any[] = Array.isArray(item.changes) ? item.changes : [];
-      const paths = changes.map((c) => String(c?.path ?? "")).filter((p) => p && path.isAbsolute(p));
-      return {
-        name: "apply_patch",
-        args: asText({ changes: changes.map((c) => ({ path: c?.path, kind: c?.kind })) }),
-        result: completed ? asText({ status: item.status, changes: paths }) : undefined,
-        isError: completed && (item.status === "failed" || item.status === "declined"),
-        // 호스트가 구조화해 준 변경 경로만 산출물 레일로 — 모델 산문에서 뽑지 않는다.
-        ...(completed && paths.length > 0 ? { artifactPaths: paths } : {}),
-      };
-    }
-    case "mcpToolCall":
-      return {
-        name: item.server ? `${item.server}.${item.tool}` : String(item.tool ?? "mcp"),
-        args: asText(item.arguments),
-        result: completed ? (asText(item.error) ?? asText(item.result) ?? String(item.status ?? "completed")) : undefined,
-        isError: completed && (item.status === "failed" || item.error != null || codexMcpResultFailed(item.result)),
-      };
-    case "dynamicToolCall":
-      {
-        const contentItems = Array.isArray(item.contentItems) ? item.contentItems : [];
-        const summary = contentItems.map((content: any) => {
-          if (content?.type === "inputText") return { type: "inputText", text: asText(content.text) ?? "" };
-          if (content?.type === "inputImage") return { type: "inputImage", imageAvailable: typeof content.imageUrl === "string" };
-          if (content?.type === "inputAudio") return { type: "inputAudio", audioAvailable: typeof content.audioUrl === "string" };
-          return { type: "unknown" };
-        });
-      return {
-        name: String(item.tool ?? "tool"),
-        args: asText(item.arguments),
-        // Never put a base64 media URL in the event ledger. Main binds the
-        // verified artifact path separately and the renderer receives only an
-        // opaque preview capability.
-        result: completed ? (asText(summary) ?? String(item.status ?? "completed")) : undefined,
-        isError: completed && (item.status === "failed" || item.success === false),
-      };
-      }
-    case "imageGeneration":
-    case "image_generation": {
-      // Never echo `result` — it is the image itself (base64). The host copies
-      // the bytes into the working folder and reports only that path.
-      const failed = item.status === "failed" || item.failure != null;
-      return {
-        name: "image_gen",
-        args: asText({ prompt: typeof item.revisedPrompt === "string" ? item.revisedPrompt.slice(0, 1200) : undefined }),
-        result: completed ? (failed ? asText({ status: item.status ?? "failed", failure: item.failure ?? null }) : "completed") : undefined,
-        isError: completed && failed,
-      };
-    }
-    case "webSearch": {
-      // The app-server item names what the search saw: `results` (opaque JSON, kept as the protocol hands it) and an `action`
-      // (openPage / findInPage {url}). Keep them in the result so the host's web-source reader (shared/web-search/web-sources.ts)
-      // sees the same pages the answer rests on; a bare item still reads "completed" for old readers.
-      // Opaque JSON from the protocol: keep each entry's short string fields only, so the text stays whole JSON under the 12k cut.
-      const rawResults: unknown[] = Array.isArray(item.results)
-        ? item.results.slice(0, 40).map((entry: unknown) => entry && typeof entry === "object" && !Array.isArray(entry)
-          ? Object.fromEntries(Object.entries(entry as Record<string, unknown>).filter(([, value]) => typeof value === "string").map(([key, value]) => [key, (value as string).slice(0, 300)]))
-          : entry)
-        : [];
-      const action = item.action && typeof item.action === "object" ? item.action : undefined;
-      const hasEvidence = rawResults.length > 0 || (action && (action.type === "openPage" || action.type === "findInPage") && typeof action.url === "string");
-      return {
-        name: "web_search",
-        args: asText(item.query ?? item.action),
-        result: completed
-          ? (hasEvidence
-            ? asText({ query: typeof item.query === "string" ? item.query : undefined, ...(action ? { action } : {}), results: Array.isArray(item.results) ? rawResults : undefined })
-            : "completed")
-          : undefined,
-        isError: false,
-      };
-    }
-    default:
-      return null;
-  }
-}
+} | null;
 
-/** Native protocol types, not display-name allowlists. New item types leave coverage open. */
-function codexNativeItemEffectCoverageTs(item: any): boolean {
-  if (!item || typeof item.type !== "string") return false;
-  if (["reasoning", "Reasoning", "agentMessage", "AgentMessage", "agent_message", "userMessage", "UserMessage", "plan", "contextCompaction", "error"].includes(item.type)) return true;
-  return Boolean(codexNativeOperationalItemId(item)) && (codexToolEventFromItem(item, false) !== null
-    || ["command_execution", "mcp_tool_call", "function_call", "file_change", "web_search"].includes(item.type));
-}
-function codexNativeOperationalItemIdTs(item: any): string | undefined {
-  if (!item || ["reasoning", "Reasoning", "agentMessage", "AgentMessage", "agent_message", "userMessage", "UserMessage", "plan", "contextCompaction", "error"].includes(item.type)) return undefined;
-  return typeof item.id === "string" && item.id.trim() ? item.id : undefined;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexNativeItemEffectCoverageTsSig = (item: any) => boolean;
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexNativeOperationalItemIdTsSig = (item: any) => string | undefined;
 export function codexNativeOperationProgressCovered(params: any, threadId: string | null | undefined, turnId: string, operationStarted: (id: string) => boolean): boolean {
   return typeof params?.threadId === "string" && params.threadId === threadId
     && typeof params?.turnId === "string" && params.turnId === turnId && Boolean(turnId)
     && typeof params?.itemId === "string" && Boolean(params.itemId) && operationStarted(params.itemId);
 }
-function codexNativeItemMayOutliveTurnTs(item: any): boolean {
-  if (!item || !["commandExecution", "command_execution"].includes(item.type)) return false;
-  return item.background === true || item.sessionId != null || item.terminalSessionId != null
-    || item.status === "inProgress" || item.status === "in_progress"
-    || (typeof item.command === "string" && /(^|[^&])&([^&]|$)/.test(item.command));
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexNativeItemMayOutliveTurnTsSig = (item: any) => boolean;
 
 /**
  * Native turns and child threads that earlier runner turns of one resident app-server owned (flow audit 2026-10-18 AD-10).
@@ -1761,14 +1551,8 @@ function rememberCodexOwnership(set: Set<string>, id: string): void {
   set.add(id);
   while (set.size > CODEX_PRIOR_OWNERSHIP_LIMIT) set.delete(set.values().next().value!);
 }
-/** Child thread ids an item names: codex 0.163 collabAgentToolCall.receiverThreadIds (spawn: the new agent) and subAgentActivity.agentThreadId. */
-function codexChildThreadIdsTs(item: any): string[] {
-  if (!item || typeof item !== "object") return [];
-  const valid = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 256;
-  if (item.type === "collabAgentToolCall" && Array.isArray(item.receiverThreadIds)) return item.receiverThreadIds.filter(valid).slice(0, 64);
-  if (item.type === "subAgentActivity" && valid(item.agentThreadId)) return [item.agentThreadId];
-  return [];
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type codexChildThreadIdsTsSig = (item: any) => string[];
 /**
  * A frame an earlier runner turn on this reused process owns: on this turn's thread, a turn id an earlier runner turn
  * owned; on another thread, a child (or former) thread an earlier turn owned that this turn has not itself addressed.
@@ -2209,14 +1993,6 @@ async function runCodexResidentTurn(input: {
     broken = true;
     settleTurn?.("completed");
   };
-
-
-
-
-
-
-
-
 
   const fromOtherThread = (params: any): boolean =>
     typeof params?.threadId === "string" && typeof session.threadId === "string" && session.threadId !== ""
@@ -4297,36 +4073,36 @@ export function codexInlineCapturePaths(toolName: string, output: unknown): stri
 }
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
-export function deltaFromBaseline(...args: Parameters<typeof deltaFromBaselineTs>): ReturnType<typeof deltaFromBaselineTs> {
-  return rustCall("runtime", "runtime.codex.delta", () => deltaFromBaselineTs(...args), (core) => runtimeRust(core, "codex.delta", args));
+export function deltaFromBaseline(...args: Parameters<deltaFromBaselineTsSig>): ReturnType<deltaFromBaselineTsSig> {
+  return rustRequired("runtime", "runtime.codex.delta", (core) => runtimeRust(core, "codex.delta", args));
 }
-export function codexObservedTurnUsage(...args: Parameters<typeof codexObservedTurnUsageTs>): ReturnType<typeof codexObservedTurnUsageTs> {
-  return rustCall("runtime", "runtime.codex.usage", () => codexObservedTurnUsageTs(...args), (core) => runtimeRust(core, "codex.usage", args));
+export function codexObservedTurnUsage(...args: Parameters<codexObservedTurnUsageTsSig>): ReturnType<codexObservedTurnUsageTsSig> {
+  return rustRequired("runtime", "runtime.codex.usage", (core) => runtimeRust(core, "codex.usage", args));
 }
 export function codexFailureFromEvent(...args: Parameters<typeof codexFailureFromEventTs>): ReturnType<typeof codexFailureFromEventTs> {
   return rustCall("runtime", "runtime.codex.failure_event", () => codexFailureFromEventTs(...args), (core) => runtimeRust(core, "codex.failure_event", args));
 }
-export function codexExecEventRecognized(...args: Parameters<typeof codexExecEventRecognizedTs>): ReturnType<typeof codexExecEventRecognizedTs> {
-  return rustCall("runtime", "runtime.codex.recognized", () => codexExecEventRecognizedTs(...args), (core) => runtimeRust(core, "codex.recognized", args));
+export function codexExecEventRecognized(...args: Parameters<codexExecEventRecognizedTsSig>): ReturnType<codexExecEventRecognizedTsSig> {
+  return rustRequired("runtime", "runtime.codex.recognized", (core) => runtimeRust(core, "codex.recognized", args));
 }
 export function resolveCodexRunFailure(...args: Parameters<typeof resolveCodexRunFailureTs>): ReturnType<typeof resolveCodexRunFailureTs> {
   return rustCall("runtime", "runtime.codex.resolve", () => resolveCodexRunFailureTs(...args), (core) => runtimeRust(core, "codex.resolve", args));
 }
-export function codexFailureFromTurn(...args: Parameters<typeof codexFailureFromTurnTs>): ReturnType<typeof codexFailureFromTurnTs> {
-  return rustCall("runtime", "runtime.codex.from_turn", () => codexFailureFromTurnTs(...args), (core) => runtimeRust(core, "codex.from_turn", args));
+export function codexFailureFromTurn(...args: Parameters<codexFailureFromTurnTsSig>): ReturnType<codexFailureFromTurnTsSig> {
+  return rustRequired("runtime", "runtime.codex.from_turn", (core) => runtimeRust(core, "codex.from_turn", args));
 }
-export function codexToolEventFromItem(...args: Parameters<typeof codexToolEventFromItemTs>): ReturnType<typeof codexToolEventFromItemTs> {
-  return rustCall("runtime", "runtime.codex.tool_event", () => codexToolEventFromItemTs(...args), (core) => runtimeRust(core, "codex.tool_event", args));
+export function codexToolEventFromItem(...args: Parameters<codexToolEventFromItemTsSig>): ReturnType<codexToolEventFromItemTsSig> {
+  return rustRequired("runtime", "runtime.codex.tool_event", (core) => runtimeRust(core, "codex.tool_event", args));
 }
-export function codexNativeItemEffectCoverage(...args: Parameters<typeof codexNativeItemEffectCoverageTs>): ReturnType<typeof codexNativeItemEffectCoverageTs> {
-  return rustCall("runtime", "runtime.codex.coverage", () => codexNativeItemEffectCoverageTs(...args), (core) => runtimeRust(core, "codex.coverage", args));
+export function codexNativeItemEffectCoverage(...args: Parameters<codexNativeItemEffectCoverageTsSig>): ReturnType<codexNativeItemEffectCoverageTsSig> {
+  return rustRequired("runtime", "runtime.codex.coverage", (core) => runtimeRust(core, "codex.coverage", args));
 }
-export function codexNativeOperationalItemId(...args: Parameters<typeof codexNativeOperationalItemIdTs>): ReturnType<typeof codexNativeOperationalItemIdTs> {
-  return rustCall("runtime", "runtime.codex.op_id", () => codexNativeOperationalItemIdTs(...args), (core) => runtimeRust(core, "codex.op_id", args));
+export function codexNativeOperationalItemId(...args: Parameters<codexNativeOperationalItemIdTsSig>): ReturnType<codexNativeOperationalItemIdTsSig> {
+  return rustRequired("runtime", "runtime.codex.op_id", (core) => runtimeRust(core, "codex.op_id", args));
 }
-export function codexNativeItemMayOutliveTurn(...args: Parameters<typeof codexNativeItemMayOutliveTurnTs>): ReturnType<typeof codexNativeItemMayOutliveTurnTs> {
-  return rustCall("runtime", "runtime.codex.outlive", () => codexNativeItemMayOutliveTurnTs(...args), (core) => runtimeRust(core, "codex.outlive", args));
+export function codexNativeItemMayOutliveTurn(...args: Parameters<codexNativeItemMayOutliveTurnTsSig>): ReturnType<codexNativeItemMayOutliveTurnTsSig> {
+  return rustRequired("runtime", "runtime.codex.outlive", (core) => runtimeRust(core, "codex.outlive", args));
 }
-export function codexChildThreadIds(...args: Parameters<typeof codexChildThreadIdsTs>): ReturnType<typeof codexChildThreadIdsTs> {
-  return rustCall("runtime", "runtime.codex.children", () => codexChildThreadIdsTs(...args), (core) => runtimeRust(core, "codex.children", args));
+export function codexChildThreadIds(...args: Parameters<codexChildThreadIdsTsSig>): ReturnType<codexChildThreadIdsTsSig> {
+  return rustRequired("runtime", "runtime.codex.children", (core) => runtimeRust(core, "codex.children", args));
 }

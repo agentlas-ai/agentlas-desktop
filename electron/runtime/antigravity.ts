@@ -1,4 +1,4 @@
-import { RUNTIME_OVERLOADED_CODE, RUNTIME_SERVER_ERROR_CODE, serverFailureCodeForStatus } from "./provider-overload";
+
 import { memoryDeathCause } from "./child-death";
 import { copyGeneratedImageIntoWorkspace } from "../multimodal/workspace-image-copy";
 import { beginAdapterEffectRun } from "../invocation/adapter-effect-context";
@@ -109,7 +109,7 @@ import {
   type AntigravityResidentSession,
   type AcpSessionLease,
 } from "./antigravity-session";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 
 // Picks the Korean or English human-readable string for the current UI locale.
@@ -651,7 +651,6 @@ export function buildAntigravitySpawnArgs(
     ...(inputFormat ? [] : ["--prompt", prompt]),
   ];
 }
-
 
 /** Metadata is only a freshness preflight; Main still owns scope and byte sealing. */
 export function freshAgyArtifactPaths(paths: readonly string[], invocationStartedAtMs: number): string[] {
@@ -1255,19 +1254,8 @@ function antigravityWindowsPromptFailure(
       : "The Antigravity CLI process was not started because this request exceeds the Windows command boundary and cannot run with its current content and permissions." };
 }
 
-
-/**
- * agy 의 구조화된 provider code를 실패 종류로 옮긴다 — **순수 함수**.
- * `result.error`는 사용자가 읽을 사유로만 보존하며 분류 근거로 쓰지 않는다.
- */
-const AGY_MACHINE_CODE_RE = /^(?:[A-Z][A-Z0-9_.:-]{0,63}|[1-9][0-9]{2})$/u;
-
-/** Preserve only bounded provider-owned codes; never promote an error sentence into a code. */
-function normalizeAntigravityFailureCodeTs(value: unknown): string | undefined {
-  if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const code = String(value).trim().toUpperCase();
-  return AGY_MACHINE_CODE_RE.test(code) ? code : undefined;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type normalizeAntigravityFailureCodeTsSig = (value: unknown) => string | undefined;
 
 /** Keep an ISO or compact relative retry hint only when it arrived in its own provider field. */
 function normalizeAntigravityRetryAfterTs(value: unknown): string | undefined {
@@ -1363,51 +1351,11 @@ function antigravityErrorStatusLineTs(stderr: string): string | undefined {
   return parts.length > 0 ? `[agy-error] ${parts.join(" ")}` : undefined;
 }
 
-/** Classify only exact machine codes. A provider error field without one remains refused. */
-function antigravityFailureKindTs(_error: string, providerCode?: string): RunnerFailureKind {
-  switch (normalizeAntigravityFailureCode(providerCode)) {
-    case "500":
-    case "502":
-    case "503":
-    case "504":
-    case "UNAVAILABLE":
-    case "INTERNAL":
-      return "unavailable";
-    case "429":
-    case "RESOURCE_EXHAUSTED":
-    case "QUOTA_EXCEEDED":
-    case "RATE_LIMITED":
-    case "RATE_LIMIT_EXCEEDED":
-      return "quota";
-    case "401":
-    case "UNAUTHENTICATED":
-    case "AUTHENTICATION_REQUIRED":
-    case "INVALID_CREDENTIALS":
-      return "auth";
-    case "408":
-    case "DEADLINE_EXCEEDED":
-    case "TIMEOUT":
-    case "TIMED_OUT":
-      return "timeout";
-    case "UNIMPLEMENTED":
-    case "UNSUPPORTED_CLIENT":
-      return "unsupported";
-    default:
-      return "refused";
-  }
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type antigravityFailureKindTsSig = (_error: string, providerCode?: string) => RunnerFailureKind;
 
-/**
- * The provider code a runner failure carries: a server failure (5xx, UNAVAILABLE, INTERNAL) is told with the shared codes every
- * runner uses (provider-overload.ts), so the same outage gets the same short continuation on every runtime
- * (shared/transient-provider-failure.ts). Any other code is carried as the provider sent it.
- */
-function antigravityProviderCodeTs(code: string | undefined): string | undefined {
-  const normalized = normalizeAntigravityFailureCode(code);
-  if (normalized === "UNAVAILABLE") return RUNTIME_OVERLOADED_CODE;
-  if (normalized === "INTERNAL") return RUNTIME_SERVER_ERROR_CODE;
-  return normalized && /^5\d\d$/.test(normalized) ? serverFailureCodeForStatus(Number(normalized)) ?? code : code;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type antigravityProviderCodeTsSig = (code: string | undefined) => string | undefined;
 
 /** A terminal ERROR is a failure even when the provider omitted its reason. */
 function antigravityResultFailureTs(state: {
@@ -3728,8 +3676,8 @@ export const runAntigravity: Runner = async (
 });
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
-export function normalizeAntigravityFailureCode(...args: Parameters<typeof normalizeAntigravityFailureCodeTs>): ReturnType<typeof normalizeAntigravityFailureCodeTs> {
-  return rustCall("runtime", "runtime.agy.code", () => normalizeAntigravityFailureCodeTs(...args), (core) => runtimeRust(core, "agy.code", args));
+export function normalizeAntigravityFailureCode(...args: Parameters<normalizeAntigravityFailureCodeTsSig>): ReturnType<normalizeAntigravityFailureCodeTsSig> {
+  return rustRequired("runtime", "runtime.agy.code", (core) => runtimeRust(core, "agy.code", args));
 }
 /** The Rust date reader takes one local offset: it is exact only where the zone has no daylight-saving change (the TypeScript path answers elsewhere). */
 function localOffsetIsFixed(): boolean {
@@ -3745,11 +3693,11 @@ export function readAntigravityErrorLine(...args: Parameters<typeof readAntigrav
 export function antigravityErrorStatusLine(...args: Parameters<typeof antigravityErrorStatusLineTs>): ReturnType<typeof antigravityErrorStatusLineTs> {
   return rustCall("runtime", "runtime.agy.status_line", () => antigravityErrorStatusLineTs(...args), (core) => runtimeRust(core, "agy.status_line", args));
 }
-export function antigravityFailureKind(...args: Parameters<typeof antigravityFailureKindTs>): ReturnType<typeof antigravityFailureKindTs> {
-  return rustCall("runtime", "runtime.agy.kind", () => antigravityFailureKindTs(...args), (core) => runtimeRust(core, "agy.kind", args));
+export function antigravityFailureKind(...args: Parameters<antigravityFailureKindTsSig>): ReturnType<antigravityFailureKindTsSig> {
+  return rustRequired("runtime", "runtime.agy.kind", (core) => runtimeRust(core, "agy.kind", args));
 }
-export function antigravityProviderCode(...args: Parameters<typeof antigravityProviderCodeTs>): ReturnType<typeof antigravityProviderCodeTs> {
-  return rustCall("runtime", "runtime.agy.provider_code", () => antigravityProviderCodeTs(...args), (core) => runtimeRust(core, "agy.provider_code", args));
+export function antigravityProviderCode(...args: Parameters<antigravityProviderCodeTsSig>): ReturnType<antigravityProviderCodeTsSig> {
+  return rustRequired("runtime", "runtime.agy.provider_code", (core) => runtimeRust(core, "agy.provider_code", args));
 }
 export function antigravityResultFailure(...args: Parameters<typeof antigravityResultFailureTs>): ReturnType<typeof antigravityResultFailureTs> {
   return rustCall("runtime", "runtime.agy.result_failure", () => antigravityResultFailureTs(...args), (core) => runtimeRust(core, "agy.result_failure", args));

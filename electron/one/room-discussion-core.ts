@@ -197,9 +197,6 @@ export function invitesDiscussionTs(text: string, members: readonly RoomMember[]
 
 // ── Markers the speaker may leave in its answer ─────────────────────────────
 
-const MARKER = /^\s*\[\[(reply|comment):#(\d{1,9})\]\]\s*/iu;
-const PASS = /^\s*\[\[pass\]\]\s*$/iu;
-
 export function stripMarkersTs(text: string): string {
   return text.replace(/\[\[(?:reply|comment):#\d{1,9}\]\]\s*/giu, "").replace(/\[\[pass\]\]/giu, "").trim();
 }
@@ -209,44 +206,8 @@ export type ParsedSpeakerOutput =
   | { kind: "empty" }
   | { kind: TurnMode; text: string; replyTo: string | null };
 
-function clipToSentences(text: string, maxSentences: number, maxChars: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  const sentences = flat.match(/[^.!?。！？]+[.!?。！？]+["')\]]*|[^.!?。！？]+$/gu) ?? [flat];
-  let out = sentences.slice(0, maxSentences).map((sentence) => sentence.trim()).join(" ").trim();
-  if (out.length > maxChars) out = `${out.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
-  return out;
-}
-
-/**
- * Reads a finished speaker answer. `[[pass]]` means nothing to add. A leading `[[reply:#n]]` / `[[comment:#n]]`
- * names the earlier post being answered; it counts only when #n is a post the speaker could see (<= snapshot).
- * A comment is clipped to the cheap shape (two sentences).
- */
-export function parseSpeakerOutputTs(
-  raw: string | null | undefined,
-  mode: TurnMode,
-  plannedReplyTo: string | null,
-  visible: ReadonlyMap<number, string>,
-): ParsedSpeakerOutput {
-  let text = (raw ?? "").trim();
-  if (!text) return { kind: "empty" };
-  if (PASS.test(text)) return { kind: "pass" };
-  let kind: TurnMode = mode;
-  let replyTo = plannedReplyTo;
-  const marker = MARKER.exec(text);
-  if (marker) {
-    text = text.slice(marker[0].length).trim();
-    const target = visible.get(Number(marker[2]));
-    if (target) {
-      replyTo = target;
-      if (marker[1]!.toLowerCase() === "comment") kind = "comment";
-    }
-  }
-  text = text.replace(/\[\[(?:reply|comment):#\d{1,9}\]\]\s*/giu, "").replace(/\[\[pass\]\]/giu, "").trim();
-  if (!text) return { kind: "empty" };
-  if (kind === "comment") text = clipToSentences(text, ROOM_DISCUSSION_DEFAULTS.commentMaxSentences, ROOM_DISCUSSION_DEFAULTS.commentMaxChars);
-  return { kind, text, replyTo };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type parseSpeakerOutputTsSig = (raw: string | null | undefined, mode: TurnMode, plannedReplyTo: string | null, visible: ReadonlyMap<number, string>) => ParsedSpeakerOutput;
 
 // ── Moderator: who speaks ───────────────────────────────────────────────────
 
@@ -1043,7 +1004,7 @@ export class RoomDiscussionEngine {
 }
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function asksQuestion(...args: Parameters<typeof asksQuestionTs>): ReturnType<typeof asksQuestionTs> {
   return rustCall("one", "one.room-discussion-core.asksQuestion", () => asksQuestionTs(...args), (core) => oneRust<ReturnType<typeof asksQuestionTs>>(core, "room_asks", { text: args[0] }));
@@ -1057,8 +1018,8 @@ export function invitesDiscussion(...args: Parameters<typeof invitesDiscussionTs
 export function stripMarkers(...args: Parameters<typeof stripMarkersTs>): ReturnType<typeof stripMarkersTs> {
   return rustCall("one", "one.room-discussion-core.stripMarkers", () => stripMarkersTs(...args), (core) => oneRust<ReturnType<typeof stripMarkersTs>>(core, "room_strip", { text: args[0] }));
 }
-export function parseSpeakerOutput(...args: Parameters<typeof parseSpeakerOutputTs>): ReturnType<typeof parseSpeakerOutputTs> {
-  return rustCall("one", "one.room-discussion-core.parseSpeakerOutput", () => parseSpeakerOutputTs(...args), (core) => oneRust<ReturnType<typeof parseSpeakerOutputTs>>(core, "room_parse_output", { raw: args[0], mode: args[1], plannedReplyTo: args[2], visible: [...args[3]] }));
+export function parseSpeakerOutput(...args: Parameters<parseSpeakerOutputTsSig>): ReturnType<parseSpeakerOutputTsSig> {
+  return rustRequired("one", "one.room-discussion-core.parseSpeakerOutput", (core) => oneRust<ReturnType<parseSpeakerOutputTsSig>>(core, "room_parse_output", { raw: args[0], mode: args[1], plannedReplyTo: args[2], visible: [...args[3]] }));
 }
 export function buildSpeakerPrompt(...args: Parameters<typeof buildSpeakerPromptTs>): ReturnType<typeof buildSpeakerPromptTs> {
   return rustCall("one", "one.room-discussion-core.buildSpeakerPrompt", () => buildSpeakerPromptTs(...args), (core) => oneRust<ReturnType<typeof buildSpeakerPromptTs>>(core, "room_prompt", { input: args[0] }));

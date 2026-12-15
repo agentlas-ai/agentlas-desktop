@@ -147,9 +147,8 @@ export function reconcileWaitClaim<W extends WaitEngineRecord>(input:{
     input.storage.persist(result.next);result.afterPersist?.();return result.next;
   });
 }
-export function waitObservationReadyTs(wait:{intent:{condition:string};lastObservedDigest:string},observation:{digest:string;terminal:boolean}):boolean {
-  return wait.intent.condition==="changed" ? observation.digest!==wait.lastObservedDigest : observation.terminal;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type waitObservationReadyTsSig = (wait: {intent:{condition:string};lastObservedDigest:string}, observation: {digest:string;terminal:boolean}) => boolean;
 /** The longest poll interval; a wait at this interval whose subject is unchanged stores no row per poll. */
 export const WAIT_MAX_INTERVAL_MS=300_000;
 export function nextWaitObservationAtTs(intervalMs:number,now:number):{intervalMs:number;nextCheckAt:string} {
@@ -197,10 +196,10 @@ export function effectiveWaitCheckAtTs(wait:{nextCheckAt:string|null;intervalMs?
 }
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
-export function waitObservationReady(...args: Parameters<typeof waitObservationReadyTs>): ReturnType<typeof waitObservationReadyTs> {
-  return rustCall("one", "longrun.wait-engine.waitObservationReady", () => waitObservationReadyTs(...args), (core) => longrunRust<ReturnType<typeof waitObservationReadyTs>>(core, "wait_ready", { wait: args[0], observation: args[1] }));
+export function waitObservationReady(...args: Parameters<waitObservationReadyTsSig>): ReturnType<waitObservationReadyTsSig> {
+  return rustRequired("one", "longrun.wait-engine.waitObservationReady", (core) => longrunRust<ReturnType<waitObservationReadyTsSig>>(core, "wait_ready", { wait: args[0], observation: args[1] }));
 }
 export function nextWaitObservationAt(...args: Parameters<typeof nextWaitObservationAtTs>): ReturnType<typeof nextWaitObservationAtTs> {
   return rustCall("one", "longrun.wait-engine.nextWaitObservationAt", () => nextWaitObservationAtTs(...args), (core) => longrunRust<ReturnType<typeof nextWaitObservationAtTs>>(core, "wait_next_observation_at", { intervalMs: args[0], now: args[1] }));

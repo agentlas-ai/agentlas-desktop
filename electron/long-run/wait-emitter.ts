@@ -90,15 +90,11 @@ subjects: {"kind":"artifact","artifactId":"ID"} + "changed" | {"kind":"automatio
 deadline: ISO or null. An explicit user Stop cancels the wait.` }]);
 }
 
-/**
- * Recorded planning metadata; it does not impose a second timer cutoff or request renewed approval.
- */
-export function goalDeadlineWaitClauseTs(deadlineAt: string): string {
-  return `plan.recordedDeadline: ${deadlineAt}; next observation or work cycle: {"kind":"timer","notBefore":"future ISO"} + "due"; use the requested notBefore`;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type goalDeadlineWaitClauseTsSig = (deadlineAt: string) => string;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function stripGoalWaitDisplayText(...args: Parameters<typeof stripGoalWaitDisplayTextTs>): ReturnType<typeof stripGoalWaitDisplayTextTs> {
   return rustCall("one", "longrun.wait-emitter.stripGoalWaitDisplayText", () => stripGoalWaitDisplayTextTs(...args), (core) => longrunRust<ReturnType<typeof stripGoalWaitDisplayTextTs>>(core, "wait_strip", { text: args[0] }));
@@ -109,6 +105,6 @@ export function parseGoalWaitIntent(...args: Parameters<typeof parseGoalWaitInte
 export function parseGoalWaitProposal(...args: Parameters<typeof parseGoalWaitProposalTs>): ReturnType<typeof parseGoalWaitProposalTs> {
   return rustCall("one", "longrun.wait-emitter.parseGoalWaitProposal", () => parseGoalWaitProposalTs(...args), (core) => longrunRust<ReturnType<typeof parseGoalWaitProposalTs>>(core, "wait_proposal", { value: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
 }
-export function goalDeadlineWaitClause(...args: Parameters<typeof goalDeadlineWaitClauseTs>): ReturnType<typeof goalDeadlineWaitClauseTs> {
-  return rustCall("one", "longrun.wait-emitter.goalDeadlineWaitClause", () => goalDeadlineWaitClauseTs(...args), (core) => longrunRust<ReturnType<typeof goalDeadlineWaitClauseTs>>(core, "wait_deadline_clause", { deadlineAt: args[0] }));
+export function goalDeadlineWaitClause(...args: Parameters<goalDeadlineWaitClauseTsSig>): ReturnType<goalDeadlineWaitClauseTsSig> {
+  return rustRequired("one", "longrun.wait-emitter.goalDeadlineWaitClause", (core) => longrunRust<ReturnType<goalDeadlineWaitClauseTsSig>>(core, "wait_deadline_clause", { deadlineAt: args[0] }));
 }

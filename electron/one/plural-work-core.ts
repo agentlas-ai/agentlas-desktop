@@ -135,19 +135,8 @@ export function receivedWorkTextTs(fromName: string, brief: string, carry = "", 
 /** The id of an agent a row names: the same shape the service accepts; anything else is "no agent" (the words run plain, as before). */
 export const agentIdOfTs = (v: unknown): string => typeof v === "string" && /^[A-Za-z0-9_.:@-]{1,128}$/.test(v) ? v : "";
 
-export function parseWorkRowTs(raw: unknown): WorkRow | MessageRow | null {
-  if (!isObject(raw) || typeof raw.id !== "string" || !ROW_ID.test(raw.id) || typeof raw.from !== "string") return null;
-  if (raw.kind === "work") {
-    if (typeof raw.brief !== "string" || !raw.brief.trim() || typeof raw.doneWhen !== "string") return null;
-    return { id: raw.id, kind: "work", from: raw.from, fromName: typeof raw.fromName === "string" ? raw.fromName : "", brief: raw.brief, doneWhen: raw.doneWhen, agentId: agentIdOfTs(raw.agentId), askVia: raw.askVia === "row" ? "row" : "local", serverWatch: raw.serverWatch === true, carry: typeof raw.carry === "string" ? safeProgressTextTs(raw.carry) : "" };
-  }
-  if (raw.kind === "message" && Array.isArray(raw.items)) {
-    const items = raw.items.filter((i): i is { k: string; t: string; at?: string | number; a?: string } => isObject(i) && typeof i.k === "string" && REF.test(i.k) && typeof i.t === "string" && i.t.trim() !== "")
-      .map(i => ({ k: i.k, t: i.t, ...(typeof i.at === "string" || typeof i.at === "number" ? { at: i.at } : {}), ...(agentIdOfTs(i.a) ? { a: agentIdOfTs(i.a) } : {}) }));
-    return items.length === raw.items.length && items.length > 0 ? { id: raw.id, kind: "message", from: raw.from, items, serverWatch: raw.serverWatch === true } : null;
-  }
-  return null;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type parseWorkRowTsSig = (raw: unknown) => WorkRow | MessageRow | null;
 
 /** `held[]`: the row's answers to the questions of this desktop's run. A shape that is not exact is dropped. */
 export function parseHeldTs(raw: unknown): { id: string; run: string | undefined; approvals: Array<{ qid: string; answer: AskAnswer }>; taskAllow: AskKind[] } | null {
@@ -485,7 +474,7 @@ export function createPluralWorkReceiver(ports: PluralWorkPorts) {
 export type PluralWorkReceiver = ReturnType<typeof createPluralWorkReceiver>;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function commandOf(...args: Parameters<typeof commandOfTs>): ReturnType<typeof commandOfTs> {
   return rustCall("one", "one.plural-work-core.commandOf", () => commandOfTs(...args), (core) => oneRust<ReturnType<typeof commandOfTs>>(core, "pl_command", { id: args[0] }));
@@ -505,8 +494,8 @@ export function receivedWorkText(...args: Parameters<typeof receivedWorkTextTs>)
 export function agentIdOf(...args: Parameters<typeof agentIdOfTs>): ReturnType<typeof agentIdOfTs> {
   return rustCall("one", "one.plural-work-core.agentIdOf", () => agentIdOfTs(...args), (core) => oneRust<ReturnType<typeof agentIdOfTs>>(core, "pl_agent_id", { v: args[0] }));
 }
-export function parseWorkRow(...args: Parameters<typeof parseWorkRowTs>): ReturnType<typeof parseWorkRowTs> {
-  return rustCall("one", "one.plural-work-core.parseWorkRow", () => parseWorkRowTs(...args), (core) => oneRust<ReturnType<typeof parseWorkRowTs>>(core, "pl_parse_row", { raw: args[0] }));
+export function parseWorkRow(...args: Parameters<parseWorkRowTsSig>): ReturnType<parseWorkRowTsSig> {
+  return rustRequired("one", "one.plural-work-core.parseWorkRow", (core) => oneRust<ReturnType<parseWorkRowTsSig>>(core, "pl_parse_row", { raw: args[0] }));
 }
 export function parseHeld(...args: Parameters<typeof parseHeldTs>): ReturnType<typeof parseHeldTs> {
   return rustCall("one", "one.plural-work-core.parseHeld", () => parseHeldTs(...args), (core) => oneRust<ReturnType<typeof parseHeldTs>>(core, "pl_parse_held", { raw: args[0] }));

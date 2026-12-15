@@ -3,8 +3,7 @@ import { ollamaModelNamesEqual } from "../../shared/runtime-connect";
 import type { AgentRuntimeOverride, RuntimeStatus } from "../../shared/types";
 import { createHash } from "node:crypto";
 import { runtimeReadsWithTools } from "../../shared/runtime-capabilities";
-import { buildShadowRoutingEvaluation } from "./routing-evaluation";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 
 /**
@@ -96,19 +95,11 @@ export interface WorkloadRuntimeInventoryEntry {
   }>;
 }
 
-const TIER_ALIASES: Record<WorkloadModelTier, string[]> = {
-  economy: ["haiku", "luna", "flash", "mini"],
-  balanced: ["sonnet", "terra", "tera", "composer"],
-  frontier: ["opus", "sol", "grok"],
-};
 /**
  * 랭크 폴백 전용 — 모델이 스스로 광고한 목록에 없는 값의 상대 순서를 추정할 때만 쓴다.
  * 유효성 검사에는 절대 쓰지 않는다(EFFORT_TOKEN_RE가 그 역할). effortRank() 참고.
  */
 const EFFORTS: WorkloadEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-const EFFORT_TOKEN_RE = /^[a-z][a-z0-9-]{0,23}$/;
-const PHASES: WorkloadPhase[] = ["plan", "delegate", "synthesize"];
-const MAX_REASON_CODES = 8;
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -121,35 +112,16 @@ function cleanText(value: unknown, max: number): string {
   return value.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, max);
 }
 
-function normalizeWorkloadTierTs(value: unknown): WorkloadModelTier | null {
-  const raw = cleanText(value, 40).toLowerCase();
-  if (raw === "economy" || raw === "balanced" || raw === "frontier") return raw;
-  for (const [tier, aliases] of Object.entries(TIER_ALIASES) as Array<[WorkloadModelTier, string[]]>) {
-    if (aliases.includes(raw)) return tier;
-  }
-  return null;
-}
-
-function normalizeModelClass(value: unknown): WorkloadModelClass | null {
-  const raw = cleanText(value, 24).toLowerCase() as WorkloadModelClass;
-  if (raw === "auto") return raw;
-  return (Object.values(TIER_ALIASES).flat() as string[]).includes(raw) ? raw : null;
-}
-
-function normalizeRuntimeId(value: unknown): string | null {
-  const raw = cleanText(value, 32);
-  return /^runtime-\d+$/.test(raw) ? raw : null;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type normalizeWorkloadTierTsSig = (value: unknown) => WorkloadModelTier | null;
 
 function normalizeModelId(value: unknown): string | null {
   const raw = cleanText(value, 180);
   return raw ? raw : null;
 }
 
-function normalizeEffortTs(value: unknown): WorkloadEffort | null {
-  const raw = cleanText(value, 24).toLowerCase();
-  return EFFORT_TOKEN_RE.test(raw) ? raw : null;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type normalizeEffortTsSig = (value: unknown) => WorkloadEffort | null;
 
 /**
  * 랭크 산정 — supported(모델이 스스로 광고한 순서)가 뼈대다. value가 거기 있으면
@@ -178,49 +150,6 @@ function effortRank(value: string, supported: readonly string[]): number {
 function knownEffortRank(value: string): number {
   const known = EFFORTS.indexOf(value);
   return known !== -1 ? known : Number.POSITIVE_INFINITY;
-}
-
-function normalizePhase(value: unknown): WorkloadPhase | null {
-  const raw = cleanText(value, 20).toLowerCase() as WorkloadPhase;
-  return PHASES.includes(raw) ? raw : null;
-}
-
-function normalizeReasonCodes(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const out: string[] = [];
-  for (const item of value) {
-    const code = cleanText(item, 120).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
-    if (code && !out.includes(code)) out.push(code);
-    if (out.length >= MAX_REASON_CODES) break;
-  }
-  return out;
-}
-
-function boundedNonNegativeInt(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, Math.min(10_000_000, Math.floor(value)))
-    : 0;
-}
-
-function normalizeRequirements(value: unknown): { requirements: WorkloadRequirements; valid: boolean } {
-  const obj = asObject(value);
-  const inputTokens = obj.inputTokens ?? obj.input_tokens;
-  const expectedOutputTokens = obj.expectedOutputTokens ?? obj.expected_output_tokens;
-  const toolRequired = obj.toolRequired ?? obj.tool_required;
-  const multimodalRequired = obj.multimodalRequired ?? obj.multimodal_required;
-  const valid =
-    typeof inputTokens === "number" && Number.isInteger(inputTokens) && inputTokens >= 0 && inputTokens <= 10_000_000 &&
-    typeof expectedOutputTokens === "number" && Number.isInteger(expectedOutputTokens) && expectedOutputTokens >= 0 && expectedOutputTokens <= 10_000_000 &&
-    typeof toolRequired === "boolean" && typeof multimodalRequired === "boolean";
-  return {
-    requirements: {
-      inputTokens: boundedNonNegativeInt(inputTokens),
-      expectedOutputTokens: boundedNonNegativeInt(expectedOutputTokens),
-      toolRequired: toolRequired === true,
-      multimodalRequired: multimodalRequired === true,
-    },
-    valid,
-  };
 }
 
 function normalizeCapabilityList(value: unknown): string[] | null {
@@ -270,57 +199,11 @@ function effectiveHostPolicy(explicit?: WorkloadHostPolicy): { policy: WorkloadH
   }
 }
 
-export function defaultWorkloadAllocationTs(
-  phase: WorkloadPhase,
-  reasonCode = "missing-ai-allocation",
-): WorkloadAllocation {
-  const emptyRequirements = normalizeRequirements(null);
-  return {
-    schema: "agentlas.workload-allocation.v1",
-    tier: "balanced",
-    effort: phase === "synthesize" ? "high" : "medium",
-    phase,
-    requirements: emptyRequirements.requirements,
-    requirementsVerified: false,
-    reasonCodes: [reasonCode],
-    rationale: "Safe non-frontier fallback because no valid parent allocation was available.",
-  };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type defaultWorkloadAllocationTsSig = (phase: WorkloadPhase, reasonCode?: any) => WorkloadAllocation;
 
-/** Accepts tier names and the user-facing model-family aliases (tera included). */
-export function normalizeWorkloadAllocationTs(
-  value: unknown,
-  expectedPhase: WorkloadPhase,
-): WorkloadAllocation {
-  const obj = asObject(value);
-  const runtimeId = normalizeRuntimeId(obj.runtimeId ?? obj.runtime_id);
-  const modelId = normalizeModelId(obj.modelId ?? obj.model_id ?? obj.exactModelId ?? obj.exact_model_id);
-  const modelClass = normalizeModelClass(obj.modelClass ?? obj.model_class ?? obj.model);
-  const tier = normalizeWorkloadTier(obj.tier ?? obj.modelTier ?? obj.model_tier ?? modelClass);
-  const effort = normalizeEffort(obj.effort);
-  const phase = normalizePhase(obj.phase);
-  if (!tier || !effort || !phase || phase !== expectedPhase) {
-    return defaultWorkloadAllocation(expectedPhase, "invalid-ai-allocation");
-  }
-  const requirementResult = normalizeRequirements(obj.requirements ?? obj.features);
-  const reasonCodes = normalizeReasonCodes(obj.reasonCodes ?? obj.reason_codes);
-  return {
-    schema: "agentlas.workload-allocation.v1",
-    ...(runtimeId ? { runtimeId } : {}),
-    ...(modelId ? { modelId } : {}),
-    tier,
-    ...(modelClass && (modelClass === "auto" || TIER_ALIASES[tier].includes(modelClass)) ? { modelClass } : {}),
-    effort,
-    phase: expectedPhase,
-    requirements: requirementResult.requirements,
-    requirementsVerified: requirementResult.valid,
-    reasonCodes: [
-      ...(reasonCodes.length > 0 ? reasonCodes : ["ai-assigned"]),
-      ...(requirementResult.valid ? [] : ["invalid-requirements"]),
-    ].slice(0, MAX_REASON_CODES),
-    rationale: cleanText(obj.rationale, 240) || "Parent AI assigned capacity for this phase.",
-  };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type normalizeWorkloadAllocationTsSig = (value: unknown, expectedPhase: WorkloadPhase) => WorkloadAllocation;
 
 function ollamaSelectedAliasSource(runtime: RuntimeStatus, selected: string): string | undefined {
   if (runtime.kind !== "ollama") return undefined;
@@ -859,105 +742,11 @@ export function reconcileWorkloadRunnerResultTs(
   };
 }
 
-function modelRoleForWorkloadPhaseTs(phase: WorkloadPhase): "orchestrator" | "worker" {
-  return phase === "delegate" ? "worker" : "orchestrator";
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type modelRoleForWorkloadPhaseTsSig = (phase: WorkloadPhase) => "orchestrator" | "worker";
 
-/** Receipt deliberately excludes user prompts, briefs, history, and tool data. */
-export function workloadAllocationReceiptTs(
-  resolution: WorkloadResolution,
-  observedUsage?: { inputTokens: number; outputTokens: number } | null,
-): Record<string, unknown> {
-  const requestedReasonCodes = normalizeReasonCodes(resolution.allocation.reasonCodes);
-  const resolutionReasonCodes = normalizeReasonCodes(resolution.resolutionCodes);
-  const receiptReasonCodes = [...new Set([...requestedReasonCodes, ...resolutionReasonCodes])];
-  const featurePayload = JSON.stringify({
-    phase: resolution.allocation.phase,
-    tier: resolution.allocation.tier,
-    runtimeId: resolution.allocation.runtimeId ?? null,
-    modelId: resolution.allocation.modelId ?? null,
-    effort: resolution.allocation.effort,
-    requirements: resolution.allocation.requirements,
-    requirementsVerified: resolution.requirementsVerified,
-    reasonCodes: requestedReasonCodes,
-  });
-  const featureHash = createHash("sha256").update(featurePayload).digest("hex");
-  const fallback = resolution.source === "safe-fallback";
-  const resolvedModelId = resolution.runtime.model ?? null;
-  const hasResolvedCurrent = Boolean(resolvedModelId && resolution.resolvedRuntimeId);
-  const status = resolution.source === "manual-override" && hasResolvedCurrent
-    ? "user-pin"
-    : fallback && hasResolvedCurrent
-      ? "fallback-current"
-      : !fallback && hasResolvedCurrent
-        ? "resolved"
-      : "unresolved";
-  const decisionId = `desktop:model-allocation:${featureHash.slice(0, 24)}`;
-  const routingEvaluation = buildShadowRoutingEvaluation({
-    allocationDecisionId: decisionId,
-    runtime: resolution.runtime,
-    observedUsage,
-  });
-  return {
-    // v2: `role` joined the receipt around 2026-07-28 and `resolved.effort` can
-    // now be null, both without a version bump — so the 46 receipts on this
-    // machine are three different shapes all stamped v1, and a reader has no way
-    // to tell which it holds. Measured: the 26 receipts written before
-    // 2026-07-27 have no `role` key at all, which reads as "role unknown" and is
-    // easy to mistake for "role was never assigned" (I made exactly that
-    // mistake). A shape change needs a version, or the version is decoration.
-    schemaVersion: "agentlas.model-allocation-receipt.v2",
-    decisionId,
-    packetId: null,
-    role: modelRoleForWorkloadPhase(resolution.allocation.phase),
-    status,
-    requested: {
-      tier: resolution.allocation.tier,
-      modelClass: resolution.allocation.modelClass ?? null,
-      modelId: resolution.allocation.modelId ?? null,
-      effort: resolution.allocation.effort,
-    },
-    resolved: {
-      tier: resolution.resolvedTier,
-      provider: resolution.runtime.backend ?? resolution.runtime.kind,
-      modelId: resolvedModelId,
-      sessionId: resolution.resolvedRuntimeId,
-      // `?? "none"` turned an unknown into a value. Measured across the 46 live
-      // receipts on this machine: 17 asked for medium/high and recorded
-      // `resolved.effort: "none"`, and every one of those 17 carries NO
-      // effort-* reason code — they are `missing-ai-allocation` +
-      // `parent-runtime-model-pair-missing-active-preserved`, i.e. no
-      // allocation happened at all and the active runtime was preserved with
-      // whatever effort it never reported. The receipt read as "we deliberately
-      // ran at no effort"; the truth was "nobody decided, and we do not know".
-      //
-      // The resolver already distinguishes the real cases with codes
-      // (effort-clamped-to-capability, effort-below-capability-unavailable,
-      // effort-capability-unavailable), so the only thing missing was for the
-      // field to stop answering a question it had not been asked.
-      effort: resolution.runtime.effort ?? null,
-    },
-    reasonCodes: receiptReasonCodes,
-    inputFeatureHash: `sha256:${featureHash}`,
-    selectorVersion: "agentlas-desktop.parent-ai.v1",
-    independentVerificationRequired: requestedReasonCodes.some((code) =>
-      code === "high-risk" || code === "critical-risk" || code === "independent-verification",
-    ),
-    usage: observedUsage
-      && Number.isInteger(observedUsage.inputTokens)
-      && observedUsage.inputTokens >= 0
-      && Number.isInteger(observedUsage.outputTokens)
-      && observedUsage.outputTokens >= 0
-      ? {
-          inputTokens: observedUsage.inputTokens,
-          outputTokens: observedUsage.outputTokens,
-        }
-      : null,
-    validationIssues: fallback ? requestedReasonCodes : [],
-    routingEvaluation,
-    privacy: { rawPromptIncluded: false, rawTranscriptIncluded: false },
-  };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type workloadAllocationReceiptTsSig = (resolution: WorkloadResolution, observedUsage?: { inputTokens: number; outputTokens: number } | null) => Record<string, unknown>;
 
 export function workloadAllocationPromptExample(phase: WorkloadPhase): string {
   return JSON.stringify({
@@ -1001,22 +790,22 @@ export function workloadAllocationInventoryPrompt(
 }
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
-export function normalizeWorkloadTier(...args: Parameters<typeof normalizeWorkloadTierTs>): ReturnType<typeof normalizeWorkloadTierTs> {
-  return rustCall("runtime", "runtime.workload.tier", () => normalizeWorkloadTierTs(...args), (core) => runtimeRust(core, "workload.tier", args));
+export function normalizeWorkloadTier(...args: Parameters<normalizeWorkloadTierTsSig>): ReturnType<normalizeWorkloadTierTsSig> {
+  return rustRequired("runtime", "runtime.workload.tier", (core) => runtimeRust(core, "workload.tier", args));
 }
-export function normalizeEffort(...args: Parameters<typeof normalizeEffortTs>): ReturnType<typeof normalizeEffortTs> {
-  return rustCall("runtime", "runtime.workload.effort", () => normalizeEffortTs(...args), (core) => runtimeRust(core, "workload.effort", args));
+export function normalizeEffort(...args: Parameters<normalizeEffortTsSig>): ReturnType<normalizeEffortTsSig> {
+  return rustRequired("runtime", "runtime.workload.effort", (core) => runtimeRust(core, "workload.effort", args));
 }
-export function modelRoleForWorkloadPhase(...args: Parameters<typeof modelRoleForWorkloadPhaseTs>): ReturnType<typeof modelRoleForWorkloadPhaseTs> {
-  return rustCall("runtime", "runtime.workload.phase_role", () => modelRoleForWorkloadPhaseTs(...args), (core) => runtimeRust(core, "workload.phase_role", args));
+export function modelRoleForWorkloadPhase(...args: Parameters<modelRoleForWorkloadPhaseTsSig>): ReturnType<modelRoleForWorkloadPhaseTsSig> {
+  return rustRequired("runtime", "runtime.workload.phase_role", (core) => runtimeRust(core, "workload.phase_role", args));
 }
 
 // The allocation a parent model wrote, normalized, and the runtime inventory shown to it (workload.rs).
-export function defaultWorkloadAllocation(...args: Parameters<typeof defaultWorkloadAllocationTs>): ReturnType<typeof defaultWorkloadAllocationTs> {
-  return rustCall("runtime", "runtime.workload.default", () => defaultWorkloadAllocationTs(...args), (core) => runtimeRust(core, "workload.default", args));
+export function defaultWorkloadAllocation(...args: Parameters<defaultWorkloadAllocationTsSig>): ReturnType<defaultWorkloadAllocationTsSig> {
+  return rustRequired("runtime", "runtime.workload.default", (core) => runtimeRust(core, "workload.default", args));
 }
-export function normalizeWorkloadAllocation(...args: Parameters<typeof normalizeWorkloadAllocationTs>): ReturnType<typeof normalizeWorkloadAllocationTs> {
-  return rustCall("runtime", "runtime.workload.allocation", () => normalizeWorkloadAllocationTs(...args), (core) => runtimeRust(core, "workload.allocation", args));
+export function normalizeWorkloadAllocation(...args: Parameters<normalizeWorkloadAllocationTsSig>): ReturnType<normalizeWorkloadAllocationTsSig> {
+  return rustRequired("runtime", "runtime.workload.allocation", (core) => runtimeRust(core, "workload.allocation", args));
 }
 export function workloadRuntimeInventory(...args: Parameters<typeof workloadRuntimeInventoryTs>): ReturnType<typeof workloadRuntimeInventoryTs> {
   return rustCall("runtime", "runtime.workload.inventory", () => workloadRuntimeInventoryTs(...args), (core) => runtimeRust(core, "workload.inventory", args));
@@ -1054,6 +843,6 @@ export function reconcileWorkloadRunnerResult(...args: Parameters<typeof reconci
   if (Object.prototype.hasOwnProperty.call(args[1], "appliedEffort") && args[1].appliedEffort === undefined) return reconcileWorkloadRunnerResultTs(...args);
   return rustCall("runtime", "runtime.workload.reconcile", () => reconcileWorkloadRunnerResultTs(...args), (core) => runtimeRust(core, "workload.reconcile", args));
 }
-export function workloadAllocationReceipt(...args: Parameters<typeof workloadAllocationReceiptTs>): ReturnType<typeof workloadAllocationReceiptTs> {
-  return rustCall("runtime", "runtime.workload.receipt", () => workloadAllocationReceiptTs(...args), (core) => runtimeRust(core, "workload.receipt", args));
+export function workloadAllocationReceipt(...args: Parameters<workloadAllocationReceiptTsSig>): ReturnType<workloadAllocationReceiptTsSig> {
+  return rustRequired("runtime", "runtime.workload.receipt", (core) => runtimeRust(core, "workload.receipt", args));
 }

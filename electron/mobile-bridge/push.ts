@@ -5,7 +5,7 @@ import type { MobileBridgeConnectionContext } from "./server";
 import { isOneQuietHour } from "../../shared/one-briefing";
 import { quietWindowEnd, readSharedBoundary, type SharedBoundary } from "../one/shared-boundary";
 import { validateMobilePushParams, type MobilePushRegistration } from "../../shared/mobile-bridge";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { localTimeIsFixedAround, serviceValue, utcOffsetMinutes } from "./rust-service";
 
 export type MobilePushOutcome = "accepted" | "unregistered" | "unavailable" | "refused";
@@ -150,13 +150,9 @@ function quietPlan(boundary: SharedBoundary | null, quiet: MobilePushQuietHours 
 }
 /** The payload the relay gets for one delivery (the notice without its host-only `quietEligible`, plus the device). Rust twin: bridge service `bridgePushPlan` (wire). */
 function relayPayload(current: Registration, notice: MobilePushNotice): MobilePushRelayPayload {
-  const ts = (): MobilePushRelayPayload => {
-    const { quietEligible: _host, ...wire } = notice;
-    return { token: current.token, platform: current.platform, locale: current.locale, notification: { ...wire, deviceId: current.deviceId } };
-  };
-  return rustCall<MobilePushRelayPayload>("bridge", "pushWire", ts, (core) => serviceValue<{ wire: MobilePushRelayPayload }>(core, "bridgePushPlan", {
+  return rustRequired<MobilePushRelayPayload>("bridge", "pushWire", (core) => serviceValue<{ wire: MobilePushRelayPayload }>(core, "bridgePushPlan", {
     wire: { token: current.token, platform: current.platform, locale: current.locale, notice, deviceId: current.deviceId },
-  }).wire, { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b), digest: () => "wire" });
+  }).wire);
 }
 /** Tests only: the pure decisions of the push service. */
 export const pushPlanForTests = { trimPending, trimPendingTs, quietPlan, relayPayload };

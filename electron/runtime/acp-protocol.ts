@@ -15,7 +15,7 @@ import { onJsonLines } from "./json-lines";
 import { NativeTransportDiagnostics, NativeProtocolDiagnostics, nativeRequestMethod, nativeSpawnErrorCode, type NativeTransportSnapshot, type NativeProtocolCounters, type NativeFailureEvidence } from "./native-runtime-diagnostics";
 import { types } from "node:util";
 import { StringDecoder } from "node:string_decoder";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 export { createNativeRuntimeDiagnostic, NativeProtocolDiagnostics, NativeTransportDiagnostics, nativeProcessErrorCode } from "./native-runtime-diagnostics";
 
@@ -26,7 +26,6 @@ export class AcpTransportClosedError extends Error {
   readonly transport:NativeTransportSnapshot|null;
   constructor(message:string,transport:NativeTransportSnapshot|null){super(message);this.name="AcpTransportClosedError";this.transport=transport;acpFailures.set(this,safeFailure("transport-ended"));}
 }
-
 
 export const ACP_PROTOCOL_VERSION = 1;
 
@@ -300,33 +299,8 @@ export function isAcpAuthRequired(error: unknown): boolean {
   return error instanceof AcpRpcError && error.code === ACP_AUTH_REQUIRED_CODE;
 }
 
-/**
- * Session modes from a session/new response. Two shapes are in the wild and both
- * are real: the spec's `modes: { currentModeId, availableModes }` and the
- * `configOptions[category=mode]` select (measured: grok advertises
- * neither, gemini/cursor use one of the two). Parsing only — which mode a run
- * should pick is policy and lives in acp.ts.
- */
-function modeOptionsFromNewSessionTs(response: any): Array<{ id: string; name: string; description?: string; current?: boolean }> {
-  const rows: Array<{ id: string; name: string; description?: string; current?: boolean }> = [];
-  const seen = new Set<string>();
-  const push = (id: unknown, name: unknown, description: unknown, current: boolean) => {
-    const mid = String(id ?? "").trim();
-    if (!mid || seen.has(mid)) return;
-    seen.add(mid);
-    rows.push({ id: mid, name: String(name ?? mid), ...(description ? { description: String(description) } : {}), ...(current ? { current: true } : {}) });
-  };
-  const modes = response?.modes;
-  if (modes && Array.isArray(modes.availableModes)) {
-    for (const mode of modes.availableModes) if (mode) push(mode.id, mode.name, mode.description, mode.id === modes.currentModeId);
-  }
-  const options: any[] = Array.isArray(response?.configOptions) ? response.configOptions : [];
-  const picked = options.find((o) => o && o.category === "mode") ?? options.find((o) => o && o.id === "mode");
-  if (picked && Array.isArray(picked.options)) {
-    for (const choice of picked.options) if (choice) push(choice.value, choice.name, choice.description, choice.value === picked.currentValue);
-  }
-  return rows;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type modeOptionsFromNewSessionTsSig = (response: any) => Array<{ id: string; name: string; description?: string; current?: boolean }>;
 
 /** What the agent said it can do with MCP beyond the always-available stdio transport. */
 export interface AcpMcpCapabilities {
@@ -343,75 +317,8 @@ export interface AcpMcpTranslation {
   malformed: string[];
 }
 
-/**
- * Our MCP config (`{ mcpServers: { name: {command,args,env} | {url,headers} } }`,
- * the same file Claude Code takes as `--mcp-config`) → ACP's session/new
- * `mcpServers` parameter.
- *
- * ACP models env vars and headers as `[{ name, value }]` arrays, not objects,
- * and gates http/sse behind `agentCapabilities.mcpCapabilities`. stdio needs no
- * capability flag — it is the protocol's baseline transport.
- */
-function acpMcpServersFromConfigTs(
-  config: unknown,
-  capabilities?: AcpMcpCapabilities | null,
-): AcpMcpTranslation {
-  const out: AcpMcpTranslation = { servers: [], unsupported: [], malformed: [] };
-  const servers = (config as any)?.mcpServers;
-  if (!servers || typeof servers !== "object") return out;
-  const pairs = (value: unknown): Array<{ name: string; value: string }> =>
-    value && typeof value === "object"
-      ? Object.entries(value as Record<string, unknown>).map(([name, v]) => ({ name, value: String(v ?? "") }))
-      : [];
-  for (const [name, raw] of Object.entries(servers as Record<string, any>)) {
-    if (!raw || typeof raw !== "object") { out.malformed.push(name); continue; }
-    const command = typeof raw.command === "string" ? raw.command.trim() : "";
-    const url = typeof raw.url === "string" ? raw.url.trim() : "";
-    if (command) {
-      out.servers.push({
-        name,
-        command,
-        args: Array.isArray(raw.args) ? raw.args.map(String) : [],
-        env: pairs(raw.env),
-      });
-      continue;
-    }
-    if (url) {
-      const declared = String(raw.type ?? raw.transport ?? "").toLowerCase();
-      const transport: "http" | "sse" = declared === "sse" || (!declared && !/^https?:\/\//i.test(url)) ? "sse" : "http";
-      if (!capabilities?.[transport]) { out.unsupported.push({ name, transport }); continue; }
-      out.servers.push({ type: transport, name, url, headers: pairs(raw.headers) });
-      continue;
-    }
-    out.malformed.push(name);
-  }
-  return out;
-}
-
-/**
- * ACP select options are either a flat option list or a list of documented
- * `{ group, name, options }` groups. Treat mixed and merely nested lookalikes
- * as malformed instead of guessing a provider-specific shape.
- */
-function sessionConfigSelectOptionEntries(options: unknown): any[] {
-  if (!Array.isArray(options)) return [];
-  const isOption = (value: unknown): value is { value: string } =>
-    Boolean(value)
-    && typeof value === "object"
-    && typeof (value as { value?: unknown }).value === "string"
-    && Boolean((value as { value: string }).value.trim());
-  if (options.every(isOption)) return options;
-
-  const isGroup = (value: unknown): value is { group: string; name: string; options: Array<{ value: string }> } => {
-    if (!value || typeof value !== "object") return false;
-    const group = value as { group?: unknown; name?: unknown; options?: unknown };
-    return typeof group.group === "string"
-      && typeof group.name === "string"
-      && Array.isArray(group.options) && group.options.every(isOption);
-  };
-  if (!options.every(isGroup)) return [];
-  return options.flatMap((group) => group.options);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type acpMcpServersFromConfigTsSig = (config: unknown, capabilities?: AcpMcpCapabilities | null) => AcpMcpTranslation;
 
 /**
  * A model selector the ACP agent explicitly advertised through session/new or
@@ -425,29 +332,8 @@ export interface AcpModelConfigOption {
   values: string[];
 }
 
-/**
- * ACP v1's preferred model-selection contract. Categories are optional in the
- * protocol, so preserve the established exact `id: "model"` fallback after a
- * semantic category match. An acknowledgement is located by the exact config
- * id originally selected: agents need not repeat category or option order.
- */
-function modelConfigOptionFromSessionTs(response: any, expectedConfigId?: string): AcpModelConfigOption | null {
-  const options: any[] = Array.isArray(response?.configOptions) ? response.configOptions : [];
-  const picked = expectedConfigId !== undefined
-    ? options.find((option) => option && option.id === expectedConfigId)
-    : options.find((option) => option && option.category === "model")
-      ?? options.find((option) => option && option.id === "model");
-  const configId = typeof picked?.id === "string" && picked.id.trim() ? picked.id : "";
-  if (!configId) return null;
-  const values: string[] = [...new Set<string>(sessionConfigSelectOptionEntries(picked?.options)
-    .map((choice: any): string => typeof choice?.value === "string" ? choice.value : "")
-    .filter((value: string) => Boolean(value.trim())))];
-  if (values.length === 0) return null;
-  const currentValue = typeof picked.currentValue === "string" && picked.currentValue.trim()
-    ? picked.currentValue
-    : null;
-  return { configId, currentValue, values };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type modelConfigOptionFromSessionTsSig = (response: any, expectedConfigId?: string) => AcpModelConfigOption | null;
 
 /**
  * Older agents sometimes expose the pre-configOptions vendor model envelope.
@@ -459,61 +345,28 @@ export interface AcpLegacyModelSelection {
   modelIds: string[];
 }
 
-function legacyModelSelectionFromSessionTs(response: any): AcpLegacyModelSelection | null {
-  const models = response?.models;
-  if (!models || !Array.isArray(models.availableModels)) return null;
-  const modelIds: string[] = [...new Set<string>(models.availableModels
-    .map((choice: any): string => typeof (choice?.modelId ?? choice?.id) === "string"
-      ? String(choice.modelId ?? choice.id)
-      : "")
-    .filter((value: string) => Boolean(value.trim())))];
-  if (modelIds.length === 0) return null;
-  const currentModelId = typeof models.currentModelId === "string" && models.currentModelId.trim()
-    ? models.currentModelId
-    : null;
-  return { currentModelId, modelIds };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type legacyModelSelectionFromSessionTsSig = (response: any) => AcpLegacyModelSelection | null;
 
-/** Model options from a session/new response — configOptions[category=model] first, vendor models[] second. */
-function modelOptionsFromNewSessionTs(response: any): Array<{ id: string; name: string; description?: string; current?: boolean }> {
-  const rows: Array<{ id: string; name: string; description?: string; current?: boolean }> = [];
-  const seen = new Set<string>();
-  const push = (id: unknown, name: unknown, description: unknown, current: boolean) => {
-    const mid = String(id ?? "").trim();
-    if (!mid || seen.has(mid)) return;
-    seen.add(mid);
-    rows.push({ id: mid, name: String(name ?? mid), ...(description ? { description: String(description) } : {}), ...(current ? { current: true } : {}) });
-  };
-  const options: any[] = Array.isArray(response?.configOptions) ? response.configOptions : [];
-  const picked = options.find((o) => o && o.category === "model") ?? options.find((o) => o && o.id === "model");
-  if (picked) {
-    for (const choice of sessionConfigSelectOptionEntries(picked.options)) {
-      push(choice.value, choice.name, choice.description, choice.value === picked.currentValue);
-    }
-  }
-  const vendor = response?.models;
-  if (vendor && Array.isArray(vendor.availableModels)) {
-    for (const choice of vendor.availableModels) if (choice) push(choice.modelId ?? choice.id, choice.name, choice.description, (choice.modelId ?? choice.id) === vendor.currentModelId);
-  }
-  return rows;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type modelOptionsFromNewSessionTsSig = (response: any) => Array<{ id: string; name: string; description?: string; current?: boolean }>;
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
 export function chooseAuthMethod(...args: Parameters<typeof chooseAuthMethodTs>): ReturnType<typeof chooseAuthMethodTs> {
   return rustCall("runtime", "runtime.acp.auth", () => chooseAuthMethodTs(...args), (core) => runtimeRust(core, "acp.auth", args));
 }
-export function modeOptionsFromNewSession(...args: Parameters<typeof modeOptionsFromNewSessionTs>): ReturnType<typeof modeOptionsFromNewSessionTs> {
-  return rustCall("runtime", "runtime.acp.modes", () => modeOptionsFromNewSessionTs(...args), (core) => runtimeRust(core, "acp.modes", args));
+export function modeOptionsFromNewSession(...args: Parameters<modeOptionsFromNewSessionTsSig>): ReturnType<modeOptionsFromNewSessionTsSig> {
+  return rustRequired("runtime", "runtime.acp.modes", (core) => runtimeRust(core, "acp.modes", args));
 }
-export function acpMcpServersFromConfig(...args: Parameters<typeof acpMcpServersFromConfigTs>): ReturnType<typeof acpMcpServersFromConfigTs> {
-  return rustCall("runtime", "runtime.acp.mcp", () => acpMcpServersFromConfigTs(...args), (core) => runtimeRust(core, "acp.mcp", args));
+export function acpMcpServersFromConfig(...args: Parameters<acpMcpServersFromConfigTsSig>): ReturnType<acpMcpServersFromConfigTsSig> {
+  return rustRequired("runtime", "runtime.acp.mcp", (core) => runtimeRust(core, "acp.mcp", args));
 }
-export function modelConfigOptionFromSession(...args: Parameters<typeof modelConfigOptionFromSessionTs>): ReturnType<typeof modelConfigOptionFromSessionTs> {
-  return rustCall("runtime", "runtime.acp.model_config", () => modelConfigOptionFromSessionTs(...args), (core) => runtimeRust(core, "acp.model_config", args));
+export function modelConfigOptionFromSession(...args: Parameters<modelConfigOptionFromSessionTsSig>): ReturnType<modelConfigOptionFromSessionTsSig> {
+  return rustRequired("runtime", "runtime.acp.model_config", (core) => runtimeRust(core, "acp.model_config", args));
 }
-export function legacyModelSelectionFromSession(...args: Parameters<typeof legacyModelSelectionFromSessionTs>): ReturnType<typeof legacyModelSelectionFromSessionTs> {
-  return rustCall("runtime", "runtime.acp.legacy_model", () => legacyModelSelectionFromSessionTs(...args), (core) => runtimeRust(core, "acp.legacy_model", args));
+export function legacyModelSelectionFromSession(...args: Parameters<legacyModelSelectionFromSessionTsSig>): ReturnType<legacyModelSelectionFromSessionTsSig> {
+  return rustRequired("runtime", "runtime.acp.legacy_model", (core) => runtimeRust(core, "acp.legacy_model", args));
 }
-export function modelOptionsFromNewSession(...args: Parameters<typeof modelOptionsFromNewSessionTs>): ReturnType<typeof modelOptionsFromNewSessionTs> {
-  return rustCall("runtime", "runtime.acp.models", () => modelOptionsFromNewSessionTs(...args), (core) => runtimeRust(core, "acp.models", args));
+export function modelOptionsFromNewSession(...args: Parameters<modelOptionsFromNewSessionTsSig>): ReturnType<modelOptionsFromNewSessionTsSig> {
+  return rustRequired("runtime", "runtime.acp.models", (core) => runtimeRust(core, "acp.models", args));
 }

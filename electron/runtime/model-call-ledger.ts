@@ -23,7 +23,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { estimateTextTokens, TOKEN_ESTIMATE_REVISION } from "./token-estimate";
-import { normalizeProviderUsage, type UsageDialect } from "../../shared/observed-usage";
+import { type UsageDialect } from "../../shared/observed-usage";
 import { cacheLedgerFields, type CachePlan } from "./cache-planner";
 import { tryRecordRunEvent } from "../store/run-events";
 import type { Runner, RunnerEvents, RunnerRequest, RunnerResult } from "./runner";
@@ -32,7 +32,7 @@ import { RETAINED_CONTEXT_BLOCKS, retainContextOriginal } from "./context-origin
 import { looksSecret } from "../../shared/secret-patterns";
 import { innermostTypedCode, isTypedCode } from "../../shared/turn-settlement";
 import { currentAccountedRun } from "../long-run/accounting-context";
-import { rustCall, rustFunctionMode } from "../rust-core/gate";
+import { rustCall, rustFunctionMode, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 
 export const MODEL_CALL_LEDGER_SCHEMA = "agentlas.model-call-ledger.v1";
@@ -142,14 +142,8 @@ export function modelCallRunIdentity(scope: ModelCallScope | undefined, requestC
   return { runId: `model-call-unscoped:${chatId ?? "none"}`, chatId, nodeId: scope?.nodeId ?? null, automationId: null, scoped: false };
 }
 
-/** Task-force phase names (observeTaskForceModelCall) to ledger roles. */
-export function roleForTaskForcePhaseTs(phase: string): ModelCallRole {
-  if (/plan/.test(phase) && !/synthes/.test(phase)) return "planner";
-  if (/synthes/.test(phase)) return "synthesis";
-  if (/worker|escalation/.test(phase)) return "worker";
-  if (/verif|review|judg/.test(phase)) return "judgment";
-  return "worker";
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type roleForTaskForcePhaseTsSig = (phase: string) => ModelCallRole;
 
 const tokens = (text: string | null | undefined): number => (text ? estimateTextTokens(text) : 0);
 
@@ -504,39 +498,11 @@ function inferRole(req: RunnerRequest, scoped: ModelCallRole | undefined): { rol
 const sanitizeCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
-/** Provider wire dialect of a runtime identity (label only; the ledger stores already-logical counts). */
-export function usageDialectOfTs(identity: ModelCallIdentity): UsageDialect {
-  const kind = identity.kind; const backend = String(identity.backend ?? "").toLowerCase();
-  if (kind === "claude-code" || backend === "anthropic") return "anthropic";
-  if (backend === "google" || backend === "gemini" || kind === "antigravity") return "gemini";
-  if (kind === "ollama") return "ollama";
-  if (kind === "codex") return "openai-responses";
-  if (kind === "byok" || kind === "lmstudio" || kind === "mlx" || kind === "agentlas-local" || kind === "agentlas") return "openai-chat";
-  return "unknown";
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type usageDialectOfTsSig = (identity: ModelCallIdentity) => UsageDialect;
 
-/** G16: run the one normalizer over the attempt's usage. Anthropic parts (raw input + read + creation) are re-summed
- * and cross-checked against the logical total the adapter reported; other shapes are validated as logical counts. */
-export function usageNormalizationFieldsTs(identity: ModelCallIdentity, usage: AttemptRecord["usage"], detail: AttemptRecord["detail"]): Record<string, unknown> {
-  if (!usage) return {};
-  const dialect = usageDialectOf(identity);
-  const rawParts = detail && sanitizeCount(detail.rawInputTokens) !== undefined && sanitizeCount(detail.cacheCreationInputTokens) !== undefined
-    && sanitizeCount(usage.cachedInputTokens) !== undefined;
-  const normalized = rawParts
-    ? normalizeProviderUsage("anthropic", { input_tokens: detail!.rawInputTokens, cache_read_input_tokens: usage.cachedInputTokens,
-      cache_creation_input_tokens: detail!.cacheCreationInputTokens, output_tokens: usage.outputTokens })
-    : normalizeProviderUsage("unknown", { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens,
-      cacheCreationInputTokens: detail?.cacheCreationInputTokens, outputTokens: usage.outputTokens });
-  const out: Record<string, unknown> = { usageDialect: dialect };
-  if (normalized.rejected) { out.usageRejected = normalized.rejected; return out; }
-  if (normalized.totalInput !== undefined) out.usageTotalInput = normalized.totalInput;
-  if (normalized.cachedRead !== undefined) out.usageCachedRead = normalized.cachedRead;
-  if (normalized.cacheWrite !== undefined) out.usageCacheWrite = normalized.cacheWrite;
-  if (normalized.uncached !== undefined) out.usageUncached = normalized.uncached;
-  if (normalized.output !== undefined) out.usageOutput = normalized.output;
-  if (rawParts && normalized.totalInput !== usage.inputTokens) out.usageRejected = "total_mismatch";
-  return out;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type usageNormalizationFieldsTsSig = (identity: ModelCallIdentity, usage: AttemptRecord["usage"], detail: AttemptRecord["detail"]) => Record<string, unknown>;
 
 /** Flatten one attempt into run-event payload fields (flat numbers/strings only; absent key = unknown). */
 export function ledgerEventPayload(input: {
@@ -817,12 +783,12 @@ export function ledgerFromRequest(...args: Parameters<typeof ledgerFromRequestTs
   return rustCall("runtime", "runtime.ledger.from_request", () => ledgerFromRequestTs(...args),
     (core) => ledgerFromRust(core, "runtime.ledger.from_request", "ledger.from_request", args));
 }
-export function usageDialectOf(...args: Parameters<typeof usageDialectOfTs>): ReturnType<typeof usageDialectOfTs> {
-  return rustCall("runtime", "runtime.ledger.dialect", () => usageDialectOfTs(...args), (core) => runtimeRust(core, "ledger.dialect", args));
+export function usageDialectOf(...args: Parameters<usageDialectOfTsSig>): ReturnType<usageDialectOfTsSig> {
+  return rustRequired("runtime", "runtime.ledger.dialect", (core) => runtimeRust(core, "ledger.dialect", args));
 }
-export function roleForTaskForcePhase(...args: Parameters<typeof roleForTaskForcePhaseTs>): ReturnType<typeof roleForTaskForcePhaseTs> {
-  return rustCall("runtime", "runtime.ledger.role_phase", () => roleForTaskForcePhaseTs(...args), (core) => runtimeRust(core, "ledger.role_phase", args));
+export function roleForTaskForcePhase(...args: Parameters<roleForTaskForcePhaseTsSig>): ReturnType<roleForTaskForcePhaseTsSig> {
+  return rustRequired("runtime", "runtime.ledger.role_phase", (core) => runtimeRust(core, "ledger.role_phase", args));
 }
-export function usageNormalizationFields(...args: Parameters<typeof usageNormalizationFieldsTs>): ReturnType<typeof usageNormalizationFieldsTs> {
-  return rustCall("runtime", "runtime.ledger.usage_fields", () => usageNormalizationFieldsTs(...args), (core) => runtimeRust(core, "usage.fields", args.map((a) => (a === undefined ? { $u: 1 } : a))));
+export function usageNormalizationFields(...args: Parameters<usageNormalizationFieldsTsSig>): ReturnType<usageNormalizationFieldsTsSig> {
+  return rustRequired("runtime", "runtime.ledger.usage_fields", (core) => runtimeRust(core, "usage.fields", args.map((a) => (a === undefined ? { $u: 1 } : a))));
 }

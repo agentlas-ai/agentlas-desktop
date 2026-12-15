@@ -14,49 +14,11 @@
  *    원문은 저널에 보존.
  */
 import type { RunnerFailureKind } from "./runner";
-import { rustCall } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
-
-const MAX_NOTICE_LENGTH = 400;
 
 /** Who wrote the text: a CLI's own notice (quota / login wording is its vocabulary), or a model's reply (never that vocabulary). */
 export type RefusalTextScope = "cli-notice" | "model-text";
-
-/** A CLI's own notice: its limit / login vocabulary (codex measured, antigravity). Only read with scope "cli-notice". */
-const CLI_NOTICE_PATTERNS: RegExp[] = [
-  /\byou'?ve hit\b/i,
-  /\busage limit\b/i,
-  /\brate.?limit(ed)?\b/i,
-  /\bquota (exceeded|reached)\b/i,
-  /\bresets? (at|on)\b/i,
-  /\btry again (at|later)\b/i,
-  /\bupgrade to\b/i,
-  /\bpurchase more credits\b/i,
-  /\bout of credits\b/i,
-  /\bplease (log ?in|sign ?in)\b/i,
-  /\bnot logged in\b/i,
-  /\b(login|session|token) (expired|invalid)\b/i,
-  /\bsubscription (required|expired)\b/i,
-];
-
-// ── 모델이 쓴 기계 자기보고 (ollama 실측) ──
-// "The system encountered a timeout error while processing a request. No further
-// function calls are required. Please retry the operation..." — 도구 왕복이 무너진 뒤
-// 로컬 모델이 뱉은 문장이 최종 답으로 저장됐다. 이건 사람에게 하는 답이 아니라
-// 프로토콜 잡담이다. 짧고 구조 없는 출력에서만 보므로 산출물 오탐 여지가 거의 없다.
-// API·로컬 러너(scope "model-text")는 이 세 가지만 본다: 모델이 쓴 글에는 한도·로그인 어휘의 근거가 없다.
-const PROTOCOL_CHATTER_PATTERNS: RegExp[] = [
-  /\bno further (function|tool) calls?\b/i,
-  /\bsystem encountered (a|an) [a-z]+ error\b/i,
-  /\bretry the (operation|request)\b/i,
-];
-
-function kindOf(text: string): RunnerFailureKind {
-  if (/\btimed? ?out\b|\btimeout\b/i.test(text)) return "timeout";
-  if (/\b(log ?in|sign ?in|logged in|expired|unauthorized|subscription)\b/i.test(text)) return "auth";
-  if (/\b(limit|quota|credits?|resets?|try again)\b/i.test(text)) return "quota";
-  return "refused";
-}
 
 /*
  * ── 승인 대기로 막힌 도구 호출 ────────────────────────────────────────────────
@@ -77,48 +39,17 @@ function kindOf(text: string): RunnerFailureKind {
  * 한 곳만 둔다. 다만 이 판별은 **tool_result 본문**을 보므로 길이·구조 제한을
  * 적용하지 않는다(도구 결과는 길고 구조가 있을 수 있다).
  */
-const APPROVAL_REQUIRED_PATTERNS: RegExp[] = [
-  /\brequires? approval\b/i,
-  /\brequested permissions? to\b/i,
-  /\bhaven'?t granted (it|permission)\b/i,
-  /\bpermission to use\b[^\n]*\bhas not been granted\b/i,
-  /\bapproval (is )?required\b/i,
-];
 
-/** 이 tool_result가 "승인이 없어서 막혔다"를 말하는가. 막힌 명령을 함께 돌려준다. */
-function detectApprovalRequiredTs(
-  toolResultText: string,
-): { message: string; blocked?: string } | null {
-  const t = String(toolResultText || "").trim();
-  if (!t) return null;
-  if (!APPROVAL_REQUIRED_PATTERNS.some((re) => re.test(t))) return null;
-  // "The following part requires approval: <명령>" 형태면 그 명령을 뽑아 보여준다.
-  const blocked = t.match(/requires? approval:\s*([^\n]+)/i)?.[1]?.trim()
-    ?? t.match(/permissions? to (?:write to|use) ([^\n,]+)/i)?.[1]?.trim();
-  return blocked ? { message: t, blocked } : { message: t };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type detectApprovalRequiredTsSig = (toolResultText: string) => { message: string; blocked?: string } | null;
 
-/**
- * 텍스트가 산출물이 아니라 거절 고지문인가.
- *
- * scope "cli-notice"(기본): CLI가 낸 고지문 — 한도·로그인 어휘와 프로토콜 잡담 모두, 결과 종류는 kindOf 그대로.
- * scope "model-text": API·로컬 러너가 모델의 최종 답을 볼 때 — 프로토콜 잡담 3종만, 결과는 `timeout`/`refused`뿐
- *   (모델이 "upgrade to Node 22"나 "please log in"이라고 써도 한도·로그인 신호가 되지 않는다).
- */
-function detectRuntimeRefusalTs(text: string, scope: RefusalTextScope = "cli-notice"): { kind: RunnerFailureKind; message: string } | null {
-  const t = String(text || "").trim();
-  if (!t || t.length > MAX_NOTICE_LENGTH) return null;
-  if (t.includes("{") || t.includes("```") || /\n\s*\n/.test(t)) return null;
-  const patterns = scope === "model-text" ? PROTOCOL_CHATTER_PATTERNS : [...CLI_NOTICE_PATTERNS, ...PROTOCOL_CHATTER_PATTERNS];
-  if (!patterns.some((re) => re.test(t))) return null;
-  const kind = kindOf(t);
-  return { kind: scope === "model-text" && kind !== "timeout" ? "refused" : kind, message: t };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type detectRuntimeRefusalTsSig = (text: string, scope?: RefusalTextScope) => { kind: RunnerFailureKind; message: string } | null;
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
-export function detectApprovalRequired(...args: Parameters<typeof detectApprovalRequiredTs>): ReturnType<typeof detectApprovalRequiredTs> {
-  return rustCall("runtime", "runtime.refusal.approval", () => detectApprovalRequiredTs(...args), (core) => runtimeRust(core, "refusal.approval", args));
+export function detectApprovalRequired(...args: Parameters<detectApprovalRequiredTsSig>): ReturnType<detectApprovalRequiredTsSig> {
+  return rustRequired("runtime", "runtime.refusal.approval", (core) => runtimeRust(core, "refusal.approval", args));
 }
-export function detectRuntimeRefusal(...args: Parameters<typeof detectRuntimeRefusalTs>): ReturnType<typeof detectRuntimeRefusalTs> {
-  return rustCall("runtime", "runtime.refusal.detect", () => detectRuntimeRefusalTs(...args), (core) => runtimeRust(core, "refusal.detect", [args[0], args[1] === "model-text"]));
+export function detectRuntimeRefusal(...args: Parameters<detectRuntimeRefusalTsSig>): ReturnType<detectRuntimeRefusalTsSig> {
+  return rustRequired("runtime", "runtime.refusal.detect", (core) => runtimeRust(core, "refusal.detect", [args[0], args[1] === "model-text"]));
 }

@@ -18,11 +18,10 @@ import { MCP_TOOL_CATALOG } from "../mcp-tools/catalog";
 import { getServer, installFromCatalog, listInstalledServers, setServerConnectionEnabled } from "../mcp-tools/registry";
 import { testServerById } from "../mcp-tools/client";
 import { sanitizeMobileBridgeText } from "./sanitize";
-import { rustCall } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { serviceValue } from "./rust-service";
 
 const DEDICATED_LAUNCHER = "plugin-tool-launcher.js";
-const MAX_ROWS = 100;
 
 function basename(value: string): string {
   return value.split(/[\\/]/).pop() ?? value;
@@ -171,38 +170,12 @@ export function listMobileConnectors(
   installed: readonly InstalledMcpServer[] = listInstalledServers(),
   facts: ConnectorHostFacts = hostFacts(),
 ): MobileConnectorList {
-  return rustCall<MobileConnectorList>("bridge", "connectorsList", () => listMobileConnectorsTs(installed, facts),
+  return rustRequired<MobileConnectorList>("bridge", "connectorsList",
     (core) => serviceValue<MobileConnectorList>(core, "bridgeConnectors", {
       op: "list", execPath: facts.execPath, installed: installed.map(installedWire), catalog: facts.catalog.map(catalogWire),
-    }), { sample: { always: 64, every: 16 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+    }));
 }
 
-function listMobileConnectorsTs(
-  installed: readonly InstalledMcpServer[],
-  facts: ConnectorHostFacts,
-): MobileConnectorList {
-  const hostIds = hostCatalogIds(facts);
-  const catalogById = new Map(facts.catalog.map((entry) => [entry.id, entry]));
-  const visible = installed.filter((server) => !isHostProvidedConnector(server, facts));
-  const installedCatalogIds = new Set(installed.map((server) => server.catalogId).filter(Boolean));
-  return {
-    installed: visible.slice(0, MAX_ROWS).map((server) => projectInstalled(server, catalogById)),
-    catalog: facts.catalog
-      .filter((entry) => !hostIds.has(entry.id) && !installedCatalogIds.has(entry.id))
-      .slice(0, MAX_ROWS)
-      .map((entry) => ({
-        id: text(entry.id, 256),
-        name: text(entry.name, 256),
-        nameEn: text(entry.nameEn, 256),
-        description: text(entry.description, 1_000),
-        descriptionEn: text(entry.descriptionEn, 1_000),
-        category: entry.category,
-        remote: entry.transport !== "stdio",
-        official: entry.trust === "official",
-        needsDesktopSetup: requiresKeys(entry),
-      })),
-  };
-}
 
 function refusal(code: string): Error {
   return Object.assign(new Error(code), { code });
@@ -241,22 +214,11 @@ export interface MobileConnectorTest {
 }
 
 export function projectConnectorTest(status: McpServerStatus): MobileConnectorTest {
-  return rustCall<MobileConnectorTest>("bridge", "connectorTest", () => projectConnectorTestTs(status), (core) => serviceValue<MobileConnectorTest>(core, "bridgeConnectors", {
+  return rustRequired<MobileConnectorTest>("bridge", "connectorTest", (core) => serviceValue<MobileConnectorTest>(core, "bridgeConnectors", {
     op: "test", status: { id: status.id, connected: status.connected, tools: new Array(status.tools.length).fill(0), missingEnv: new Array(status.missingEnv.length).fill(0), failureCode: status.failureCode ?? null, checkedAt: status.checkedAt },
-  }), { sample: { always: 64, every: 16 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  }));
 }
 
-function projectConnectorTestTs(status: McpServerStatus): MobileConnectorTest {
-  return {
-    id: text(status.id, 256),
-    connected: status.connected,
-    toolCount: status.tools.length,
-    missingKeyCount: status.missingEnv.length,
-    // Typed transport fact only; the prose error never crosses to the phone.
-    failureCode: status.failureCode ?? null,
-    checkedAt: status.checkedAt,
-  };
-}
 
 export async function testMobileConnector(id: string, facts: ConnectorHostFacts = hostFacts()): Promise<MobileConnectorTest> {
   userConnector(id, facts);

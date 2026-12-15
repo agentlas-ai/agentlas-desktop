@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.36 — 2026-12-15
+
+- More desktop features now run on the Rust core: model runners (Claude Code, Codex, Antigravity and ACP agents), runtime routing and usage records, long-running goals, the personal agent's home and rooms, and mobile app connections.
+- The same answers as before, now from one core shared across macOS, Windows and Linux.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.35 — 2026-12-15
 
 - The Rust core now ships on Windows and Linux as well as macOS, so all three platforms run the same core.

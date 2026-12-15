@@ -143,28 +143,8 @@ export function bridgeNameFitsTs(name: string): boolean {
 }
 
 export interface BridgeTool { name: string; connectorId: string; tool: string; appName: string; description: string; inputSchema: Record<string, unknown>; readOnly: boolean; destructive: boolean; costsMoney?: true; costsMoneyHosts?: string[] }
-/**
- * The tools a turn gets from a stored list: apps the computer also has itself are left out whole (the computer's wins unless `serverFirst` names it, one line only), a tool whose name does not fit
- * is left out alone, order is fixed (connector id, then tool name: the same bytes every turn while `rev` does not change). No app gives no tools.
- */
-export function bridgeToolsTs(state: ServerAppsState, computerHas: ReadonlySet<string>, serverFirst: ReadonlySet<string> = new Set()): BridgeTool[] {
-  const out: BridgeTool[] = [];
-  const names = new Set<string>();
-  for (const app of [...state.apps].sort((a, b) => (a.connectorId < b.connectorId ? -1 : a.connectorId > b.connectorId ? 1 : 0))) {
-    // The same app on the computer under either id (the server's, or the one its catalog row declares for the desktop): the computer's wins, one line only.
-    // (API first: when the computer's road to this service is LOWER than the server's and the server's is ready, the app stays in the list - `serverFirst`, connectors/route-gate.ts - because the computer's call
-    // is refused toward it. Empty = what it always was.)
-    if ((computerHas.has(app.connectorId) || (app.desktopId !== undefined && computerHas.has(app.desktopId))) && !serverFirst.has(app.connectorId)) continue;
-    for (const tool of [...app.tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      const name = bridgeToolName(app.connectorId, tool.name);
-      if (!bridgeNameFitsTs(name) || names.has(name)) continue;
-      names.add(name);
-      out.push({ name, connectorId: app.connectorId, tool: tool.name, appName: app.name, description: tool.description,
-        inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: true }, readOnly: tool.readOnly, destructive: tool.destructive, ...(tool.costsMoney ? { costsMoney: true as const } : {}), ...(tool.costsMoneyHosts ? { costsMoneyHosts: tool.costsMoneyHosts } : {}) });
-    }
-  }
-  return out;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type bridgeToolsTsSig = (state: ServerAppsState, computerHas: ReadonlySet<string>, serverFirst?: ReadonlySet<string>) => BridgeTool[];
 
 // ───────────────────────── ports ─────────────────────────
 export interface ServerAppsAnswer { ok: boolean; status?: number; code?: string; unreachable?: boolean; retryable?: boolean; body?: Record<string, unknown> | null }
@@ -461,13 +441,13 @@ export type ServerApps = ReturnType<typeof createServerApps>;
 export const listDigestTs = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function bridgeNameFits(...args: Parameters<typeof bridgeNameFitsTs>): ReturnType<typeof bridgeNameFitsTs> {
   return rustCall("one", "one.server-apps.bridgeNameFits", () => bridgeNameFitsTs(...args), (core) => oneRust<ReturnType<typeof bridgeNameFitsTs>>(core, "sa_fits", { name: args[0] }));
 }
-export function bridgeTools(...args: Parameters<typeof bridgeToolsTs>): ReturnType<typeof bridgeToolsTs> {
-  return rustCall("one", "one.server-apps.bridgeTools", () => bridgeToolsTs(...args), (core) => oneRust<ReturnType<typeof bridgeToolsTs>>(core, "sa_bridge", { state: args[0], computerHas: [...args[1]], serverFirst: args[2] === undefined ? [] : [...args[2]] }));
+export function bridgeTools(...args: Parameters<bridgeToolsTsSig>): ReturnType<bridgeToolsTsSig> {
+  return rustRequired("one", "one.server-apps.bridgeTools", (core) => oneRust<ReturnType<bridgeToolsTsSig>>(core, "sa_bridge", { state: args[0], computerHas: [...args[1]], serverFirst: args[2] === undefined ? [] : [...args[2]] }));
 }
 export function listDigest(...args: Parameters<typeof listDigestTs>): ReturnType<typeof listDigestTs> {
   return rustCall("one", "one.server-apps.listDigest", () => listDigestTs(...args), (core) => oneRust<ReturnType<typeof listDigestTs>>(core, "sa_digest", { value: args[0] }));

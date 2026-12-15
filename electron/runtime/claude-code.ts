@@ -1,5 +1,5 @@
 import { serverFailureCodeForStatus } from "./provider-overload";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 import { MODEL_REQUIRES_CREDITS_CLI_CODE, MODEL_REQUIRES_CREDITS_CODE } from "../../shared/runtime-failure-scope";
 import { BUILTIN_ORCHESTRATOR_AGENT_ID } from "../../shared/builtin-agent-ids";
@@ -115,73 +115,11 @@ import { bindNativeFileProofObserver, mcpFileProofCandidate } from "../long-run/
 import { normalEndToolEvidence, settleNormalEnd, trackReportedToolCalls } from "../../shared/turn-settlement";
 import { cliUserHome } from "./product-home-identity";
 
-/** Claude exposes file mutations as a typed tool_use input followed by a
- * tool_result. Admit only exact paths from known mutation tools; Main still
- * opens and seals every candidate before it can reach One Outputs. */
-export function claudeArtifactPathsFromToolUseTs(name: string, input: unknown): string[] {
-  if (!input || typeof input !== "object") return [];
-  const record = input as Record<string, unknown>;
-  if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/iu.test(name)) {
-    const candidates = [record.file_path, record.path];
-    const paths = candidates.filter((value): value is string => typeof value === "string" && path.isAbsolute(value));
-    return [...new Set(paths)];
-  }
-  // A successful Read of an image is host evidence that the exact file exists
-  // and was actually inspected. Preserve it as a durable One output instead of
-  // relying on a model-authored Markdown path that can disappear on reload.
-  if (/^Read$/iu.test(name)) {
-    const candidate = typeof record.file_path === "string" ? record.file_path : record.path;
-    if (typeof candidate === "string" && path.isAbsolute(candidate) && /\.(?:png|jpe?g|gif|webp|avif|svg)$/iu.test(candidate)) {
-      return [candidate];
-    }
-  }
-  // Bash가 만든 파일도 산출물이다 — 리다이렉트/tee/cp/mv의 목적지가 절대
-  // 경로이고 확장자를 가진 경우만 보수적으로 등재한다(장치 파일·옵션 제외).
-  // 이것 없이는 셸로 쓴 index.html이 결과 탭에 영영 안 올랐다
-  // (U-D-1 범위 밖 3종 ②, 2026-08-25).
-  if (/^Bash$/iu.test(name) && typeof record.command === "string") {
-    const command = record.command;
-    const paths = new Set<string>();
-    const collect = (value: string | undefined) => {
-      if (!value) return;
-      const raw = value.replace(/^["']|["']$/g, "");
-      if (!path.isAbsolute(raw)) return;
-      if (raw.startsWith("/dev/") || raw.startsWith("/proc/")) return;
-      if (!/\.[A-Za-z0-9]{1,8}$/.test(raw)) return;
-      paths.add(raw);
-    };
-    for (const match of command.matchAll(/>{1,2}\s*("[^"]+"|'[^']+'|\S+)/gu)) collect(match[1]);
-    for (const match of command.matchAll(/\btee\s+(?:-a\s+)?("[^"]+"|'[^']+'|\S+)/gu)) collect(match[1]);
-    for (const match of command.matchAll(/\b(?:cp|mv)\s+(?:-\S+\s+)*(?:"[^"]+"|'[^']+'|\S+)\s+("[^"]+"|'[^']+'|\S+)/gu)) collect(match[1]);
-    return [...paths];
-  }
-  return [];
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type claudeArtifactPathsFromToolUseTsSig = (name: string, input: unknown) => string[];
 
-/**
- * Claude returns standard MCP rich content in the tool_result block. Computer
- * Use capture results include a Main-authored JSON metadata text block next to
- * the inline image; `savedPath` is the exact private capture that Main wrote.
- * Read only that typed host result for the two canonical capture tools. Model
- * prose and arbitrary MCP text never enter this boundary.
- */
-export function claudeArtifactPathsFromToolResultTs(name: string, content: unknown): string[] {
-  if (!/^mcp__cua-driver__(?:get_screen|get_app_state)$/u.test(name) || !Array.isArray(content)) return [];
-  const paths = new Set<string>();
-  for (const item of content.slice(0, 16)) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const block = item as { type?: unknown; text?: unknown };
-    if (block.type !== "text" || typeof block.text !== "string" || block.text.length > 32_000) continue;
-    try {
-      const metadata = JSON.parse(block.text) as { savedPath?: unknown };
-      const savedPath = typeof metadata?.savedPath === "string" ? metadata.savedPath : "";
-      if (path.isAbsolute(savedPath) && /\.(?:png|jpe?g)$/iu.test(savedPath)) paths.add(path.resolve(savedPath));
-    } catch {
-      // A malformed metadata block is not host evidence.
-    }
-  }
-  return [...paths].slice(0, 4);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type claudeArtifactPathsFromToolResultTsSig = (name: string, content: unknown) => string[];
 
 /**
  * 중지 사유를 그대로 전한다. 중지는 사람이 누른 것 외에도 무활동 워치독·단계 시간 초과·
@@ -418,67 +356,11 @@ export function claudeBuiltinPreAllowedTools(
   return platform === "win32" ? [...WRITE_MODE_PRE_ALLOWED_TOOLS, "PowerShell"] : [...WRITE_MODE_PRE_ALLOWED_TOOLS];
 }
 
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type observedClaudeModelIdTsSig = (modelUsage: unknown) => string | null;
 
-/**
- * 권한 칩 → claude 권한 플래그. **순수 함수다.**
- *
- * 모듈 밖으로 꺼내 둔 이유(2026-09-07): 이 판단이 러너 안쪽 지역 변수로만 살면,
- * "설치된 CLI 로 실제로 이 벡터가 아직 통하는가"를 재는 프로브가 그 벡터를 **베껴
- * 적을 수밖에 없다.** 베낀 사본은 러너가 바뀌어도 안 바뀌므로, 프로브가 초록인데
- * 제품은 막히는 상태가 만들어진다. 프로브는 이 함수를 그대로 부른다.
- */
-/**
- * result.modelUsage 의 세션 누적 집계를 읽는 진단용 순수 함수.
- *
- *
- *   명령이 없어(detect.ts `no-list-concept:cli-aliases`) 우리가 보낼 수 있는 것은 벤더
- *   별칭 `opus|sonnet|haiku|fable` 뿐이고, 화면에도 그것만 보였다. 버전을 코드에 적어
- *   두면 벤더가 세대를 올리는 순간 거짓이 된다.
- *
- *   실측(2.1.263)한 result 이벤트:
- *     "modelUsage": { "claude-opus-5[1m]": { …토큰… } }
- *   대괄호 뒤는 컨텍스트 창 표식(1m)이라 잘라낸다. --resume 뒤 모델을 바꾸면
- *   이전 모델의 캐시 토큰이 더 커서 이번 턴 모델로 잘못 선택될 수 있다.
- *   이 집계는 실행 모델 영수증에 쓰지 않는다.
- *
- * @returns 모델 id, 못 읽으면 null(짐작하지 않는다)
- */
-export function observedClaudeModelIdTs(modelUsage: unknown): string | null {
-  if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return null;
-  let best: { id: string; tokens: number } | null = null;
-  for (const [rawKey, value] of Object.entries(modelUsage as Record<string, unknown>)) {
-    const id = String(rawKey).replace(/\[[^\]]*\]\s*$/, "").trim();
-    if (!id || id.length > 128 || /[\s"']/.test(id)) continue;
-    const usage = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    const tokens = ["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"]
-      .reduce((sum, field) => sum + (typeof usage[field] === "number" ? usage[field] as number : 0), 0);
-    if (!best || tokens > best.tokens) best = { id, tokens };
-  }
-  return best ? best.id : null;
-}
-
-/**
- * The context window Claude Code reported for this turn's model: `result.modelUsage[<model>].contextWindow`.
- *
- * Shape (SDK `ModelUsage`, embedded in the installed CLI 2.1.302 and claude-agent-sdk 0.3.293 sdk.d.ts):
- *   { inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, webSearchRequests, costUSD,
- *     contextWindow, maxOutputTokens, canonicalModel? } keyed by the model string the CLI used ("claude-opus-5[1m]").
- * The CLI fills contextWindow per request from its own model table and the account's opt-ins, so it is the window that
- * actually admits this session's requests (production 2026-10-17: autocompact at 967,014 tokens on "sonnet" = 1M).
- * Only the turn's root model counts (subagent models share the map; the map also carries earlier models after --resume).
- * null when the root model is unknown, not in the map, reported with two different windows, or 0 (crash/startup results
- * carry zeroed values): never a guess.
- */
-export function claudeReportedContextWindowTs(modelUsage: unknown, turnModel: string | null): number | null {
-  if (!turnModel || !modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return null;
-  const windows = new Set<number>();
-  for (const [rawKey, value] of Object.entries(modelUsage as Record<string, unknown>)) {
-    if (String(rawKey).replace(/\[[^\]]*\]\s*$/, "").trim() !== turnModel) continue;
-    const window = value && typeof value === "object" ? (value as { contextWindow?: unknown }).contextWindow : undefined;
-    if (typeof window === "number" && Number.isSafeInteger(window) && window > 0) windows.add(window);
-  }
-  return windows.size === 1 ? windows.values().next().value ?? null : null;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type claudeReportedContextWindowTsSig = (modelUsage: unknown, turnModel: string | null) => number | null;
 
 /** Only root assistant messages emitted in this turn identify its actual model. */
 export class ClaudeTurnModelTrackerTs {
@@ -1019,33 +901,8 @@ function systemFingerprint(req: RunnerRequest, executableFingerprint: string): s
     .digest("hex");
 }
 
-
-/**
- * True when a stream-json line has a protocol shape this adapter understands: assistant/user messages carrying
- * content, a stream_event with a typed inner event, a rate-limit event with info, or a system/result line whose
- * subtype / is_error are the documented types. Well-formed JSON of the wrong shape is NOT an event.
- */
-export function claudeStreamEventRecognizedTs(ev: unknown): boolean {
-  if (!ev || typeof ev !== "object" || Array.isArray(ev)) return false;
-  const e = ev as { type?: unknown; subtype?: unknown; is_error?: unknown; message?: unknown; event?: unknown; rate_limit_info?: unknown };
-  switch (e.type) {
-    case "assistant":
-    case "user": {
-      const content = e.message && typeof e.message === "object" ? (e.message as { content?: unknown }).content : undefined;
-      return Array.isArray(content) || typeof content === "string";
-    }
-    case "stream_event":
-      return Boolean(e.event) && typeof e.event === "object" && typeof (e.event as { type?: unknown }).type === "string";
-    case "rate_limit_event":
-      return Boolean(e.rate_limit_info) && typeof e.rate_limit_info === "object";
-    case "system":
-      return typeof e.subtype === "string";
-    case "result":
-      return typeof e.subtype === "string" || typeof e.is_error === "boolean";
-    default:
-      return false;
-  }
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type claudeStreamEventRecognizedTsSig = (ev: unknown) => boolean;
 
 /**
  * claude stream-json 이벤트 하나에서 실패 표식을 읽는다 — 순수 함수(게이트가 픽스처 주입).
@@ -1179,38 +1036,14 @@ function claudeBackgroundOrigin(ev: ClaudeStreamEvent): boolean {
   return typeof origin === "string" && CLAUDE_BACKGROUND_ORIGINS.has(origin);
 }
 
-/**
- * The typed cause of a zeroed startup-refusal result, else undefined. CLI 2.1.302 writes startup_failure_reason on "the
- * zeroed error_during_execution result a stream-json run writes before exiting on a known startup failure" (enum:
- * session_held_by_background, cwd_unavailable, temp_dir_unusable, worktree_resume_refused, org_*, proxy_invalid,
- * cli_version_too_old, ...). Nothing ran: num_turns is 0 and no model request was made.
- */
-/** Startup codes the Claude Code CLI writes when the session named by --resume is not on disk (claude 2.x stream-json result). */
-const CLAUDE_RESUME_TARGET_GONE_CODES: ReadonlySet<string> = new Set(["resume_target_not_found"]);
-export function claudeResumeTargetGoneTs(code: string | undefined): boolean {
-  return !!code && CLAUDE_RESUME_TARGET_GONE_CODES.has(code);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type claudeResumeTargetGoneTsSig = (code: string | undefined) => boolean;
 
-export function claudeStartupRefusalTs(ev: Record<string, unknown>): string | undefined {
-  if (ev.type !== "result" || ev.is_error !== true || ev.num_turns !== 0 || ev.parent_tool_use_id || ev.isSidechain === true) return undefined;
-  return claudeProviderCode(ev.startup_failure_reason);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type claudeStartupRefusalTsSig = (ev: Record<string, unknown>) => string | undefined;
 
-/**
- * The machine facts of a root result that did not settle this pass completed, as one status line (a run event): only
- * fields the CLI types as codes, each validated, never the provider's words. It tells an uncertain pass from a refused
- * start, an interrupted turn or a background-attributed result.
- */
-export function claudeResultFactsStatusTs(ev: Record<string, unknown>, facts: { rootAccepted: boolean; own: boolean; backgroundLive: number }): string {
-  const code = (value: unknown): string => claudeProviderCode(value) ?? "none";
-  const origin = ev.origin && typeof ev.origin === "object" ? (ev.origin as { kind?: unknown }).kind : undefined;
-  return `[runtime-session] result_facts kind=${KIND} subtype=${code(ev.subtype)}`
-    + ` is_error=${typeof ev.is_error === "boolean" ? String(ev.is_error) : "none"}`
-    + ` terminal_reason=${code(ev.terminal_reason)} stop_reason=${code(ev.stop_reason)}`
-    + ` startup_failure_reason=${code(ev.startup_failure_reason)} origin=${code(origin)}`
-    + ` num_turns=${Number.isSafeInteger(ev.num_turns) && (ev.num_turns as number) >= 0 ? String(ev.num_turns) : "none"}`
-    + ` root_accepted=${facts.rootAccepted} own=${facts.own} background_live=${facts.backgroundLive}`;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type claudeResultFactsStatusTsSig = (ev: Record<string, unknown>, facts: { rootAccepted: boolean; own: boolean; backgroundLive: number }) => string;
 
 /** The `usage` block of one CLI result, as the stream writes it. */
 export interface ClaudeResultUsage {
@@ -3729,32 +3562,32 @@ export const runClaudeCode: Runner = (req: RunnerRequest, events: RunnerEvents):
 };
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime claude.rs). The TypeScript originals above keep the *Ts names. ----
-export function claudeArtifactPathsFromToolUse(...args: Parameters<typeof claudeArtifactPathsFromToolUseTs>): ReturnType<typeof claudeArtifactPathsFromToolUseTs> {
-  return rustCall("runtime", "runtime.claude.paths_use", () => claudeArtifactPathsFromToolUseTs(...args), (core) => runtimeRust(core, "claude.paths_use", args));
+export function claudeArtifactPathsFromToolUse(...args: Parameters<claudeArtifactPathsFromToolUseTsSig>): ReturnType<claudeArtifactPathsFromToolUseTsSig> {
+  return rustRequired("runtime", "runtime.claude.paths_use", (core) => runtimeRust(core, "claude.paths_use", args));
 }
-export function claudeArtifactPathsFromToolResult(...args: Parameters<typeof claudeArtifactPathsFromToolResultTs>): ReturnType<typeof claudeArtifactPathsFromToolResultTs> {
-  return rustCall("runtime", "runtime.claude.paths_result", () => claudeArtifactPathsFromToolResultTs(...args), (core) => runtimeRust(core, "claude.paths_result", args));
+export function claudeArtifactPathsFromToolResult(...args: Parameters<claudeArtifactPathsFromToolResultTsSig>): ReturnType<claudeArtifactPathsFromToolResultTsSig> {
+  return rustRequired("runtime", "runtime.claude.paths_result", (core) => runtimeRust(core, "claude.paths_result", args));
 }
-export function observedClaudeModelId(...args: Parameters<typeof observedClaudeModelIdTs>): ReturnType<typeof observedClaudeModelIdTs> {
-  return rustCall("runtime", "runtime.claude.model_id", () => observedClaudeModelIdTs(...args), (core) => runtimeRust(core, "claude.model_id", args));
+export function observedClaudeModelId(...args: Parameters<observedClaudeModelIdTsSig>): ReturnType<observedClaudeModelIdTsSig> {
+  return rustRequired("runtime", "runtime.claude.model_id", (core) => runtimeRust(core, "claude.model_id", args));
 }
-export function claudeReportedContextWindow(...args: Parameters<typeof claudeReportedContextWindowTs>): ReturnType<typeof claudeReportedContextWindowTs> {
-  return rustCall("runtime", "runtime.claude.window", () => claudeReportedContextWindowTs(...args), (core) => runtimeRust(core, "claude.window", args));
+export function claudeReportedContextWindow(...args: Parameters<claudeReportedContextWindowTsSig>): ReturnType<claudeReportedContextWindowTsSig> {
+  return rustRequired("runtime", "runtime.claude.window", (core) => runtimeRust(core, "claude.window", args));
 }
-export function claudeStreamEventRecognized(...args: Parameters<typeof claudeStreamEventRecognizedTs>): ReturnType<typeof claudeStreamEventRecognizedTs> {
-  return rustCall("runtime", "runtime.claude.recognized", () => claudeStreamEventRecognizedTs(...args), (core) => runtimeRust(core, "claude.recognized", args));
+export function claudeStreamEventRecognized(...args: Parameters<claudeStreamEventRecognizedTsSig>): ReturnType<claudeStreamEventRecognizedTsSig> {
+  return rustRequired("runtime", "runtime.claude.recognized", (core) => runtimeRust(core, "claude.recognized", args));
 }
 export function claudeFailureFromEvent(...args: Parameters<typeof claudeFailureFromEventTs>): ReturnType<typeof claudeFailureFromEventTs> {
   return rustCall("runtime", "runtime.claude.failure", () => claudeFailureFromEventTs(...args), (core) => runtimeRust(core, "claude.failure", args));
 }
-export function claudeResumeTargetGone(...args: Parameters<typeof claudeResumeTargetGoneTs>): ReturnType<typeof claudeResumeTargetGoneTs> {
-  return rustCall("runtime", "runtime.claude.resume_gone", () => claudeResumeTargetGoneTs(...args), (core) => runtimeRust(core, "claude.resume_gone", args));
+export function claudeResumeTargetGone(...args: Parameters<claudeResumeTargetGoneTsSig>): ReturnType<claudeResumeTargetGoneTsSig> {
+  return rustRequired("runtime", "runtime.claude.resume_gone", (core) => runtimeRust(core, "claude.resume_gone", args));
 }
-export function claudeStartupRefusal(...args: Parameters<typeof claudeStartupRefusalTs>): ReturnType<typeof claudeStartupRefusalTs> {
-  return rustCall("runtime", "runtime.claude.startup_refusal", () => claudeStartupRefusalTs(...args), (core) => runtimeRust(core, "claude.startup_refusal", args));
+export function claudeStartupRefusal(...args: Parameters<claudeStartupRefusalTsSig>): ReturnType<claudeStartupRefusalTsSig> {
+  return rustRequired("runtime", "runtime.claude.startup_refusal", (core) => runtimeRust(core, "claude.startup_refusal", args));
 }
-export function claudeResultFactsStatus(...args: Parameters<typeof claudeResultFactsStatusTs>): ReturnType<typeof claudeResultFactsStatusTs> {
-  return rustCall("runtime", "runtime.claude.result_facts", () => claudeResultFactsStatusTs(...args), (core) => runtimeRust(core, "claude.result_facts", [args[0], null, args[1]]));
+export function claudeResultFactsStatus(...args: Parameters<claudeResultFactsStatusTsSig>): ReturnType<claudeResultFactsStatusTsSig> {
+  return rustRequired("runtime", "runtime.claude.result_facts", (core) => runtimeRust(core, "claude.result_facts", [args[0], null, args[1]]));
 }
 export function addClaudeResultUsage(...args: Parameters<typeof addClaudeResultUsageTs>): ReturnType<typeof addClaudeResultUsageTs> {
   return rustCall("runtime", "runtime.claude.add_usage", () => addClaudeResultUsageTs(...args), (core) => runtimeRust(core, "claude.add_usage", args));

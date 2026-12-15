@@ -182,18 +182,8 @@ export function buildLeadSpeakerPromptTs(input: SpeakerPromptInput): string {
   ], "\n");
 }
 
-/** The room line of a turn that ended without an answer: the closed word of the cause when the run gave one (a person sees why), never silent. */
-export function failedTurnLineTs(name: string, failure: TurnFailure | undefined, korean: boolean): string {
-  const code = failure?.code;
-  const why = code === "runtime_silent_timeout"
-    ? (korean ? "한동안 아무 출력이 없어 앱이 턴을 끝냈어요" : "it produced no output for a long while, so the app ended the turn")
-    : code === "room_turn_lost"
-      ? (korean ? "실행이 사라져 턴을 끝냈어요" : "its run disappeared, so the turn was ended")
-      : null;
-  const tail = code ? ` (${code})` : "";
-  if (why) return korean ? `${name}: ${why}${tail}. 다시 보내면 이어서 시도해요.` : `${name}: ${why}${tail}. Send again to retry.`;
-  return korean ? `${name}의 답을 받지 못했어요${tail}. 다시 보내면 이어서 시도해요.` : `${name} could not answer${tail}. Send again to retry.`;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type failedTurnLineTsSig = (name: string, failure: TurnFailure | undefined, korean: boolean) => string;
 
 // ── the router ──────────────────────────────────────────────────────────────
 
@@ -711,7 +701,7 @@ export interface GoalHold {
 export type LeadRouter = ReturnType<typeof createLeadRouter>;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function blankCode(...args: Parameters<typeof blankCodeTs>): ReturnType<typeof blankCodeTs> {
   return rustCall("one", "one.room-lead-router.blankCode", () => blankCodeTs(...args), (core) => oneRust<ReturnType<typeof blankCodeTs>>(core, "lead_blank", { text: args[0] }));
@@ -722,6 +712,6 @@ export function addressesEveryone(...args: Parameters<typeof addressesEveryoneTs
 export function buildLeadSpeakerPrompt(...args: Parameters<typeof buildLeadSpeakerPromptTs>): ReturnType<typeof buildLeadSpeakerPromptTs> {
   return rustCall("one", "one.room-lead-router.buildLeadSpeakerPrompt", () => buildLeadSpeakerPromptTs(...args), (core) => oneRust<ReturnType<typeof buildLeadSpeakerPromptTs>>(core, "lead_prompt", { input: args[0] }));
 }
-export function failedTurnLine(...args: Parameters<typeof failedTurnLineTs>): ReturnType<typeof failedTurnLineTs> {
-  return rustCall("one", "one.room-lead-router.failedTurnLine", () => failedTurnLineTs(...args), (core) => oneRust<ReturnType<typeof failedTurnLineTs>>(core, "lead_failed", { name: args[0], failure: args[1], korean: args[2] }));
+export function failedTurnLine(...args: Parameters<failedTurnLineTsSig>): ReturnType<failedTurnLineTsSig> {
+  return rustRequired("one", "one.room-lead-router.failedTurnLine", (core) => oneRust<ReturnType<failedTurnLineTsSig>>(core, "lead_failed", { name: args[0], failure: args[1], korean: args[2] }));
 }

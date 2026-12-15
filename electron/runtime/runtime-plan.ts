@@ -24,7 +24,7 @@ import {
   type InvocationPlanEntry,
   type InvocationPlanStatus,
 } from "../../shared/invocation-plan";
-import { rustCall, rustFunctionMode } from "../rust-core/gate";
+import { rustCall, rustFunctionMode, rustRequired } from "../rust-core/gate";
 import { loadRustCore, type RustCore } from "../rust-core/loader";
 import { runtimeRust } from "../rust-core/runtime-call";
 
@@ -43,35 +43,14 @@ function status(value: unknown): InvocationPlanStatus | undefined {
   return undefined;
 }
 
-/** Codex app-server `turn/plan/updated` params. */
-export function planFromCodexTurnPlanTs(params: unknown): InvocationPlan | null {
-  const steps = record(params)?.plan;
-  if (!Array.isArray(steps)) return null;
-  return boundInvocationPlan({
-    entries: steps.map((step) => ({ text: record(step)?.step, status: status(record(step)?.status) })),
-  });
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type planFromCodexTurnPlanTsSig = (params: unknown) => InvocationPlan | null;
 
-/** `codex exec --json` `todo_list` item. The protocol carries only done/not done; no active step is invented. */
-export function planFromCodexTodoListTs(item: unknown): InvocationPlan | null {
-  const value = record(item);
-  if (value?.type !== "todo_list" || !Array.isArray(value.items)) return null;
-  return boundInvocationPlan({
-    entries: value.items.map((entry) => ({
-      text: record(entry)?.text,
-      status: record(entry)?.completed === true ? "completed" : record(entry)?.completed === false ? "pending" : undefined,
-    })),
-  });
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type planFromCodexTodoListTsSig = (item: unknown) => InvocationPlan | null;
 
-/** ACP `session/update` with `sessionUpdate: "plan"`. Each update is the complete list (ACP spec). */
-export function planFromAcpPlanUpdateTs(update: unknown): InvocationPlan | null {
-  const value = record(update);
-  if (value?.sessionUpdate !== "plan" || !Array.isArray(value.entries)) return null;
-  return boundInvocationPlan({
-    entries: value.entries.map((entry) => ({ text: record(entry)?.content, status: status(record(entry)?.status) })),
-  });
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type planFromAcpPlanUpdateTsSig = (update: unknown) => InvocationPlan | null;
 
 function taskId(value: unknown): string | undefined {
   return text(value) ?? (typeof value === "number" && Number.isFinite(value) ? String(value) : undefined);
@@ -296,14 +275,14 @@ export function createRuntimePlanEmitterTs(onPlan: ((plan: InvocationPlan) => vo
 }
 
 // ---- Rust runtime group (crates/desktop-runtime plan.rs): the three stateless converters. The trackers keep state and stay TypeScript. ----
-export function planFromCodexTurnPlan(...args: Parameters<typeof planFromCodexTurnPlanTs>): ReturnType<typeof planFromCodexTurnPlanTs> {
-  return rustCall("runtime", "runtime.plan.codex_turn", () => planFromCodexTurnPlanTs(...args), (core) => runtimeRust(core, "plan.codex_turn", args));
+export function planFromCodexTurnPlan(...args: Parameters<planFromCodexTurnPlanTsSig>): ReturnType<planFromCodexTurnPlanTsSig> {
+  return rustRequired("runtime", "runtime.plan.codex_turn", (core) => runtimeRust(core, "plan.codex_turn", args));
 }
-export function planFromCodexTodoList(...args: Parameters<typeof planFromCodexTodoListTs>): ReturnType<typeof planFromCodexTodoListTs> {
-  return rustCall("runtime", "runtime.plan.codex_todo", () => planFromCodexTodoListTs(...args), (core) => runtimeRust(core, "plan.codex_todo", args));
+export function planFromCodexTodoList(...args: Parameters<planFromCodexTodoListTsSig>): ReturnType<planFromCodexTodoListTsSig> {
+  return rustRequired("runtime", "runtime.plan.codex_todo", (core) => runtimeRust(core, "plan.codex_todo", args));
 }
-export function planFromAcpPlanUpdate(...args: Parameters<typeof planFromAcpPlanUpdateTs>): ReturnType<typeof planFromAcpPlanUpdateTs> {
-  return rustCall("runtime", "runtime.plan.acp", () => planFromAcpPlanUpdateTs(...args), (core) => runtimeRust(core, "plan.acp", args));
+export function planFromAcpPlanUpdate(...args: Parameters<planFromAcpPlanUpdateTsSig>): ReturnType<planFromAcpPlanUpdateTsSig> {
+  return rustRequired("runtime", "runtime.plan.acp", (core) => runtimeRust(core, "plan.acp", args));
 }
 
 // ---- Rust-held tracker state (crates/desktop-runtime plan.rs handles). The TypeScript tracker is fed every call, so its state is always whole;

@@ -19,7 +19,7 @@ import { getDb } from "../store/db";
 import { getLongRunByGoalId, goalOwnerAnswerHold, longRunOwnerHold, pendingBlockedGoalRetry } from "../store/long-runs";
 import { latestGoalWaitSubscription } from "../long-run/wait-subscriptions";
 import type { MobilePushNotice } from "./push";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { NAMES_ITS_OFFSET, localTimeHasNoDst, serviceValue, utcOffsetMinutes } from "./rust-service";
 
 /** A follow-up the host starts within this time is the same working session; later than that the Goal is resting and the owner is told. */
@@ -112,19 +112,11 @@ export function goalHeldFinal(
   event: { kind?: string; agentId?: string | null; durableMessageId?: string | null; goalResult?: { goalId?: string | null } | null },
   chat: { personalOne: boolean; pushable: boolean },
 ): string | null {
-  return rustCall<string | null>("bridge", "goalHeldFinal", () => goalHeldFinalTs(event, chat), (core) => serviceValue<string | null>(core, "bridgeGoalPush", {
+  return rustRequired<string | null>("bridge", "goalHeldFinal", (core) => serviceValue<string | null>(core, "bridgeGoalPush", {
     op: "held", chat, event: { kind: event.kind, agentId: event.agentId ?? null, durableMessageId: event.durableMessageId ?? null, goalResult: event.goalResult ? { goalId: event.goalResult.goalId ?? null } : null },
-  }), { sample: { always: 64, every: 16 } });
+  }));
 }
 
-function goalHeldFinalTs(
-  event: { kind?: string; agentId?: string | null; durableMessageId?: string | null; goalResult?: { goalId?: string | null } | null },
-  chat: { personalOne: boolean; pushable: boolean },
-): string | null {
-  if (event.kind !== "final" || event.agentId || !event.durableMessageId || chat.personalOne || !chat.pushable) return null;
-  const goalId = event.goalResult?.goalId;
-  return typeof goalId === "string" && goalId ? goalId : null;
-}
 
 /** Cheap change mark of a Goal's ledger: a held Goal is read in full only when this moved. */
 function ledgerMark(goalId: string): string {

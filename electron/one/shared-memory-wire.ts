@@ -72,31 +72,14 @@ export type PutAnswer =
   | { word: "ok"; sid: string; seq: number | null; evicted: { count: number; text: string; saidAt: string | null } | null }
   | { word: "same"; sid: string }
   | { word: "out"; why: string } | { word: "full" } | { word: "forgotten" } | { word: "refused"; why: string } | { word: "retry" } | { word: "unknown" };
-/** The word of one answered item (`status`, or `word`), or "". A `forget` and a `said` answer carry no card id, so they are read by the word alone. */
-export function wordOfTs(raw: unknown): string { return isRecord(raw) ? (typeof raw.status === "string" ? raw.status : typeof raw.word === "string" ? raw.word : "") : ""; }
-export function answerOfTs(raw: unknown): PutAnswer {
-  if (!isRecord(raw)) return { word: "unknown" };
-  const word = typeof raw.status === "string" ? raw.status : typeof raw.word === "string" ? raw.word : "";
-  const sid = typeof raw.sid === "string" && ID_RE.test(raw.sid) ? raw.sid : null;
-  switch (word) {
-    case "ok": {
-      if (sid === null) return { word: "retry" };   // an `ok` with no card id is not believed: the same item goes again (an id is idempotent)
-      const e = raw.evicted;
-      const evicted = isRecord(e) && typeof e.text === "string" && e.text.trim() ? { count: Number.isSafeInteger(e.count) && (e.count as number) > 0 ? e.count as number : 1, text: e.text.trim().slice(0, 400), saidAt: typeof e.saidAt === "string" ? e.saidAt : null } : null;
-      return { word: "ok", sid, seq: Number.isSafeInteger(raw.seq) ? raw.seq as number : null, evicted };
-    }
-    case "same": return sid === null ? { word: "retry" } : { word: "same", sid };
-    case "out": return { word: "out", why: typeof raw.why === "string" ? raw.why : "replaced" };
-    case "full": return { word: "full" };
-    case "forgotten": return { word: "forgotten" };
-    case "refused": return { word: "refused", why: typeof raw.why === "string" ? raw.why : "refused" };
-    case "retry": return { word: "retry" };
-    default: return { word: "unknown" };
-  }
-}
-/** A push answer that says the memory is not open for this person (`open: false`, no results). */
-export function pushClosedTs(body: Record<string, unknown>): boolean { return body.open === false; }
-export function eraOfBodyTs(body: Record<string, unknown>): number | null { return Number.isSafeInteger(body.era) && (body.era as number) >= 0 ? body.era as number : null; }
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type wordOfTsSig = (raw: unknown) => string;
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type answerOfTsSig = (raw: unknown) => PutAnswer;
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type pushClosedTsSig = (body: Record<string, unknown>) => boolean;
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type eraOfBodyTsSig = (body: Record<string, unknown>) => number | null;
 export function forgotAllSeqOfTs(body: Record<string, unknown> | null | undefined): number {
   const v = body && isRecord(body.reset) && body.reset.forgotAllSeq !== undefined ? body.reset.forgotAllSeq : body?.forgotAllSeq;
   return Number.isSafeInteger(v) && (v as number) > 0 ? v as number : 0;
@@ -109,36 +92,11 @@ export type PullAnswer =
   | { kind: "events"; seq: number; events: Event[]; forgotAllSeq: number; more: boolean; era: number | null }
   | { kind: "closed" }
   | { kind: "reset"; why: string; seq: number | null; set: Card[]; forgotten: string[]; forgotAllSeq: number; next: string | null; era: number | null };
-export function pullAnswerOfTs(body: Record<string, unknown> | null | undefined): PullAnswer | null {
-  if (!isRecord(body)) return null;
-  const eraOf = (v: unknown): number | null => (Number.isSafeInteger(v) && (v as number) >= 0 ? v as number : null);
-  if (body.open === false) return { kind: "closed" };   // the server's memory is not open for this person: nothing to read
-  if (body.lost === true) return { kind: "lost", era: eraOf(body.era) };
-  const idList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && ID_RE.test(x)) : []);
-  const r = isRecord(body.reset) ? body.reset : body.reset === true ? body : null;
-  if (r) {
-    const set = Array.isArray(r.set) ? r.set : [];
-    const next = typeof r.next === "string" && r.next ? r.next : null;
-    const seqRaw = r.seq !== undefined ? r.seq : body.seq;
-    return { kind: "reset", why: typeof r.why === "string" ? r.why : "new", seq: Number.isSafeInteger(seqRaw) && (seqRaw as number) >= 0 ? seqRaw as number : null,
-      set: set.map(cardOf).filter((c): c is Card => c !== null), forgotten: idList(r.forgotten), forgotAllSeq: forgotAllSeqOfTs(body), next, era: eraOf(body.era ?? r.era) };
-  }
-  if (!Number.isSafeInteger(body.seq) || (body.seq as number) < 0 || !Array.isArray(body.events)) return null;
-  const events: Event[] = [];
-  for (const raw of body.events as unknown[]) {
-    if (!isRecord(raw)) continue;
-    const seq = Number.isSafeInteger(raw.seq) ? raw.seq as number : 0;
-    const type = typeof raw.ev === "string" ? raw.ev : typeof raw.type === "string" ? raw.type : typeof raw.t === "string" ? raw.t : "";
-    if (type === "in") { const card = cardOfTs(raw.card); if (card) events.push({ seq, type: "in", card }); }
-    else if (type === "out" && typeof raw.id === "string" && ID_RE.test(raw.id)) events.push({ seq, type: "out", id: raw.id, why: typeof raw.why === "string" ? raw.why : "replaced" });
-    else if (type === "forgotten" && typeof raw.id === "string" && ID_RE.test(raw.id)) events.push({ seq, type: "forgotten", id: raw.id });
-  }
-  events.sort((a, b) => a.seq - b.seq);
-  return { kind: "events", seq: body.seq as number, events, forgotAllSeq: forgotAllSeqOfTs(body), more: body.more === true, era: eraOf(body.era) };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type pullAnswerOfTsSig = (body: Record<string, unknown> | null | undefined) => PullAnswer | null;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function boundaryOf(...args: Parameters<typeof boundaryOfTs>): ReturnType<typeof boundaryOfTs> {
   return rustCall("one", "one.shared-memory-wire.boundaryOf", () => boundaryOfTs(...args), (core) => oneRust<ReturnType<typeof boundaryOfTs>>(core, "wire_boundary", { raw: args[0] }));
@@ -146,21 +104,21 @@ export function boundaryOf(...args: Parameters<typeof boundaryOfTs>): ReturnType
 export function cardOf(...args: Parameters<typeof cardOfTs>): ReturnType<typeof cardOfTs> {
   return rustCall("one", "one.shared-memory-wire.cardOf", () => cardOfTs(...args), (core) => oneRust<ReturnType<typeof cardOfTs>>(core, "wire_card", { raw: args[0] }));
 }
-export function wordOf(...args: Parameters<typeof wordOfTs>): ReturnType<typeof wordOfTs> {
-  return rustCall("one", "one.shared-memory-wire.wordOf", () => wordOfTs(...args), (core) => oneRust<ReturnType<typeof wordOfTs>>(core, "wire_word", { raw: args[0] }));
+export function wordOf(...args: Parameters<wordOfTsSig>): ReturnType<wordOfTsSig> {
+  return rustRequired("one", "one.shared-memory-wire.wordOf", (core) => oneRust<ReturnType<wordOfTsSig>>(core, "wire_word", { raw: args[0] }));
 }
-export function answerOf(...args: Parameters<typeof answerOfTs>): ReturnType<typeof answerOfTs> {
-  return rustCall("one", "one.shared-memory-wire.answerOf", () => answerOfTs(...args), (core) => oneRust<ReturnType<typeof answerOfTs>>(core, "wire_answer", { raw: args[0] }));
+export function answerOf(...args: Parameters<answerOfTsSig>): ReturnType<answerOfTsSig> {
+  return rustRequired("one", "one.shared-memory-wire.answerOf", (core) => oneRust<ReturnType<answerOfTsSig>>(core, "wire_answer", { raw: args[0] }));
 }
-export function pushClosed(...args: Parameters<typeof pushClosedTs>): ReturnType<typeof pushClosedTs> {
-  return rustCall("one", "one.shared-memory-wire.pushClosed", () => pushClosedTs(...args), (core) => oneRust<ReturnType<typeof pushClosedTs>>(core, "wire_push_closed", { body: args[0] }));
+export function pushClosed(...args: Parameters<pushClosedTsSig>): ReturnType<pushClosedTsSig> {
+  return rustRequired("one", "one.shared-memory-wire.pushClosed", (core) => oneRust<ReturnType<pushClosedTsSig>>(core, "wire_push_closed", { body: args[0] }));
 }
-export function eraOfBody(...args: Parameters<typeof eraOfBodyTs>): ReturnType<typeof eraOfBodyTs> {
-  return rustCall("one", "one.shared-memory-wire.eraOfBody", () => eraOfBodyTs(...args), (core) => oneRust<ReturnType<typeof eraOfBodyTs>>(core, "wire_era", { body: args[0] }));
+export function eraOfBody(...args: Parameters<eraOfBodyTsSig>): ReturnType<eraOfBodyTsSig> {
+  return rustRequired("one", "one.shared-memory-wire.eraOfBody", (core) => oneRust<ReturnType<eraOfBodyTsSig>>(core, "wire_era", { body: args[0] }));
 }
 export function forgotAllSeqOf(...args: Parameters<typeof forgotAllSeqOfTs>): ReturnType<typeof forgotAllSeqOfTs> {
   return rustCall("one", "one.shared-memory-wire.forgotAllSeqOf", () => forgotAllSeqOfTs(...args), (core) => oneRust<ReturnType<typeof forgotAllSeqOfTs>>(core, "wire_forgot", { body: args[0] }));
 }
-export function pullAnswerOf(...args: Parameters<typeof pullAnswerOfTs>): ReturnType<typeof pullAnswerOfTs> {
-  return rustCall("one", "one.shared-memory-wire.pullAnswerOf", () => pullAnswerOfTs(...args), (core) => oneRust<ReturnType<typeof pullAnswerOfTs>>(core, "wire_pull", { body: args[0] }));
+export function pullAnswerOf(...args: Parameters<pullAnswerOfTsSig>): ReturnType<pullAnswerOfTsSig> {
+  return rustRequired("one", "one.shared-memory-wire.pullAnswerOf", (core) => oneRust<ReturnType<pullAnswerOfTsSig>>(core, "wire_pull", { body: args[0] }));
 }

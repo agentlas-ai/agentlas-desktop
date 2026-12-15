@@ -24,7 +24,8 @@ export interface GoalPassBudgetStep {
   elapsedMs: number;
 }
 
-export function goalPassBudgetStepTs(input: {
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type goalPassBudgetStepTsSig = (input: {
   /** Only the host-driven continuous loop is bounded. */
   continuousMode: boolean;
   /** Another pass would start if nothing intervenes. */
@@ -32,18 +33,11 @@ export function goalPassBudgetStepTs(input: {
   startedAtMs: number;
   nowMs: number;
   budgetMs?: number;
-}): GoalPassBudgetStep {
-  const elapsedMs = Math.max(0, input.nowMs - input.startedAtMs);
-  const budgetMs = input.budgetMs ?? GOAL_PASS_WALL_CLOCK_BUDGET_MS;
-  return {
-    yieldNow: input.continuousMode && input.passShouldContinue && Number.isFinite(elapsedMs) && elapsedMs >= budgetMs,
-    elapsedMs,
-  };
-}
+}) => GoalPassBudgetStep;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
-export function goalPassBudgetStep(...args: Parameters<typeof goalPassBudgetStepTs>): ReturnType<typeof goalPassBudgetStepTs> {
-  return rustCall("one", "longrun.goal-pass-budget.goalPassBudgetStep", () => goalPassBudgetStepTs(...args), (core) => longrunRust<ReturnType<typeof goalPassBudgetStepTs>>(core, "pass_budget_step", { ...args[0] }));
+export function goalPassBudgetStep(...args: Parameters<goalPassBudgetStepTsSig>): ReturnType<goalPassBudgetStepTsSig> {
+  return rustRequired("one", "longrun.goal-pass-budget.goalPassBudgetStep", (core) => longrunRust<ReturnType<goalPassBudgetStepTsSig>>(core, "pass_budget_step", { ...args[0] }));
 }

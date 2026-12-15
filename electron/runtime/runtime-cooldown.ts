@@ -24,7 +24,7 @@ import type { RunnerFailure, RunnerFailureKind } from "./runner";
 import type { RuntimeSelection, RuntimeStatus } from "../../shared/types";
 import { emitRuntimeSignal } from "./runtime-signals";
 import { runtimeAccountChanged, runtimeAccountFingerprint } from "./runtime-account";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 
 /**
@@ -44,14 +44,8 @@ const DEFAULT_COOLDOWN_MS = 10 * 60_000;
  * 쿨다운 없이 한 번 시도한다.
  */
 const MAX_COOLDOWN_MS = 2_147_483_647;
-/**
- * The window the shared cooldown itself uses for a limit that came without a usable retry time: a rate limit steps aside for a minute,
- * a quota for ten. A caller that waits out a limit on its own (the group room's lead router) never retries sooner than this, whatever
- * hint a provider keeps giving - a 20 ms hint repeated is 136 calls in 3 seconds otherwise (item 3). No new number: these two.
- */
-function cooldownWindowMsTs(kind: RunnerFailureKind): number {
-  return kind === "rate_limit" ? RATE_LIMIT_DEFAULT_COOLDOWN_MS : DEFAULT_COOLDOWN_MS;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type cooldownWindowMsTsSig = (kind: RunnerFailureKind) => number;
 /** 한도/인증만 시한부다. refused·empty·exit 는 요청 자체의 문제일 수 있어 런타임을 잠그지 않는다. */
 const COOLDOWN_KINDS: ReadonlySet<RunnerFailureKind> = new Set(["quota", "rate_limit", "auth"]);
 /**
@@ -324,8 +318,8 @@ function fixedLocalOffset(): boolean {
   const year = new Date().getFullYear();
   return new Date(year, 0, 1).getTimezoneOffset() === new Date(year, 6, 1).getTimezoneOffset();
 }
-export function cooldownWindowMs(...args: Parameters<typeof cooldownWindowMsTs>): ReturnType<typeof cooldownWindowMsTs> {
-  return rustCall("runtime", "runtime.cooldown.window", () => cooldownWindowMsTs(...args), (core) => runtimeRust(core, "cooldown.window", args));
+export function cooldownWindowMs(...args: Parameters<cooldownWindowMsTsSig>): ReturnType<cooldownWindowMsTsSig> {
+  return rustRequired("runtime", "runtime.cooldown.window", (core) => runtimeRust(core, "cooldown.window", args));
 }
 export function parseRetryHint(...args: Parameters<typeof parseRetryHintTs>): ReturnType<typeof parseRetryHintTs> {
   return rustCall("runtime", "runtime.cooldown.retry_hint", () => parseRetryHintTs(...args), (core) => runtimeRust(core, "cooldown.retry_hint", [args[0], args[1], -new Date().getTimezoneOffset()]), { eligible: fixedLocalOffset() });

@@ -41,19 +41,8 @@ export function msOfTs(v: unknown): number | null {
 }
 
 export type CutOutcome = { ok: boolean; code?: string; status?: number; unreachable?: boolean; retryable?: boolean };
-/**
- * What the server's answer to `device/revoke` means for the owed cut.
- *   done    - the key is gone (or the server never had it).
- *   wait    - the server did not decide (nothing reached it, it was busy or shut its writes for a moment): the next successful pointer read tries once more.
- *   refused - the server decided or this computer cannot ask (it may not cut that key, no key here, a malformed ask): trying again changes nothing.
- */
-export function cutVerdictTs(out: CutOutcome): "done" | "wait" | "refused" {
-  if (out.ok || out.code === "device_not_found") return "done";
-  if (out.unreachable === true || out.retryable === true) return "wait";
-  if (typeof out.status === "number" && (out.status >= 500 || out.status === 429)) return "wait";
-  if (out.code === "device_proof_unavailable" || out.code === "one_home_unavailable") return "wait";
-  return "refused";
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type cutVerdictTsSig = (out: CutOutcome) => "done" | "wait" | "refused";
 
 type Line = Record<string, unknown>;
 export interface AuthorityInput {
@@ -98,7 +87,7 @@ export function owedStepTs(i: { owed: OwedRevoke; lines: readonly Line[]; reconn
 }
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function readOwed(...args: Parameters<typeof readOwedTs>): ReturnType<typeof readOwedTs> {
   return rustCall("one", "one.home-revoke-owed.readOwed", () => readOwedTs(...args), (core) => oneRust<ReturnType<typeof readOwedTs>>(core, "owed_read", { raw: args[0] }));
@@ -109,8 +98,8 @@ export function addOwed(...args: Parameters<typeof addOwedTs>): ReturnType<typeo
 export function msOf(...args: Parameters<typeof msOfTs>): ReturnType<typeof msOfTs> {
   return rustCall("one", "one.home-revoke-owed.msOf", () => msOfTs(...args), (core) => oneRust<ReturnType<typeof msOfTs>>(core, "owed_ms_of", { v: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
 }
-export function cutVerdict(...args: Parameters<typeof cutVerdictTs>): ReturnType<typeof cutVerdictTs> {
-  return rustCall("one", "one.home-revoke-owed.cutVerdict", () => cutVerdictTs(...args), (core) => oneRust<ReturnType<typeof cutVerdictTs>>(core, "owed_cut_verdict", { out: args[0] }));
+export function cutVerdict(...args: Parameters<cutVerdictTsSig>): ReturnType<cutVerdictTsSig> {
+  return rustRequired("one", "one.home-revoke-owed.cutVerdict", (core) => oneRust<ReturnType<cutVerdictTsSig>>(core, "owed_cut_verdict", { out: args[0] }));
 }
 export function revokeAuthority(...args: Parameters<typeof revokeAuthorityTs>): ReturnType<typeof revokeAuthorityTs> {
   return rustCall("one", "one.home-revoke-owed.revokeAuthority", () => revokeAuthorityTs(...args), (core) => oneRust<ReturnType<typeof revokeAuthorityTs>>(core, "owed_authority", { i: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });

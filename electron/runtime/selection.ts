@@ -56,7 +56,7 @@ import { currentModelCallScope, withModelCallLedger } from "./model-call-ledger"
 import { currentRunPriority, harnessOpenedTurn, slotPriorityForCall } from "./run-priority";
 import { withRemoteCurationRuntime } from "./remote-curation-binding";
 import { withMemorySourceRunner } from "../memory/source-custody";
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 import { hostedRust } from "../rust-core/hosted-call";
 
@@ -743,12 +743,8 @@ export function runtimeForOwnerSelection(
   return candidate;
 }
 
-/** Only host/provider machine markers block replay; diagnostic prose is not authority. */
-function runtimeFailureBlocksReplayTs(failure: Pick<RunnerFailure, "providerCode"> | null | undefined): boolean {
-  return failure?.providerCode === "serving_reconciliation_required"
-    || failure?.providerCode === "runtime_turn_unsettled"
-    || failure?.providerCode === "automation_no_progress_loop";
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type runtimeFailureBlocksReplayTsSig = (failure: Pick<RunnerFailure, "providerCode"> | null | undefined) => boolean;
 
 /**
  * True when this failure must not be replayed on another runtime, whatever the candidates are. rolePriorityRuntimes returns
@@ -1259,8 +1255,8 @@ export function effortForSelectedModel(...args: Parameters<typeof effortForSelec
 export function runtimeMatchesSelection(...args: Parameters<typeof runtimeMatchesSelectionTs>): ReturnType<typeof runtimeMatchesSelectionTs> {
   return rustCall("runtime", "runtime.select.matches", () => runtimeMatchesSelectionTs(...args), (core) => runtimeRust(core, "select.matches", [idFields(args[0]), idFields(args[1])]));
 }
-export function runtimeFailureBlocksReplay(...args: Parameters<typeof runtimeFailureBlocksReplayTs>): ReturnType<typeof runtimeFailureBlocksReplayTs> {
-  return rustCall("runtime", "runtime.select.blocks_replay", () => runtimeFailureBlocksReplayTs(...args), (core) => runtimeRust(core, "select.blocks_replay", args));
+export function runtimeFailureBlocksReplay(...args: Parameters<runtimeFailureBlocksReplayTsSig>): ReturnType<runtimeFailureBlocksReplayTsSig> {
+  return rustRequired("runtime", "runtime.select.blocks_replay", (core) => runtimeRust(core, "select.blocks_replay", args));
 }
 export function runtimeFailureSharesProviderDomain(...args: Parameters<typeof runtimeFailureSharesProviderDomainTs>): ReturnType<typeof runtimeFailureSharesProviderDomainTs> {
   return rustCall("runtime", "runtime.select.shares_domain", () => runtimeFailureSharesProviderDomainTs(...args), (core) => runtimeRust(core, "select.shares_domain", [sameFields(args[0]), sameFields(args[1]), args[2]]));

@@ -73,18 +73,8 @@ export function turnRoomContent(chatId: string | null | undefined, runId: string
   return parts.length ? parts.join("\n") : null;
 }
 
-/**
- * Whether a call of the personal agent's tools returns the CONTENT of another conversation (a room's talk, a task's result). A read of
- * state without content (a status list, approvals, a receipt for a sent message) does not.
- */
-export function roomContentToolCallTs(name: string, input: Record<string, unknown>): boolean {
-  if (name === "one_supervisor_status") return typeof input.task_id === "string" && input.task_id.trim().length > 0;
-  if (name === "one_app_call") {
-    const operation = typeof input.operation === "string" ? input.operation : "";
-    return operation === "chats.messagesPage" || operation === "chats.recap" || operation === "chats.getContinuitySnapshot";
-  }
-  return false;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type roomContentToolCallTsSig = (name: string, input: Record<string, unknown>) => boolean;
 
 /** A word of the owner's message and a word of a candidate are the same when one begins with the other (Korean particles: "예산" / "예산을"). */
 const sameWord = (a: string, b: string): boolean => a === b || (a.length >= 2 && b.length >= 2 && (a.startsWith(b) || b.startsWith(a)));
@@ -131,13 +121,13 @@ export function ownerGroundedEvents(
 }
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function restatesRoomContent(...args: Parameters<typeof restatesRoomContentTs>): ReturnType<typeof restatesRoomContentTs> {
   return rustCall("one", "one.turn-memory-exclusion.restatesRoomContent", () => restatesRoomContentTs(...args), (core) => oneRust<ReturnType<typeof restatesRoomContentTs>>(core, "tme_restates", { candidate: args[0], roomText: args[1] }));
 }
-export function roomContentToolCall(...args: Parameters<typeof roomContentToolCallTs>): ReturnType<typeof roomContentToolCallTs> {
-  return rustCall("one", "one.turn-memory-exclusion.roomContentToolCall", () => roomContentToolCallTs(...args), (core) => oneRust<ReturnType<typeof roomContentToolCallTs>>(core, "tme_tool", { name: args[0], input: args[1] }));
+export function roomContentToolCall(...args: Parameters<roomContentToolCallTsSig>): ReturnType<roomContentToolCallTsSig> {
+  return rustRequired("one", "one.turn-memory-exclusion.roomContentToolCall", (core) => oneRust<ReturnType<roomContentToolCallTsSig>>(core, "tme_tool", { name: args[0], input: args[1] }));
 }
 export function groundedInOwnerWords(...args: Parameters<typeof groundedInOwnerWordsTs>): ReturnType<typeof groundedInOwnerWordsTs> {
   return rustCall("one", "one.turn-memory-exclusion.groundedInOwnerWords", () => groundedInOwnerWordsTs(...args), (core) => oneRust<ReturnType<typeof groundedInOwnerWordsTs>>(core, "tme_grounded", { event: args[0], ownerText: args[1], roomText: args[2] }));

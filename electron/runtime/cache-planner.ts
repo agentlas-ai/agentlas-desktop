@@ -14,7 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { estimateTextTokens } from "./token-estimate";
-import { rustCall } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 
 export type CacheLayer = "S0" | "S1" | "S2" | "S3" | "S4" | "S5";
@@ -224,37 +224,10 @@ export function planRequestFields(plan: CachePlan): Record<string, string> {
   return {};
 }
 
-// ── Ledger projection (13 §9) ──────────────────────────────────────────────────────────────────────────────────
-const count = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
-
-/**
- * Flat ledger fields. Unknown stays absent, never 0. `cacheReadTokens` is the provider-observed cached subset of this
- * call's input; `cacheLossReason` is set only when a planned stable prefix was observably not (fully) read:
- *   prefix_not_read              cached = 0 although a stable prefix was planned. A conversation's first call is
- *                                 legitimately cold; the field reports the observation, not a defect.
- *   prefix_partially_read        0 < cached < half the expected stable-prefix tokens.
- *   prefix_below_min_cacheable   as prefix_not_read but the prefix is under the provider minimum.
- */
-export function cacheLedgerFieldsTs(plan: CachePlan | null | undefined, observedCachedInput: unknown): Record<string, unknown> {
-  if (!plan) return {};
-  const out: Record<string, unknown> = { cachePlannedBreakpoints: plan.anthropicBreakpoints.length };
-  if (plan.stablePrefixDigest) out.cacheStablePrefixDigest = plan.stablePrefixDigest;
-  if (plan.stablePrefixTokensEst !== undefined) out.cacheExpectedPrefixTokens = plan.stablePrefixTokensEst;
-  if (plan.lossReasons.length) out.cachePlanNotes = plan.lossReasons.join(",");
-  if (plan.geminiExplicit) out.cacheGeminiExplicit = plan.geminiExplicit;
-  const cached = count(observedCachedInput);
-  if (cached === undefined) return out;
-  out.cacheReadTokens = cached;
-  const expected = plan.stablePrefixTokensEst;
-  if (expected !== undefined && expected > 0 && plan.stablePrefixDigest) {
-    if (cached === 0) out.cacheLossReason = plan.lossReasons.includes("prefix_below_min_cacheable_tokens_est")
-      ? "prefix_below_min_cacheable" : "prefix_not_read";
-    else if (cached < expected / 2) out.cacheLossReason = "prefix_partially_read";
-  }
-  return out;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
+type cacheLedgerFieldsTsSig = (plan: CachePlan | null | undefined, observedCachedInput: unknown) => Record<string, unknown>;
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime ledger.rs). The TypeScript original above keeps the *Ts name. ----
-export function cacheLedgerFields(...args: Parameters<typeof cacheLedgerFieldsTs>): ReturnType<typeof cacheLedgerFieldsTs> {
-  return rustCall("runtime", "runtime.ledger.cache_fields", () => cacheLedgerFieldsTs(...args), (core) => runtimeRust(core, "cache.fields", args.map((a) => (a === undefined ? { $u: 1 } : a))));
+export function cacheLedgerFields(...args: Parameters<cacheLedgerFieldsTsSig>): ReturnType<cacheLedgerFieldsTsSig> {
+  return rustRequired("runtime", "runtime.ledger.cache_fields", (core) => runtimeRust(core, "cache.fields", args.map((a) => (a === undefined ? { $u: 1 } : a))));
 }
