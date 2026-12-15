@@ -46,25 +46,11 @@ export function forgetTurnMemoryExclusion(chatId: string | null | undefined, run
   marks.delete(keyOf(chatId, ANY_RUN));
 }
 
-const normalize = (value: string): string => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-const words = (value: string): string[] => normalize(value).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2);
-const WINDOW = 24;
 
-/**
- * Does this memory candidate restate what the room said? A run of 24 characters taken from the room's text, or most of the
- * candidate's own words (at least 4, 60 % or more) found in it. A candidate about something else shares neither.
- */
-export function restatesRoomContentTs(candidate: string, roomText: string): boolean {
-  const room = normalize(roomText);
-  const text = normalize(candidate);
-  if (!room || !text) return false;
-  if (text.length <= WINDOW) return text.length >= 8 && room.includes(text);
-  for (let at = 0; at + WINDOW <= text.length; at += 6) if (room.includes(text.slice(at, at + WINDOW))) return true;
-  const own = [...new Set(words(text))];
-  if (own.length < 4) return false;
-  const seen = new Set(words(room));
-  return own.filter((word) => seen.has(word)).length / own.length >= 0.6;
-}
+
+
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type restatesRoomContentTsSig = (candidate: string, roomText: string) => boolean;
 
 /** The room text recorded for this turn, or null when the turn read no room content. Consumes nothing. */
 export function turnRoomContent(chatId: string | null | undefined, runId: string | null | undefined): string | null {
@@ -76,31 +62,9 @@ export function turnRoomContent(chatId: string | null | undefined, runId: string
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type roomContentToolCallTsSig = (name: string, input: Record<string, unknown>) => boolean;
 
-/** A word of the owner's message and a word of a candidate are the same when one begins with the other (Korean particles: "예산" / "예산을"). */
-const sameWord = (a: string, b: string): boolean => a === b || (a.length >= 2 && b.length >= 2 && (a.startsWith(b) || b.startsWith(a)));
 
-/**
- * Does this candidate rest on what the owner said in this turn?
- * - most of its words (at least 2, half or more) are the owner's own words in this turn: it says what the owner said; or
- *   - it is about the person (scope `user_identity`, or a `preference`), carries at least one word the owner used that the room's
- *     text does not contain, and does not restate the room's text: a name or a wish the owner brought into the turn.
- * A candidate that rests only on what the room-reading tool returned has neither. Both wordings the model wrote are tried
- * (`content`, and `content_native` in the owner's language). No model call.
- */
-export function groundedInOwnerWordsTs(event: Pick<RawMemoryEvent, "content" | "content_native" | "suggested_scope" | "memory_kind">, ownerText: string, roomText: string): boolean {
-  const owner = [...new Set(words(ownerText))];
-  if (owner.length === 0) return false;
-  const room = new Set(words(roomText));
-  const personal = event.suggested_scope === "user_identity" || event.memory_kind === "preference";
-  for (const wording of [event.content_native, event.content]) {
-    const own = [...new Set(words(String(wording ?? "")))];
-    if (own.length === 0) continue;
-    const shared = own.filter((word) => owner.some((said) => sameWord(said, word)));
-    if (shared.length >= 2 && shared.length / own.length >= 0.5) return true;
-    if (personal && !restatesRoomContentTs(String(wording), roomText) && shared.some((word) => ![...room].some((seen) => sameWord(seen, word)))) return true;
-  }
-  return false;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type groundedInOwnerWordsTsSig = (event: Pick<RawMemoryEvent, "content" | "content_native" | "suggested_scope" | "memory_kind">, ownerText: string, roomText: string) => boolean;
 
 /**
  * The memory step of a turn that read room content: of the model's own candidates (its reply envelope plus the notes it recorded),
@@ -116,19 +80,19 @@ export function ownerGroundedEvents(
 ): { replyText: string; events: RawMemoryEvent[]; dropped: number } {
   const parsed = parseMemoryEvents(replyText);
   const all = [...carried, ...parsed.events];
-  const events = all.filter((event) => groundedInOwnerWordsTs(event, ownerText, roomText));
+  const events = all.filter((event) => groundedInOwnerWords(event, ownerText, roomText));
   return { replyText: parsed.cleanedText, events, dropped: all.length - events.length };
 }
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall, rustRequired } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
-export function restatesRoomContent(...args: Parameters<typeof restatesRoomContentTs>): ReturnType<typeof restatesRoomContentTs> {
-  return rustCall("one", "one.turn-memory-exclusion.restatesRoomContent", () => restatesRoomContentTs(...args), (core) => oneRust<ReturnType<typeof restatesRoomContentTs>>(core, "tme_restates", { candidate: args[0], roomText: args[1] }));
+export function restatesRoomContent(...args: Parameters<restatesRoomContentTsSig>): ReturnType<restatesRoomContentTsSig> {
+  return rustRequired("one", "one.turn-memory-exclusion.restatesRoomContent", (core) => oneRust<ReturnType<restatesRoomContentTsSig>>(core, "tme_restates", { candidate: args[0], roomText: args[1] }));
 }
 export function roomContentToolCall(...args: Parameters<roomContentToolCallTsSig>): ReturnType<roomContentToolCallTsSig> {
   return rustRequired("one", "one.turn-memory-exclusion.roomContentToolCall", (core) => oneRust<ReturnType<roomContentToolCallTsSig>>(core, "tme_tool", { name: args[0], input: args[1] }));
 }
-export function groundedInOwnerWords(...args: Parameters<typeof groundedInOwnerWordsTs>): ReturnType<typeof groundedInOwnerWordsTs> {
-  return rustCall("one", "one.turn-memory-exclusion.groundedInOwnerWords", () => groundedInOwnerWordsTs(...args), (core) => oneRust<ReturnType<typeof groundedInOwnerWordsTs>>(core, "tme_grounded", { event: args[0], ownerText: args[1], roomText: args[2] }));
+export function groundedInOwnerWords(...args: Parameters<groundedInOwnerWordsTsSig>): ReturnType<groundedInOwnerWordsTsSig> {
+  return rustRequired("one", "one.turn-memory-exclusion.groundedInOwnerWords", (core) => oneRust<ReturnType<groundedInOwnerWordsTsSig>>(core, "tme_grounded", { event: args[0], ownerText: args[1], roomText: args[2] }));
 }

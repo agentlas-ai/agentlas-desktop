@@ -161,7 +161,7 @@ function emptyBlocks(): Record<BlockName, number | null> {
   return { instructions: null, tools: null, history: null, hostContext: null, attachments: null, ownerText: null, toolExchanges: null, framing: null };
 }
 
-export function blockSumTs(blocks: Record<BlockName, number | null>): number {
+function blockSumTs(blocks: Record<BlockName, number | null>): number {
   return BLOCK_NAMES.reduce((sum, name) => sum + (blocks[name] ?? 0), 0);
 }
 
@@ -765,7 +765,7 @@ function ledgerFromRust(core: Parameters<Parameters<typeof rustCall>[3]>[0], fn:
   return answer.ledger;
 }
 export function blockSum(...args: Parameters<typeof blockSumTs>): ReturnType<typeof blockSumTs> {
-  return rustCall("runtime", "runtime.ledger.block_sum", () => blockSumTs(...args), (core) => runtimeRust(core, "ledger.block_sum", args));
+  return rustRequired("runtime", "runtime.ledger.block_sum", (core) => runtimeRust(core, "ledger.block_sum", args));
 }
 export function ledgerFromReport(...args: Parameters<typeof ledgerFromReportTs>): ReturnType<typeof ledgerFromReportTs> {
   return rustCall("runtime", "runtime.ledger.from_report", () => ledgerFromReportTs(...args),

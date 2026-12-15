@@ -35,12 +35,8 @@ const MATCH_WINDOW = 96;
 const norm = (value: string): string => value.normalize("NFKC").toLowerCase();
 const isBoundary = (char: string | undefined): boolean => char === undefined || /[\s.,!?;:)\]}"'`~\-—–…，。！？、；：）」』]/u.test(char);
 
-/** Text with fenced and inline code blanked out (same length), so `@` inside code is never a mention. */
-export function blankCodeTs(text: string): string {
-  const blank = (chunk: string) => chunk.replace(/[^\n]/g, " ");
-  // A full-width ＠ is the same sign (same length, so offsets hold).
-  return text.replace(/＠/g, "@").replace(/```[\s\S]*?(?:```|$)/g, blank).replace(/`[^`\n]*`/g, blank);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type blankCodeTsSig = (text: string) => string;
 
 function matchAt(text: string, at: number, members: readonly LeadMember[]): { member: LeadMember; end: number } | null {
   const rest = norm(text.slice(at + 1, at + 1 + MATCH_WINDOW));
@@ -59,7 +55,7 @@ function matchAt(text: string, at: number, members: readonly LeadMember[]): { me
 
 /** Every member the text addresses with `@name`, in order of appearance, once each. An unknown `@x` addresses no one. */
 export function findMentions(text: string, members: readonly LeadMember[]): LeadMember[] {
-  const plain = blankCodeTs(text);
+  const plain = blankCode(text);
   const found: LeadMember[] = [];
   for (let at = plain.indexOf("@"); at !== -1; at = plain.indexOf("@", at + 1)) {
     if (at > 0 && /[\p{L}\p{N}_]/u.test(plain[at - 1]!)) continue; // an e-mail address, not a mention
@@ -88,22 +84,19 @@ export function resolveOwnerTargets(text: string, members: readonly LeadMember[]
   const addressed = findMentions(text, members);
   if (addressed.length > 0) return addressed;
   // The person speaks to the whole room ("다들", "모두", "각자", "everyone"...): every member answers, in the room's order, as in a group chat.
-  if (addressesEveryoneTs(text)) return [...members];
+  if (addressesEveryone(text)) return [...members];
   const lead = leadOf(members);
   return lead ? [lead] : [];
 }
 
-/** Words a person uses to ask every member of a room at once (Korean and English), as whole words at the start or after a space. */
-const EVERYONE = /(?:^|[\s,.!?])(?:다들|모두들?|전부|각자|다\s?같이|여러분|팀원들|everyone|everybody|all of you|each of you)(?=$|[\s,.!?은는이가도에게한테])/i;
-export function addressesEveryoneTs(text: string): boolean {
-  return EVERYONE.test(String(text ?? "").slice(0, 400));
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type addressesEveryoneTsSig = (text: string) => boolean;
 
 const LABEL_PREFIX = /^(?:\*\*\[[^\]\n]{1,40}\]\*\*|\[[^\]\n]{1,40}\])\s*/;
 
 /** The hand-offs in a member's answer: only a line that STARTS with `@name`. The speaker itself is never handed back its own turn. */
 export function lineHeadHandoffs(text: string, members: readonly LeadMember[], selfAgentId: string): LeadMember[] {
-  const plain = blankCodeTs(text);
+  const plain = blankCode(text);
   const found: LeadMember[] = [];
   let offset = 0;
   for (const line of plain.split("\n")) {
@@ -703,11 +696,11 @@ export type LeadRouter = ReturnType<typeof createLeadRouter>;
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
-export function blankCode(...args: Parameters<typeof blankCodeTs>): ReturnType<typeof blankCodeTs> {
-  return rustCall("one", "one.room-lead-router.blankCode", () => blankCodeTs(...args), (core) => oneRust<ReturnType<typeof blankCodeTs>>(core, "lead_blank", { text: args[0] }));
+export function blankCode(...args: Parameters<blankCodeTsSig>): ReturnType<blankCodeTsSig> {
+  return rustRequired("one", "one.room-lead-router.blankCode", (core) => oneRust<ReturnType<blankCodeTsSig>>(core, "lead_blank", { text: args[0] }));
 }
-export function addressesEveryone(...args: Parameters<typeof addressesEveryoneTs>): ReturnType<typeof addressesEveryoneTs> {
-  return rustCall("one", "one.room-lead-router.addressesEveryone", () => addressesEveryoneTs(...args), (core) => oneRust<ReturnType<typeof addressesEveryoneTs>>(core, "lead_everyone", { text: args[0] }));
+export function addressesEveryone(...args: Parameters<addressesEveryoneTsSig>): ReturnType<addressesEveryoneTsSig> {
+  return rustRequired("one", "one.room-lead-router.addressesEveryone", (core) => oneRust<ReturnType<addressesEveryoneTsSig>>(core, "lead_everyone", { text: args[0] }));
 }
 export function buildLeadSpeakerPrompt(...args: Parameters<typeof buildLeadSpeakerPromptTs>): ReturnType<typeof buildLeadSpeakerPromptTs> {
   return rustCall("one", "one.room-lead-router.buildLeadSpeakerPrompt", () => buildLeadSpeakerPromptTs(...args), (core) => oneRust<ReturnType<typeof buildLeadSpeakerPromptTs>>(core, "lead_prompt", { input: args[0] }));

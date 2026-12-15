@@ -8,8 +8,7 @@ import { registerNativeApprovalChildSignal } from "./native-approval-provenance"
 import { prepareRotationHandoff } from "./handoff-facts";
 import { evaluateThreadRotation, flushBeforeRotation, internalCompactionRatio, internalSessionEnabledForChat, internalSessionStatusLine, planInternalSession, recordThreadObservation } from "./internal-session";
 import { reportModelPayload, ledgerFromCliSent, type LedgerHostTurn } from "./model-call-ledger";
-import { codexExecFallbackLedgerValue, codexExecFallbackStatus, codexExecTypedFailure, codexTurnStartRefusalFailure, codexTurnStartRefusalIsBusy, isCodexContextOverflowFailure, isCodexOutputLimitFailure,
-  type CodexExecFallback } from "./codex-turn-failure";
+import { codexExecFallbackLedgerValue, codexExecFallbackStatus, codexTurnStartRefusalFailure, codexTurnStartRefusalIsBusy, isCodexContextOverflowFailure, isCodexOutputLimitFailure, type CodexExecFallback } from "./codex-turn-failure";
 import { OUTPUT_LIMIT_CONTINUATION_MAX_ROUNDS, outputLimitContinuationTurn } from "./output-limit-continuation";
 import { INDETERMINATE_PROOF, readCodexTurnProof, type CodexTurnProof } from "./codex-turn-proof";
 import { UNSETTLED_CONTINUATION_PROMPT } from "./unsettled-continuation";
@@ -133,8 +132,8 @@ import {
   getRuntimeToolPermissionArbiter,
   type RuntimeToolPermissionAsk,
 } from "./tool-approval";
-import { rustCall, rustRequired } from "../rust-core/gate";
-import { runtimeRust } from "../rust-core/runtime-call";
+import { rustRequired } from "../rust-core/gate";
+import { runtimeOutcome, runtimeRust, settleOutcome } from "../rust-core/runtime-call";
 
 const KIND = "codex";
 /** Longest wait for the compaction turn a context overflow starts (it calls the model to summarize the thread). */
@@ -704,45 +703,14 @@ function codexUsageCounters(run: CodexRunResult): {
   };
 }
 
-/**
- * codex `exec`(또는 `exec resume`)를 1회 실행. `--json`(JSONL 이벤트)으로 받아
- * 세션 id(thread.started)와 답변 텍스트(agent_message), 토큰 사용량을 뽑는다.
- * 프롬프트는 stdin으로(`-`) — Windows cmd.exe 인자 한계 회피.
- */
-
-/**
- * codex exec --json 이벤트 하나에서 실패 표식을 읽는다 — 순수 함수(게이트가 픽스처 주입).
- * codex 한도는 표식이 없다(거절문이 agent_message + turn.completed) — 그 케이스는
- * 완주 시점의 detectRuntimeRefusal 휴리스틱이 맡는다(출처 heuristic).
- */
-function codexFailureFromEventTs(
-  ev: { type?: string; item?: { type?: string; message?: unknown }; error?: { message?: unknown } },
-): RunnerFailure | null {
-  if (ev.type === "item.completed" && ev.item?.type === "error") {
-    const message = typeof ev.item.message === "string" && ev.item.message.trim()
-      ? ev.item.message.trim().slice(0, 2000) : "codex error";
-    return codexExecTypedFailure(message) ?? { kind: "exit", message, runtime: "codex", source: "marker" };
-  }
-  if (ev.type === "turn.failed") {
-    const message = typeof ev.error?.message === "string" && ev.error.message.trim()
-      ? ev.error.message.trim().slice(0, 2000) : "codex turn failed";
-    // exec carries no codexErrorInfo: only the output cap and the context window are typed here (codex-turn-failure.ts).
-    return codexExecTypedFailure(message) ?? { kind: "exit", message, runtime: "codex", source: "marker" };
-  }
-  return null;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type codexFailureFromEventTsSig = (ev: { type?: string; item?: { type?: string; message?: unknown }; error?: { message?: unknown } }) => RunnerFailure | null;
 
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type codexExecEventRecognizedTsSig = (ev: unknown) => boolean;
 
-/**
- * `item.completed/error` is not a turn terminal. Codex also uses that item for
- * recoverable diagnostics (for example, clamping a plugin hook timeout) and
- * may subsequently emit a normal agent message followed by `turn.completed`.
- * Only a turn-level failure can override such a completed answer. When no
- * completed answer exists, retain the item error as the best failure evidence.
- */
-function resolveCodexRunFailureTs(input: {
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type resolveCodexRunFailureTsSig = (input: {
   code: number | null;
   text: string;
   turnCompleted: boolean;
@@ -750,27 +718,7 @@ function resolveCodexRunFailureTs(input: {
   itemFailure: RunnerFailure | null;
   /** Tool calls this turn reported: a completed tool-only turn is a completed answer too (R-065). */
   toolCalls?: number;
-}): RunnerFailure | null {
-  if (input.terminalFailure) return input.terminalFailure;
-  if (input.code === 0 && input.turnCompleted && input.text.trim()) return null;
-  // The text is empty here. A completed turn that worked through its tools is complete (shared settleNormalEnd, R-065): a
-  // recoverable item diagnostic is not its failure. A typed item cause (codexExecTypedFailure: the output cap, the context
-  // window, an incomplete response) is never swallowed. Self-contained: gates extract this function on its own.
-  if (input.code === 0 && input.turnCompleted && (input.toolCalls ?? 0) > 0 && !input.itemFailure?.providerCode) return null;
-  if (!input.itemFailure) return null;
-  // The process ended before its turn completed: the item diagnostic is the last thing it
-  // said, not why it stopped. Owner Threads automation 2026-09-28 13:12Z (app quit for an
-  // update mid-node) was recorded as "codex runtime exit: clamping SessionEnd hook timeout
-  // to 3s …" — a harmless hook warning read as the cause. Say that the turn never finished.
-  if (!input.turnCompleted || input.code !== 0) {
-    const how = input.code === null ? "was stopped" : `exited with code ${input.code}`;
-    return {
-      ...input.itemFailure,
-      message: `codex ${how} before its turn finished (last diagnostic: ${input.itemFailure.message})`.slice(0, 2000),
-    };
-  }
-  return input.itemFailure;
-}
+}) => RunnerFailure | null;
 
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type codexFailureFromTurnTsSig = (turn: {
@@ -4079,14 +4027,14 @@ export function deltaFromBaseline(...args: Parameters<deltaFromBaselineTsSig>): 
 export function codexObservedTurnUsage(...args: Parameters<codexObservedTurnUsageTsSig>): ReturnType<codexObservedTurnUsageTsSig> {
   return rustRequired("runtime", "runtime.codex.usage", (core) => runtimeRust(core, "codex.usage", args));
 }
-export function codexFailureFromEvent(...args: Parameters<typeof codexFailureFromEventTs>): ReturnType<typeof codexFailureFromEventTs> {
-  return rustCall("runtime", "runtime.codex.failure_event", () => codexFailureFromEventTs(...args), (core) => runtimeRust(core, "codex.failure_event", args));
+export function codexFailureFromEvent(...args: Parameters<codexFailureFromEventTsSig>): ReturnType<codexFailureFromEventTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.codex.failure_event", (core) => runtimeOutcome(core, "codex.failure_event", args)));
 }
 export function codexExecEventRecognized(...args: Parameters<codexExecEventRecognizedTsSig>): ReturnType<codexExecEventRecognizedTsSig> {
   return rustRequired("runtime", "runtime.codex.recognized", (core) => runtimeRust(core, "codex.recognized", args));
 }
-export function resolveCodexRunFailure(...args: Parameters<typeof resolveCodexRunFailureTs>): ReturnType<typeof resolveCodexRunFailureTs> {
-  return rustCall("runtime", "runtime.codex.resolve", () => resolveCodexRunFailureTs(...args), (core) => runtimeRust(core, "codex.resolve", args));
+export function resolveCodexRunFailure(...args: Parameters<resolveCodexRunFailureTsSig>): ReturnType<resolveCodexRunFailureTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.codex.resolve", (core) => runtimeOutcome(core, "codex.resolve", args)));
 }
 export function codexFailureFromTurn(...args: Parameters<codexFailureFromTurnTsSig>): ReturnType<codexFailureFromTurnTsSig> {
   return rustRequired("runtime", "runtime.codex.from_turn", (core) => runtimeRust(core, "codex.from_turn", args));

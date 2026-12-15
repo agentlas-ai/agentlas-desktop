@@ -1,5 +1,5 @@
-import { rustCall } from "../rust-core/gate";
-import { runtimeRust } from "../rust-core/runtime-call";
+import { rustRequired } from "../rust-core/gate";
+import { runtimeOutcome, settleOutcome } from "../rust-core/runtime-call";
 import { askUser, type AskUserOutcome, type AskUserRequest } from "../confirm/ask-user";
 
 export const CODEX_MCP_ELICITATION_METHOD = "mcpServer/elicitation/request" as const;
@@ -261,43 +261,8 @@ function questionFor(message: string, field: Field, retry: boolean): AskUserRequ
   };
 }
 
-/*
- * Codex asks its client to approve a call to one of Codex's own MCP servers (the owner's ~/.codex
- * playwright, cua_repl, ...) through an MCP elicitation with an EMPTY form and a privileged marker:
- *   _meta.codex_approval_kind = "mcp_tool_call", _meta.persist = "session" | ["session","always"]
- * (openai/codex, Apache-2.0: codex-rs/protocol/src/mcp_approval_meta.rs:4-19,
- *  codex-rs/core/src/mcp_tool_call.rs:1915-2040 builds it, :2131-2170 parses the answer; an accept
- *  whose _meta.persist is "session" becomes ApprovedForSession and is not asked again this session).
- * Codex itself skips the prompt only under approval_policy=never with full disk access
- * (codex-rs/codex-mcp/src/mcp/mod.rs:91-110), so every write run and every read run reached this path.
- * We used to turn it into an Accept/Decline sheet: on 2026-09-29 teammate runs c2523fb2 (playwright)
- * and 6118d8d4 (cua_repl) waited the full 10-minute ask timeout and were declined, and the sheet
- * appeared over Settings. The approval is a tool permission, not a question, so it is answered by
- * the permission arbiter exactly like Codex's bash approval.
- */
-export function codexMcpToolApprovalFromTs(params: Record<string, unknown>): { serverName: string; toolName: string; persistSession: boolean; toolParams?: Record<string, unknown> } | null {
-  const meta = record(params._meta);
-  if (!meta || meta.codex_approval_kind !== "mcp_tool_call") return null;
-  if (params.mode !== "form") return null;
-  const schema = record(params.requestedSchema);
-  const properties = record(schema?.properties);
-  // An approval carries no form. Anything asking for fields is a real question for the owner.
-  if (!schema || schema.type !== "object" || !properties || Object.keys(properties).length > 0) return null;
-  if (Array.isArray(schema.required) && schema.required.length > 0) return null;
-  const serverName = boundedText(params.serverName, 200);
-  if (!serverName) return null;
-  const message = typeof params.message === "string" ? params.message : "";
-  const quoted = /run tool "([^"\n]{1,200})"/u.exec(message)?.[1];
-  const toolName = boundedText(meta.tool_name, 200) ?? boundedText(quoted, 200) ?? boundedText(meta.tool_title, 200) ?? "unknown";
-  const persist = meta.persist;
-  const persistSession = persist === "session" || (Array.isArray(persist) && persist.includes("session"));
-  // The call's own arguments ride in the approval meta (`tool_params`); they only ever lower a prompt for a first-party read, so an
-  // absent, non-object or oversized value is simply "unknown" (codex-mcp-admission.ts).
-  const rawParams = meta.tool_params;
-  const toolParams = rawParams && typeof rawParams === "object" && !Array.isArray(rawParams) && JSON.stringify(rawParams).length <= 16_384
-    ? rawParams as Record<string, unknown> : undefined;
-  return { serverName, toolName: toolName.replace(/[^a-zA-Z0-9_.:-]/g, "_"), persistSession, ...(toolParams ? { toolParams } : {}) };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type codexMcpToolApprovalFromTsSig = (params: Record<string, unknown>) => { serverName: string; toolName: string; persistSession: boolean; toolParams?: Record<string, unknown> } | null;
 
 function finish(
   context: CodexMcpElicitationContext,
@@ -395,6 +360,6 @@ export async function answerCodexMcpElicitation(
 }
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime elicit.rs). The TypeScript original above keeps the *Ts name. ----
-export function codexMcpToolApprovalFrom(...args: Parameters<typeof codexMcpToolApprovalFromTs>): ReturnType<typeof codexMcpToolApprovalFromTs> {
-  return rustCall("runtime", "runtime.elicit.mcp_tool", () => codexMcpToolApprovalFromTs(...args), (core) => runtimeRust(core, "elicit.mcp_tool", args));
+export function codexMcpToolApprovalFrom(...args: Parameters<codexMcpToolApprovalFromTsSig>): ReturnType<codexMcpToolApprovalFromTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.elicit.mcp_tool", (core) => runtimeOutcome(core, "elicit.mcp_tool", args)));
 }

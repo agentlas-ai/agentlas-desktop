@@ -19,9 +19,8 @@ export interface WaitEngineStorage<W extends WaitEngineRecord> {
    * This never authorizes a start; adapters still enforce immutable owner/scope. */
   receiptCurrent?(value:W):boolean;
 }
-export function sameWaitSnapshotTs(a:WaitEngineRecord|null,b:WaitEngineRecord):boolean {
-  return Boolean(a && a.waitId===b.waitId && a.revision===b.revision && a.state===b.state);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type sameWaitSnapshotTsSig = (a: WaitEngineRecord|null, b: WaitEngineRecord) => boolean;
 /** All continuation claims use this exact CAS and persist before any start.
  * Preparation runs only for the winning source snapshot, in the transaction. */
 export function claimWaitContinuation<W extends WaitEngineRecord,D>(
@@ -39,7 +38,7 @@ export function claimWaitContinuation<W extends WaitEngineRecord,D>(
     // A failed later write may recover only this exact reservation/queued run.
     const reserved=storage.transaction(()=>{
       const current=storage.read();
-      if(!sameWaitSnapshotTs(current,expected) || current!.state!=="pending" || !storage.current(current!))return null;
+      if(!sameWaitSnapshot(current,expected) || current!.state!=="pending" || !storage.current(current!))return null;
       if(current!.successorInvocationId)return current!;
       const next=options.reserve(current!);
       if(next.waitId!==current!.waitId || next.revision!==current!.revision+1 || next.state!=="pending" || !next.successorInvocationId)
@@ -50,7 +49,7 @@ export function claimWaitContinuation<W extends WaitEngineRecord,D>(
     const result=prepare(reserved);checked(reserved,result);
     return storage.transaction(()=>{
       const current=storage.read();
-      if(!sameWaitSnapshotTs(current,reserved) || !storage.current(result.next))return null;
+      if(!sameWaitSnapshot(current,reserved) || !storage.current(result.next))return null;
       storage.persist(result.next);return result.dispatch;
     });
   }
@@ -58,7 +57,7 @@ export function claimWaitContinuation<W extends WaitEngineRecord,D>(
   // transaction, so its original event layout/revision/order stays unchanged.
   return storage.transaction(()=>{
     const current=storage.read();
-    if(!sameWaitSnapshotTs(current,expected) || current!.state!=="pending" || !storage.current(current!)) return null;
+    if(!sameWaitSnapshot(current,expected) || current!.state!=="pending" || !storage.current(current!)) return null;
     const result=prepare(current!);checked(current!,result);
     storage.persist(result.next);return result.dispatch;
   });
@@ -84,7 +83,7 @@ export function dispatchWaitClaim<W extends WaitEngineRecord>(input:{
   provablyUnstarted?:(current:W)=>boolean;
 }):W|null {
   const claim=input.storage.read();
-  if(!sameWaitSnapshotTs(claim,input.expected) || claim!.state!=="claimed"
+  if(!sameWaitSnapshot(claim,input.expected) || claim!.state!=="claimed"
     || claim!.dispatchOwner?.kind!==input.owner.kind || claim!.dispatchOwner.epoch!==input.owner.epoch
     || !claim!.successorInvocationId) return null;
   // The claim is this host's own but the Goal's authority moved while it prepared (the owner paused it): nothing may start from
@@ -120,7 +119,7 @@ export function dispatchWaitClaim<W extends WaitEngineRecord>(input:{
   }
   const finalized=input.storage.transaction(()=>{
     const latest=input.storage.read();
-    if(!sameWaitSnapshotTs(latest,claim!) || !(input.storage.current(latest!) || input.storage.receiptCurrent?.(latest!))) return null;
+    if(!sameWaitSnapshot(latest,claim!) || !(input.storage.current(latest!) || input.storage.receiptCurrent?.(latest!))) return null;
     const next={...latest!,revision:latest!.revision+1,state,wakeReason:reason,
       ...(result && !result.start ? {nextCheckAt:result.retryAt}:{} )} as W;
     input.storage.persist(next);return next;
@@ -139,7 +138,7 @@ export function reconcileWaitClaim<W extends WaitEngineRecord>(input:{
 }):W|null {
   return input.storage.transaction(()=>{
     const current=input.storage.read();
-    if(!sameWaitSnapshotTs(current,input.expected) || current!.state!=="claimed"
+    if(!sameWaitSnapshot(current,input.expected) || current!.state!=="claimed"
       || !(input.storage.current(current!) || input.storage.receiptCurrent?.(current!))) return null;
     const result=input.resolve(current!);if(!result) return null;
     if(result.next.waitId!==current!.waitId || result.next.successorInvocationId!==current!.successorInvocationId
@@ -207,6 +206,6 @@ export function nextWaitObservationAt(...args: Parameters<typeof nextWaitObserva
 export function effectiveWaitCheckAt(...args: Parameters<typeof effectiveWaitCheckAtTs>): ReturnType<typeof effectiveWaitCheckAtTs> {
   return rustCall("one", "longrun.wait-engine.effectiveWaitCheckAt", () => effectiveWaitCheckAtTs(...args), (core) => longrunRust<ReturnType<typeof effectiveWaitCheckAtTs>>(core, "wait_effective_check_at", { wait: args[0], nowMs: args[1], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
 }
-export function sameWaitSnapshot(...args: Parameters<typeof sameWaitSnapshotTs>): ReturnType<typeof sameWaitSnapshotTs> {
-  return rustCall("one", "longrun.wait-engine.sameWaitSnapshot", () => sameWaitSnapshotTs(...args), (core) => longrunRust<ReturnType<typeof sameWaitSnapshotTs>>(core, "wait_same_snapshot", { a: args[0], b: args[1] }));
+export function sameWaitSnapshot(...args: Parameters<sameWaitSnapshotTsSig>): ReturnType<sameWaitSnapshotTsSig> {
+  return rustRequired("one", "longrun.wait-engine.sameWaitSnapshot", (core) => longrunRust<ReturnType<sameWaitSnapshotTsSig>>(core, "wait_same_snapshot", { a: args[0], b: args[1] }));
 }

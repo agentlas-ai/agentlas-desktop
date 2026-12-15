@@ -1,14 +1,14 @@
 // The approval rule for Electron Main and the daemon: the same exports as ./approval-rule, with the pure classifiers answered through the Rust group
 // `runtime` (AGENTLAS_RUST_RUNTIME, crates/desktop-runtime). ./approval-rule itself stays import-free: the hook processes, shared/ and the renderer
 // keep importing it directly and never load the addon.
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 import * as rule from "./approval-rule";
 
 export * from "./approval-rule";
 
 export function approvalToolAnnotations(...args: Parameters<typeof rule.approvalToolAnnotations>): ReturnType<typeof rule.approvalToolAnnotations> {
-  return rustCall("runtime", "runtime.approval.annotations", () => rule.approvalToolAnnotations(...args), (core) => runtimeRust(core, "approval.annotations", args));
+  return rustRequired("runtime", "runtime.approval.annotations", (core) => runtimeRust(core, "approval.annotations", args));
 }
 export function approvalToolParts(...args: Parameters<typeof rule.approvalToolParts>): ReturnType<typeof rule.approvalToolParts> {
   return rustCall("runtime", "runtime.approval.parts", () => rule.approvalToolParts(...args), (core) => runtimeRust(core, "approval.parts", args));

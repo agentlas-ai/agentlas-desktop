@@ -57,7 +57,7 @@ import { currentRunPriority, harnessOpenedTurn, slotPriorityForCall } from "./ru
 import { withRemoteCurationRuntime } from "./remote-curation-binding";
 import { withMemorySourceRunner } from "../memory/source-custody";
 import { rustCall, rustRequired } from "../rust-core/gate";
-import { runtimeRust } from "../rust-core/runtime-call";
+import { runtimeOutcome, runtimeRust, settleOutcome } from "../rust-core/runtime-call";
 import { hostedRust } from "../rust-core/hosted-call";
 
 /**
@@ -377,39 +377,8 @@ export interface AgentAppRuntimeChoice extends RuntimeChoice {
   fallbackFromKind: RuntimeStatus["kind"] | null;
 }
 
-/**
- * Runtime-level effort is only a fallback when the selected model actually
- * advertises it. A chat can pin a different Codex model while omitting effort;
- * carrying the runtime's current model effort across that boundary attached
- * `max` to Spark (whose live profile stops at `xhigh`) and the provider rejected
- * the entire turn before any answer could be committed.
- */
-function effortForSelectedModelTs(
-  runtime: RuntimeStatus,
-  model: string | null | undefined,
-  requested: string | null | undefined,
-): string | null | undefined {
-  if (!model) return requested;
-  const supported = runtime.allocationModelProfiles?.[model]?.efforts;
-  if (supported === undefined) return requested;
-  const defaultEffort = runtime.allocationModelProfiles?.[model]?.defaultEffort;
-  // effortDefault "provider": with nothing chosen the runner sends no effort and the CLI applies its own per-model
-  // default. The lowest advertised level was sent instead (claude-code ran `--effort low`, below Claude's own default).
-  const providerDefault = runtime.allocationModelProfiles?.[model]?.effortDefault === "provider";
-  if (requested == null) return defaultEffort ?? (providerDefault ? null : supported[0] ?? null);
-  if (supported.includes(requested)) return requested;
-  // An exact, empty profile means the host could not validate any explicit
-  // effort. Let the provider use its model default rather than inventing one.
-  if (supported.length === 0) return null;
-  const known = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-  const requestedRank = known.indexOf(requested);
-  if (requestedRank < 0) return null;
-  const below = supported.filter((candidate) => {
-    const rank = known.indexOf(candidate);
-    return rank >= 0 && rank <= requestedRank;
-  });
-  return below.at(-1) ?? defaultEffort ?? (providerDefault ? null : supported[0] ?? null);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type effortForSelectedModelTsSig = (runtime: RuntimeStatus, model: string | null | undefined, requested: string | null | undefined) => string | null | undefined;
 
 /** Bootstrap-only monotonic provider restriction. A missing/expired host lease never falls back. */
 let servingOnlyHostCurrent: (() => boolean) | undefined;
@@ -697,15 +666,8 @@ function runtimeStatusSelection(runtime: RuntimeStatus): import("../../shared/ty
   };
 }
 
-function runtimeMatchesSelectionTs(
-  runtime: RuntimeStatus,
-  selection: Pick<RuntimeSelection, "kind" | "backend" | "source" | "acpAgentId">,
-): boolean {
-  return runtime.kind === selection.kind
-    && (!selection.backend || runtime.backend === selection.backend)
-    && (!selection.source || runtime.source === selection.source)
-    && (selection.kind !== "acp" || Boolean(selection.acpAgentId) && runtime.acpAgentId === selection.acpAgentId);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type runtimeMatchesSelectionTsSig = (runtime: RuntimeStatus, selection: Pick<RuntimeSelection, "kind" | "backend" | "source" | "acpAgentId">) => boolean;
 
 function applyStoredRoleSelection(
   runtime: RuntimeStatus,
@@ -746,12 +708,8 @@ export function runtimeForOwnerSelection(
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type runtimeFailureBlocksReplayTsSig = (failure: Pick<RunnerFailure, "providerCode"> | null | undefined) => boolean;
 
-/**
- * True when this failure must not be replayed on another runtime, whatever the candidates are. rolePriorityRuntimes returns
- * nothing for it, and a caller that adds a candidate of its own (the light front's own lane) asks the same question first,
- * so an empty pool that merely has nobody left is told apart from a replay guard.
- */
-function roleFallbackBlockedTs(options: {
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type roleFallbackBlockedTsSig = (options: {
   failedRuntime?: RuntimeStatus;
   failure?: Pick<RunnerFailure, "kind" | "providerCode">;
   /**
@@ -759,20 +717,7 @@ function roleFallbackBlockedTs(options: {
    * boundary and the pin). It lifts the unsettled-turn block only; an unsettled serving settlement and a no-progress loop stand.
    */
   unsettledNoEffectProven?: boolean;
-}): boolean {
-  // The serving provider may already have generated billable tokens. An
-  // unresolved settlement must stop this invocation, not replay the prompt on
-  // another configured runtime.
-  if (runtimeFailureBlocksReplay(options.failure)
-    && !(options.unsettledNoEffectProven === true && options.failure?.providerCode === "runtime_turn_unsettled")) return true;
-  // The managed local runner has not processed these images. Team/controller
-  // recovery must not forward them to another provider as an outage retry.
-  if (options.failure?.kind === "unsupported"
-    && options.failure.providerCode === "local_model_image_input_unsupported") return true;
-  // Unavailable credential storage requires explicit recovery of the selected key.
-  // Do not turn its marker failure into a run on another provider.
-  return isRuntimeCredentialUnavailable(options.failedRuntime);
-}
+}) => boolean;
 
 /**
  * Returns live runtimes in the exact order stored in model_role_members.
@@ -928,45 +873,11 @@ function sameRuntimeModel(left: RuntimeStatus, right: RuntimeStatus): boolean {
   return left.model === right.model;
 }
 
-/** Quota/rate-limit/auth is provider-wide (for open ACP seats: seat-wide); other failures stay scoped to one runtime/model pair. */
-function runtimeFailureSharesProviderDomainTs(
-  candidate: RuntimeStatus,
-  failed: RuntimeStatus,
-  failure: Pick<RunnerFailure, "kind">,
-): boolean {
-  if (failure.kind === "auth" || failure.kind === "quota" || failure.kind === "rate_limit") {
-    // Open ACP seats share one kind but can be different accounts: a limit on one keeps the others as candidates (records that name their seat are kept per seat).
-    return candidate.kind === failed.kind && candidate.backend === failed.backend
-      && (candidate.kind !== "acp" || candidate.acpAgentId === failed.acpAgentId);
-  }
-  // A transport/exit failure on one model must still allow the next model
-  // configured on the same executable to run. Quota/auth remains provider-wide
-  // above because that state is shared by the account, not the model.
-  return sameRuntimeModel(candidate, failed);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type runtimeFailureSharesProviderDomainTsSig = (candidate: RuntimeStatus, failed: RuntimeStatus, failure: Pick<RunnerFailure, "kind">) => boolean;
 
-/**
- * How the runtime an invocation resolved differs from the runtime a Goal checkpoint pinned.
- * `identity`: a different engine, executable, model or ACP seat — running it would run something nobody chose.
- * `tuning`: the same engine and model whose effort or long-context setting the resolution normalized (an effort the
- * model does not offer, an inventory that changed since the pin). A pin that names no model leaves the model to the
- * role's pick, which is no difference.
- */
-function goalRuntimePinDriftTs(
-  pinned: Pick<import("../../shared/types").RuntimeSelection, "kind" | "backend" | "source" | "model" | "effort" | "longContext" | "acpAgentId">,
-  confirmed: Pick<import("../../shared/types").RuntimeSelection, "kind" | "backend" | "source" | "model" | "effort" | "longContext">,
-  confirmedAcpAgentId: string | null | undefined,
-): { identity: boolean; tuning: boolean } {
-  return {
-    identity: confirmed.kind !== pinned.kind
-      || confirmed.backend !== pinned.backend
-      || confirmed.source !== pinned.source
-      || (pinned.model !== undefined && confirmed.model !== pinned.model)
-      || (pinned.acpAgentId !== undefined && confirmedAcpAgentId !== pinned.acpAgentId),
-    tuning: (pinned.effort !== undefined && confirmed.effort !== pinned.effort)
-      || (pinned.longContext !== undefined && confirmed.longContext !== pinned.longContext),
-  };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type goalRuntimePinDriftTsSig = (pinned: Pick<import("../../shared/types").RuntimeSelection, "kind" | "backend" | "source" | "model" | "effort" | "longContext" | "acpAgentId">, confirmed: Pick<import("../../shared/types").RuntimeSelection, "kind" | "backend" | "source" | "model" | "effort" | "longContext">, confirmedAcpAgentId: string | null | undefined) => { identity: boolean; tuning: boolean };
 
 export function selectExactRuntime(
   runtimes: RuntimeStatus[],
@@ -1249,23 +1160,23 @@ export function selectAgentAppRuntimeForTargets(
 /** The fields the identity tests read (what crosses to Rust; `undefined` stays undefined). */
 const idFields = (r: any): unknown => (r == null ? r : { kind: r.kind, backend: r.backend, source: r.source, acpAgentId: r.acpAgentId });
 const sameFields = (r: any): unknown => (r == null ? r : { kind: r.kind, backend: r.backend, source: r.source, acpAgentId: r.acpAgentId, model: r.model });
-export function effortForSelectedModel(...args: Parameters<typeof effortForSelectedModelTs>): ReturnType<typeof effortForSelectedModelTs> {
-  return rustCall("runtime", "runtime.select.effort", () => effortForSelectedModelTs(...args), (core) => runtimeRust(core, "select.effort", [args[0] == null ? args[0] : { allocationModelProfiles: args[0].allocationModelProfiles }, args[1], args[2]]));
+export function effortForSelectedModel(...args: Parameters<effortForSelectedModelTsSig>): ReturnType<effortForSelectedModelTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.select.effort", (core) => runtimeOutcome(core, "select.effort", [args[0] == null ? args[0] : { allocationModelProfiles: args[0].allocationModelProfiles }, args[1], args[2]])));
 }
-export function runtimeMatchesSelection(...args: Parameters<typeof runtimeMatchesSelectionTs>): ReturnType<typeof runtimeMatchesSelectionTs> {
-  return rustCall("runtime", "runtime.select.matches", () => runtimeMatchesSelectionTs(...args), (core) => runtimeRust(core, "select.matches", [idFields(args[0]), idFields(args[1])]));
+export function runtimeMatchesSelection(...args: Parameters<runtimeMatchesSelectionTsSig>): ReturnType<runtimeMatchesSelectionTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.select.matches", (core) => runtimeOutcome(core, "select.matches", [idFields(args[0]), idFields(args[1])])));
 }
 export function runtimeFailureBlocksReplay(...args: Parameters<runtimeFailureBlocksReplayTsSig>): ReturnType<runtimeFailureBlocksReplayTsSig> {
   return rustRequired("runtime", "runtime.select.blocks_replay", (core) => runtimeRust(core, "select.blocks_replay", args));
 }
-export function runtimeFailureSharesProviderDomain(...args: Parameters<typeof runtimeFailureSharesProviderDomainTs>): ReturnType<typeof runtimeFailureSharesProviderDomainTs> {
-  return rustCall("runtime", "runtime.select.shares_domain", () => runtimeFailureSharesProviderDomainTs(...args), (core) => runtimeRust(core, "select.shares_domain", [sameFields(args[0]), sameFields(args[1]), args[2]]));
+export function runtimeFailureSharesProviderDomain(...args: Parameters<runtimeFailureSharesProviderDomainTsSig>): ReturnType<runtimeFailureSharesProviderDomainTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.select.shares_domain", (core) => runtimeOutcome(core, "select.shares_domain", [sameFields(args[0]), sameFields(args[1]), args[2]])));
 }
-export function goalRuntimePinDrift(...args: Parameters<typeof goalRuntimePinDriftTs>): ReturnType<typeof goalRuntimePinDriftTs> {
-  return rustCall("runtime", "runtime.select.pin_drift", () => goalRuntimePinDriftTs(...args), (core) => runtimeRust(core, "select.pin_drift", args));
+export function goalRuntimePinDrift(...args: Parameters<goalRuntimePinDriftTsSig>): ReturnType<goalRuntimePinDriftTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.select.pin_drift", (core) => runtimeOutcome(core, "select.pin_drift", args)));
 }
-export function roleFallbackBlocked(...args: Parameters<typeof roleFallbackBlockedTs>): ReturnType<typeof roleFallbackBlockedTs> {
-  return rustCall("runtime", "runtime.select.role_blocked", () => roleFallbackBlockedTs(...args), (core) => runtimeRust(core, "select.role_blocked", [args[0] == null ? args[0] : { failure: args[0].failure, unsettledNoEffectProven: args[0].unsettledNoEffectProven, failedRuntime: args[0].failedRuntime == null ? args[0].failedRuntime : { credentialAccess: args[0].failedRuntime.credentialAccess } }]));
+export function roleFallbackBlocked(...args: Parameters<roleFallbackBlockedTsSig>): ReturnType<roleFallbackBlockedTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.select.role_blocked", (core) => runtimeOutcome(core, "select.role_blocked", [args[0] == null ? args[0] : { failure: args[0].failure, unsettledNoEffectProven: args[0].unsettledNoEffectProven, failedRuntime: args[0].failedRuntime == null ? args[0].failedRuntime : { credentialAccess: args[0].failedRuntime.credentialAccess } }])));
 }
 
 // ---- host-ordered selection (crates/desktop-runtime hosted.rs): Rust decides, the host answers each question once, in the original's order. ----

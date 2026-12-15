@@ -66,22 +66,15 @@ const SERVER_CARD_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const sha = (text: string): Buffer => createHash("sha256").update(text).digest();
 const chars = (text: string): number => Array.from(text).length;
 /** The server's fingerprint of a line's words (companion-one-mirror-ids.mjs `factFingerprint`): letters and digits only (NFKC, lower case), sha-256, first 32 hex; null when nothing is left. */
-export function factFingerprintTs(text: string): string | null {
+function factFingerprintTs(text: string): string | null {
   const folded = String(text ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   return folded === "" ? null : sha(folded).toString("hex").slice(0, 32);
 }
 /** A local id in the shape the server takes (`^[A-Za-z0-9_.:-]{1,64}$`); an id that is not that shape becomes `x_<30 hex of its sha-256>` (deterministic, so the same id is the same on every run). */
-export function wireIdTs(id: string): string { return ID_RE.test(id) ? id : `x_${sha(id).toString("hex").slice(0, 30)}`; }
+function wireIdTs(id: string): string { return ID_RE.test(id) ? id : `x_${sha(id).toString("hex").slice(0, 30)}`; }
 
-/** The turns a `gone` item of the server names: `turnId` and `turnIds` (a closed id shape each, at most 32 in all; one that is not an id is not read - the server reads a list with a bad id as not read at all, so does this). */
-export function goneTurnsOfTs(item: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  if (typeof item.turnId === "string" && ID_RE.test(item.turnId)) out.push(item.turnId);
-  if (Array.isArray(item.turnIds) && item.turnIds.every((t) => typeof t === "string" && ID_RE.test(t))) {
-    for (const t of item.turnIds as string[]) { if (!out.includes(t)) out.push(t); }
-  }
-  return out.slice(0, 32);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type goneTurnsOfTsSig = (item: Record<string, unknown>) => string[];
 
 export type ServerKind = "identity" | "preference" | "fact" | "boundary";
 /** A Personal line of this computer, as the store reads it (home-mirror-real.ts). */
@@ -310,19 +303,8 @@ export type WaitingDecision = "accept" | "reject";
 const SELECTION_MAX = 100;     // the server's own per-list limit (contracts/mirror-trust.md section 4: "id <= 100, the same number as ack")
 const BIDI_AND_CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const plain = (v: unknown, max: number): string => String(v ?? "").replace(BIDI_AND_CONTROL, " ").slice(0, max);
-/** A selection in the shape the server takes, or null (a list too long, an id that is not an id, nothing selected, a key that is not one of the four). */
-export function cleanSelectionTs(input: unknown): WaitingSelection | null {
-  if (!isRecord(input)) return null;
-  const out: WaitingSelection = {};
-  for (const key of Object.keys(input)) {
-    if (key === "profile") { if (input.profile !== true) return null; out.profile = true; continue; }
-    if (key !== "facts" && key !== "gone" && key !== "turns") return null;
-    const list = input[key];
-    if (!Array.isArray(list) || list.length === 0 || list.length > SELECTION_MAX || !list.every((x) => typeof x === "string" && ID_RE.test(x))) return null;
-    out[key] = [...new Set(list as string[])];
-  }
-  return out.facts || out.gone || out.turns || out.profile ? out : null;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type cleanSelectionTsSig = (input: unknown) => WaitingSelection | null;
 /** What the server's list answers, cut to the closed shapes (a field that is not one of them is dropped; a text is cut to 200 characters and made plain). */
 export function waitingItemsOfTs(raw: unknown, textMax: number = LIST_TEXT_MAX): WaitingItem[] {
   const out: WaitingItem[] = [];
@@ -476,7 +458,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
         goneIds.add(raw.id); if (fp) goneFps.add(fp);
         // VD + TH+MT F2: the server forgot these turns (`turnId`, and `turnIds` for a line gathered from several turns, at most 32): the files this computer took with their bubbles go, and so do the WORDS it took from them
         // (`hope-server:<seq>` lines linked to their turn, server-turns.ts) - before anything else is applied. A turn this computer never took deletes nothing; another turn's words are never named.
-        const turns = goneTurnsOfTs(raw);
+        const turns = goneTurnsOf(raw);
         for (const t of turns) { try { ports.files?.forgetTurn(userId, t); } catch { /* a file that cannot be removed now is removed by the 90-day sweep */ } }
         if (turns.length && store.forgetServerTurns) {
           try { report.down.words = (report.down.words ?? 0) + store.forgetServerTurns(turns); }
@@ -911,7 +893,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
    */
   async function confirmWaiting(decision: WaitingDecision, selection: WaitingSelection): Promise<{ ok: true; done: { facts: number; gone: number; turns: number; profile: number; apart?: number; newer?: number }; reupload: number } | { ok: false; code: string }> {
     const userId = ports.userId();
-    let sel = cleanSelectionTs(selection);
+    let sel = cleanSelection(selection);
     if (!userId || !sel || (decision !== "accept" && decision !== "reject")) return { ok: false, code: "invalid_args" };
     // audit D10, Main's own rule: whatever the caller says, a cut item that was not read whole (or that is not alone) is not carried by an accept
     let apartHere = 0;
@@ -923,7 +905,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
         apartHere += ids.length - keep.length;
         if (keep.length) next[list] = keep; else delete next[list];
       }
-      sel = cleanSelectionTs(next);
+      sel = cleanSelection(next);
       if (!sel) return { ok: false, code: "read_one_by_one" };
     }
     const out = await ownerCall("mirror/confirm", { [decision]: sel });
@@ -976,16 +958,16 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
 export type HomeMirror = ReturnType<typeof createHomeMirror>;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function factFingerprint(...args: Parameters<typeof factFingerprintTs>): ReturnType<typeof factFingerprintTs> {
-  return rustCall("one", "one.home-mirror.factFingerprint", () => factFingerprintTs(...args), (core) => oneRust<ReturnType<typeof factFingerprintTs>>(core, "mir_fp", { text: args[0] }));
+  return rustRequired("one", "one.home-mirror.factFingerprint", (core) => oneRust<ReturnType<typeof factFingerprintTs>>(core, "mir_fp", { text: args[0] }));
 }
 export function wireId(...args: Parameters<typeof wireIdTs>): ReturnType<typeof wireIdTs> {
-  return rustCall("one", "one.home-mirror.wireId", () => wireIdTs(...args), (core) => oneRust<ReturnType<typeof wireIdTs>>(core, "mir_wire_id", { id: args[0] }));
+  return rustRequired("one", "one.home-mirror.wireId", (core) => oneRust<ReturnType<typeof wireIdTs>>(core, "mir_wire_id", { id: args[0] }));
 }
-export function goneTurnsOf(...args: Parameters<typeof goneTurnsOfTs>): ReturnType<typeof goneTurnsOfTs> {
-  return rustCall("one", "one.home-mirror.goneTurnsOf", () => goneTurnsOfTs(...args), (core) => oneRust<ReturnType<typeof goneTurnsOfTs>>(core, "mir_gone_turns", { item: args[0] }));
+export function goneTurnsOf(...args: Parameters<goneTurnsOfTsSig>): ReturnType<goneTurnsOfTsSig> {
+  return rustRequired("one", "one.home-mirror.goneTurnsOf", (core) => oneRust<ReturnType<goneTurnsOfTsSig>>(core, "mir_gone_turns", { item: args[0] }));
 }
 export function wireRowOf(...args: Parameters<typeof wireRowOfTs>): ReturnType<typeof wireRowOfTs> {
   return rustCall("one", "one.home-mirror.wireRowOf", () => wireRowOfTs(...args), (core) => oneRust<ReturnType<typeof wireRowOfTs>>(core, "mir_wire_row", { row: args[0], nowIso: args[1], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
@@ -993,8 +975,8 @@ export function wireRowOf(...args: Parameters<typeof wireRowOfTs>): ReturnType<t
 export function cardWriteOf(...args: Parameters<typeof cardWriteOfTs>): ReturnType<typeof cardWriteOfTs> {
   return rustCall("one", "one.home-mirror.cardWriteOf", () => cardWriteOfTs(...args), (core) => oneRust<ReturnType<typeof cardWriteOfTs>>(core, "mir_card_write", { item: args[0], missing: args[1] ?? "low" }), { eligible: (args[1] === undefined || args[1] === "low" || args[1] === "top") });
 }
-export function cleanSelection(...args: Parameters<typeof cleanSelectionTs>): ReturnType<typeof cleanSelectionTs> {
-  return rustCall("one", "one.home-mirror.cleanSelection", () => cleanSelectionTs(...args), (core) => oneRust<ReturnType<typeof cleanSelectionTs>>(core, "mir_selection", { input: args[0] }));
+export function cleanSelection(...args: Parameters<cleanSelectionTsSig>): ReturnType<cleanSelectionTsSig> {
+  return rustRequired("one", "one.home-mirror.cleanSelection", (core) => oneRust<ReturnType<cleanSelectionTsSig>>(core, "mir_selection", { input: args[0] }));
 }
 export function waitingItemsOf(...args: Parameters<typeof waitingItemsOfTs>): ReturnType<typeof waitingItemsOfTs> {
   return rustCall("one", "one.home-mirror.waitingItemsOf", () => waitingItemsOfTs(...args), (core) => oneRust<ReturnType<typeof waitingItemsOfTs>>(core, "mir_waiting", args[1] === undefined ? { raw: args[0] } : { raw: args[0], textMax: args[1] }));

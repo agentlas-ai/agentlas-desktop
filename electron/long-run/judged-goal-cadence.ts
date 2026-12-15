@@ -11,7 +11,7 @@
  * multi-turn Goal was before. No word is matched here; a model that cannot be reached changes nothing.
  *
  * No electron import: the intake judge runs in the background service too (test-daemon-loads-without-electron). */
-import { resolveGoalCadence, type GoalCadence } from "../../shared/auto-goal";
+import { type GoalCadence } from "../../shared/auto-goal";
 import { purposePrompt } from "../runtime/purpose-prompts";
 import { callConnectedModelDetailed, type JudgmentRuntimeAttempt, type JudgmentRuntimeReceipt } from "../system-agents/judgment";
 
@@ -48,50 +48,18 @@ export function goalCadenceSystemPrompt(): string {
   }]);
 }
 
-export function goalCadenceInputTs(ownerText: string): string {
-  return purposePrompt([{
-    id: "purpose.goal.cadence.input", revision: 1, stability: "turn-context", changeTriggers: ["owner-input"],
-    text: JSON.stringify({ owner_text: ownerText }),
-  }]);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type goalCadenceInputTsSig = (ownerText: string) => string;
 
 export type GoalCadenceParse =
   | { ok: true; cadence: GoalCadence | null; reason: string | null }
   | { ok: false; reason: string };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const flat = (value: string): string => value.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
-/** One JSON object out of the model's answer (a code fence is allowed); no prose is interpreted. */
-function jsonObject(text: string | null | undefined): Record<string, unknown> | null {
-  if (!text) return null;
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
-  const body = fenced ? fenced[1]! : text;
-  const start = body.indexOf("{"), end = body.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try { const value = JSON.parse(body.slice(start, end + 1)); return isRecord(value) ? value : null; } catch { return null; }
-}
 
-/** The host's check of the model's draft against the owner's text. `ok:false` = not the wire shape at all (the next pool
- * member is tried); `ok:true, cadence:null` = a readable answer that is not a series the host can schedule. */
-export function parseGoalCadenceDraftTs(text: string | null | undefined, ownerText: string): GoalCadenceParse {
-  const raw = jsonObject(text);
-  if (!raw) return { ok: false, reason: "not_json_object" };
-  for (const key of ["every_seconds", "interval_quote", "max_runs", "count_quote"]) if (!(key in raw)) return { ok: false, reason: `missing_${key}` };
-  const whole = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
-  const everySeconds = whole(raw.every_seconds), maxRuns = whole(raw.max_runs);
-  if (everySeconds === null || maxRuns === null) return { ok: true, cadence: null, reason: "cadence_incomplete" };
-  const owner = flat(ownerText);
-  const quoted = (value: unknown): boolean => typeof value === "string" && flat(value).length > 0 && owner.includes(flat(value));
-  if (!quoted(raw.interval_quote) || !quoted(raw.count_quote)) return { ok: true, cadence: null, reason: "cadence_quote_not_in_owner_text" };
-  try {
-    const cadence = resolveGoalCadence({ everySeconds, maxRuns });
-    return { ok: true, cadence: cadence ?? null, reason: cadence ? null : "cadence_incomplete" };
-  } catch {
-    return { ok: true, cadence: null, reason: "cadence_out_of_range" };
-  }
-}
+
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type parseGoalCadenceDraftTsSig = (text: string | null | undefined, ownerText: string) => GoalCadenceParse;
 
 export type GoalCadenceModelCall = (opts: Parameters<typeof callConnectedModelDetailed>[0]) =>
   Promise<{ text: string | null; runtimeReceipt?: JudgmentRuntimeReceipt; attempts?: JudgmentRuntimeAttempt[]; failure?: { kind?: string; message?: string } }>;
@@ -119,12 +87,12 @@ export async function judgeGoalCadence(input: {
   try {
     detailed = await (input.callModel ?? callConnectedModelDetailed)({
       systemPrompt: goalCadenceSystemPrompt(),
-      input: goalCadenceInputTs(ownerText),
+      input: goalCadenceInput(ownerText),
       timeoutMs: input.timeoutMs ?? GOAL_CADENCE_TIMEOUT_MS,
       signal: input.signal,
       requireNoTools: true,
       outputSchema: { name: "agentlas_goal_cadence_v1", schema: GOAL_CADENCE_OUTPUT_SCHEMA },
-      accept: (text: string) => parseGoalCadenceDraftTs(text, ownerText).ok,
+      accept: (text: string) => parseGoalCadenceDraft(text, ownerText).ok,
     });
   } catch {
     return none("goal_cadence_runtime_failed");
@@ -132,17 +100,17 @@ export async function judgeGoalCadence(input: {
   const attempts = detailed.attempts ?? [];
   const runtimeReceipt = detailed.runtimeReceipt ?? null;
   if (!detailed.text) return none("goal_cadence_unavailable", { attempts, runtimeReceipt });
-  const parsed = parseGoalCadenceDraftTs(detailed.text, ownerText);
+  const parsed = parseGoalCadenceDraft(detailed.text, ownerText);
   if (!parsed.ok) return none(`goal_cadence_invalid:${parsed.reason}`, { attempts, runtimeReceipt });
   return { cadence: parsed.cadence, reason: parsed.reason, runtimeReceipt, attempts };
 }
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
-export function parseGoalCadenceDraft(...args: Parameters<typeof parseGoalCadenceDraftTs>): ReturnType<typeof parseGoalCadenceDraftTs> {
-  return rustCall("one", "longrun.judged-goal-cadence.parseGoalCadenceDraft", () => parseGoalCadenceDraftTs(...args), (core) => longrunRust<ReturnType<typeof parseGoalCadenceDraftTs>>(core, "cadence_parse", { text: args[0], ownerText: args[1] }));
+export function parseGoalCadenceDraft(...args: Parameters<parseGoalCadenceDraftTsSig>): ReturnType<parseGoalCadenceDraftTsSig> {
+  return rustRequired("one", "longrun.judged-goal-cadence.parseGoalCadenceDraft", (core) => longrunRust<ReturnType<parseGoalCadenceDraftTsSig>>(core, "cadence_parse", { text: args[0], ownerText: args[1] }));
 }
-export function goalCadenceInput(...args: Parameters<typeof goalCadenceInputTs>): ReturnType<typeof goalCadenceInputTs> {
-  return rustCall("one", "longrun.judged-goal-cadence.goalCadenceInput", () => goalCadenceInputTs(...args), (core) => longrunRust<ReturnType<typeof goalCadenceInputTs>>(core, "cadence_prompt_input", { ownerText: args[0] }));
+export function goalCadenceInput(...args: Parameters<goalCadenceInputTsSig>): ReturnType<goalCadenceInputTsSig> {
+  return rustRequired("one", "longrun.judged-goal-cadence.goalCadenceInput", (core) => longrunRust<ReturnType<goalCadenceInputTsSig>>(core, "cadence_prompt_input", { ownerText: args[0] }));
 }

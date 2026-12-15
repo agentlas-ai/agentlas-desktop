@@ -17,7 +17,7 @@ export interface GoalWaitIntent {
 export type ParsedGoalWait = { status: "requested"; intent: GoalWaitIntent } | { status: "invalid"; reason: string };
 const marker = /```agentlas-goal-wait\s*\n([\s\S]*?)```/g;
 const identifier = (value: unknown): value is string => typeof value === "string" && value.trim() === value && value.length > 0 && value.length <= 512;
-export function stripGoalWaitDisplayTextTs(text: string): string {
+function stripGoalWaitDisplayTextTs(text: string): string {
   const start = text.indexOf("```agentlas-goal-wait");
   return start < 0 ? text : text.slice(0, start).trimEnd();
 }
@@ -97,7 +97,7 @@ type goalDeadlineWaitClauseTsSig = (deadlineAt: string) => string;
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function stripGoalWaitDisplayText(...args: Parameters<typeof stripGoalWaitDisplayTextTs>): ReturnType<typeof stripGoalWaitDisplayTextTs> {
-  return rustCall("one", "longrun.wait-emitter.stripGoalWaitDisplayText", () => stripGoalWaitDisplayTextTs(...args), (core) => longrunRust<ReturnType<typeof stripGoalWaitDisplayTextTs>>(core, "wait_strip", { text: args[0] }));
+  return rustRequired("one", "longrun.wait-emitter.stripGoalWaitDisplayText", (core) => longrunRust<ReturnType<typeof stripGoalWaitDisplayTextTs>>(core, "wait_strip", { text: args[0] }));
 }
 export function parseGoalWaitIntent(...args: Parameters<typeof parseGoalWaitIntentTs>): ReturnType<typeof parseGoalWaitIntentTs> {
   return rustCall("one", "longrun.wait-emitter.parseGoalWaitIntent", () => parseGoalWaitIntentTs(...args), (core) => longrunRust<ReturnType<typeof parseGoalWaitIntentTs>>(core, "wait_parse", { text: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });

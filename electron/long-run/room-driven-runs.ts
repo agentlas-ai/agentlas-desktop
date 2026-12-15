@@ -4,11 +4,12 @@
  * up: this predicate is added to each of their queries. `rootChatColumn` is the (qualified) column of the run's root chat in that query.
  */
 export const ROOM_GOAL_META_PREFIX = "room-goal:";
-export const roomDrivenRunSqlTs = (rootChatColumn = "long_runs.root_chat_id"): string => `NOT EXISTS (SELECT 1 FROM meta WHERE key = '${ROOM_GOAL_META_PREFIX}' || ${rootChatColumn})`;
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type roomDrivenRunSqlTsSig = (rootChatColumn?: string) => string;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
-export function roomDrivenRunSql(...args: Parameters<typeof roomDrivenRunSqlTs>): ReturnType<typeof roomDrivenRunSqlTs> {
-  return rustCall("one", "longrun.room-driven-runs.roomDrivenRunSql", () => roomDrivenRunSqlTs(...args), (core) => longrunRust<ReturnType<typeof roomDrivenRunSqlTs>>(core, "room_sql", args[0] === undefined ? {} : { col: args[0] }));
+export function roomDrivenRunSql(...args: Parameters<roomDrivenRunSqlTsSig>): ReturnType<roomDrivenRunSqlTsSig> {
+  return rustRequired("one", "longrun.room-driven-runs.roomDrivenRunSql", (core) => longrunRust<ReturnType<roomDrivenRunSqlTsSig>>(core, "room_sql", args[0] === undefined ? {} : { col: args[0] }));
 }

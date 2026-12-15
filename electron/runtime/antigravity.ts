@@ -110,7 +110,7 @@ import {
   type AcpSessionLease,
 } from "./antigravity-session";
 import { rustCall, rustRequired } from "../rust-core/gate";
-import { runtimeRust } from "../rust-core/runtime-call";
+import { runtimeOutcome, runtimeRust, settleOutcome } from "../rust-core/runtime-call";
 
 // Picks the Korean or English human-readable string for the current UI locale.
 const L = (ko: string, en: string): string => (currentUiLocale() === "ko" ? ko : en);
@@ -1357,16 +1357,10 @@ type antigravityFailureKindTsSig = (_error: string, providerCode?: string) => Ru
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type antigravityProviderCodeTsSig = (code: string | undefined) => string | undefined;
 
-/** A terminal ERROR is a failure even when the provider omitted its reason. */
-function antigravityResultFailureTs(state: {
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type antigravityResultFailureTsSig = (state: {
   resultStatus?: string; resultError?: string; resultErrorCode?: string;
-}): { kind: RunnerFailureKind; message: string } | null {
-  if (!state.resultError && !state.resultErrorCode && state.resultStatus?.toUpperCase() !== "ERROR") return null;
-  // Without a code or explanation, do not infer a permanent refusal or quota.
-  return { kind: state.resultError || state.resultErrorCode
-    ? antigravityFailureKind(state.resultError ?? "", state.resultErrorCode) : "exit",
-  message: state.resultError ?? "Antigravity reported an error status without a reason." };
-}
+}) => { kind: RunnerFailureKind; message: string } | null;
 
 /** Antigravity exit 0 완주의 실패 판별 — 순수 함수(게이트가 픽스처 주입). */
 function antigravityExitFailureTs(
@@ -3699,8 +3693,8 @@ export function antigravityFailureKind(...args: Parameters<antigravityFailureKin
 export function antigravityProviderCode(...args: Parameters<antigravityProviderCodeTsSig>): ReturnType<antigravityProviderCodeTsSig> {
   return rustRequired("runtime", "runtime.agy.provider_code", (core) => runtimeRust(core, "agy.provider_code", args));
 }
-export function antigravityResultFailure(...args: Parameters<typeof antigravityResultFailureTs>): ReturnType<typeof antigravityResultFailureTs> {
-  return rustCall("runtime", "runtime.agy.result_failure", () => antigravityResultFailureTs(...args), (core) => runtimeRust(core, "agy.result_failure", args));
+export function antigravityResultFailure(...args: Parameters<antigravityResultFailureTsSig>): ReturnType<antigravityResultFailureTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.agy.result_failure", (core) => runtimeOutcome(core, "agy.result_failure", args)));
 }
 export function antigravityExitFailure(...args: Parameters<typeof antigravityExitFailureTs>): ReturnType<typeof antigravityExitFailureTs> {
   return rustCall("runtime", "runtime.agy.exit_failure", () => antigravityExitFailureTs(...args), (core) => runtimeRust(core, "agy.exit_failure", [args[0], args[1]]), { eligible: args[2] === undefined });

@@ -19,8 +19,8 @@ export function hardenAtMsTs(value: unknown): number | null {
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type hardenVerdictTsSig = (input: { unconfirmedHere: boolean; hardenAt: number | null; now: number; told: number | undefined }) => HardenVerdict;
 
-/** Whole days left, at least 1. */
-export const daysLeftTs = (hardenAt: number, now: number): number => Math.max(1, Math.ceil((hardenAt - now) / 86_400_000));
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type daysLeftTsSig = (hardenAt: number, now: number) => number;
 
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type hardenNoticeTextTsSig = (lang: "ko" | "en", hardenAt: number, now: number) => { title: string; body: string };
@@ -70,8 +70,8 @@ export function hardenAtMs(...args: Parameters<typeof hardenAtMsTs>): ReturnType
 export function hardenVerdict(...args: Parameters<hardenVerdictTsSig>): ReturnType<hardenVerdictTsSig> {
   return rustRequired("one", "one.home-harden-notice.hardenVerdict", (core) => oneRust<ReturnType<hardenVerdictTsSig>>(core, "hn_verdict", { unconfirmedHere: args[0].unconfirmedHere, hardenAt: args[0].hardenAt, now: args[0].now, told: args[0].told }));
 }
-export function daysLeft(...args: Parameters<typeof daysLeftTs>): ReturnType<typeof daysLeftTs> {
-  return rustCall("one", "one.home-harden-notice.daysLeft", () => daysLeftTs(...args), (core) => oneRust<ReturnType<typeof daysLeftTs>>(core, "hn_days", { hardenAt: args[0], now: args[1] }));
+export function daysLeft(...args: Parameters<daysLeftTsSig>): ReturnType<daysLeftTsSig> {
+  return rustRequired("one", "one.home-harden-notice.daysLeft", (core) => oneRust<ReturnType<daysLeftTsSig>>(core, "hn_days", { hardenAt: args[0], now: args[1] }));
 }
 export function hardenNoticeText(...args: Parameters<hardenNoticeTextTsSig>): ReturnType<hardenNoticeTextTsSig> {
   return rustRequired("one", "one.home-harden-notice.hardenNoticeText", (core) => oneRust<ReturnType<hardenNoticeTextTsSig>>(core, "hn_text", { lang: args[0], hardenAt: args[1], now: args[2] }));

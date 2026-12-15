@@ -59,7 +59,7 @@ export interface PersonalLine {
 export type RowRefusal = "too_long" | "empty" | "not_shared";
 
 /** Which kind a line is shared as, or null when it is not shared (a `preference`, a `boundary` the model gave without its structure). Computed from columns, never from the words. */
-export function sharedKindOfTs(line: Pick<PersonalLine, "kind" | "ticketKind" | "boundary">): SharedKind | null {
+function sharedKindOfTs(line: Pick<PersonalLine, "kind" | "ticketKind" | "boundary">): SharedKind | null {
   if (line.ticketKind === "boundary") return line.boundary ? "boundary" : (line.kind === "fact" ? "fact" : null);
   if (line.ticketKind === "identity") return "identity";
   return line.kind === "fact" ? "fact" : null;
@@ -95,14 +95,8 @@ export interface CardWrite {
   sid: string; kind: "preference" | "fact"; ticketKind: "identity" | "boundary" | null; boundary: Boundary | null;
   content: string; native: string | null; originClass: "user" | "observed" | "inferred"; certainty: "self_reported" | "unverified"; fp: string | null; by: string | null;
 }
-export function cardWriteOfTs(card: Card): CardWrite {
-  // identity -> the fact column, boundary -> the preference column + `ticket_kind` + its structure (the ruleset's fold: one table, here the other way round). The person's words (`text`) are never dropped or replaced; an English line that
-  // fits is what this desktop recalls by (`content`, the words kept as `native`).
-  return {
-    sid: card.sid, kind: card.kind === "boundary" ? "preference" : "fact", ticketKind: card.kind === "identity" || card.kind === "boundary" ? card.kind : null, boundary: card.boundary,
-    content: card.en ?? card.text, native: card.en ? card.text : null, originClass: card.claimType, certainty: card.verification, fp: factFingerprint(card.text), by: card.by,
-  };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type cardWriteOfTsSig = (card: Card) => CardWrite;
 
 // ───────────────────────── ports ─────────────────────────
 export interface CallAnswer { ok: boolean; status: number; code?: string; unreachable?: boolean; retryAfterMs?: number; body?: Record<string, unknown> | null }
@@ -373,7 +367,7 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
   // ───────────────────────── pull ─────────────────────────
   /** An in-card: a line here already (a row of that sid), a line with the same words and no row (it IS the card: the first merge never makes a second line), or a new line. */
   function takeCard(store: SharedStorePort, card: Card, rows: Map<string, SharedIdRow>, byFp: Map<string, string>, report: RunReport, liveIdOf: (wireId: string) => string | undefined): void {
-    const w = cardWriteOfTs(card);
+    const w = cardWriteOf(card);
     const by = card.by === ports.hostId() ? null : card.by;   // a card this very desktop said (it comes back in a whole-set answer) is not "from" anybody
     for (const r of rows.values()) if (r.sid === card.sid && r.state === "S") return;     // already here (applied before)
     const own = card.homeId ? liveIdOf(card.homeId) : undefined;       // a card this desktop said comes back under its own id
@@ -555,14 +549,14 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
 export type SharedMemorySync = ReturnType<typeof createSharedMemorySync>;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall } from "../rust-core/gate";
+import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function sharedKindOf(...args: Parameters<typeof sharedKindOfTs>): ReturnType<typeof sharedKindOfTs> {
-  return rustCall("one", "one.shared-memory-sync.sharedKindOf", () => sharedKindOfTs(...args), (core) => oneRust<ReturnType<typeof sharedKindOfTs>>(core, "sync_kind", { line: args[0] }));
+  return rustRequired("one", "one.shared-memory-sync.sharedKindOf", (core) => oneRust<ReturnType<typeof sharedKindOfTs>>(core, "sync_kind", { line: args[0] }));
 }
 export function wireRowOf(...args: Parameters<typeof wireRowOfTs>): ReturnType<typeof wireRowOfTs> {
   return rustCall("one", "one.shared-memory-sync.wireRowOf", () => wireRowOfTs(...args), (core) => oneRust<ReturnType<typeof wireRowOfTs>>(core, "sync_wire_row", { line: args[0], nowIso: args[1], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
 }
-export function cardWriteOf(...args: Parameters<typeof cardWriteOfTs>): ReturnType<typeof cardWriteOfTs> {
-  return rustCall("one", "one.shared-memory-sync.cardWriteOf", () => cardWriteOfTs(...args), (core) => oneRust<ReturnType<typeof cardWriteOfTs>>(core, "sync_card_write", { card: args[0] }));
+export function cardWriteOf(...args: Parameters<cardWriteOfTsSig>): ReturnType<cardWriteOfTsSig> {
+  return rustRequired("one", "one.shared-memory-sync.cardWriteOf", (core) => oneRust<ReturnType<cardWriteOfTsSig>>(core, "sync_card_write", { card: args[0] }));
 }

@@ -18,7 +18,7 @@ export interface OwedRevoke { kid: string; at: number }
 /** The server keeps at most 8 device keys (`DEVICE_KEYS_MAX`, pointer contract section 9): a longer list could never be true. */
 export const OWED_MAX = 8;
 
-export function readOwedTs(raw: unknown): OwedRevoke[] {
+function readOwedTs(raw: unknown): OwedRevoke[] {
   if (!Array.isArray(raw)) return [];
   const out: OwedRevoke[] = [];
   for (const v of raw) {
@@ -90,7 +90,7 @@ export function owedStepTs(i: { owed: OwedRevoke; lines: readonly Line[]; reconn
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function readOwed(...args: Parameters<typeof readOwedTs>): ReturnType<typeof readOwedTs> {
-  return rustCall("one", "one.home-revoke-owed.readOwed", () => readOwedTs(...args), (core) => oneRust<ReturnType<typeof readOwedTs>>(core, "owed_read", { raw: args[0] }));
+  return rustRequired("one", "one.home-revoke-owed.readOwed", (core) => oneRust<ReturnType<typeof readOwedTs>>(core, "owed_read", { raw: args[0] }));
 }
 export function addOwed(...args: Parameters<typeof addOwedTs>): ReturnType<typeof addOwedTs> {
   return rustCall("one", "one.home-revoke-owed.addOwed", () => addOwedTs(...args), (core) => oneRust<ReturnType<typeof addOwedTs>>(core, "owed_add", { list: args[0], kid: args[1], at: args[2] }));

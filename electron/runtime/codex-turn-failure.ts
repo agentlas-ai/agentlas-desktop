@@ -18,7 +18,7 @@
  *     input-limit classifier matches (error.rs comment "The iOS input-limit classifier matches this message's ASCII prefix").
  */
 import type { RunnerFailure, RunnerFailureKind } from "./runner";
-import { rustCall, rustRequired } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { runtimeRust } from "../rust-core/runtime-call";
 
 /** The output-token cap cut this reply. Matches team-step-settlement isOutputLimitCode (`…_output_limit_…`). */
@@ -115,14 +115,9 @@ export interface CodexExecFallback {
   detail?: string;
 }
 
-const DETAIL_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
-/** The receipt line. Machine values only. */
-function codexExecFallbackStatusTs(fallback: CodexExecFallback): string {
-  const detail = fallback.detail && DETAIL_RE.test(fallback.detail) ? ` detail=${fallback.detail}` : "";
-  const rpc = Number.isInteger(fallback.rpcCode) ? ` rpc=${fallback.rpcCode}` : "";
-  return `[runtime-fallback] kind=codex from=app-server to=exec reason=${fallback.reason}${rpc}${detail}`;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type codexExecFallbackStatusTsSig = (fallback: CodexExecFallback) => string;
 
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type codexExecFallbackLedgerValueTsSig = (fallback: CodexExecFallback) => string;
@@ -149,8 +144,8 @@ export function codexTurnStartRefusalFailure(...args: Parameters<codexTurnStartR
 export function codexTurnStartRefusalIsBusy(...args: Parameters<codexTurnStartRefusalIsBusyTsSig>): ReturnType<codexTurnStartRefusalIsBusyTsSig> {
   return rustRequired("runtime", "runtime.codex.refusal_busy", (core) => runtimeRust(core, "codex.refusal_busy", args));
 }
-export function codexExecFallbackStatus(...args: Parameters<typeof codexExecFallbackStatusTs>): ReturnType<typeof codexExecFallbackStatusTs> {
-  return rustCall("runtime", "runtime.codex.fb_status", () => codexExecFallbackStatusTs(...args), (core) => runtimeRust(core, "codex.fb_status", args));
+export function codexExecFallbackStatus(...args: Parameters<codexExecFallbackStatusTsSig>): ReturnType<codexExecFallbackStatusTsSig> {
+  return rustRequired("runtime", "runtime.codex.fb_status", (core) => runtimeRust(core, "codex.fb_status", args));
 }
 export function codexExecFallbackLedgerValue(...args: Parameters<codexExecFallbackLedgerValueTsSig>): ReturnType<codexExecFallbackLedgerValueTsSig> {
   return rustRequired("runtime", "runtime.codex.fb_ledger", (core) => runtimeRust(core, "codex.fb_ledger", args));

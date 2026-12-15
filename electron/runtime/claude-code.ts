@@ -1,7 +1,6 @@
-import { serverFailureCodeForStatus } from "./provider-overload";
+
 import { rustCall, rustRequired } from "../rust-core/gate";
-import { runtimeRust } from "../rust-core/runtime-call";
-import { MODEL_REQUIRES_CREDITS_CLI_CODE, MODEL_REQUIRES_CREDITS_CODE } from "../../shared/runtime-failure-scope";
+import { runtimeOutcome, runtimeRust, settleOutcome } from "../rust-core/runtime-call";
 import { BUILTIN_ORCHESTRATOR_AGENT_ID } from "../../shared/builtin-agent-ids";
 import { claudeCommandBlock, claudeInlineImages, claudeInputBlocks, disabledClaudeNames, needsClaudeCommandRefresh, projectCommandVersions, projectCommandSuffix, residentCommandNames } from "./claude-project-commands";
 import { ClaudeReviewProof } from "./claude-review-proof";
@@ -904,129 +903,13 @@ function systemFingerprint(req: RunnerRequest, executableFingerprint: string): s
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type claudeStreamEventRecognizedTsSig = (ev: unknown) => boolean;
 
-/**
- * claude stream-json 이벤트 하나에서 실패 표식을 읽는다 — 순수 함수(게이트가 픽스처 주입).
- * 실측 스트림(2026-08-06): rate_limit_event(status:rejected) → assistant(error:"rate_limit")
- * → result(is_error:true, api_error_status:429). 종료코드는 가변 — 이벤트가 진실.
- */
-/**
- * The assistant message's typed `error` (Agent SDK SDKAssistantMessageError, 2.1.301): provider-wide sign-in and quota
- * refusals become the same typed kinds as the measured auth and rate-limit markers; every other value keeps "exit" with
- * the provider's own code, so no failure class gains a new fallback path.
- */
-const CLAUDE_ASSISTANT_ERROR_KIND: Record<string, RunnerFailure["kind"]> = {
-  authentication_failed: "auth",
-  oauth_org_not_allowed: "auth",
-  verification_required: "auth",
-  cloud_credential_error: "auth",
-  // Request throttling. An exhausted subscription window arrives first as rate_limit_event "rejected" (quota, below),
-  // and that earlier marker is kept over this echo.
-  rate_limit: "rate_limit",
-  billing_error: "quota",
-};
 
-/** A provider machine code is kept only when it is identifier-shaped and bounded (RunnerFailure.providerCode). */
-function claudeProviderCode(value: unknown): string | undefined {
-  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(value) ? value : undefined;
-}
 
-/** Short owner-language lead for a terminal error; the provider's own words follow it unchanged. */
-function claudeErrorLead(code: string | undefined, locale: string | undefined): string {
-  const ko = locale === "ko";
-  switch (code) {
-    case "prompt_too_long": return ko ? "대화가 모델이 받을 수 있는 길이를 넘었습니다" : "The conversation is longer than the model accepts";
-    case "model_error": return ko ? "모델이 오류로 답을 끝냈습니다" : "The model ended its answer with an error";
-    case "api_error": return ko ? "Claude API 오류로 턴이 끝났습니다" : "The turn ended on a Claude API error";
-    case "max_turns": case "error_max_turns": return ko ? "턴 수 한도에 닿았습니다" : "The turn limit was reached";
-    case "budget_exhausted": case "error_max_budget_usd": return ko ? "예산 한도에 닿았습니다" : "The budget limit was reached";
-    case "structured_output_retry_exhausted": case "error_max_structured_output_retries":
-      return ko ? "구조화 답 재시도를 모두 썼습니다" : "Structured answer retries were used up";
-    case "turn_setup_failed": return ko ? "Claude Code가 턴을 시작하지 못했습니다" : "Claude Code could not start the turn";
-    default: return ko ? "Claude Code가 오류로 턴을 끝냈습니다" : "Claude Code ended the turn with an error";
-  }
-}
 
-export function claudeFailureFromEventTs(
-  ev: { type?: string; subtype?: string; error?: unknown; is_error?: boolean; result?: unknown; terminal_reason?: string;
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type claudeFailureFromEventTsSig = (ev: { type?: string; subtype?: string; error?: unknown; is_error?: boolean; result?: unknown; terminal_reason?: string;
         errors?: unknown; api_error_status?: number | null; rate_limit_info?: { status?: string; resetsAt?: number; errorCode?: string };
-        startup_failure_reason?: unknown },
-  finalText: string,
-  prior: RunnerFailure | null,
-  locale?: string,
-): RunnerFailure | null {
-  if (ev.error === "authentication_failed") {
-    return {
-      kind: "auth",
-      message: "authentication_failed",
-      providerCode: "authentication_failed",
-      runtime: "claude",
-      source: "marker",
-    };
-  }
-  if (ev.type === "assistant" && typeof ev.error === "string" && CLAUDE_ASSISTANT_ERROR_KIND[ev.error]) {
-    // Keep an earlier, more specific marker (a rate-limit event with its reset hint) over this message-level echo; the
-    // subscription window's rejection (quota) stays quota when the assistant echoes rate_limit.
-    if (prior?.source === "marker" && (prior.kind === CLAUDE_ASSISTANT_ERROR_KIND[ev.error]
-      || (ev.error === "rate_limit" && prior.kind === "quota"))) return prior;
-    return { kind: CLAUDE_ASSISTANT_ERROR_KIND[ev.error]!, message: ev.error, providerCode: ev.error, runtime: "claude", source: "marker",
-      ...(prior?.retryAfterHint ? { retryAfterHint: prior.retryAfterHint } : {}) };
-  }
-  // The subscription's usage window rejected the request: an exhausted plan until resetsAt (quota), not throttling.
-  if (ev.type === "rate_limit_event" && ev.rate_limit_info?.status === "rejected") {
-    return {
-      // A model that needs paid usage credits (the CLI's errorCode "credits_required") refuses only that model: the subscription window
-      // itself is not used up, so the code says so and the retry store keeps the wait on that model (store/runtime-retry.ts scope).
-      kind: "quota", message: "Claude rate limit rejected",
-      providerCode: ev.rate_limit_info.errorCode === MODEL_REQUIRES_CREDITS_CLI_CODE ? MODEL_REQUIRES_CREDITS_CODE : "rate_limit_rejected",
-      runtime: "claude", source: "marker",
-      ...(typeof ev.rate_limit_info.resetsAt === "number"
-        ? { retryAfterHint: new Date(ev.rate_limit_info.resetsAt * 1000).toISOString() }
-        : {}),
-    };
-  }
-  if (ev.type === "result" && ev.is_error === true) {
-    // A terminal API envelope is less specific than an observed provider cause.
-    // Preserve auth, rate-limit and other explicit failures across that envelope.
-    if (prior?.source === "marker" && prior.kind !== "exit") {
-      // The rate-limit event supplies only a placeholder. A matching terminal
-      // 429 may add the provider's explanation without replacing its cause or reset hint.
-      if ((prior.kind === "quota" || prior.kind === "rate_limit") && (prior.message === "Claude rate limit rejected" || prior.message === prior.providerCode)
-        && ev.api_error_status === 429 && typeof ev.result === "string" && ev.result.trim()) {
-        return { ...prior, message: ev.result.trim().slice(0, 2000) };
-      }
-      return prior;
-    }
-    // Error results (error_during_execution, error_max_turns, …) carry `errors[]` and no `result` (probe 2.1.301).
-    const providerText = typeof ev.result === "string" && ev.result.trim() ? ev.result.trim()
-      : Array.isArray(ev.errors) ? ev.errors.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-        .map((item) => item.trim()).join("; ") : "";
-    // A known startup refusal names its own cause (CLI 2.1.302 startup_failure_reason: session_held_by_background,
-    // cwd_unavailable, ...): that typed reason is the provider code, never the generic error_during_execution envelope.
-    const startupReason = claudeProviderCode(ev.startup_failure_reason);
-    const code = startupReason
-      ?? claudeProviderCode(ev.terminal_reason && ev.terminal_reason !== "completed" ? ev.terminal_reason : undefined)
-      ?? claudeProviderCode(ev.subtype && ev.subtype !== "success" ? ev.subtype : undefined)
-      ?? (typeof ev.api_error_status === "number" ? `api_error_${ev.api_error_status}` : undefined)
-      ?? prior?.providerCode;
-    const lead = claudeErrorLead(startupReason ? "turn_setup_failed" : code, locale);
-    const message = `${lead}${code ? ` (${code})` : ""}${providerText ? `: ${providerText}` : ""}`.slice(0, 2000);
-    // A 5xx (529 overloaded, 503, 500 ...) is the provider's outage: the shared server-failure code every runner uses, so it gets the
-    // same short continuation as on codex or an API lane (shared/transient-provider-failure.ts). It was a plain exit before.
-    const serverFailure = typeof ev.api_error_status === "number" ? serverFailureCodeForStatus(ev.api_error_status) : null;
-    return {
-      // A bare 429 with no window rejection before it is request throttling (rate_limit), retried after its reset hint.
-      kind: ev.api_error_status === 429 ? "rate_limit"
-        : serverFailure ? "unavailable"
-        : /not logged in|please run \/login/i.test(finalText) ? "auth"
-        : "exit",
-      message, runtime: "claude",
-      ...(ev.api_error_status === 429 ? { providerCode: code ?? "api_error_429" } : serverFailure ? { providerCode: serverFailure } : code ? { providerCode: code } : {}),
-      source: ev.api_error_status !== 429 && /not logged in|please run \/login/i.test(finalText) ? "heuristic" : "marker",
-      ...(prior?.retryAfterHint ? { retryAfterHint: prior.retryAfterHint } : {}),
-    };
-  }
-  return prior;
-}
+        startup_failure_reason?: unknown }, finalText: string, prior: RunnerFailure | null, locale?: string) => RunnerFailure | null;
 
 /** Result origins (SDKMessageOrigin kinds) raised by work that is not the owner's turn. */
 const CLAUDE_BACKGROUND_ORIGINS = new Set(["task-notification", "observer", "observer-activity", "coordinator"]);
@@ -3577,8 +3460,8 @@ export function claudeReportedContextWindow(...args: Parameters<claudeReportedCo
 export function claudeStreamEventRecognized(...args: Parameters<claudeStreamEventRecognizedTsSig>): ReturnType<claudeStreamEventRecognizedTsSig> {
   return rustRequired("runtime", "runtime.claude.recognized", (core) => runtimeRust(core, "claude.recognized", args));
 }
-export function claudeFailureFromEvent(...args: Parameters<typeof claudeFailureFromEventTs>): ReturnType<typeof claudeFailureFromEventTs> {
-  return rustCall("runtime", "runtime.claude.failure", () => claudeFailureFromEventTs(...args), (core) => runtimeRust(core, "claude.failure", args));
+export function claudeFailureFromEvent(...args: Parameters<claudeFailureFromEventTsSig>): ReturnType<claudeFailureFromEventTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.claude.failure", (core) => runtimeOutcome(core, "claude.failure", args)));
 }
 export function claudeResumeTargetGone(...args: Parameters<claudeResumeTargetGoneTsSig>): ReturnType<claudeResumeTargetGoneTsSig> {
   return rustRequired("runtime", "runtime.claude.resume_gone", (core) => runtimeRust(core, "claude.resume_gone", args));

@@ -4,10 +4,8 @@ import type {GoalWaitObservation} from "./wait-subscriptions";
 import type {OngoingStallReplan} from "../../shared/runtime-plan";
 export const GOAL_WAIT_OBSERVATION_MODULE={id:"goal.wait.observation",revision:1,stability:"turn-context",
   changeTriggers:["model-output","checkpoint","validation-result","child-result"]} as const satisfies PromptOrderingMetadata;
-export const goalWaitSubjectRefTs = (intent: GoalWaitIntent) => intent.subject.kind === "invocation"
-  ? `invocation:${intent.subject.invocationRunId}` : intent.subject.kind === "artifact"
-    ? `artifact:${intent.subject.artifactId}` : intent.subject.kind === "automation"
-      ? `automation:${intent.subject.automationId}` : `timer:${intent.subject.notBefore}`;
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type goalWaitSubjectRefTsSig = (intent: GoalWaitIntent) => string;
 export interface GoalWaitObservationData {
   waitId:string;subjectRef:string;previousCursor:string|null;observedCursor:string|null;
   previousDigest:string;observedDigest:string;reason:string|null;observedOutput?:string;
@@ -30,8 +28,8 @@ export function goalWaitObservationPart(data:GoalWaitObservationData):DeclaredPr
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
-export function goalWaitSubjectRef(...args: Parameters<typeof goalWaitSubjectRefTs>): ReturnType<typeof goalWaitSubjectRefTs> {
-  return rustCall("one", "longrun.goal-wait-observation.goalWaitSubjectRef", () => goalWaitSubjectRefTs(...args), (core) => longrunRust<ReturnType<typeof goalWaitSubjectRefTs>>(core, "obs_subject_ref", { intent: args[0] }));
+export function goalWaitSubjectRef(...args: Parameters<goalWaitSubjectRefTsSig>): ReturnType<goalWaitSubjectRefTsSig> {
+  return rustRequired("one", "longrun.goal-wait-observation.goalWaitSubjectRef", (core) => longrunRust<ReturnType<goalWaitSubjectRefTsSig>>(core, "obs_subject_ref", { intent: args[0] }));
 }
 export function createGoalWaitObservationData(...args: Parameters<createGoalWaitObservationDataTsSig>): ReturnType<createGoalWaitObservationDataTsSig> {
   return rustRequired("one", "longrun.goal-wait-observation.createGoalWaitObservationData", (core) => longrunRust<ReturnType<createGoalWaitObservationDataTsSig>>(core, "obs_create", { ...args[0] }));

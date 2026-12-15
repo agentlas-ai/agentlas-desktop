@@ -17,7 +17,7 @@
  *
  * No Electron import (the background service loads it); everything outside is a port, so a gate drives it with a fake server.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 export const SERVER_APPS_CONFIG_KEY = "agentlas-server-apps";
 export const SERVER_APPS_META_PREFIX = "one_server_apps:v1:";
@@ -137,10 +137,8 @@ function parseState(raw: string | null): ServerAppsState {
 export function bridgeToolName(connectorId: string, tool: string): string { return `${connectorId}__${tool}`; }
 /** The longest a runtime accepts for `mcp__<server>__<tool>` (the Anthropic and OpenAI function-name ceiling; the in-process loop slices at 128 but the CLIs stop at 64). */
 export const RUNTIME_TOOL_NAME_MAX = 64;
-/** A tool whose bridged name a runtime would refuse (characters outside `[A-Za-z0-9_-]` or too long) is left out, and only that tool (contract section 4). */
-export function bridgeNameFitsTs(name: string): boolean {
-  return /^[A-Za-z0-9_-]+$/.test(name) && `mcp__${SERVER_APPS_CONFIG_KEY}__${name}`.length <= RUNTIME_TOOL_NAME_MAX;
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type bridgeNameFitsTsSig = (name: string) => boolean;
 
 export interface BridgeTool { name: string; connectorId: string; tool: string; appName: string; description: string; inputSchema: Record<string, unknown>; readOnly: boolean; destructive: boolean; costsMoney?: true; costsMoneyHosts?: string[] }
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
@@ -437,18 +435,18 @@ export function createServerApps(ports: ServerAppsPorts) {
 }
 export type ServerApps = ReturnType<typeof createServerApps>;
 
-/** The first 32 hex of a digest, for a gate to name a list the way the contract names `rev`. */
-export const listDigestTs = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type listDigestTsSig = (value: unknown) => string;
 
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
-import { rustCall, rustRequired } from "../rust-core/gate";
+import { rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
-export function bridgeNameFits(...args: Parameters<typeof bridgeNameFitsTs>): ReturnType<typeof bridgeNameFitsTs> {
-  return rustCall("one", "one.server-apps.bridgeNameFits", () => bridgeNameFitsTs(...args), (core) => oneRust<ReturnType<typeof bridgeNameFitsTs>>(core, "sa_fits", { name: args[0] }));
+export function bridgeNameFits(...args: Parameters<bridgeNameFitsTsSig>): ReturnType<bridgeNameFitsTsSig> {
+  return rustRequired("one", "one.server-apps.bridgeNameFits", (core) => oneRust<ReturnType<bridgeNameFitsTsSig>>(core, "sa_fits", { name: args[0] }));
 }
 export function bridgeTools(...args: Parameters<bridgeToolsTsSig>): ReturnType<bridgeToolsTsSig> {
   return rustRequired("one", "one.server-apps.bridgeTools", (core) => oneRust<ReturnType<bridgeToolsTsSig>>(core, "sa_bridge", { state: args[0], computerHas: [...args[1]], serverFirst: args[2] === undefined ? [] : [...args[2]] }));
 }
-export function listDigest(...args: Parameters<typeof listDigestTs>): ReturnType<typeof listDigestTs> {
-  return rustCall("one", "one.server-apps.listDigest", () => listDigestTs(...args), (core) => oneRust<ReturnType<typeof listDigestTs>>(core, "sa_digest", { value: args[0] }));
+export function listDigest(...args: Parameters<listDigestTsSig>): ReturnType<listDigestTsSig> {
+  return rustRequired("one", "one.server-apps.listDigest", (core) => oneRust<ReturnType<listDigestTsSig>>(core, "sa_digest", { value: args[0] }));
 }

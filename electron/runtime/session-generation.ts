@@ -11,8 +11,8 @@
 // the next request starts from) and the model's window here; on "new_generation" it bumps the binding's generation
 // (store.invalidateProvider), so the next turn opens a fresh native session seeded from the Agentlas journal replay.
 import { resolveEffectiveContextWindow } from "../../shared/models";
-import { rustCall, rustRequired } from "../rust-core/gate";
-import { runtimeRust } from "../rust-core/runtime-call";
+import { rustRequired } from "../rust-core/gate";
+import { runtimeOutcome, runtimeRust, settleOutcome } from "../rust-core/runtime-call";
 
 export const GENERATION_CONTEXT_RATIO = 0.8;
 
@@ -42,12 +42,8 @@ export type GenerationDecision =
   | { action: "continue" }
   | { action: "new_generation"; reason: "context_ratio" | "resume_failed" | "context_overflow" };
 
-export function decideGenerationTs(input: GenerationInput): GenerationDecision {
-  if (input.symptom) return { action: "new_generation", reason: input.symptom };
-  const window = input.contextWindowTokens, last = input.lastInputTokens;
-  if (!window || !Number.isFinite(window) || window <= 0 || last === null || !Number.isFinite(last) || last <= 0) return { action: "continue" };
-  return last >= window * GENERATION_CONTEXT_RATIO ? { action: "new_generation", reason: "context_ratio" } : { action: "continue" };
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type decideGenerationTsSig = (input: GenerationInput) => GenerationDecision;
 
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type isContextOverflowFailureTsSig = (failure: { providerCode?: string } | null | undefined) => boolean;
@@ -149,8 +145,8 @@ export function nativeCompactionLimit(kind: string, model: string | null | undef
 export const LOCAL_RUNTIME_UNKNOWN_WINDOW = 16_000;
 
 // ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime session.rs). The TypeScript originals above keep the *Ts names. ----
-export function decideGeneration(...args: Parameters<typeof decideGenerationTs>): ReturnType<typeof decideGenerationTs> {
-  return rustCall("runtime", "runtime.session.decide", () => decideGenerationTs(...args), (core) => runtimeRust(core, "session.decide", args));
+export function decideGeneration(...args: Parameters<decideGenerationTsSig>): ReturnType<decideGenerationTsSig> {
+  return settleOutcome(rustRequired("runtime", "runtime.session.decide", (core) => runtimeOutcome(core, "session.decide", args)));
 }
 export function isContextOverflowFailure(...args: Parameters<isContextOverflowFailureTsSig>): ReturnType<isContextOverflowFailureTsSig> {
   return rustRequired("runtime", "runtime.session.overflow", (core) => runtimeRust(core, "session.overflow", args));

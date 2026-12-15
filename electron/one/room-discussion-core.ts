@@ -159,45 +159,23 @@ export function findAddressedMembers(text: string, members: readonly RoomMember[
   return [...found.values()].sort((a, b) => (a.via === b.via ? a.index - b.index : a.via === "mention" ? -1 : 1));
 }
 
-const QUESTION_END = /(?:나요|까요|가요|니까|인가|할까|을까|ㄹ까|어때|어떨까|어떻게 생각)\s*[.!~]*\s*$/mu;
 
-/** A real question: a question mark, or a Korean sentence that ends as a question. */
-export function asksQuestionTs(text: string): boolean {
-  const body = stripMarkersTs(text);
-  return /[?？]/.test(body) || QUESTION_END.test(body);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type asksQuestionTsSig = (text: string) => boolean;
 
-/**
- * Owner work, not talk: a task, brief, plan or recurring instruction. Such a post always goes to One (orchestrator,
- * Goal intake, strategy, tactics, targets, team dispatch) and is never swallowed by the room conversation.
- * Errs toward One: a wrongly routed chat question still gets an answer, a wrongly routed brief loses its Goal.
- */
-const WORK_VERB_KO = /((?<!(?:말|생각|얘기|이야기|토론|논의|비교|설명))해\s?(?:줘|주세요|줄래)|하세요|해라|해야|하자|할 것|하도록|진행|업로드|운영|매일|매주|매월|매번|주기|자동|알아서|작성|생성|구축|구성|만들|만드|제작|개발|수정|고쳐|분석해|조사해|찾아서|키워|세워|짜\s?줘|정리해|보고해|예약|배포|발행|올려|실행|돌려|설정|등록|적용)/u;
-const WORK_VERB_EN = /\b(create|build|make\s+(a|an|the|me|us)|write|upload|publish|schedule|every\s+(day|week|month)|daily|weekly|monthly|set\s?up|generate|deploy|implement|develop|automate|produce|draft|start\s+(a|an|the|making|doing))\b/i;
+
 export const WORK_POST_MAX_CHARS = 280;
 export const WORK_POST_MAX_LINES = 3;
 
-export function isOwnerWorkTs(text: string): boolean {
-  const body = text.trim();
-  if (!body) return false;
-  if (body.length > WORK_POST_MAX_CHARS) return true;
-  if (body.split(/\r?\n/).filter((line) => line.trim()).length > WORK_POST_MAX_LINES) return true;
-  return WORK_VERB_KO.test(body) || WORK_VERB_EN.test(body);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type isOwnerWorkTsSig = (text: string) => boolean;
 
-/** Does the post read like an invitation to talk rather than a command for work? Used only to route; work always wins. */
-export function invitesDiscussionTs(text: string, members: readonly RoomMember[] = []): boolean {
-  const body = text.trim();
-  if (!body || body.startsWith("/")) return false;
-  if (isOwnerWorkTs(body)) return false;
-  if (findAddressedMembers(body, members).length > 0) return true;
-  if (asksQuestionTs(body)) return true;
-  return /(토론|의견|생각|논의|각자|다같이|다 같이|함께 이야기|어때|찬성|반대|비교|장단점|브레인스토|discuss|debate|thoughts|opinion|what do you think|brainstorm|pros and cons)/iu.test(body);
-}
+/** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
+type invitesDiscussionTsSig = (text: string, members?: readonly RoomMember[]) => boolean;
 
 // ── Markers the speaker may leave in its answer ─────────────────────────────
 
-export function stripMarkersTs(text: string): string {
+function stripMarkersTs(text: string): string {
   return text.replace(/\[\[(?:reply|comment):#\d{1,9}\]\]\s*/giu, "").replace(/\[\[pass\]\]/giu, "").trim();
 }
 
@@ -306,7 +284,7 @@ export function detectFollowUps(roundPosts: readonly RoomPost[], members: readon
     if (post.author !== "member") continue;
     const others = members.filter((member) => member.agentId !== post.speakerAgentId);
     const addressed = findAddressedMembers(post.text, others).length > 0;
-    if (addressed || asksQuestionTs(post.text)) triggers.push(post);
+    if (addressed || asksQuestion(post.text)) triggers.push(post);
   }
   return { triggers, needsNextRound: triggers.length > 0 };
 }
@@ -651,7 +629,7 @@ export class RoomDiscussionEngine {
     const explicit = this.ports.state.setting(input.chatId);
     if (explicit === false) return { handled: false, reason: "discussion_off" };
     if (roster.members.length < 2) return { handled: false, reason: "too_few_members" };
-    if (!input.force && !invitesDiscussionTs(text, roster.members)) return { handled: false, reason: "not_a_discussion_post" };
+    if (!input.force && !invitesDiscussion(text, roster.members)) return { handled: false, reason: "not_a_discussion_post" };
     if (this.ports.roomBusy?.(input.chatId)) return { handled: false, reason: "room_busy" };
 
     const post = this.ports.log.appendOwnerPost(input.chatId, text);
@@ -1006,17 +984,17 @@ export class RoomDiscussionEngine {
 // ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
-export function asksQuestion(...args: Parameters<typeof asksQuestionTs>): ReturnType<typeof asksQuestionTs> {
-  return rustCall("one", "one.room-discussion-core.asksQuestion", () => asksQuestionTs(...args), (core) => oneRust<ReturnType<typeof asksQuestionTs>>(core, "room_asks", { text: args[0] }));
+export function asksQuestion(...args: Parameters<asksQuestionTsSig>): ReturnType<asksQuestionTsSig> {
+  return rustRequired("one", "one.room-discussion-core.asksQuestion", (core) => oneRust<ReturnType<asksQuestionTsSig>>(core, "room_asks", { text: args[0] }));
 }
-export function isOwnerWork(...args: Parameters<typeof isOwnerWorkTs>): ReturnType<typeof isOwnerWorkTs> {
-  return rustCall("one", "one.room-discussion-core.isOwnerWork", () => isOwnerWorkTs(...args), (core) => oneRust<ReturnType<typeof isOwnerWorkTs>>(core, "room_work", { text: args[0] }));
+export function isOwnerWork(...args: Parameters<isOwnerWorkTsSig>): ReturnType<isOwnerWorkTsSig> {
+  return rustRequired("one", "one.room-discussion-core.isOwnerWork", (core) => oneRust<ReturnType<isOwnerWorkTsSig>>(core, "room_work", { text: args[0] }));
 }
-export function invitesDiscussion(...args: Parameters<typeof invitesDiscussionTs>): ReturnType<typeof invitesDiscussionTs> {
-  return rustCall("one", "one.room-discussion-core.invitesDiscussion", () => invitesDiscussionTs(...args), (core) => oneRust<ReturnType<typeof invitesDiscussionTs>>(core, "room_invites", { text: args[0], members: args[1] === undefined ? [] : args[1] }));
+export function invitesDiscussion(...args: Parameters<invitesDiscussionTsSig>): ReturnType<invitesDiscussionTsSig> {
+  return rustRequired("one", "one.room-discussion-core.invitesDiscussion", (core) => oneRust<ReturnType<invitesDiscussionTsSig>>(core, "room_invites", { text: args[0], members: args[1] === undefined ? [] : args[1] }));
 }
 export function stripMarkers(...args: Parameters<typeof stripMarkersTs>): ReturnType<typeof stripMarkersTs> {
-  return rustCall("one", "one.room-discussion-core.stripMarkers", () => stripMarkersTs(...args), (core) => oneRust<ReturnType<typeof stripMarkersTs>>(core, "room_strip", { text: args[0] }));
+  return rustRequired("one", "one.room-discussion-core.stripMarkers", (core) => oneRust<ReturnType<typeof stripMarkersTs>>(core, "room_strip", { text: args[0] }));
 }
 export function parseSpeakerOutput(...args: Parameters<parseSpeakerOutputTsSig>): ReturnType<parseSpeakerOutputTsSig> {
   return rustRequired("one", "one.room-discussion-core.parseSpeakerOutput", (core) => oneRust<ReturnType<parseSpeakerOutputTsSig>>(core, "room_parse_output", { raw: args[0], mode: args[1], plannedReplyTo: args[2], visible: [...args[3]] }));
