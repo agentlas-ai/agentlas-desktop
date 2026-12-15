@@ -18,7 +18,7 @@ export interface OwedRevoke { kid: string; at: number }
 /** The server keeps at most 8 device keys (`DEVICE_KEYS_MAX`, pointer contract section 9): a longer list could never be true. */
 export const OWED_MAX = 8;
 
-export function readOwed(raw: unknown): OwedRevoke[] {
+export function readOwedTs(raw: unknown): OwedRevoke[] {
   if (!Array.isArray(raw)) return [];
   const out: OwedRevoke[] = [];
   for (const v of raw) {
@@ -30,11 +30,11 @@ export function readOwed(raw: unknown): OwedRevoke[] {
   }
   return out.slice(-OWED_MAX);
 }
-export const addOwed = (list: readonly OwedRevoke[], kid: string, at: number): OwedRevoke[] => readOwed([...list.filter((o) => o.kid !== kid), { kid, at }]);
+export const addOwedTs = (list: readonly OwedRevoke[], kid: string, at: number): OwedRevoke[] => readOwedTs([...list.filter((o) => o.kid !== kid), { kid, at }]);
 export const withoutOwed = (list: readonly OwedRevoke[], kids: readonly string[]): OwedRevoke[] => list.filter((o) => !kids.includes(o.kid));
 
 /** A time of the server's lines as ms: a number in seconds or ms, or an ISO string; null when there is none. */
-export function msOf(v: unknown): number | null {
+export function msOfTs(v: unknown): number | null {
   if (typeof v === "number" && Number.isFinite(v) && v > 0) return v < 1e11 ? v * 1000 : v;
   if (typeof v === "string") { const t = Date.parse(v); return Number.isFinite(t) && t > 0 ? t : null; }
   return null;
@@ -47,7 +47,7 @@ export type CutOutcome = { ok: boolean; code?: string; status?: number; unreacha
  *   wait    - the server did not decide (nothing reached it, it was busy or shut its writes for a moment): the next successful pointer read tries once more.
  *   refused - the server decided or this computer cannot ask (it may not cut that key, no key here, a malformed ask): trying again changes nothing.
  */
-export function cutVerdict(out: CutOutcome): "done" | "wait" | "refused" {
+export function cutVerdictTs(out: CutOutcome): "done" | "wait" | "refused" {
   if (out.ok || out.code === "device_not_found") return "done";
   if (out.unreachable === true || out.retryable === true) return "wait";
   if (typeof out.status === "number" && (out.status >= 500 || out.status === 429)) return "wait";
@@ -69,7 +69,7 @@ export interface AuthorityInput {
  * the connected desktop may cut any key (while its own connection is unconfirmed, not a key trusted before that - the pointer does not say which, so "unknown");
  * a registered key may cut a key that was trusted later or not at all. "no" is only said when the pointer proves it; anything else is "unknown" and the server decides.
  */
-export function revokeAuthority(i: AuthorityInput): "yes" | "no" | "unknown" {
+export function revokeAuthorityTs(i: AuthorityInput): "yes" | "no" | "unknown" {
   const target = i.lines.find((l) => l.kid === i.target);
   if (!target) return "unknown";   // not a line of the server any more: the caller treats that as done
   if (i.livingHome) {
@@ -80,19 +80,41 @@ export function revokeAuthority(i: AuthorityInput): "yes" | "no" | "unknown" {
   if (!own) return "no";   // a key the server does not list signs nothing (`unknown_key`)
   if (own.trust !== "home" && own.trust !== "aged") return "no";
   if (target.trust === "none" || target.trust === undefined) return "yes";
-  const o = msOf(own.trustedAt), t = msOf(target.trustedAt);
+  const o = msOfTs(own.trustedAt), t = msOfTs(target.trustedAt);
   if (o === null || t === null) return "unknown";
   return o <= t ? "yes" : "no";
 }
 
 export type OwedStep = "drop_gone" | "drop_reconnected" | "drop_newer" | "drop_refused" | "call";
 /** One owed line against the pointer just read: what to do. No call is made for a line the server no longer has, a phone that is connected again, a key that registered after the press, or a key this computer may not cut. */
-export function owedStep(i: { owed: OwedRevoke; lines: readonly Line[]; reconnected: boolean; authority: "yes" | "no" | "unknown" }): OwedStep {
+export function owedStepTs(i: { owed: OwedRevoke; lines: readonly Line[]; reconnected: boolean; authority: "yes" | "no" | "unknown" }): OwedStep {
   const line = i.lines.find((l) => l.kid === i.owed.kid);
   if (!line) return "drop_gone";
   if (i.reconnected) return "drop_reconnected";
-  const registered = msOf(line.registeredAt);
+  const registered = msOfTs(line.registeredAt);
   if (registered !== null && registered > i.owed.at) return "drop_newer";
   if (i.authority === "no") return "drop_refused";
   return "call";
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
+export function readOwed(...args: Parameters<typeof readOwedTs>): ReturnType<typeof readOwedTs> {
+  return rustCall("one", "one.home-revoke-owed.readOwed", () => readOwedTs(...args), (core) => oneRust<ReturnType<typeof readOwedTs>>(core, "owed_read", { raw: args[0] }));
+}
+export function addOwed(...args: Parameters<typeof addOwedTs>): ReturnType<typeof addOwedTs> {
+  return rustCall("one", "one.home-revoke-owed.addOwed", () => addOwedTs(...args), (core) => oneRust<ReturnType<typeof addOwedTs>>(core, "owed_add", { list: args[0], kid: args[1], at: args[2] }));
+}
+export function msOf(...args: Parameters<typeof msOfTs>): ReturnType<typeof msOfTs> {
+  return rustCall("one", "one.home-revoke-owed.msOf", () => msOfTs(...args), (core) => oneRust<ReturnType<typeof msOfTs>>(core, "owed_ms_of", { v: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
+}
+export function cutVerdict(...args: Parameters<typeof cutVerdictTs>): ReturnType<typeof cutVerdictTs> {
+  return rustCall("one", "one.home-revoke-owed.cutVerdict", () => cutVerdictTs(...args), (core) => oneRust<ReturnType<typeof cutVerdictTs>>(core, "owed_cut_verdict", { out: args[0] }));
+}
+export function revokeAuthority(...args: Parameters<typeof revokeAuthorityTs>): ReturnType<typeof revokeAuthorityTs> {
+  return rustCall("one", "one.home-revoke-owed.revokeAuthority", () => revokeAuthorityTs(...args), (core) => oneRust<ReturnType<typeof revokeAuthorityTs>>(core, "owed_authority", { i: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
+}
+export function owedStep(...args: Parameters<typeof owedStepTs>): ReturnType<typeof owedStepTs> {
+  return rustCall("one", "one.home-revoke-owed.owedStep", () => owedStepTs(...args), (core) => oneRust<ReturnType<typeof owedStepTs>>(core, "owed_step", { i: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
 }

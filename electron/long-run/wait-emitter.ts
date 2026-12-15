@@ -17,13 +17,13 @@ export interface GoalWaitIntent {
 export type ParsedGoalWait = { status: "requested"; intent: GoalWaitIntent } | { status: "invalid"; reason: string };
 const marker = /```agentlas-goal-wait\s*\n([\s\S]*?)```/g;
 const identifier = (value: unknown): value is string => typeof value === "string" && value.trim() === value && value.length > 0 && value.length <= 512;
-export function stripGoalWaitDisplayText(text: string): string {
+export function stripGoalWaitDisplayTextTs(text: string): string {
   const start = text.indexOf("```agentlas-goal-wait");
   return start < 0 ? text : text.slice(0, start).trimEnd();
 }
-export function parseGoalWaitIntent(text: string): { text: string; request: ParsedGoalWait | null } {
+export function parseGoalWaitIntentTs(text: string): { text: string; request: ParsedGoalWait | null } {
   const matches = [...text.matchAll(marker)];
-  if (!matches.length) return { text: stripGoalWaitDisplayText(text), request: text.includes("```agentlas-goal-wait") ? { status: "invalid", reason: "goal_wait_request_malformed" } : null };
+  if (!matches.length) return { text: stripGoalWaitDisplayTextTs(text), request: text.includes("```agentlas-goal-wait") ? { status: "invalid", reason: "goal_wait_request_malformed" } : null };
   const cleaned = text.replace(marker, "").trim();
   const invalid = (reason: string) => ({ text: cleaned, request: { status: "invalid" as const, reason } });
   if (matches.length !== 1 || cleaned.includes("```agentlas-goal-wait") || matches[0][1].length > 8192) return invalid("goal_wait_request_ambiguous");
@@ -62,7 +62,7 @@ export function parseGoalWaitIntent(text: string): { text: string; request: Pars
 
 
 /** A settled model proposal is data, never Goal or execution authority. */
-export function parseGoalWaitProposal(value: unknown): ParsedGoalWait | null {
+export function parseGoalWaitProposalTs(value: unknown): ParsedGoalWait | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const item = value as Record<string, unknown>;
   if (item.status === "invalid") return Object.keys(item).every(key => key === "status" || key === "reason")
@@ -72,7 +72,7 @@ export function parseGoalWaitProposal(value: unknown): ParsedGoalWait | null {
   try {
     const encoded = JSON.stringify(item.intent);
     if (!encoded || encoded.length > 8192) return null;
-    const parsed = parseGoalWaitIntent("```agentlas-goal-wait\n" + encoded + "\n```").request;
+    const parsed = parseGoalWaitIntentTs("```agentlas-goal-wait\n" + encoded + "\n```").request;
     return parsed?.status === "requested" ? parsed : null;
   } catch { return null; }
 }
@@ -93,6 +93,22 @@ deadline: ISO or null. An explicit user Stop cancels the wait.` }]);
 /**
  * Recorded planning metadata; it does not impose a second timer cutoff or request renewed approval.
  */
-export function goalDeadlineWaitClause(deadlineAt: string): string {
+export function goalDeadlineWaitClauseTs(deadlineAt: string): string {
   return `plan.recordedDeadline: ${deadlineAt}; next observation or work cycle: {"kind":"timer","notBefore":"future ISO"} + "due"; use the requested notBefore`;
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
+export function stripGoalWaitDisplayText(...args: Parameters<typeof stripGoalWaitDisplayTextTs>): ReturnType<typeof stripGoalWaitDisplayTextTs> {
+  return rustCall("one", "longrun.wait-emitter.stripGoalWaitDisplayText", () => stripGoalWaitDisplayTextTs(...args), (core) => longrunRust<ReturnType<typeof stripGoalWaitDisplayTextTs>>(core, "wait_strip", { text: args[0] }));
+}
+export function parseGoalWaitIntent(...args: Parameters<typeof parseGoalWaitIntentTs>): ReturnType<typeof parseGoalWaitIntentTs> {
+  return rustCall("one", "longrun.wait-emitter.parseGoalWaitIntent", () => parseGoalWaitIntentTs(...args), (core) => longrunRust<ReturnType<typeof parseGoalWaitIntentTs>>(core, "wait_parse", { text: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
+}
+export function parseGoalWaitProposal(...args: Parameters<typeof parseGoalWaitProposalTs>): ReturnType<typeof parseGoalWaitProposalTs> {
+  return rustCall("one", "longrun.wait-emitter.parseGoalWaitProposal", () => parseGoalWaitProposalTs(...args), (core) => longrunRust<ReturnType<typeof parseGoalWaitProposalTs>>(core, "wait_proposal", { value: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
+}
+export function goalDeadlineWaitClause(...args: Parameters<typeof goalDeadlineWaitClauseTs>): ReturnType<typeof goalDeadlineWaitClauseTs> {
+  return rustCall("one", "longrun.wait-emitter.goalDeadlineWaitClause", () => goalDeadlineWaitClauseTs(...args), (core) => longrunRust<ReturnType<typeof goalDeadlineWaitClauseTs>>(core, "wait_deadline_clause", { deadlineAt: args[0] }));
 }

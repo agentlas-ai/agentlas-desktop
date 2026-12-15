@@ -10,7 +10,7 @@ export const HARDEN_NOTICE_BEFORE_MS = 7 * 86_400_000;
 export type HardenVerdict = "tell" | "clear" | "none";
 
 /** A time as the pointer reader keeps it (ms or an ISO text) in ms, or null. */
-export function hardenAtMs(value: unknown): number | null {
+export function hardenAtMsTs(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
   if (typeof value === "string") { const t = Date.parse(value); return Number.isFinite(t) && t > 0 ? t : null; }
   return null;
@@ -20,7 +20,7 @@ export function hardenAtMs(value: unknown): number | null {
  * `unconfirmedHere`: this computer is the connected desktop and the server calls the connection unconfirmed (the same fact the settings screen calls "this desktop · not confirmed").
  * `now` is the server's clock as far as the computer can tell (home.ts adds the offset it read from the server's answer).
  */
-export function hardenVerdict(input: { unconfirmedHere: boolean; hardenAt: number | null; now: number; told: number | undefined }): HardenVerdict {
+export function hardenVerdictTs(input: { unconfirmedHere: boolean; hardenAt: number | null; now: number; told: number | undefined }): HardenVerdict {
   const { unconfirmedHere, hardenAt, now, told } = input;
   if (!unconfirmedHere || hardenAt === null) return told === undefined ? "none" : "clear";
   if (told !== undefined && told !== hardenAt) return "clear";            // the clock restarted: the earlier notice belongs to a connection that no longer waits for that date
@@ -30,10 +30,10 @@ export function hardenVerdict(input: { unconfirmedHere: boolean; hardenAt: numbe
 }
 
 /** Whole days left, at least 1. */
-export const daysLeft = (hardenAt: number, now: number): number => Math.max(1, Math.ceil((hardenAt - now) / 86_400_000));
+export const daysLeftTs = (hardenAt: number, now: number): number => Math.max(1, Math.ceil((hardenAt - now) / 86_400_000));
 
-export function hardenNoticeText(lang: "ko" | "en", hardenAt: number, now: number): { title: string; body: string } {
-  const n = daysLeft(hardenAt, now);
+export function hardenNoticeTextTs(lang: "ko" | "en", hardenAt: number, now: number): { title: string; body: string } {
+  const n = daysLeftTs(hardenAt, now);
   return lang === "ko"
     ? { title: "데스크탑 연결 확인 대기", body: `본인이 변경하지 않았다면 ${n}일 안에 복원해 주세요.` }
     : { title: "Desktop connection not confirmed", body: `If you didn't make this change, revert it within ${n} day${n > 1 ? "s" : ""}.` };
@@ -73,4 +73,20 @@ export function installOneHomeHardenNotice(host: HardenNoticeHost, electron: () 
       return true;
     } catch { return false; }
   });
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
+export function hardenAtMs(...args: Parameters<typeof hardenAtMsTs>): ReturnType<typeof hardenAtMsTs> {
+  return rustCall("one", "one.home-harden-notice.hardenAtMs", () => hardenAtMsTs(...args), (core) => oneRust<ReturnType<typeof hardenAtMsTs>>(core, "hn_at", { value: args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
+}
+export function hardenVerdict(...args: Parameters<typeof hardenVerdictTs>): ReturnType<typeof hardenVerdictTs> {
+  return rustCall("one", "one.home-harden-notice.hardenVerdict", () => hardenVerdictTs(...args), (core) => oneRust<ReturnType<typeof hardenVerdictTs>>(core, "hn_verdict", { unconfirmedHere: args[0].unconfirmedHere, hardenAt: args[0].hardenAt, now: args[0].now, told: args[0].told }));
+}
+export function daysLeft(...args: Parameters<typeof daysLeftTs>): ReturnType<typeof daysLeftTs> {
+  return rustCall("one", "one.home-harden-notice.daysLeft", () => daysLeftTs(...args), (core) => oneRust<ReturnType<typeof daysLeftTs>>(core, "hn_days", { hardenAt: args[0], now: args[1] }));
+}
+export function hardenNoticeText(...args: Parameters<typeof hardenNoticeTextTs>): ReturnType<typeof hardenNoticeTextTs> {
+  return rustCall("one", "one.home-harden-notice.hardenNoticeText", () => hardenNoticeTextTs(...args), (core) => oneRust<ReturnType<typeof hardenNoticeTextTs>>(core, "hn_text", { lang: args[0], hardenAt: args[1], now: args[2] }));
 }

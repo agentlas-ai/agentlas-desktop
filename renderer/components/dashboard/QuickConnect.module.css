@@ -7,3 +7,77 @@
   background: var(--paper);
   box-shadow: 0 0 0 1px var(--paper-edge), 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
 }
+
+.googleAccountsDialog {
+  width: min(460px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--paper-edge-strong);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 20%);
+}
+
+.googleAccountsDialog[open] { display: grid; gap: 14px; }
+.googleAccountsDialog::backdrop { background: rgb(0 0 0 / 26%); }
+
+.googleAccountsHeader,
+.googleAccountsList > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.googleAccountsHeader h3 { margin: 0; font-size: 15px; }
+
+.googleAccountsList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.googleAccountsList > li {
+  padding: 9px 10px;
+  border: 1px solid var(--paper-edge);
+  border-radius: 8px;
+}
+
+.googleAccountsList > li > div { display: grid; gap: 3px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.googleAccountsList span { color: var(--muted-deep); }
+.googleAccountsList span[data-tone="positive"] { color: var(--ok); }
+.googleAccountsList span[data-tone="pending"] { color: var(--warn); }
+
+.googleAccountsDialog button {
+  min-height: 29px;
+  padding: 4px 9px;
+  border: 1px solid var(--paper-edge-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.googleAccountsDialog button:hover:not(:disabled) { background: var(--fill-1); }
+.googleAccountsDialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.googleAccountsDialog button:disabled { opacity: .55; }
+.addGoogleAccount { justify-self: end; }
+.googleAccountsMessages { font-size: 12px; color: var(--muted-deep); }
+.googleAccountsMessages p { margin: 0; }
+.googleAccountsMessages [role="alert"] { color: var(--warn); }
+
+.gmailConsentForm { display: grid; gap: 14px; font-size: 13px; }
+.gmailConsentDetails { display: grid; gap: 8px; color: var(--muted-deep); line-height: 1.5; }
+.gmailConsentDetails p { margin: 0; }
+.gmailConsentCheck, .gmailConsentActions { display: flex; align-items: center; gap: 8px; }
+.gmailConsentCheck { min-height: 28px; }
+.gmailConsentCheck input { margin: 0; accent-color: var(--accent); }
+.gmailConsentActions { flex-wrap: wrap; justify-content: flex-end; }

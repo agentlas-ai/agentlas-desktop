@@ -32,7 +32,7 @@ const DEVICE_NONCE_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const MASKED_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const LABEL_MAX = 64;
 /** The same rule as the web's `cleanLabel` (claims.ts): letters, digits, space and `-_.'()`; everything else (control, bidirectional, zero-width) becomes a space; collapsed, trimmed, cut. */
-export function cleanLabel(value: unknown): string | undefined {
+export function cleanLabelTs(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.slice(0, 512).replace(/[^\p{L}\p{N} \-_.'()]/gu, " ").replace(/\s+/g, " ").trim();
   return Array.from(text).slice(0, LABEL_MAX).join("").trim() || undefined;
@@ -44,7 +44,7 @@ const timeVal = (v: unknown): number | string | undefined => (typeof v === "numb
 const oneOf = <T extends string>(v: unknown, set: readonly T[]): T | undefined => (typeof v === "string" && (set as readonly string[]).includes(v) ? v as T : undefined);
 const put = (o: Record<string, unknown>, k: string, v: unknown): void => { if (v !== undefined) o[k] = v; };
 /** Audit 62 / (web `9676c75c`, pointer §20): a claim or a key line that WAITS because the sign-in was not a strong one (Google / Apple within 15 minutes): `{ reason, signinMethods, matureAt }`. Codes and a time only. The value is read every time, never cached: the notice can pull `matureAt` from 7 days to 3. */
-export function readWait(v: unknown): { reason: string; signinMethods: string[]; matureAt?: number | string } | undefined {
+export function readWaitTs(v: unknown): { reason: string; signinMethods: string[]; matureAt?: number | string } | undefined {
   if (!isRecord(v) || typeof v.reason !== "string" || !/^[a-z0-9_]{1,48}$/.test(v.reason)) return undefined;
   const methods = Array.isArray(v.signinMethods) ? v.signinMethods.filter((x): x is string => typeof x === "string" && /^[a-z0-9_-]{1,24}$/.test(x)).slice(0, 6) : [];
   const matureAt = timeVal(v.matureAt);
@@ -54,7 +54,7 @@ export function readWait(v: unknown): { reason: string; signinMethods: string[];
 function readHomeRef(v: unknown): PointerView["home"] | null {
   if (!isRecord(v)) return null;
   if (v.kind === "server") return { kind: "server" };
-  if (v.kind === "desktop") { const hostId = str(v.hostId, HOST_ID_RE); if (!hostId) return null; const label = cleanLabel(v.label); return { kind: "desktop", hostId, ...(label ? { label } : {}) }; }
+  if (v.kind === "desktop") { const hostId = str(v.hostId, HOST_ID_RE); if (!hostId) return null; const label = cleanLabelTs(v.label); return { kind: "desktop", hostId, ...(label ? { label } : {}) }; }
   return null;
 }
 function readFromRef(v: unknown): Record<string, unknown> | undefined {
@@ -70,7 +70,7 @@ function readMoveField(v: unknown): Record<string, unknown> | null {
   const o: Record<string, unknown> = { moveId };
   put(o, "phase", oneOf(v.phase, ["requested", "sealed", "uploaded"] as const));
   const from = readFromRef(v.from); if (from) o.from = from;
-  if (isRecord(v.to)) { const t: Record<string, unknown> = {}; put(t, "hostId", str(v.to.hostId, HOST_ID_RE)); put(t, "pub", str(v.to.pub, PUB_RE)); put(t, "label", cleanLabel(v.to.label)); put(t, "boxPub", str(v.to.boxPub, PUB_RE)); put(t, "boxSig", str(v.to.boxSig, /^[A-Za-z0-9_-]{86}$/)); const lim = wholeNum(v.to.limitBytes); if (lim !== undefined && lim >= 1_048_576 && lim <= 1_073_741_824) t.limitBytes = lim; o.to = t; }   // repair 5 / web E-3: what the RECEIVING computer says it can take (1 MiB .. 1 GiB; anything else is not a limit)
+  if (isRecord(v.to)) { const t: Record<string, unknown> = {}; put(t, "hostId", str(v.to.hostId, HOST_ID_RE)); put(t, "pub", str(v.to.pub, PUB_RE)); put(t, "label", cleanLabelTs(v.to.label)); put(t, "boxPub", str(v.to.boxPub, PUB_RE)); put(t, "boxSig", str(v.to.boxSig, /^[A-Za-z0-9_-]{86}$/)); const lim = wholeNum(v.to.limitBytes); if (lim !== undefined && lim >= 1_048_576 && lim <= 1_073_741_824) t.limitBytes = lim; o.to = t; }   // repair 5 / web E-3: what the RECEIVING computer says it can take (1 MiB .. 1 GiB; anything else is not a limit)
   put(o, "startedAt", timeVal(v.startedAt)); put(o, "expiresAt", timeVal(v.expiresAt)); put(o, "exportedAt", timeVal(v.exportedAt));
   if (typeof v.expired === "boolean") o.expired = v.expired;
   put(o, "bytes", wholeNum(v.bytes)); put(o, "sha256", str(v.sha256, SHA_HEX_RE)); put(o, "senderPub", str(v.senderPub, PUB_RE));
@@ -115,9 +115,9 @@ function readClaims(v: unknown): Array<Record<string, unknown>> {
     const claimId = str(c.claimId, CLAIM_ID_RE); const kind = oneOf(c.kind, ["takeover", "rekey", "to-server", "receive"] as const);
     if (!claimId || !kind) continue;
     const o: Record<string, unknown> = { claimId, kind };
-    if (isRecord(c.to)) { const t: Record<string, unknown> = {}; put(t, "hostId", str(c.to.hostId, HOST_ID_RE)); put(t, "pub", str(c.to.pub, PUB_RE)); put(t, "label", cleanLabel(c.to.label)); o.to = t; }
+    if (isRecord(c.to)) { const t: Record<string, unknown> = {}; put(t, "hostId", str(c.to.hostId, HOST_ID_RE)); put(t, "pub", str(c.to.pub, PUB_RE)); put(t, "label", cleanLabelTs(c.to.label)); o.to = t; }
     put(o, "createdAt", timeVal(c.createdAt)); put(o, "matureAt", timeVal(c.matureAt));
-    put(o, "expiresAt", timeVal(c.expiresAt)); put(o, "usableFrom", timeVal(c.usableFrom)); put(o, "usableUntil", timeVal(c.usableUntil)); put(o, "approvedAt", timeVal(c.approvedAt)); put(o, "wait", readWait(c.wait));   // (pointer §19.1/§19.7)
+    put(o, "expiresAt", timeVal(c.expiresAt)); put(o, "usableFrom", timeVal(c.usableFrom)); put(o, "usableUntil", timeVal(c.usableUntil)); put(o, "approvedAt", timeVal(c.approvedAt)); put(o, "wait", readWaitTs(c.wait));   // (pointer §19.1/§19.7)
     o.approved = c.approved === true; o.noticeOk = c.noticeOk === true;
     put(o, "noticeVia", oneOf(c.noticeVia, ["mail", "push", "device"] as const));
     if (isRecord(c.noticeTry)) { const t: Record<string, unknown> = {}; for (const k of ["mail", "push"] as const) { const code = c.noticeTry[k]; if (typeof code === "string" && /^[A-Za-z0-9_.:-]{1,40}$/.test(code)) t[k] = code; } o.noticeTry = t; }
@@ -131,9 +131,9 @@ function readDevices(v: unknown, max: number): Array<Record<string, unknown>> {
     const kid = str(d.kid, KID_RE); const kind = oneOf(d.kind, ["phone", "desktop"] as const);
     if (!kid || !kind) continue;
     const o: Record<string, unknown> = { kid, kind };
-    put(o, "nonce", str(d.nonce, DEVICE_NONCE_RE)); put(o, "label", cleanLabel(d.label));
+    put(o, "nonce", str(d.nonce, DEVICE_NONCE_RE)); put(o, "label", cleanLabelTs(d.label));
     put(o, "registeredAt", timeVal(d.registeredAt)); put(o, "matureAt", timeVal(d.matureAt)); put(o, "trust", oneOf(d.trust, ["home", "aged", "none"] as const));
-    put(o, "expiresAt", timeVal(d.expiresAt)); put(o, "trustedAt", timeVal(d.trustedAt)); put(o, "mayConfirmAt", timeVal(d.mayConfirmAt)); put(o, "wait", readWait(d.wait));   // (pointer §19.7)
+    put(o, "expiresAt", timeVal(d.expiresAt)); put(o, "trustedAt", timeVal(d.trustedAt)); put(o, "mayConfirmAt", timeVal(d.mayConfirmAt)); put(o, "wait", readWaitTs(d.wait));   // (pointer §19.7)
     if (typeof d.mayConfirm === "boolean") o.mayConfirm = d.mayConfirm;
     // TR-web 2 (E): the server says `viaHome: true` on a phone key the home computer of NOW vouched for (H2, trust-root section 3) and says nothing otherwise. A boolean only; the host id is never in it. Read by: home.ts `status()` (`desktopWork`).
     if (typeof d.viaHome === "boolean") o.viaHome = d.viaHome;
@@ -183,7 +183,7 @@ function readLeftoverMerged(v: unknown): Array<Record<string, unknown>> | undefi
   return out;
 }
 /** The server's `leftover/list` answer: at most 8 items, each `{ kid, sha256, bytes, hostId, at?, proof }` in its shapes. An item that does not hold is dropped whole. `maxBytes` = the largest bundle this desktop takes. */
-export function readLeftoverListItems(raw: unknown, maxBytes: number): Array<Record<string, unknown>> {
+export function readLeftoverListItemsTs(raw: unknown, maxBytes: number): Array<Record<string, unknown>> {
   if (!Array.isArray(raw)) return [];
   const out: Array<Record<string, unknown>> = [];
   for (const x of raw.filter(isRecord).slice(0, 8)) {
@@ -198,7 +198,7 @@ export function readLeftoverListItems(raw: unknown, maxBytes: number): Array<Rec
 }
 
 /** A pointer the server sent, or null when it is not one. Bounded: no list longer than the server's own limits (claims 3, keys 8). Only known fields, each in its shape (see above). */
-export function readPointer(value: unknown): PointerView | null {
+export function readPointerTs(value: unknown): PointerView | null {
   if (!isRecord(value)) return null;
   const home = readHomeRef(value.home);
   if (!home) return null;
@@ -233,3 +233,18 @@ export function readPointer(value: unknown): PointerView | null {
   return out;
 }
 
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function cleanLabel(...args: Parameters<typeof cleanLabelTs>): ReturnType<typeof cleanLabelTs> {
+  return rustCall("one", "one.home-pointer-read.cleanLabel", () => cleanLabelTs(...args), (core) => oneRust<ReturnType<typeof cleanLabelTs>>(core, "ptr_clean_label", { value: args[0] }) ?? undefined);
+}
+export function readWait(...args: Parameters<typeof readWaitTs>): ReturnType<typeof readWaitTs> {
+  return rustCall("one", "one.home-pointer-read.readWait", () => readWaitTs(...args), (core) => oneRust<ReturnType<typeof readWaitTs>>(core, "ptr_wait", { v: args[0] }) ?? undefined);
+}
+export function readLeftoverListItems(...args: Parameters<typeof readLeftoverListItemsTs>): ReturnType<typeof readLeftoverListItemsTs> {
+  return rustCall("one", "one.home-pointer-read.readLeftoverListItems", () => readLeftoverListItemsTs(...args), (core) => oneRust<ReturnType<typeof readLeftoverListItemsTs>>(core, "ptr_leftover", { raw: args[0], maxBytes: args[1] }));
+}
+export function readPointer(...args: Parameters<typeof readPointerTs>): ReturnType<typeof readPointerTs> {
+  return rustCall("one", "one.home-pointer-read.readPointer", () => readPointerTs(...args), (core) => oneRust<ReturnType<typeof readPointerTs>>(core, "ptr_read", { value: args[0] }));
+}

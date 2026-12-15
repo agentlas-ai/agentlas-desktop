@@ -62,6 +62,8 @@ jobs:
     env:
       # Public verification keys only; absence blocks packaging before release.
       AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON: ${{ vars.AGENTLAS_PRODUCT_EXTENSION_TRUSTED_KEYS_JSON }}
+      # Windows and Linux packages ship without the Rust addon (TypeScript path); the signed Mac workflow keeps it required.
+      AGENTLAS_REQUIRE_RUST_ADDON: "0"
       HEPHAESTUS_REF: os-v1.2.102
       HEPHAESTUS_COMMIT: 8384888ee2b5927e54171bdacae787f2c123f74d
       HEPHAESTUS_ASSET_NAME: agentlas-os-runtime-v1.2.102.tar.gz

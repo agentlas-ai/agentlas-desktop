@@ -18,6 +18,8 @@
  *     input-limit classifier matches (error.rs comment "The iOS input-limit classifier matches this message's ASCII prefix").
  */
 import type { RunnerFailure, RunnerFailureKind } from "./runner";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 /** The output-token cap cut this reply. Matches team-step-settlement isOutputLimitCode (`…_output_limit_…`). */
 export const CODEX_OUTPUT_LIMIT_CODE = "codex_output_limit_exceeded";
@@ -70,12 +72,12 @@ export const CODEX_ERROR_INFO_KINDS: Readonly<Record<CodexErrorInfoName, RunnerF
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
 /** camelCase CodexErrorInfo name → `codex_snake_case` providerCode. */
-export function codexErrorInfoCode(name: string): string {
+function codexErrorInfoCodeTs(name: string): string {
   return `codex_${name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase()}`;
 }
 
 /** The CodexErrorInfo value's name and, for the structured variants, its upstream HTTP status. */
-export function readCodexErrorInfo(info: unknown): { name: string; httpStatus: number | null } | null {
+function readCodexErrorInfoTs(info: unknown): { name: string; httpStatus: number | null } | null {
   if (typeof info === "string") return NAME_RE.test(info) ? { name: info, httpStatus: null } : null;
   if (!info || typeof info !== "object" || Array.isArray(info)) return null;
   const keys = Object.keys(info as Record<string, unknown>);
@@ -101,7 +103,7 @@ const INCOMPLETE_RE = /^(?:stream disconnected before completion: )?Incomplete r
 const EXEC_CONTEXT_WINDOW_PREFIX = "Codex ran out of room in the model's context window.";
 
 /** The reason of Codex's ResponseIncompleteError rendering ("max_output_tokens", "content_filter", …), else null. */
-export function codexIncompleteResponseReason(message: unknown): string | null {
+function codexIncompleteResponseReasonTs(message: unknown): string | null {
   return typeof message === "string" ? INCOMPLETE_RE.exec(message.trim())?.[1] ?? null : null;
 }
 
@@ -115,7 +117,7 @@ function incompleteFailure(reason: string, message: string): RunnerFailure {
  * app-server turn error (`turn.error` of turn/completed, or `error.error` of the `error` notification) → RunnerFailure.
  * Pure. The codexErrorInfo decides; the incomplete-response template refines `other` (and an absent code) only.
  */
-export function codexTurnErrorFailure(error: { message?: unknown; additionalDetails?: unknown; codexErrorInfo?: unknown } | null | undefined): RunnerFailure {
+function codexTurnErrorFailureTs(error: { message?: unknown; additionalDetails?: unknown; codexErrorInfo?: unknown } | null | undefined): RunnerFailure {
   const raw = typeof error?.message === "string" && error.message.trim() ? error.message.trim() : "codex turn failed";
   const detail = typeof error?.additionalDetails === "string" && error.additionalDetails.trim() ? ` — ${error.additionalDetails.trim()}` : "";
   const info = readCodexErrorInfo(error?.codexErrorInfo);
@@ -133,7 +135,7 @@ export function codexTurnErrorFailure(error: { message?: unknown; additionalDeta
  * `codex exec --json` turn.failed / error item → the two typed causes exec can prove (it carries no codexErrorInfo).
  * Anything else stays the generic exec marker the caller already builds.
  */
-export function codexExecTypedFailure(message: unknown): RunnerFailure | null {
+function codexExecTypedFailureTs(message: unknown): RunnerFailure | null {
   if (typeof message !== "string") return null;
   const text = message.trim().slice(0, 2000);
   const incomplete = codexIncompleteResponseReason(text);
@@ -149,7 +151,7 @@ export function codexExecTypedFailure(message: unknown): RunnerFailure | null {
  * codexErrorInfo (data.codexErrorInfo) decides the kind and code; without one it is `codex_turn_start_refused`,
  * "unavailable" (nothing ran, so the caller may run it again or elsewhere). Never a downgrade to exec (audit A1 C2.2).
  */
-export function codexTurnStartRefusalFailure(refusal: { code?: unknown; message?: unknown; data?: unknown }): RunnerFailure {
+function codexTurnStartRefusalFailureTs(refusal: { code?: unknown; message?: unknown; data?: unknown }): RunnerFailure {
   const data = refusal.data && typeof refusal.data === "object" ? refusal.data as { codexErrorInfo?: unknown } : null;
   const message = `${typeof refusal.message === "string" && refusal.message.trim() ? refusal.message.trim() : "turn/start refused"}`
     + `${Number.isInteger(refusal.code) ? ` (JSON-RPC ${refusal.code})` : ""}`;
@@ -160,7 +162,7 @@ export function codexTurnStartRefusalFailure(refusal: { code?: unknown; message?
 }
 
 /** A refusal because another non-steerable turn (review, compact) holds the thread: worth one bounded retry. */
-export function codexTurnStartRefusalIsBusy(refusal: { data?: unknown }): boolean {
+function codexTurnStartRefusalIsBusyTs(refusal: { data?: unknown }): boolean {
   const data = refusal.data && typeof refusal.data === "object" ? refusal.data as { codexErrorInfo?: unknown } : null;
   return readCodexErrorInfo(data?.codexErrorInfo)?.name === "activeTurnNotSteerable";
 }
@@ -193,13 +195,42 @@ export interface CodexExecFallback {
 const DETAIL_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** The receipt line. Machine values only. */
-export function codexExecFallbackStatus(fallback: CodexExecFallback): string {
+function codexExecFallbackStatusTs(fallback: CodexExecFallback): string {
   const detail = fallback.detail && DETAIL_RE.test(fallback.detail) ? ` detail=${fallback.detail}` : "";
   const rpc = Number.isInteger(fallback.rpcCode) ? ` rpc=${fallback.rpcCode}` : "";
   return `[runtime-fallback] kind=codex from=app-server to=exec reason=${fallback.reason}${rpc}${detail}`;
 }
 
 /** The ledger value: `reason` or `reason:detail`. */
-export function codexExecFallbackLedgerValue(fallback: CodexExecFallback): string {
+function codexExecFallbackLedgerValueTs(fallback: CodexExecFallback): string {
   return fallback.detail && DETAIL_RE.test(fallback.detail) ? `${fallback.reason}:${fallback.detail}` : fallback.reason;
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+export function codexErrorInfoCode(...args: Parameters<typeof codexErrorInfoCodeTs>): ReturnType<typeof codexErrorInfoCodeTs> {
+  return rustCall("runtime", "runtime.codex.error_code", () => codexErrorInfoCodeTs(...args), (core) => runtimeRust(core, "codex.error_code", args));
+}
+export function readCodexErrorInfo(...args: Parameters<typeof readCodexErrorInfoTs>): ReturnType<typeof readCodexErrorInfoTs> {
+  return rustCall("runtime", "runtime.codex.error_info", () => readCodexErrorInfoTs(...args), (core) => runtimeRust(core, "codex.error_info", args));
+}
+export function codexIncompleteResponseReason(...args: Parameters<typeof codexIncompleteResponseReasonTs>): ReturnType<typeof codexIncompleteResponseReasonTs> {
+  return rustCall("runtime", "runtime.codex.incomplete", () => codexIncompleteResponseReasonTs(...args), (core) => runtimeRust(core, "codex.incomplete", args));
+}
+export function codexTurnErrorFailure(...args: Parameters<typeof codexTurnErrorFailureTs>): ReturnType<typeof codexTurnErrorFailureTs> {
+  return rustCall("runtime", "runtime.codex.turn_error", () => codexTurnErrorFailureTs(...args), (core) => runtimeRust(core, "codex.turn_error", args));
+}
+export function codexExecTypedFailure(...args: Parameters<typeof codexExecTypedFailureTs>): ReturnType<typeof codexExecTypedFailureTs> {
+  return rustCall("runtime", "runtime.codex.exec_typed", () => codexExecTypedFailureTs(...args), (core) => runtimeRust(core, "codex.exec_typed", args));
+}
+export function codexTurnStartRefusalFailure(...args: Parameters<typeof codexTurnStartRefusalFailureTs>): ReturnType<typeof codexTurnStartRefusalFailureTs> {
+  return rustCall("runtime", "runtime.codex.refusal", () => codexTurnStartRefusalFailureTs(...args), (core) => runtimeRust(core, "codex.refusal", args));
+}
+export function codexTurnStartRefusalIsBusy(...args: Parameters<typeof codexTurnStartRefusalIsBusyTs>): ReturnType<typeof codexTurnStartRefusalIsBusyTs> {
+  return rustCall("runtime", "runtime.codex.refusal_busy", () => codexTurnStartRefusalIsBusyTs(...args), (core) => runtimeRust(core, "codex.refusal_busy", args));
+}
+export function codexExecFallbackStatus(...args: Parameters<typeof codexExecFallbackStatusTs>): ReturnType<typeof codexExecFallbackStatusTs> {
+  return rustCall("runtime", "runtime.codex.fb_status", () => codexExecFallbackStatusTs(...args), (core) => runtimeRust(core, "codex.fb_status", args));
+}
+export function codexExecFallbackLedgerValue(...args: Parameters<typeof codexExecFallbackLedgerValueTs>): ReturnType<typeof codexExecFallbackLedgerValueTs> {
+  return rustCall("runtime", "runtime.codex.fb_ledger", () => codexExecFallbackLedgerValueTs(...args), (core) => runtimeRust(core, "codex.fb_ledger", args));
 }

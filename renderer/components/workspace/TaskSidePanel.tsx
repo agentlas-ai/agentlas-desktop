@@ -893,6 +893,8 @@ export type TaskSidePanelProps = {
   /** Exact current chat used to keep captured agent screens task-scoped. */
   onRequestOpen?: () => void;
   screenChatId: string | null;
+  /** One puts the conversation's schedule controls here. */
+  showScheduleControls?: boolean;
   /** Stable Taskforce/thread identity used to retain only its own browser URL across turns. */
   browserScopeKey?: string;
   /** Invalidate pending presentation reads before a route's chat has loaded. */
@@ -978,6 +980,7 @@ function TaskSidePanelContent({
   onHistoryAsk,
   onHistoryReviewRecommendation,
   screenChatId,
+  showScheduleControls = false,
   onRequestOpen,
   browserScopeKey,
   navigationKey,
@@ -1132,7 +1135,7 @@ function TaskSidePanelContent({
     return () => { disposed = true; off?.(); };
   }, [screenChatId, browserScopeKey, observeRailTab, selectRailView]);
   const automationSnapshot = useAutomationChatActivity({ chatId: screenChatId ?? null });
-  const hasAutomations = (automationSnapshot?.automations.length ?? 0) > 0;
+  const hasAutomations = Boolean(showScheduleControls && screenChatId) || (automationSnapshot?.automations.length ?? 0) > 0;
   const automationRunning = automationTabRunning(automationSnapshot);
   useEffect(() => {
     if (hasAutomations) observeRailTab("automation");
@@ -2003,7 +2006,7 @@ function TaskSidePanelContent({
               : computerUse.slice(-3).map((item) => <div key={item.id} className={styles.artifactRuntimeRow}><IconPanelRight size={13} /><span>{item.tool?.name || (locale === "ko" ? "데스크탑 작업" : "Computer task")}</span><small>{item.status === "completed" ? <IconCheck size={12} /> : null}</small></div>)}
           </OutputDisclosure>
         </>}
-        {railView === "automation" && <AutomationRailPanel snapshot={automationSnapshot} locale={locale} />}
+        {railView === "automation" && <AutomationRailPanel snapshot={automationSnapshot} locale={locale} showScheduleControls={showScheduleControls} />}
         {railView === "goal" && <GoalRailPanel view={goalPanel.view} locale={locale} onView={goalPanel.replace} />}
         {railView === "document" && <LiveDocumentRailPanel chatId={screenChatId ?? null} locale={locale} focusSessionId={liveDocumentFocus} />}
         {railView === "artifacts" && <ArtifactsRailPanel chatId={screenChatId ?? null} locale={locale} items={items} earlier={earlierOutputs} files={artifactsRail.files} visuals={artifactsRail.visuals}

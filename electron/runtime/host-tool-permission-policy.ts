@@ -14,7 +14,7 @@ import {
 import { installDurableToolApprovalLedger } from "../one/supervisor-approval-ledger";
 import { recordApprovalClosure } from "./approval-closure-notice";
 import { mainToolConsentResource } from "./tool-consent";
-import { NOT_OWNER_ANSWER_SOURCES, classifyApprovalAction, type ApprovalRefusalCause } from "./approval-rule";
+import { NOT_OWNER_ANSWER_SOURCES, classifyApprovalAction, type ApprovalRefusalCause } from "./approval-rule-main";
 import { appWideScopeStamp, scopedAlwaysAllowBinding, scopeStampOfChat, setScopeAccountReader } from "./approval-scope";
 import {
   announceToolDenied,

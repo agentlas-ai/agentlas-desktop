@@ -392,3 +392,23 @@ export function purgeLegacyMemoryCopies(memoryIds: readonly string[], ticketIds:
     }
   } finally { for (const guard of guards) product.exec(guard.sql); }
 }
+
+/**
+ * True when `purgeLegacyMemoryCopies` and the One-legacy scrub would do nothing and throw nothing for ANY ids right now: not a device-local owner, or a device-local one whose frozen product copy holds no row and
+ * whose cutover left no migrated-row receipt (so no id can be "accepted"). The Rust revoke path (revocations.ts) only runs then, because those scrubs need the product connection inside the revoke's own
+ * transaction, which a transaction on the memory store file alone cannot give them. False on any doubt (the TypeScript path then runs the original and decides).
+ */
+export function legacyScrubIsNoop(): boolean {
+  try {
+    const product = getDb(), state = states.get(product);
+    if (!state) return false;
+    if (!state.ownerNamespace.startsWith("device-local:")) return true;
+    const sourceId = createHash("sha256").update(path.resolve(product.name)).digest("hex");
+    const cutover = product.prepare("SELECT value FROM main.meta WHERE key=?").get(`memory-store-cutover:${sourceId}`) as { value: string } | undefined;
+    if (cutover?.value !== state.path) return false; // the original throws memory_legacy_source_changed: let it
+    const hasFrozen = product.prepare("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='memory_entries'").get();
+    if (hasFrozen && product.prepare("SELECT 1 FROM main.memory_entries LIMIT 1").get()) return false;
+    if (getMemoryDb().prepare("SELECT 1 FROM memory_source_mappings WHERE source_store=? AND target_table='memory_entries' AND state='migrated' AND target_id<>'*' LIMIT 1").get(sourceId)) return false; // the whole-table receipt '*' names no row: purgeLegacyMemoryCopies looks a row up by JSON.stringify([id])
+    return true;
+  } catch { return false; }
+}

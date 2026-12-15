@@ -800,10 +800,13 @@ export function rankHybridLocal<T extends HybridRankable>(
     const queryEmbedding = autoLocalEmbedding(query);
     const descriptor = verifiedModelDescriptor();
     const model = queryEmbedding.model === MODEL2VEC_HYBRID_NAME ? { model2vec: { reads_hangul: descriptor ? Boolean(descriptor.supportsHangul) : true } } : "hashing";
-    const ranked = JSON.parse(core.rankHybridLocal(JSON.stringify({
-      query, query_vector: queryEmbedding.vector, model,
-      items: items.map((item) => ({ id: item.id, text: item.text, embedding: item.embedding, prior: item.prior, altText: item.altText, altEmbedding: item.altEmbedding, tier: item.tier, createdAt: item.createdAt })),
-    }))) as { index: number; score: number; lexicalScore: number; vectorScore: number; semanticEligible: boolean }[];
+    const packed = packRankVectors(queryEmbedding.vector, items);
+    // A value JSON could not carry as a number (NaN, text, a hole) failed the JSON call and fell back; keep that by throwing here.
+    if (!packed) throw Object.assign(new Error("rank vectors not plain finite numbers"), { code: "rank_vectors_unpackable" });
+    const ranked = JSON.parse(core.rankHybridLocalPacked(JSON.stringify({
+      query, model, query_span: packed.querySpan, spans: packed.spans,
+      items: items.map((item) => ({ id: item.id, text: item.text, embedding: [], prior: item.prior, altText: item.altText, altEmbedding: Array.isArray(item.altEmbedding) ? [] : item.altEmbedding, tier: item.tier, createdAt: item.createdAt })),
+    }), packed.vectors)) as { index: number; score: number; lexicalScore: number; vectorScore: number; semanticEligible: boolean }[];
     return ranked.map((entry) => ({ item: items[entry.index], score: entry.score, lexicalScore: entry.lexicalScore, vectorScore: entry.vectorScore, semanticEligible: entry.semanticEligible }));
   }, {
     eligible: rustMode("recall") !== "off" && embeddingNumbers(items) <= RUST_RANK_MAX_NUMBERS,
@@ -812,6 +815,35 @@ export function rankHybridLocal<T extends HybridRankable>(
     equal: (a, b) => a.length === b.length && a.every((r, i) => r.item === b[i].item && Object.is(r.score, b[i].score) && Object.is(r.lexicalScore, b[i].lexicalScore)
       && Object.is(r.vectorScore, b[i].vectorScore) && r.semanticEligible === b[i].semanticEligible),
   });
+}
+
+/** The query vector and every item vector in one Float64Array, with `[offset, length]` spans; null when a value is not a finite number
+ * (the JSON boundary turned such a value into null and the Rust call failed, so the caller keeps that outcome). */
+function packRankVectors(query: readonly number[], items: readonly HybridRankable[]): { vectors: Float64Array; querySpan: [number, number]; spans: [number, number, number, number][] } | null {
+  const vectors = new Float64Array(query.length + embeddingNumbers(items));
+  let at = 0;
+  const put = (values: readonly unknown[]): [number, number] | null => {
+    const start = at;
+    for (let i = 0; i < values.length; i += 1) {
+      const v = values[i];
+      if (typeof v !== "number" || !Number.isFinite(v)) return null;
+      vectors[at] = v; at += 1;
+    }
+    return [start, values.length];
+  };
+  if (!Array.isArray(query)) return null;
+  const querySpan = put(query);
+  if (!querySpan) return null;
+  const spans: [number, number, number, number][] = [];
+  for (const item of items) {
+    if (!Array.isArray(item.embedding)) return null;
+    const main = put(item.embedding);
+    if (!main) return null;
+    let alt: [number, number] = [0, -1];
+    if (Array.isArray(item.altEmbedding)) { const a = put(item.altEmbedding); if (!a) return null; alt = a; }
+    spans.push([main[0], main[1], alt[0], alt[1]]);
+  }
+  return { vectors, querySpan, spans };
 }
 
 function embeddingNumbers(items: readonly HybridRankable[]): number {

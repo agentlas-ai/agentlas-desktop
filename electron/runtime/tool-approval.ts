@@ -41,7 +41,7 @@ import {
   type ToolPermission,
 } from "../../shared/builtin-tools";
 import { askUser } from "../confirm/ask-user";
-import { APPROVAL_REFUSAL_RESULT_MODULE, approvalRefusalResultText, askRegistersOsScheduler, type ApprovalRefusal, type ApprovalToolAnnotations } from "./approval-rule";
+import { APPROVAL_REFUSAL_RESULT_MODULE, approvalRefusalResultText, askRegistersOsScheduler, type ApprovalRefusal, type ApprovalToolAnnotations } from "./approval-rule-main";
 import { registerDeclaredPromptModule } from "./prompt-order";
 import { routeRefusalOf } from "../connectors/route-gate";
 import type { AskAnswer, AskKind, CloseWhy, RemoteAsk } from "../one/plural-handoff-wire";

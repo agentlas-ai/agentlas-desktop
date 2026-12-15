@@ -59,15 +59,15 @@ export interface PersonalLine {
 export type RowRefusal = "too_long" | "empty" | "not_shared";
 
 /** Which kind a line is shared as, or null when it is not shared (a `preference`, a `boundary` the model gave without its structure). Computed from columns, never from the words. */
-export function sharedKindOf(line: Pick<PersonalLine, "kind" | "ticketKind" | "boundary">): SharedKind | null {
+export function sharedKindOfTs(line: Pick<PersonalLine, "kind" | "ticketKind" | "boundary">): SharedKind | null {
   if (line.ticketKind === "boundary") return line.boundary ? "boundary" : (line.kind === "fact" ? "fact" : null);
   if (line.ticketKind === "identity") return "identity";
   return line.kind === "fact" ? "fact" : null;
 }
 
 /** The table of kinds, words and limits. A line that cannot be written within the server's limits is not cut: it is returned as a closed refusal word and stays here. `saidAt` is when the person said it (the line's own time). */
-export function wireRowOf(line: PersonalLine, nowIso: string): { ok: true; row: WireRow; fp: string } | { ok: false; why: RowRefusal } {
-  const kind = sharedKindOf(line);
+export function wireRowOfTs(line: PersonalLine, nowIso: string): { ok: true; row: WireRow; fp: string } | { ok: false; why: RowRefusal } {
+  const kind = sharedKindOfTs(line);
   if (kind === null) return { ok: false, why: "not_shared" };
   const native = line.native?.trim() || null;
   const content = line.content.trim();
@@ -95,7 +95,7 @@ export interface CardWrite {
   sid: string; kind: "preference" | "fact"; ticketKind: "identity" | "boundary" | null; boundary: Boundary | null;
   content: string; native: string | null; originClass: "user" | "observed" | "inferred"; certainty: "self_reported" | "unverified"; fp: string | null; by: string | null;
 }
-export function cardWriteOf(card: Card): CardWrite {
+export function cardWriteOfTs(card: Card): CardWrite {
   // identity -> the fact column, boundary -> the preference column + `ticket_kind` + its structure (the ruleset's fold: one table, here the other way round). The person's words (`text`) are never dropped or replaced; an English line that
   // fits is what this desktop recalls by (`content`, the words kept as `native`).
   return {
@@ -221,7 +221,7 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
     const items: Planned[] = []; const refusedNow: Array<[string, "full" | "refused"]> = []; const drop: string[] = [];
     // the live lines by their words: a re-said line cancels a forget that never left (the person took it back before it was sent)
     const fpsOfLive = new Map<string, PersonalLine>();
-    for (const l of lines) { if (sharedKindOf(l) === null) continue; for (const t of [l.native, l.content]) { const fp = t ? factFingerprint(t) : null; if (fp && !fpsOfLive.has(fp)) fpsOfLive.set(fp, l); } }
+    for (const l of lines) { if (sharedKindOfTs(l) === null) continue; for (const t of [l.native, l.content]) { const fp = t ? factFingerprint(t) : null; if (fp && !fpsOfLive.has(fp)) fpsOfLive.set(fp, l); } }
     // 1. forgets: the F rows, and an S row whose line is not live any more and was forgotten (a door that did not leave an F row)
     const goneRows = [...rows.values()].filter((r) => r.state === "S" && !liveBy.has(r.memoryId));
     const successors = goneRows.length ? store.successorsOf(goneRows.map((r) => r.memoryId)) : new Map<string, string>();
@@ -242,12 +242,12 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
       }
       // REPLACED (an edit, a merge, a purge): never a forget. An edit goes up as the successor's own add that names the old card (`replaces`); an old line with no such successor carries nothing: only its row is dropped.
       const next = successors.get(row.memoryId); const successor = next ? liveBy.get(next) : undefined;
-      if (successor && sharedKindOf(successor) !== null && !rows.has(successor.id)) { (replacedBy.get(successor.id) ?? replacedBy.set(successor.id, []).get(successor.id)!).push(row); continue; }
+      if (successor && sharedKindOfTs(successor) !== null && !rows.has(successor.id)) { (replacedBy.get(successor.id) ?? replacedBy.set(successor.id, []).get(successor.id)!).push(row); continue; }
       // The successor is ALREADY a shared card (its words were the same as a card another place said, so the edit found them "the same" and wrote no new line): the old card must still go. It goes up as one more put of the
       // successor's words under an id of its own (never the live card's id: the server ignores `replaces` on a put whose id is live) naming the old card; the server knows the words (`same`) and lets the old card go.
       const succRow = successor ? rows.get(successor.id) : undefined;
-      if (successor && succRow?.state === "S" && succRow.sid && succRow.sid !== row.sid && row.sid && sharedKindOf(successor) !== null && successor.readable) {
-        const built = wireRowOf(successor, nowIso);
+      if (successor && succRow?.state === "S" && succRow.sid && succRow.sid !== row.sid && row.sid && sharedKindOfTs(successor) !== null && successor.readable) {
+        const built = wireRowOfTs(successor, nowIso);
         if (built.ok) { items.push({ item: { op: "put", row: { ...built.row, id: wireId(`replace:${successor.id}:${row.sid}`) }, replaces: [row.sid] }, line: successor, olds: [row.memoryId], old: false, local: successor.id, replaceOnly: true }); continue; }
       }
       drop.push(row.memoryId);
@@ -256,8 +256,8 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
     for (const row of rows.values()) if (row.state === "S" && row.said === 1 && row.sid && liveBy.has(row.memoryId)) items.push({ item: { op: "said", id: row.sid }, olds: [], old: false, rowOf: row.memoryId, local: row.memoryId });
     // 3. adds: every live shared-kind line with no row (P)
     for (const line of lines) {
-      if (rows.has(line.id) || sharedKindOf(line) === null || !line.readable) continue;
-      const built = wireRowOf(line, nowIso);
+      if (rows.has(line.id) || sharedKindOfTs(line) === null || !line.readable) continue;
+      const built = wireRowOfTs(line, nowIso);
       if (!built.ok) { if (built.why !== "not_shared") refusedNow.push([line.id, "refused"]); continue; }
       const olds = replacedBy.get(line.id) ?? [];
       const sids = olds.map((o) => o.sid).filter((s): s is string => !!s).slice(0, SHARED_LIMITS.replaces);
@@ -373,7 +373,7 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
   // ───────────────────────── pull ─────────────────────────
   /** An in-card: a line here already (a row of that sid), a line with the same words and no row (it IS the card: the first merge never makes a second line), or a new line. */
   function takeCard(store: SharedStorePort, card: Card, rows: Map<string, SharedIdRow>, byFp: Map<string, string>, report: RunReport, liveIdOf: (wireId: string) => string | undefined): void {
-    const w = cardWriteOf(card);
+    const w = cardWriteOfTs(card);
     const by = card.by === ports.hostId() ? null : card.by;   // a card this very desktop said (it comes back in a whole-set answer) is not "from" anybody
     for (const r of rows.values()) if (r.sid === card.sid && r.state === "S") return;     // already here (applied before)
     const own = card.homeId ? liveIdOf(card.homeId) : undefined;       // a card this desktop said comes back under its own id
@@ -387,7 +387,7 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
 
   function liveByWords(store: SharedStorePort): Map<string, string> {
     const byFp = new Map<string, string>();
-    for (const l of store.liveLines()) { if (sharedKindOf(l) === null) continue; for (const t of [l.native, l.content]) { const fp = t ? factFingerprint(t) : null; if (fp && !byFp.has(fp)) byFp.set(fp, l.id); } }
+    for (const l of store.liveLines()) { if (sharedKindOfTs(l) === null) continue; for (const t of [l.native, l.content]) { const fp = t ? factFingerprint(t) : null; if (fp && !byFp.has(fp)) byFp.set(fp, l.id); } }
     return byFp;
   }
 
@@ -426,7 +426,7 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
         return "ok";
       }
       const rows = store.idRows(); const byFp = liveByWords(store);
-      const wireIds = new Map(store.liveLines().filter((l) => sharedKindOf(l) !== null).map((l) => [wireId(l.id), l.id]));
+      const wireIds = new Map(store.liveLines().filter((l) => sharedKindOfTs(l) !== null).map((l) => [wireId(l.id), l.id]));
       const byWire = (id: string): string | undefined => wireIds.get(id);
       if (a.kind === "reset") {
         sawReset = true; report.down.reset = true; report.down.cards += a.set.length;
@@ -553,3 +553,16 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
   };
 }
 export type SharedMemorySync = ReturnType<typeof createSharedMemorySync>;
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
+export function sharedKindOf(...args: Parameters<typeof sharedKindOfTs>): ReturnType<typeof sharedKindOfTs> {
+  return rustCall("one", "one.shared-memory-sync.sharedKindOf", () => sharedKindOfTs(...args), (core) => oneRust<ReturnType<typeof sharedKindOfTs>>(core, "sync_kind", { line: args[0] }));
+}
+export function wireRowOf(...args: Parameters<typeof wireRowOfTs>): ReturnType<typeof wireRowOfTs> {
+  return rustCall("one", "one.shared-memory-sync.wireRowOf", () => wireRowOfTs(...args), (core) => oneRust<ReturnType<typeof wireRowOfTs>>(core, "sync_wire_row", { line: args[0], nowIso: args[1], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
+}
+export function cardWriteOf(...args: Parameters<typeof cardWriteOfTs>): ReturnType<typeof cardWriteOfTs> {
+  return rustCall("one", "one.shared-memory-sync.cardWriteOf", () => cardWriteOfTs(...args), (core) => oneRust<ReturnType<typeof cardWriteOfTs>>(core, "sync_card_write", { card: args[0] }));
+}

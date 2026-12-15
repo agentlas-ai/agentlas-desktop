@@ -5,6 +5,8 @@ import type { MobileBridgeConnectionContext } from "./server";
 import { isOneQuietHour } from "../../shared/one-briefing";
 import { quietWindowEnd, readSharedBoundary, type SharedBoundary } from "../one/shared-boundary";
 import { validateMobilePushParams, type MobilePushRegistration } from "../../shared/mobile-bridge";
+import { rustCall } from "../rust-core/gate";
+import { localTimeIsFixedAround, serviceValue, utcOffsetMinutes } from "./rust-service";
 
 export type MobilePushOutcome = "accepted" | "unregistered" | "unavailable" | "refused";
 export interface MobilePushNotice {
@@ -98,13 +100,66 @@ function keepRank(item: PendingPush): number {
 }
 /** Drops what is 24 hours old, then, over the limit, the least important and oldest first. `overflow` receives how many were cut for size. */
 function trimPending(list: PendingPush[], now: number, overflow?: (count: number) => void): PendingPush[] {
+  // Rust twin: bridge service `bridgePushPlan` (queue trim), ONE call per trim. The two paths return the same {kept, cut}; `overflow` is called once, here, whichever answered.
+  const trimmed = rustCall<{ kept: PendingPush[]; cut: number }>("bridge", "pushTrim", () => trimPendingTs(list, now), (core) => {
+    const answer = serviceValue<{ trim: { kept: number[]; cut: number } }>(core, "bridgePushPlan", {
+      now, pending: list.map(item => ({ category: item.notice.category, quietEligible: item.notice.quietEligible === true ? true : undefined, queuedAt: item.queuedAt })),
+    }).trim;
+    return { kept: answer.kept.map(index => list[index]), cut: answer.cut };
+  }, {
+    eligible: Number.isFinite(now) && list.every(item => Number.isFinite(item.queuedAt) && typeof item.notice.category === "string"),
+    equal: (a, b) => a.cut === b.cut && a.kept.length === b.kept.length && a.kept.every((item, index) => item === b.kept[index]),
+    digest: (value) => `${value.cut}:${value.kept.map(item => item.key).join("|")}`,
+  });
+  if (trimmed.cut > 0) overflow?.(trimmed.cut);
+  return trimmed.kept;
+}
+function trimPendingTs(list: PendingPush[], now: number): { kept: PendingPush[]; cut: number } {
   const live = list.filter(item => now - item.queuedAt < PENDING_TTL_MS && item.queuedAt <= now + 60_000);
-  if (live.length <= PENDING_LIMIT) return live;
+  if (live.length <= PENDING_LIMIT) return { kept: live, cut: 0 };
   const order = new Map(live.map((item, index) => [item, index])); // later in the list = newer, also when the clock ties
   const keep = new Set([...live].sort((a, b) => keepRank(b) - keepRank(a) || order.get(b)! - order.get(a)!).slice(0, PENDING_LIMIT));
-  overflow?.(live.length - PENDING_LIMIT);
-  return live.filter(item => keep.has(item));
+  return { kept: live.filter(item => keep.has(item)), cut: live.length - PENDING_LIMIT };
 }
+/** What the quiet-hours gate decides for one check-in at `now`: when the person's shared quiet window ends (null: not inside one), whether the owner's quiet hours cover now, and when they end. */
+interface QuietPlan { sharedEnd: number | null; hold: boolean; end: number }
+function quietPlan(boundary: SharedBoundary | null, quiet: MobilePushQuietHours | null, now: number): QuietPlan {
+  const ts = (): QuietPlan => {
+    const sharedEnd = boundary ? quietWindowEnd(boundary, new Date(now)) : null;
+    const hold = !!quiet && isOneQuietHour(quiet, new Date(now).getHours());
+    return { sharedEnd, hold, end: hold ? quietHoursEnd(quiet!, now) : 0 };
+  };
+  const whole = (hour: number) => Number.isInteger(hour) && hour >= 0 && hour <= 23;
+  const minute = (value: number) => Number.isInteger(value) && value >= 0 && value <= 1440;
+  // Rust twin: bridge service `bridgePushPlan` (quiet decision), ONE call per delivery. Local time there is one fixed offset, so a day around a daylight-saving change and any
+  // hour that is not a whole hour stay on the TypeScript path.
+  return rustCall<QuietPlan>("bridge", "pushQuietPlan", ts, (core) => {
+    const answer = serviceValue<{ quiet: { sharedEnd: number | null; hold: boolean; end: number | null } }>(core, "bridgePushPlan", {
+      now, offsetMinutes: utcOffsetMinutes(now), hour: new Date(now).getHours(),
+      ...(boundary ? { windows: boundary.windows.map(window => ({ from: window.from, to: window.to })) } : {}),
+      ...(quiet ? { quiet: { enabled: quiet.enabled, startHour: quiet.startHour, endHour: quiet.endHour } } : {}),
+    }).quiet;
+    return { sharedEnd: answer.sharedEnd, hold: answer.hold, end: answer.hold ? answer.end ?? Number.NaN : 0 };
+  }, {
+    eligible: (boundary !== null || quiet !== null) && Number.isFinite(now) && localTimeIsFixedAround(now)
+      && (!quiet || (whole(quiet.startHour) && whole(quiet.endHour)))
+      && (!boundary || boundary.windows.every(window => minute(window.from) && minute(window.to))),
+    equal: (a, b) => a.sharedEnd === b.sharedEnd && a.hold === b.hold && a.end === b.end,
+    digest: (value) => JSON.stringify(value),
+  });
+}
+/** The payload the relay gets for one delivery (the notice without its host-only `quietEligible`, plus the device). Rust twin: bridge service `bridgePushPlan` (wire). */
+function relayPayload(current: Registration, notice: MobilePushNotice): MobilePushRelayPayload {
+  const ts = (): MobilePushRelayPayload => {
+    const { quietEligible: _host, ...wire } = notice;
+    return { token: current.token, platform: current.platform, locale: current.locale, notification: { ...wire, deviceId: current.deviceId } };
+  };
+  return rustCall<MobilePushRelayPayload>("bridge", "pushWire", ts, (core) => serviceValue<{ wire: MobilePushRelayPayload }>(core, "bridgePushPlan", {
+    wire: { token: current.token, platform: current.platform, locale: current.locale, notice, deviceId: current.deviceId },
+  }).wire, { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b), digest: () => "wire" });
+}
+/** Tests only: the pure decisions of the push service. */
+export const pushPlanForTests = { trimPending, trimPendingTs, quietPlan, relayPayload };
 const preference = { oneMessage: "one", resultReady: "completed", failure: "failures", approval: "approval" } as const;
 
 /** Device-bound subscriptions; no phone-presence heuristic can suppress a push. */
@@ -348,10 +403,11 @@ export class MobilePushService {
       if (this.pendingKeyHeld(key)) { try { this.persist(this.dropPending([key])); } catch { /* ages out */ } }
       return;
     }
-    const sharedQuietEnd = boundary ? quietWindowEnd(boundary, new Date(this.clock())) : null;
-    if (sharedQuietEnd !== null) { this.enqueue(key, item.deviceId, notice, "quiet", sharedQuietEnd); return; }
     const quiet = notice.quietEligible ? this.options.quietHours?.() ?? null : null;
-    if (quiet && isOneQuietHour(quiet, new Date(this.clock()).getHours())) {
+    const plan = quietPlan(boundary, quiet, this.clock());
+    const sharedQuietEnd = plan.sharedEnd;
+    if (sharedQuietEnd !== null) { this.enqueue(key, item.deviceId, notice, "quiet", sharedQuietEnd); return; }
+    if (quiet && plan.hold) {
       // Quiet hours cover the whole day: no check-in ever rings, it only stays in the conversation, which the owner sees on opening
       // the app. Nothing is queued, because there is no end to wait for.
       if (quiet.startHour === quiet.endHour) {
@@ -361,7 +417,7 @@ export class MobilePushService {
         return;
       }
       // A check-in One made while the owner sleeps waits for the end of the quiet hours; a chat answer never does.
-      this.enqueue(key, item.deviceId, notice, "quiet", quietHoursEnd(quiet, this.clock()));
+      this.enqueue(key, item.deviceId, notice, "quiet", plan.end);
       return;
     }
     if (!fromQueue && this.pendingKeyHeld(key)) return; // the same notice is already waiting; its flush sends it
@@ -380,8 +436,7 @@ export class MobilePushService {
           return;
         }
         let outcome: MobilePushOutcome;
-        const { quietEligible: _host, ...wire } = notice;
-        try { outcome = await this.options.publish({ token: current.token, platform: current.platform, locale: current.locale, notification: { ...wire, deviceId: current.deviceId } }); }
+        try { outcome = await this.options.publish(relayPayload(current, notice)); }
         catch { outcome = "unavailable"; }
         if (this.stopped) return;
         last = outcome;

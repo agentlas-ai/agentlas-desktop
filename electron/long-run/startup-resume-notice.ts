@@ -3,11 +3,11 @@
 
 export interface StartupResumeResult { runId: string; status: "started" | "scheduled" | "skipped"; reason: string }
 
-export function startupResumeText(locale: "ko" | "en"): string {
+export function startupResumeTextTs(locale: "ko" | "en"): string {
   return locale === "ko" ? "앱이 다시 켜져서 멈췄던 작업을 이어서 해요" : "The app restarted, so I am picking the interrupted work back up";
 }
 
-export function startupResumeSummaryText(locale: "ko" | "en", count: number): { title: string; body: string } {
+export function startupResumeSummaryTextTs(locale: "ko" | "en", count: number): { title: string; body: string } {
   return locale === "ko"
     ? { title: "Agentlas", body: `앱이 다시 켜져서 멈췄던 작업 ${count}개를 이어서 하고 있어요. 각 대화에서 멈출 수 있어요.` }
     : { title: "Agentlas", body: `The app restarted and is picking ${count} interrupted tasks back up. Each conversation has a Stop.` };
@@ -35,4 +35,14 @@ export function announceStartupResumes(results: readonly StartupResumeResult[], 
     } catch { /* a missing line never blocks the resume */ }
   }
   return told;
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { longrunRust } from "../rust-core/one-call";
+export function startupResumeText(...args: Parameters<typeof startupResumeTextTs>): ReturnType<typeof startupResumeTextTs> {
+  return rustCall("one", "longrun.startup-resume-notice.startupResumeText", () => startupResumeTextTs(...args), (core) => longrunRust<ReturnType<typeof startupResumeTextTs>>(core, "resume_text", { locale: args[0] }));
+}
+export function startupResumeSummaryText(...args: Parameters<typeof startupResumeSummaryTextTs>): ReturnType<typeof startupResumeSummaryTextTs> {
+  return rustCall("one", "longrun.startup-resume-notice.startupResumeSummaryText", () => startupResumeSummaryTextTs(...args), (core) => longrunRust<ReturnType<typeof startupResumeSummaryTextTs>>(core, "resume_summary", { locale: args[0], count: args[1] }));
 }

@@ -3,6 +3,7 @@ import { browserActionTitle, createLiveCard, normalizeBrowserCall } from "../bro
 import { currentUiLocale } from "../ui-locale";
 import { captureTaskBrowserFrame } from "../browser/task-frame";
 import { browserHumanCheckActive, browserLadderSignal } from "../browser/ladder-signal";
+import { rustAuthorityRequest } from "./authority-rust";
 import { agentUsability, usabilityEnforced } from "../agents/usability";
 import { LongOpJoiner, MobileBridgeOutcomeUnknown, longOpJoinTarget } from "./long-ops";
 import { createPersonalOnePhoneTools, hasPhoneConnection, installPersonalOnePhoneBridge, type PhoneToolBinding } from "./personal-one-phone-tools";
@@ -2756,6 +2757,13 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     // `?.`: the request-path probe of the retired-projection gate transpiles this method alone, without the class's other members.
     const joinedRun = this.joinLongOp?.(request, context);
     if (joinedRun) return joinedRun;
+    // The Rust port of this method (agentlas-core desktop-bridge authority_wire.rs): off / shadow = the TypeScript path below; see authority-rust.ts.
+    const viaRust = await rustAuthorityRequest({
+      hostId: this.options.hostIdentity.hostId, disposed: this.disposed, options: this.options, hasGoalControl: !!this.goalControl,
+      agentMail: this.agentMail as never, hubMarket: this.hubMarket as never, cloudAgentActions: this.cloudAgentActions as never, workspaceV2: () => this.workspaceV2() as never, buildV2: this.buildV2 as never, projectFilePreviews: this.projectFilePreviews as never, phoneTools: this.phoneTools as never, attachmentUploads: this.attachmentUploads as never, deviceConnectionIds: this.deviceConnectionIds, emit: (event) => this.emit(event as never),
+      scheduleSnapshotUpdated: (id) => this.scheduleSnapshotUpdated(id), verdicts: this.mailAccountVerdicts,
+    }, request, context);
+    if (viaRust.handled) return viaRust.value as MobileBridgeJsonValue;
     this.assertAvailable();
     if (
       request.v !== MOBILE_BRIDGE_PROTOCOL_VERSION ||

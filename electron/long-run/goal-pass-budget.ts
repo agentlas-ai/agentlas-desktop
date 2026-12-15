@@ -24,7 +24,7 @@ export interface GoalPassBudgetStep {
   elapsedMs: number;
 }
 
-export function goalPassBudgetStep(input: {
+export function goalPassBudgetStepTs(input: {
   /** Only the host-driven continuous loop is bounded. */
   continuousMode: boolean;
   /** Another pass would start if nothing intervenes. */
@@ -39,4 +39,11 @@ export function goalPassBudgetStep(input: {
     yieldNow: input.continuousMode && input.passShouldContinue && Number.isFinite(elapsedMs) && elapsedMs >= budgetMs,
     elapsedMs,
   };
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { longrunRust } from "../rust-core/one-call";
+export function goalPassBudgetStep(...args: Parameters<typeof goalPassBudgetStepTs>): ReturnType<typeof goalPassBudgetStepTs> {
+  return rustCall("one", "longrun.goal-pass-budget.goalPassBudgetStep", () => goalPassBudgetStepTs(...args), (core) => longrunRust<ReturnType<typeof goalPassBudgetStepTs>>(core, "pass_budget_step", { ...args[0] }));
 }

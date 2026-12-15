@@ -38,14 +38,14 @@ export interface Card {
   claimType: "user" | "observed" | "inferred"; verification: "self_reported" | "unverified"; saidAt: string | null; by: string | null; seq: number | null;
   /** the id the adding desktop gave the line (a card this desktop said comes back under it) */ homeId: string | null;
 }
-export function boundaryOf(raw: unknown): Boundary | null {
+export function boundaryOfTs(raw: unknown): Boundary | null {
   if (!isRecord(raw)) return null;
   const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
   if (raw.type === "no_proactive") return { type: "no_proactive" };
   if (raw.type === "quiet_hours" && typeof raw.from === "string" && typeof raw.to === "string" && hhmm.test(raw.from) && hhmm.test(raw.to)) return { type: "quiet_hours", from: raw.from, to: raw.to };
   return null;
 }
-export function cardOf(raw: unknown): Card | null {
+export function cardOfTs(raw: unknown): Card | null {
   if (!isRecord(raw)) return null;
   const sid = typeof raw.id === "string" ? raw.id : typeof raw.sid === "string" ? raw.sid : null;
   if (sid === null || !ID_RE.test(sid) || typeof raw.text !== "string" || !raw.text.trim()) return null;
@@ -55,7 +55,7 @@ export function cardOf(raw: unknown): Card | null {
   if (text.length > WIRE_LIMITS.cardText) return null;
   const en = typeof raw.en === "string" && raw.en.trim() && chars(raw.en.trim()) <= WIRE_LIMITS.rowText ? raw.en.trim() : null;
   return {
-    sid, kind, text, en: en !== null && en !== text ? en : null, boundary: kind === "boundary" ? boundaryOf(raw.boundary) : null,
+    sid, kind, text, en: en !== null && en !== text ? en : null, boundary: kind === "boundary" ? boundaryOfTs(raw.boundary) : null,
     // a grade the card does not carry means the LOW one (the presence of the field decides, never the words): it must not come down as "the person said it themselves"
     claimType: raw.claimType === "user" || raw.claimType === "observed" || raw.claimType === "inferred" ? raw.claimType : "observed",
     verification: raw.verification === "self_reported" || raw.verification === "unverified" ? raw.verification : "unverified",
@@ -73,8 +73,8 @@ export type PutAnswer =
   | { word: "same"; sid: string }
   | { word: "out"; why: string } | { word: "full" } | { word: "forgotten" } | { word: "refused"; why: string } | { word: "retry" } | { word: "unknown" };
 /** The word of one answered item (`status`, or `word`), or "". A `forget` and a `said` answer carry no card id, so they are read by the word alone. */
-export function wordOf(raw: unknown): string { return isRecord(raw) ? (typeof raw.status === "string" ? raw.status : typeof raw.word === "string" ? raw.word : "") : ""; }
-export function answerOf(raw: unknown): PutAnswer {
+export function wordOfTs(raw: unknown): string { return isRecord(raw) ? (typeof raw.status === "string" ? raw.status : typeof raw.word === "string" ? raw.word : "") : ""; }
+export function answerOfTs(raw: unknown): PutAnswer {
   if (!isRecord(raw)) return { word: "unknown" };
   const word = typeof raw.status === "string" ? raw.status : typeof raw.word === "string" ? raw.word : "";
   const sid = typeof raw.sid === "string" && ID_RE.test(raw.sid) ? raw.sid : null;
@@ -95,9 +95,9 @@ export function answerOf(raw: unknown): PutAnswer {
   }
 }
 /** A push answer that says the memory is not open for this person (`open: false`, no results). */
-export function pushClosed(body: Record<string, unknown>): boolean { return body.open === false; }
-export function eraOfBody(body: Record<string, unknown>): number | null { return Number.isSafeInteger(body.era) && (body.era as number) >= 0 ? body.era as number : null; }
-export function forgotAllSeqOf(body: Record<string, unknown> | null | undefined): number {
+export function pushClosedTs(body: Record<string, unknown>): boolean { return body.open === false; }
+export function eraOfBodyTs(body: Record<string, unknown>): number | null { return Number.isSafeInteger(body.era) && (body.era as number) >= 0 ? body.era as number : null; }
+export function forgotAllSeqOfTs(body: Record<string, unknown> | null | undefined): number {
   const v = body && isRecord(body.reset) && body.reset.forgotAllSeq !== undefined ? body.reset.forgotAllSeq : body?.forgotAllSeq;
   return Number.isSafeInteger(v) && (v as number) > 0 ? v as number : 0;
 }
@@ -109,7 +109,7 @@ export type PullAnswer =
   | { kind: "events"; seq: number; events: Event[]; forgotAllSeq: number; more: boolean; era: number | null }
   | { kind: "closed" }
   | { kind: "reset"; why: string; seq: number | null; set: Card[]; forgotten: string[]; forgotAllSeq: number; next: string | null; era: number | null };
-export function pullAnswerOf(body: Record<string, unknown> | null | undefined): PullAnswer | null {
+export function pullAnswerOfTs(body: Record<string, unknown> | null | undefined): PullAnswer | null {
   if (!isRecord(body)) return null;
   const eraOf = (v: unknown): number | null => (Number.isSafeInteger(v) && (v as number) >= 0 ? v as number : null);
   if (body.open === false) return { kind: "closed" };   // the server's memory is not open for this person: nothing to read
@@ -121,7 +121,7 @@ export function pullAnswerOf(body: Record<string, unknown> | null | undefined): 
     const next = typeof r.next === "string" && r.next ? r.next : null;
     const seqRaw = r.seq !== undefined ? r.seq : body.seq;
     return { kind: "reset", why: typeof r.why === "string" ? r.why : "new", seq: Number.isSafeInteger(seqRaw) && (seqRaw as number) >= 0 ? seqRaw as number : null,
-      set: set.map(cardOf).filter((c): c is Card => c !== null), forgotten: idList(r.forgotten), forgotAllSeq: forgotAllSeqOf(body), next, era: eraOf(body.era ?? r.era) };
+      set: set.map(cardOf).filter((c): c is Card => c !== null), forgotten: idList(r.forgotten), forgotAllSeq: forgotAllSeqOfTs(body), next, era: eraOf(body.era ?? r.era) };
   }
   if (!Number.isSafeInteger(body.seq) || (body.seq as number) < 0 || !Array.isArray(body.events)) return null;
   const events: Event[] = [];
@@ -129,10 +129,38 @@ export function pullAnswerOf(body: Record<string, unknown> | null | undefined): 
     if (!isRecord(raw)) continue;
     const seq = Number.isSafeInteger(raw.seq) ? raw.seq as number : 0;
     const type = typeof raw.ev === "string" ? raw.ev : typeof raw.type === "string" ? raw.type : typeof raw.t === "string" ? raw.t : "";
-    if (type === "in") { const card = cardOf(raw.card); if (card) events.push({ seq, type: "in", card }); }
+    if (type === "in") { const card = cardOfTs(raw.card); if (card) events.push({ seq, type: "in", card }); }
     else if (type === "out" && typeof raw.id === "string" && ID_RE.test(raw.id)) events.push({ seq, type: "out", id: raw.id, why: typeof raw.why === "string" ? raw.why : "replaced" });
     else if (type === "forgotten" && typeof raw.id === "string" && ID_RE.test(raw.id)) events.push({ seq, type: "forgotten", id: raw.id });
   }
   events.sort((a, b) => a.seq - b.seq);
-  return { kind: "events", seq: body.seq as number, events, forgotAllSeq: forgotAllSeqOf(body), more: body.more === true, era: eraOf(body.era) };
+  return { kind: "events", seq: body.seq as number, events, forgotAllSeq: forgotAllSeqOfTs(body), more: body.more === true, era: eraOf(body.era) };
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function boundaryOf(...args: Parameters<typeof boundaryOfTs>): ReturnType<typeof boundaryOfTs> {
+  return rustCall("one", "one.shared-memory-wire.boundaryOf", () => boundaryOfTs(...args), (core) => oneRust<ReturnType<typeof boundaryOfTs>>(core, "wire_boundary", { raw: args[0] }));
+}
+export function cardOf(...args: Parameters<typeof cardOfTs>): ReturnType<typeof cardOfTs> {
+  return rustCall("one", "one.shared-memory-wire.cardOf", () => cardOfTs(...args), (core) => oneRust<ReturnType<typeof cardOfTs>>(core, "wire_card", { raw: args[0] }));
+}
+export function wordOf(...args: Parameters<typeof wordOfTs>): ReturnType<typeof wordOfTs> {
+  return rustCall("one", "one.shared-memory-wire.wordOf", () => wordOfTs(...args), (core) => oneRust<ReturnType<typeof wordOfTs>>(core, "wire_word", { raw: args[0] }));
+}
+export function answerOf(...args: Parameters<typeof answerOfTs>): ReturnType<typeof answerOfTs> {
+  return rustCall("one", "one.shared-memory-wire.answerOf", () => answerOfTs(...args), (core) => oneRust<ReturnType<typeof answerOfTs>>(core, "wire_answer", { raw: args[0] }));
+}
+export function pushClosed(...args: Parameters<typeof pushClosedTs>): ReturnType<typeof pushClosedTs> {
+  return rustCall("one", "one.shared-memory-wire.pushClosed", () => pushClosedTs(...args), (core) => oneRust<ReturnType<typeof pushClosedTs>>(core, "wire_push_closed", { body: args[0] }));
+}
+export function eraOfBody(...args: Parameters<typeof eraOfBodyTs>): ReturnType<typeof eraOfBodyTs> {
+  return rustCall("one", "one.shared-memory-wire.eraOfBody", () => eraOfBodyTs(...args), (core) => oneRust<ReturnType<typeof eraOfBodyTs>>(core, "wire_era", { body: args[0] }));
+}
+export function forgotAllSeqOf(...args: Parameters<typeof forgotAllSeqOfTs>): ReturnType<typeof forgotAllSeqOfTs> {
+  return rustCall("one", "one.shared-memory-wire.forgotAllSeqOf", () => forgotAllSeqOfTs(...args), (core) => oneRust<ReturnType<typeof forgotAllSeqOfTs>>(core, "wire_forgot", { body: args[0] }));
+}
+export function pullAnswerOf(...args: Parameters<typeof pullAnswerOfTs>): ReturnType<typeof pullAnswerOfTs> {
+  return rustCall("one", "one.shared-memory-wire.pullAnswerOf", () => pullAnswerOfTs(...args), (core) => oneRust<ReturnType<typeof pullAnswerOfTs>>(core, "wire_pull", { body: args[0] }));
 }

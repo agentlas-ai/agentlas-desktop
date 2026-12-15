@@ -17,3 +17,6 @@ export function registerSpecialStoreAgent(id: string): void {
 export function specialStoreAgentId(actor: string | null | undefined): string | null {
   return typeof actor === "string" ? byFolded.get(actor.trim().toLowerCase()) ?? null : null;
 }
+
+/** Every registered id in its canonical spelling (the host block of the Rust memory calls: the addon registers the same list). */
+export function specialStoreAgentIds(): string[] { return [...byFolded.values()]; }

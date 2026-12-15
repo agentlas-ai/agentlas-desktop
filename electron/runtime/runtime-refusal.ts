@@ -14,6 +14,8 @@
  *    원문은 저널에 보존.
  */
 import type { RunnerFailureKind } from "./runner";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 const MAX_NOTICE_LENGTH = 400;
 
@@ -84,7 +86,7 @@ const APPROVAL_REQUIRED_PATTERNS: RegExp[] = [
 ];
 
 /** 이 tool_result가 "승인이 없어서 막혔다"를 말하는가. 막힌 명령을 함께 돌려준다. */
-export function detectApprovalRequired(
+function detectApprovalRequiredTs(
   toolResultText: string,
 ): { message: string; blocked?: string } | null {
   const t = String(toolResultText || "").trim();
@@ -103,7 +105,7 @@ export function detectApprovalRequired(
  * scope "model-text": API·로컬 러너가 모델의 최종 답을 볼 때 — 프로토콜 잡담 3종만, 결과는 `timeout`/`refused`뿐
  *   (모델이 "upgrade to Node 22"나 "please log in"이라고 써도 한도·로그인 신호가 되지 않는다).
  */
-export function detectRuntimeRefusal(text: string, scope: RefusalTextScope = "cli-notice"): { kind: RunnerFailureKind; message: string } | null {
+function detectRuntimeRefusalTs(text: string, scope: RefusalTextScope = "cli-notice"): { kind: RunnerFailureKind; message: string } | null {
   const t = String(text || "").trim();
   if (!t || t.length > MAX_NOTICE_LENGTH) return null;
   if (t.includes("{") || t.includes("```") || /\n\s*\n/.test(t)) return null;
@@ -111,4 +113,12 @@ export function detectRuntimeRefusal(text: string, scope: RefusalTextScope = "cl
   if (!patterns.some((re) => re.test(t))) return null;
   const kind = kindOf(t);
   return { kind: scope === "model-text" && kind !== "timeout" ? "refused" : kind, message: t };
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+export function detectApprovalRequired(...args: Parameters<typeof detectApprovalRequiredTs>): ReturnType<typeof detectApprovalRequiredTs> {
+  return rustCall("runtime", "runtime.refusal.approval", () => detectApprovalRequiredTs(...args), (core) => runtimeRust(core, "refusal.approval", args));
+}
+export function detectRuntimeRefusal(...args: Parameters<typeof detectRuntimeRefusalTs>): ReturnType<typeof detectRuntimeRefusalTs> {
+  return rustCall("runtime", "runtime.refusal.detect", () => detectRuntimeRefusalTs(...args), (core) => runtimeRust(core, "refusal.detect", [args[0], args[1] === "model-text"]));
 }

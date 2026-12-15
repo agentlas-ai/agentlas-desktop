@@ -1,8 +1,12 @@
 import {
   DESKTOP_GOOGLE_CONNECTION_IDS,
+  requiresGmailDataUseConsent,
   type DesktopGoogleConnection,
+  type DesktopGoogleConnectionAccount,
   type DesktopGoogleConnectionId,
   type DesktopGoogleConnectionPhase,
+  type DesktopGoogleConnectionStartOptions,
+  type DesktopGoogleConnectionState,
   type DesktopGoogleConnectionsSnapshot,
 } from "../../shared/desktop-google-connections";
 
@@ -11,6 +15,8 @@ export const DESKTOP_GOOGLE_CALLBACK = "agentlas://google-connections/callback";
 const STATE_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
 const CODE_PATTERN = /^[\x21-\x7e]{1,2048}$/;
 const ERROR_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+const ACCOUNT_ID_PATTERN = /^g_[0-9a-f]{32}$/;
+const MAX_ACCOUNTS_PER_CONNECTION = 100;
 const MAX_WAIT_MS = 10 * 60_000;
 
 export function isDesktopGoogleCallback(url: string): boolean {
@@ -28,6 +34,7 @@ type Ports = {
 };
 type Pending = {
   id: DesktopGoogleConnectionId;
+  options: DesktopGoogleConnectionStartOptions;
   binding: Binding;
   phase: DesktopGoogleConnectionPhase;
   state?: string;
@@ -59,6 +66,29 @@ function accountLabel(raw: unknown): string | undefined {
   return label && label.length <= 120 ? label : undefined;
 }
 
+function accountId(raw: unknown): string | undefined {
+  return typeof raw === "string" && ACCOUNT_ID_PATTERN.test(raw) ? raw : undefined;
+}
+
+function connectionState(raw: unknown): DesktopGoogleConnectionState {
+  return raw === "connected" || raw === "reconnect" || raw === "saved" ? raw : "not_connected";
+}
+
+function connectionAccounts(raw: unknown): DesktopGoogleConnectionAccount[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const accounts: DesktopGoogleConnectionAccount[] = [];
+  const seen = new Set<string>();
+  for (const value of raw.slice(0, MAX_ACCOUNTS_PER_CONNECTION)) {
+    const row = record(value);
+    const id = accountId(row?.accountId);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const label = accountLabel(row?.accountLabel);
+    accounts.push({ accountId: id, state: connectionState(row?.state), ...(label ? { accountLabel: label } : {}) });
+  }
+  return accounts;
+}
+
 function connectionRows(body: Record<string, unknown> | null): DesktopGoogleConnection[] | null {
   if (!Array.isArray(body?.items) || !Array.isArray(body.connections)) return null;
   const items = body.items.map(record);
@@ -66,11 +96,24 @@ function connectionRows(body: Record<string, unknown> | null): DesktopGoogleConn
   return DESKTOP_GOOGLE_CONNECTION_IDS.map((id) => {
     const item = items.find((row) => row?.id === id);
     const connection = connections.find((row) => row?.id === id);
-    const evidence = connection?.state ?? item?.state;
-    const state = evidence === "connected" || evidence === "reconnect" || evidence === "saved" ? evidence : "not_connected";
+    const state = connectionState(connection?.state ?? item?.state);
     const label = accountLabel(connection?.accountLabel ?? item?.accountLabel);
-    return { id, state, available: item?.eligibleHere === true, ...(label ? { accountLabel: label } : {}) };
+    const accounts = connectionAccounts(connection?.accounts ?? item?.accounts);
+    return { id, state, available: item?.eligibleHere === true, ...(label ? { accountLabel: label } : {}), ...(accounts ? { accounts } : {}) };
   });
+}
+
+function startOptions(id: DesktopGoogleConnectionId, input: unknown): DesktopGoogleConnectionStartOptions | null {
+  const options: Record<string, unknown> | null = input === undefined || typeof input === "boolean" ? { refreshPicker: input } : record(input);
+  if (!options || Object.keys(options).some((key) => key !== "refreshPicker" && key !== "accountId" &&
+      key !== "addAccount" && key !== "dataUseAcknowledged")) return null;
+  const target = accountId(options.accountId);
+  const { refreshPicker, addAccount, dataUseAcknowledged } = options;
+  if ((refreshPicker !== undefined && typeof refreshPicker !== "boolean") || (refreshPicker === true && id !== "google-drive-files") ||
+      (options.accountId !== undefined && !target) || (addAccount !== undefined && addAccount !== true) || (addAccount && (target || refreshPicker))) return null;
+  if (dataUseAcknowledged !== (requiresGmailDataUseConsent(id) ? true : undefined)) return null;
+  return { ...(target ? { accountId: target } : {}), ...(addAccount === true ? { addAccount } : {}),
+    ...(refreshPicker === true ? { refreshPicker } : {}), ...(dataUseAcknowledged === true ? { dataUseAcknowledged } : {}) };
 }
 
 function authorizeUrl(raw: unknown, state: string, callback: string): string | null {
@@ -90,16 +133,28 @@ function authorizeUrl(raw: unknown, state: string, callback: string): string | n
 
 export function createDesktopGoogleConnections(ports: Ports) {
   let pending: Pending | null = null;
-  let notice: DesktopGoogleConnectionsSnapshot["notice"] = null;
+  let notice: { binding: Binding | null; detail: NonNullable<DesktopGoogleConnectionsSnapshot["notice"]> } | null = null;
   const owns = (flow: Pending) => pending === flow && sameBinding(flow.binding, ports.binding());
 
-  function finish(flow: Pending, code?: string) {
+  function finish(flow: Pending, code: string, confirmedAccount?: string) {
     if (pending !== flow) return;
     clearTimeout(flow.timer);
     pending = null;
-    notice = code ? { id: flow.id, code } : null;
+    const target = confirmedAccount ?? flow.options.accountId;
+    notice = { binding: flow.binding, detail: { id: flow.id, code, ...(target ? { accountId: target } : {}),
+      ...(flow.options.addAccount ? { addedAccount: true } : {}) } };
     ports.changed();
     if (code === "check_status") ports.connected?.();
+  }
+
+  function finishResponse(flow: Pending, response: Response, body: Record<string, unknown> | null) {
+    const target = accountId(body?.accountId);
+    if (response.ok && body?.connected === true) {
+      if (target && flow.options.accountId && target !== flow.options.accountId) { finish(flow, "google_account_mismatch"); return; }
+      finish(flow, "check_status", target);
+      return;
+    }
+    finish(flow, responseCode(body));
   }
 
   function reset() {
@@ -111,8 +166,12 @@ export function createDesktopGoogleConnections(ports: Ports) {
 
   async function read(): Promise<DesktopGoogleConnectionsSnapshot> {
     const binding = ports.binding();
-    const snapshot = (status: DesktopGoogleConnectionsSnapshot["status"], connections: DesktopGoogleConnection[] = []) =>
-      ({ status, connections, pending: pending && { id: pending.id, phase: pending.phase }, notice });
+    const snapshot = (status: DesktopGoogleConnectionsSnapshot["status"], connections: DesktopGoogleConnection[] = []) => {
+      const current = ports.binding();
+      return { status, connections, pending: pending && sameBinding(pending.binding, current) ? { id: pending.id, phase: pending.phase,
+        ...(pending.options.accountId ? { accountId: pending.options.accountId } : {}) } : null,
+      notice: notice && (notice.binding ? sameBinding(notice.binding, current) : !current) ? notice.detail : null };
+    };
     if (!binding) return snapshot("signed_out");
     try {
       const response = await ports.request();
@@ -124,23 +183,22 @@ export function createDesktopGoogleConnections(ports: Ports) {
     }
   }
 
-  async function start(id: unknown, refreshPicker?: unknown): Promise<void> {
-    if (!validId(id) || (refreshPicker !== undefined && refreshPicker !== false && (refreshPicker !== true || id !== "google-drive-files"))) {
-      throw new Error("invalid_google_connection");
-    }
+  async function start(id: unknown, input?: unknown): Promise<void> {
+    if (!validId(id)) throw new Error("invalid_google_connection");
+    const options = startOptions(id, input);
+    if (!options) throw new Error("invalid_google_connection");
     if (pending) return;
     const binding = ports.binding();
-    if (!binding) { notice = { id, code: "sign_in_required" }; ports.changed(); return; }
-    const flow: Pending = { id, binding, phase: "starting" };
+    if (!binding) { notice = { binding, detail: { id, code: "sign_in_required" } }; ports.changed(); return; }
+    const flow: Pending = { id, binding, options, phase: "starting" };
     pending = flow;
     notice = null;
     ports.changed();
     try {
-      const response = await ports.request({ operation: "start", id, ...(refreshPicker === true ? { refreshPicker } : {}) });
+      const response = await ports.request({ operation: "start", id, ...options });
       const body = record(await response.json());
       if (!owns(flow)) return;
-      if (!response.ok) { finish(flow, responseCode(body)); return; }
-      if (body?.connected === true) { finish(flow, "check_status"); return; }
+      if (!response.ok || body?.connected === true) { finishResponse(flow, response, body); return; }
       const state = body?.state;
       const url = typeof state === "string" && STATE_PATTERN.test(state)
         ? authorizeUrl(body?.authUrl, state, ports.expectedCallback()) : null;
@@ -170,7 +228,7 @@ export function createDesktopGoogleConnections(ports: Ports) {
     try {
       const response = await ports.request({ operation: "complete", state, code });
       const body = record(await response.json());
-      if (owns(flow)) finish(flow, response.ok && body?.connected === true ? "check_status" : responseCode(body));
+      if (owns(flow)) finishResponse(flow, response, body);
     } catch {
       if (owns(flow)) finish(flow, "connection_outcome_unknown");
     }

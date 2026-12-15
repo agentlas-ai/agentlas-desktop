@@ -9,7 +9,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { accountDir, closeStoreHandle, closeStoresUnder, layoutOf, listExistingStores, projectKeys, projectRef, storeAgentId } from "./stores";
+import { accountDir, closeAllStores, closeStoreHandle, closeStoresUnder, layoutOf, listExistingStores, projectKeys, projectRef, storeAgentId } from "./stores";
+import { rustCallExclusive, rustMode } from "../rust-core/gate";
+import { rootFileOf, rustStoreDelete, type MemoryContext } from "./rust-memory";
+import { clearSelectedMemoryContextCache } from "./selected-context-cache";
+import { projectPathKey } from "./project-index";
 import { dropRecallIndex } from "./forget-stores";
 import { leftToRetry, noteLeftThatEndsHere, readLeftReasons, type LeftReasons } from "./engine-left";
 
@@ -57,7 +61,7 @@ export async function runSplitEngine(args: string[]): Promise<{ state: EngineSta
  * 모든 에이전트 저장소에서 `project_id = X`(또는 이 폴더 경로에 묶인) 줄을 지운다 — 엔진 `_delete_rows` 와 같은 범위(항목·딸린 표·번역 작업). 한 저장소 한 트랜잭션, secure_delete.
  * 못 지운 저장소는 코드(`store_locked` 등)로 알린다. 지운 행 수를 돌려준다. 던지지 않는다.
  */
-export function purgeProjectRowsFromAgentStores(context: { memoryRoot: string; owner: string }, project: { id: string; path: string | null }): { removed: number; left: string[] } {
+function purgeProjectRowsFromAgentStoresTs(context: { memoryRoot: string; owner: string }, project: { id: string; path: string | null }): { removed: number; left: string[] } {
   let removed = 0;
   const left: string[] = [];
   for (const item of listExistingStores(context.memoryRoot, context.owner)) {
@@ -110,7 +114,7 @@ function deleteEntryRows(db: Database.Database, ids: readonly string[]): void {
  * 안 지우는 것: 다른 에이전트·프로젝트·개인 줄, 철회 장부, One·`host:*`·허브(저장소 없는 행위자 — `storeAgentId` 가 거른다). 엔진이 나중에 답하면 남은 것(뷰·번역 작업)을 마저 한다.
  * 한 트랜잭션. 던지지 않는다 — 못 하면 코드를 돌려준다.
  */
-export function purgeAgentRowsFromRoot(rootDb: Database.Database, aliases: readonly string[]): { removed: number; tickets: number; left: string[] } {
+function purgeAgentRowsFromRootTs(rootDb: Database.Database, aliases: readonly string[]): { removed: number; tickets: number; left: string[] } {
   const ids = [...new Set(aliases.filter(alias => typeof alias === "string" && alias && storeAgentId(alias) !== null))];
   if (!ids.length) return { removed: 0, tickets: 0, left: [] };
   try {
@@ -146,8 +150,8 @@ export function purgeAgentRowsFromRoot(rootDb: Database.Database, aliases: reado
   } catch (error) { return { removed: 0, tickets: 0, left: [/busy|locked/i.test(String(error)) ? "root_locked" : "root_unreadable"] }; }
 }
 
-/** 프로젝트를 지울 때 뿌리에 남는 "그 프로젝트 경로가 붙은 에이전트 줄"(개인 에이전트·폴더 없는 에이전트 것)을 지운다 — 에이전트 저장소의 같은 줄과 같은 조건이다(#5). 던지지 않는다. */
-export function purgeProjectAgentRowsFromRoot(rootDb: Database.Database, project: { id: string; path: string | null }): { removed: number; left: string[] } {
+/** 프로젝트를 지울 때 뿌리에 남는 "그 프로젝트 경로가 붙은 에이전트 줄"(개인 에이전트·폴더 없는 에이전트 것)을 지운다 — 에이전트 저장소의 같은 줄과 같은 조건이다. 던지지 않는다. */
+function purgeProjectAgentRowsFromRootTs(rootDb: Database.Database, project: { id: string; path: string | null }): { removed: number; left: string[] } {
   if (!project.path) return { removed: 0, left: [] };
   try {
     let removed = 0;
@@ -170,7 +174,7 @@ async function retireRetainedAgentRoot(): Promise<void> {
 }
 
 /** 에이전트 폴더 안의 이 계정의 기억 폴더(`.agentlas-local/memory/o-<해시>/`: 기억 파일·검색 색인·MEMORY.md)를 파일째 지운다. 링크는 따라가지 않는다. 못 지운 경로를 돌려준다. 엔진 `forget-agent` 와 같은 일을 데스크탑이 직접 한다. */
-export function purgeAgentAccountStore(folder: string, accountFolder: string): string[] {
+function purgeAgentAccountStoreTs(folder: string, accountFolder: string): string[] {
   const store = path.join(folder, ".agentlas-local", "memory", accountFolder);
   if (!present(store)) return [];
   closeStoresUnder(folder);
@@ -368,7 +372,7 @@ function present(target: string): boolean {
  * 에이전트 폴더 안에 보존된 옛 사본(`.agentlas-local/absorbed-*`)에서 이 계정의 기억 폴더(`memory/o-<해시>/`)를 지운다. 엔진 `forget-agent`·`delete-account` 는 `absorbed-*` 를 모른다 —
  * 30일 된 보존본이 폴더 합치기 점검(`sweepAbsorbed`)에서 살아 있는 저장소로 되살아났다(#2). 폴더·상태 폴더·보존 폴더가 링크면 따라가지 않는다. 못 지운 경로를 돌려준다(없으면 빈 배열).
  */
-export function purgeAbsorbedAccountMemory(folder: string, accountFolder: string): string[] {
+function purgeAbsorbedAccountMemoryTs(folder: string, accountFolder: string): string[] {
   const failed: string[] = [];
   const state = path.join(folder, ".agentlas-local");
   let names: string[] = [];
@@ -380,4 +384,51 @@ export function purgeAbsorbedAccountMemory(folder: string, accountFolder: string
     else { try { fs.rmdirSync(path.dirname(target)); } catch { /* 다른 계정의 폴더가 남아 있다 */ } }
   }
   return failed;
+}
+
+// --- The synchronous sweeps through Rust (group `memory`) -------------------------------------------------------------------------------------------------------------------------------------
+// Each is Rust or TypeScript for the WHOLE call (`rustCallExclusive`). None of them throws and each is idempotent (the row purges are one transaction per store / on the root), so the
+// TypeScript fallback after a failed Rust call simply runs the sweep again. Every open handle is closed first (TypeScript's and the addon's), as the originals close the stores they touch.
+
+/** The calls the Rust sweeps make back into this process: the selected-context cache and a project path's real-path key (both outside the memory store files). */
+function sweepHostCall(raw: string): string {
+  try {
+    const call = JSON.parse(raw) as { m: string; path?: string };
+    if (call.m === "cacheClear") { clearSelectedMemoryContextCache(); return JSON.stringify({ ok: null }); }
+    if (call.m === "pathKey") return JSON.stringify({ ok: projectPathKey(call.path as string) });
+    return JSON.stringify({ err: `unknown_host_call:${call.m}` });
+  } catch (error) { return JSON.stringify({ err: String((error as Error)?.message ?? error) }); }
+}
+
+function sweepViaRust<T>(fn: string, op: string, args: Record<string, unknown>, rootDb: Database.Database | null, given: { memoryRoot: string; owner: string } | null, ts: () => T): T {
+  if (rustMode("memory") !== "on") return ts();
+  let context: MemoryContext, rootFile: string | null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const db = require("./database") as typeof import("./database");
+    context = { memoryRoot: given?.memoryRoot ?? db.memoryRoot(), owner: given?.owner ?? db.getMemoryStoreInfo().ownerNamespace, rootDb: rootDb as Database.Database };
+    rootFile = rootFileOf(context);
+  } catch { return ts(); }
+  return rustCallExclusive("memory", fn, ts, () => {
+    closeAllStores();
+    const out = rustStoreDelete(context, rootFile as string, op, args, [(args.project as { path?: string | null } | undefined)?.path], sweepHostCall);
+    if (out.cleanupQueued) { /* nothing here queues revocation cleanup targets */ }
+    return out.out as T;
+  }, { eligible: rootFile !== null });
+}
+
+export function purgeProjectRowsFromAgentStores(context: { memoryRoot: string; owner: string }, project: { id: string; path: string | null }): { removed: number; left: string[] } {
+  return sweepViaRust("memoryStoreDelete:projectRows", "projectRows", { project }, null, context, () => purgeProjectRowsFromAgentStoresTs(context, project));
+}
+export function purgeAgentRowsFromRoot(rootDb: Database.Database, aliases: readonly string[]): { removed: number; tickets: number; left: string[] } {
+  return sweepViaRust("memoryStoreDelete:agentRowsRoot", "agentRowsRoot", { aliases: [...aliases] }, rootDb, null, () => purgeAgentRowsFromRootTs(rootDb, aliases));
+}
+export function purgeProjectAgentRowsFromRoot(rootDb: Database.Database, project: { id: string; path: string | null }): { removed: number; left: string[] } {
+  return sweepViaRust("memoryStoreDelete:projectAgentRowsRoot", "projectAgentRowsRoot", { project }, rootDb, null, () => purgeProjectAgentRowsFromRootTs(rootDb, project));
+}
+export function purgeAgentAccountStore(folder: string, accountFolder: string): string[] {
+  return sweepViaRust("memoryStoreDelete:accountStore", "accountStore", { folder, accountFolder }, null, null, () => purgeAgentAccountStoreTs(folder, accountFolder));
+}
+export function purgeAbsorbedAccountMemory(folder: string, accountFolder: string): string[] {
+  return sweepViaRust("memoryStoreDelete:absorbed", "absorbed", { folder, accountFolder }, null, null, () => purgeAbsorbedAccountMemoryTs(folder, accountFolder));
 }

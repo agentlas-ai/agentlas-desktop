@@ -1,0 +1,13 @@
+{
+  "schema": "agentlas.core-addon-manifest.v1",
+  "files": {
+    "mac-arm64": {
+      "sha256": "db213f12406d47130aecdc6ccc9e0e633c95d291f261d280549eda8731cf7483",
+      "size": 9904736
+    },
+    "mac-x64": {
+      "sha256": "a5876ca94a88a927702fbe709e3b11fd815ba68778f3e400d2479a41407e976e",
+      "size": 10783920
+    }
+  }
+}

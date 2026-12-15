@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { IconChevronRight, IconExternalLink } from "@/components/Icon";
 import { usePluginBrandMap } from "@/components/PluginLogo";
 import {
@@ -14,8 +14,10 @@ import { useT } from "@/lib/i18n";
 import { ipc } from "@/lib/ipc";
 import type { BrowserSite } from "@/lib/types";
 import type { BrowserSessionProbeResult } from "@shared/browser-session-probe";
-import type {
-  DesktopGoogleConnection, DesktopGoogleConnectionId, DesktopGoogleConnectionsBridge, DesktopGoogleConnectionsSnapshot,
+import {
+  requiresGmailDataUseConsent,
+  type DesktopGoogleConnection, type DesktopGoogleConnectionId, type DesktopGoogleConnectionStartOptions,
+  type DesktopGoogleConnectionState, type DesktopGoogleConnectionsBridge, type DesktopGoogleConnectionsSnapshot,
 } from "@shared/desktop-google-connections";
 import styles from "./QuickConnect.module.css";
 
@@ -65,16 +67,24 @@ function noticeText(code: string, ko: boolean) {
       return ko ? "이 Google 권한은 아직 사용할 수 없어요." : "This Google permission is unavailable.";
     case "connection_outcome_unknown":
       return ko ? "연결 결과 확인이 늦어지고 있어요. 잠시 후 다시 확인해 주세요." : "Connection status is still unknown. Check again shortly.";
+    case "google_account_mismatch":
+      return ko ? "선택한 Google 계정으로 로그인해 주세요." : "Sign in with the Google account you selected.";
     default:
       return ko ? "Google 연결을 완료하지 못했어요. 다시 시도해 주세요." : "Could not finish connecting Google. Try again.";
   }
 }
 
+function googleAccountState(state: DesktopGoogleConnectionState, ko: boolean): CardState {
+  if (state === "connected") return { label: ko ? "연결됨" : "Connected", tone: "positive" };
+  if (state === "saved") return { label: ko ? "권한 확인 중" : "Verifying access", tone: "pending" };
+  if (state === "reconnect") return { label: ko ? "다시 연결 필요" : "Reconnect needed", tone: "pending" };
+  return { label: ko ? "연결 안 됨" : "Not connected", tone: "neutral" };
+}
+
 function googleState(snapshot: DesktopGoogleConnectionsSnapshot | null, row: DesktopGoogleConnection | undefined, id: DesktopGoogleConnectionId, ko: boolean): CardState {
   if (snapshot?.pending?.id === id) return { label: ko ? "연결 중" : "Connecting", tone: "pending" };
-  if (row?.state === "connected") return { label: ko ? "연결됨" : "Connected", tone: "positive" };
-  if (row?.state === "saved") return { label: ko ? "권한 확인 중" : "Verifying access", tone: "pending" };
-  if (row?.state === "reconnect") return { label: ko ? "다시 연결 필요" : "Reconnect needed", tone: "pending" };
+  const state = row?.accounts?.some((account) => account.state === "connected") ? "connected" : row?.state;
+  if (state && state !== "not_connected") return googleAccountState(state, ko);
   if (snapshot?.status === "signed_out") return { label: ko ? "로그인 필요" : "Sign-in needed", tone: "pending" };
   if (!snapshot || snapshot.status === "unavailable") {
     return { label: snapshot ? (ko ? "확인 불가" : "Status unavailable") : (ko ? "확인 중" : "Checking"), tone: "muted" };
@@ -103,12 +113,24 @@ export function QuickConnect() {
   const [opening, setOpening] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; failed: boolean } | null>(null);
   const [google, setGoogle] = useState<DesktopGoogleConnectionsSnapshot | null>(null);
+  const [managedGoogleId, setManagedGoogleId] = useState<DesktopGoogleConnectionId | null>(null);
+  const googleAccountsDialog = useRef<HTMLDialogElement>(null);
+  const googleAccountsTitleId = useId();
+  const [gmailConsent, setGmailConsent] = useState<{ id: "gmail-read" | "gmail-send"; options?: DesktopGoogleConnectionStartOptions } | null>(null);
+  const [gmailConsentChecked, setGmailConsentChecked] = useState(false);
+  const gmailConsentDialog = useRef<HTMLDialogElement>(null);
+  const gmailConsentTitleId = useId();
   const [github, setGitHub] = useState<{ site: BrowserSite | null; proof: BrowserSessionProbeResult | null } | null>(null);
   const [catalog, setCatalog] = useState<Partial<Record<CatalogConnectorId, CatalogConnectorState>>>({});
   const googleRead = useRef(0);
   const catalogRead = useRef(0);
   const githubRead = useRef<{ pending?: Promise<void> }>({});
   const githubConnected = github?.proof?.state === "signed-in";
+
+  useEffect(() => {
+    const dialog = gmailConsentDialog.current;
+    if (gmailConsent && dialog && !dialog.open) dialog.showModal();
+  }, [gmailConsent]);
 
   const reloadGoogle = useCallback(async () => {
     const request = ++googleRead.current;
@@ -217,18 +239,24 @@ export function QuickConnect() {
     }
   }
 
-  async function startGoogle(id: DesktopGoogleConnectionId, refreshPicker: boolean) {
+  async function startGoogle(id: DesktopGoogleConnectionId, options?: DesktopGoogleConnectionStartOptions) {
     if (opening || google?.pending || !window.agentlasGoogleConnections) return;
     setOpening(id);
     setNotice(null);
     try {
-      await window.agentlasGoogleConnections.start(id, refreshPicker);
+      await window.agentlasGoogleConnections.start(id, options);
     } catch {
       setNotice({ text: noticeText("connection_unavailable", ko), failed: true });
     } finally {
       await reloadGoogle();
       setOpening(null);
     }
+  }
+
+  function requestGoogleStart(id: DesktopGoogleConnectionId, options?: DesktopGoogleConnectionStartOptions) {
+    if (!requiresGmailDataUseConsent(id)) { void startGoogle(id, options); return; }
+    setGmailConsentChecked(false);
+    setGmailConsent({ id, options });
   }
 
   const phase = google?.pending?.phase;
@@ -240,7 +268,10 @@ export function QuickConnect() {
       : (ko ? "열린 브라우저에서 Google 로그인을 마쳐 주세요." : "Complete Google sign-in in your browser.");
   const completed = google?.notice?.code === "check_status";
   const completedRow = completed ? google?.connections.find((row) => row.id === google.notice?.id) : undefined;
-  const complete = completedRow?.state === "connected" || completedRow?.state === "saved";
+  const completedState = google?.notice?.accountId
+    ? completedRow?.accounts?.find((r) => r.accountId === google.notice?.accountId)?.state
+    : google?.notice?.addedAccount ? undefined : completedRow?.state;
+  const complete = completedState === "connected" || completedState === "saved";
   const warning = !!phase || !!notice || (!!google && google.status !== "ready") || !!google?.notice;
   const githubState: CardState | undefined = githubConnected
     ? { label: ko ? "연결됨" : "Connected", tone: "positive" }
@@ -249,18 +280,35 @@ export function QuickConnect() {
       : github?.site?.session.status === "valid"
         ? { label: ko ? "로그인 확인 필요" : "Sign-in unverified", tone: "muted" } : undefined;
   const connectLabel = ko ? "연결" : "Connect";
+  const chooseFilesLabel = ko ? "파일 선택" : "Choose files";
+  const manageLabel = ko ? "계정 관리" : "Manage accounts";
+  const googleBusy = opening !== null || !!phase;
+  const managedService = googleServices.find(({ id }) => id === managedGoogleId);
+  const managedName = managedService && (ko ? managedService.ko : managedService.en);
+  const managedRow = google?.connections.find((row) => row.id === managedGoogleId);
+
+  function showGoogleAccounts(id: DesktopGoogleConnectionId) {
+    setManagedGoogleId(id);
+    googleAccountsDialog.current?.showModal();
+  }
+
   const googleItems = googleServices.map(({ id, ko: korean, en, summaryKo, summaryEn }) => {
     const row = google?.connections.find((connection) => connection.id === id);
-    const refreshPicker = id === "google-drive-files" && row?.state === "connected";
     const name = ko ? korean : en;
-    const metadata = refreshPicker ? <button type="button" disabled={opening !== null || !!phase}
-      onClick={() => void startGoogle(id, true)}>{ko ? "파일 선택" : "Choose files"}</button> : undefined;
-    return { id, content: <ConnectorCarouselCard name={name} maker={row?.accountLabel ?? "Google"}
+    const state = googleState(google, row, id, ko);
+    const accounts = row?.accounts ?? [];
+    const manage = accounts.length > 0 ? <button type="button" aria-label={`${name} · ${manageLabel}`} aria-haspopup="dialog"
+      onClick={() => showGoogleAccounts(id)}>{manageLabel}</button> : undefined;
+    const legacyFilePicker = accounts.length === 0 && id === "google-drive-files" && row?.state === "connected"
+      ? <button type="button" disabled={googleBusy} onClick={() => requestGoogleStart(id, { refreshPicker: true })}>{chooseFilesLabel}</button> : undefined;
+    const maker = accounts.length > 1 ? (ko ? `Google 계정 ${accounts.length}개` : `${accounts.length} Google accounts`)
+      : accounts[0]?.accountLabel ?? row?.accountLabel ?? "Google";
+    return { id, content: <ConnectorCarouselCard name={name} maker={maker}
       logo={id === "google-drive-files" ? <ToolLogo slug="google-drive" name="Google Drive" frame="card" brandMap={brandMap} /> : <GmailLogo />}
-      state={googleState(google, row, id, ko)} metadata={metadata} detail={ko ? summaryKo : summaryEn}
-      action={<button type="button" disabled={!row?.available || opening !== null || !!phase}
+      state={state} metadata={state.tone === "positive" ? manage ?? legacyFilePicker : undefined} detail={ko ? summaryKo : summaryEn}
+      action={manage ?? <button type="button" disabled={!row?.available || googleBusy}
         aria-label={`${name} · ${connectLabel}`} aria-busy={opening === id || google?.pending?.id === id || undefined}
-        onClick={() => void startGoogle(id, false)}>{connectLabel}<IconChevronRight size={13} /></button>}
+        onClick={() => requestGoogleStart(id)}>{connectLabel}<IconChevronRight size={13} /></button>}
     /> };
   });
   const githubItem = { id: "github", content: <ConnectorCarouselCard name="GitHub" maker="GitHub"
@@ -283,7 +331,26 @@ export function QuickConnect() {
     /> };
   });
 
-  return (
+  const messages = warning ? <>
+    {phase && <p role="status">
+      {pendingLabel} {waiting && <button type="button" onClick={() => void window.agentlasGoogleConnections?.cancel().catch(() => undefined)}>{ko ? "취소" : "Cancel"}</button>}
+    </p>}
+    {!phase && google?.status === "signed_out" && <p role="status">{noticeText("sign_in_required", ko)}</p>}
+    {!phase && google?.status === "unavailable" && <p role="status">
+      {ko ? "Google 연결 상태를 확인하지 못했어요." : "Could not check Google connections."}{" "}
+      <button type="button" onClick={() => void reloadGoogle()}>{ko ? "다시 확인" : "Check again"}</button>
+    </p>}
+    {!phase && google?.status === "ready" && google.notice && (completed
+      ? <p role="status">{complete
+        ? completedState === "saved" ? (ko ? "Google 권한을 저장했어요." : "Google access saved.") : (ko ? "Google 연결을 확인했어요." : "Google connection verified.")
+        : (ko ? "Google에서 승인했어요. 앱에서 권한을 확인하는 중이에요." : "Google approved access. Agentlas is checking permissions.")}{" "}
+        {!complete && <button type="button" onClick={() => void reloadGoogle()}>{ko ? "다시 확인" : "Check again"}</button>}
+      </p>
+      : <p role="alert">{noticeText(google.notice.code, ko)}</p>)}
+    {notice && <p role={notice.failed ? "alert" : "status"}>{notice.text}</p>}
+  </> : null;
+
+  return <>
     <ConnectorCarousel
       title={ko ? "자주 쓰는 커넥터" : "Frequently used connectors"}
       locale={locale}
@@ -292,24 +359,67 @@ export function QuickConnect() {
         {ko ? "더보기" : "More"}<IconChevronRight size={14} />
       </Link>}
       items={[googleItems[0], githubItem, ...catalogItems.slice(0, 2), ...googleItems.slice(1), ...catalogItems.slice(2)]}
-      footer={warning ? <>
-        {phase && <p role="status">
-          {pendingLabel} {waiting && <button type="button" onClick={() => void window.agentlasGoogleConnections?.cancel().catch(() => undefined)}>{ko ? "취소" : "Cancel"}</button>}
-        </p>}
-        {!phase && google?.status === "signed_out" && <p role="status">{noticeText("sign_in_required", ko)}</p>}
-        {!phase && google?.status === "unavailable" && <p role="status">
-          {ko ? "Google 연결 상태를 확인하지 못했어요." : "Could not check Google connections."}{" "}
-          <button type="button" onClick={() => void reloadGoogle()}>{ko ? "다시 확인" : "Check again"}</button>
-        </p>}
-        {!phase && google?.status === "ready" && google.notice && (completed
-          ? <p role="status">{complete
-            ? completedRow?.state === "saved" ? (ko ? "Google 권한을 저장했어요." : "Google access saved.") : (ko ? "Google 연결을 확인했어요." : "Google connection verified.")
-            : (ko ? "Google에서 승인했어요. 앱에서 권한을 확인하는 중이에요." : "Google approved access. Agentlas is checking permissions.")}{" "}
-            {!complete && <button type="button" onClick={() => void reloadGoogle()}>{ko ? "다시 확인" : "Check again"}</button>}
-          </p>
-          : <p role="alert">{noticeText(google.notice.code, ko)}</p>)}
-        {notice && <p role={notice.failed ? "alert" : "status"}>{notice.text}</p>}
-      </> : null}
+      footer={managedGoogleId ? null : messages}
     />
-  );
+    <dialog ref={googleAccountsDialog} className={styles.googleAccountsDialog} aria-labelledby={googleAccountsTitleId}
+      onClose={() => setManagedGoogleId(null)}>
+      <header className={styles.googleAccountsHeader}>
+        <h3 id={googleAccountsTitleId}>{managedName} · {manageLabel}</h3>
+        <button type="button" onClick={() => googleAccountsDialog.current?.close()}>{ko ? "닫기" : "Close"}</button>
+      </header>
+      {managedGoogleId && managedRow?.accounts?.length ? <ul className={styles.googleAccountsList}>
+        {managedRow.accounts.map((account, index) => {
+          const label = account.accountLabel ?? (ko ? `Google 계정 ${index + 1}` : `Google account ${index + 1}`);
+          const state = google?.pending?.accountId === account.accountId
+            ? { label: ko ? "연결 중" : "Connecting", tone: "pending" } : googleAccountState(account.state, ko);
+          const pick = account.state === "connected" && managedGoogleId === "google-drive-files";
+          const reconnect = account.state === "reconnect" || account.state === "not_connected";
+          const action = pick ? chooseFilesLabel : account.state === "reconnect" ? (ko ? "다시 연결" : "Reconnect") : connectLabel;
+          return <li key={account.accountId}>
+            <div><strong>{label}</strong><span data-tone={state.tone}>{state.label}</span></div>
+            {(pick || reconnect) && <button type="button" disabled={googleBusy || (reconnect && !managedRow.available)}
+              aria-label={`${label} · ${action}`}
+              onClick={() => requestGoogleStart(managedGoogleId, { accountId: account.accountId, ...(pick ? { refreshPicker: true } : {}) })}>{action}</button>}
+          </li>;
+        })}
+      </ul> : null}
+      {messages && <div className={styles.googleAccountsMessages}>{messages}</div>}
+      {managedGoogleId && managedRow?.accounts && managedRow.available && <button type="button" className={styles.addGoogleAccount}
+        disabled={googleBusy} onClick={() => requestGoogleStart(managedGoogleId, { addAccount: true })}>
+        {ko ? "Google 계정 추가" : "Add Google account"}
+      </button>}
+    </dialog>
+    <dialog ref={gmailConsentDialog} className={styles.googleAccountsDialog} aria-labelledby={gmailConsentTitleId}
+      aria-describedby={`${gmailConsentTitleId}-details`} onClose={() => setGmailConsent(null)}>
+      {gmailConsent && <form className={styles.gmailConsentForm} onSubmit={(event) => {
+        event.preventDefault();
+        if (!gmailConsentChecked || googleBusy) return;
+        gmailConsentDialog.current?.close();
+        void startGoogle(gmailConsent.id, { ...gmailConsent.options, dataUseAcknowledged: true });
+      }}>
+        <header className={styles.googleAccountsHeader}>
+          <h3 id={gmailConsentTitleId}>{gmailConsent.id === "gmail-read"
+            ? (ko ? "Gmail 읽기 데이터 이용" : "Gmail read data use")
+            : (ko ? "Gmail 보내기 데이터 이용" : "Gmail send data use")}</h3>
+        </header>
+        <div id={`${gmailConsentTitleId}-details`} className={styles.gmailConsentDetails}>
+          <p>{gmailConsent.id === "gmail-read"
+            ? (ko ? "이 권한은 요청하신 이메일을 검색하고 읽는 데 사용해요. 발신자, 제목, 본문을 읽을 수 있어요."
+              : "Agentlas uses this permission to find and read emails you ask for, including the sender, subject, and message body.")
+            : (ko ? "이 권한은 요청하신 이메일을 Gmail에서 보내는 데 사용해요. 발송할 때 받는 사람 주소, 제목, 본문을 Gmail에 전달해요."
+              : "Agentlas uses this permission to send email through Gmail at your request. When sending, Agentlas gives Gmail the recipient addresses, subject, and message body.")}</p>
+          <p>{ko ? "작업에 필요한 Gmail 데이터는 선택하신 모델 또는 실행 엔진에 전달될 수 있어요."
+            : "Gmail data relevant to your task may be shared with the model or engine you selected."}</p>
+        </div>
+        <label className={styles.gmailConsentCheck}>
+          <input type="checkbox" required checked={gmailConsentChecked} onChange={(event) => setGmailConsentChecked(event.target.checked)} />
+          {ko ? "위 Gmail 데이터 이용에 동의합니다." : "I agree to this use of my Gmail data."}
+        </label>
+        <div className={styles.gmailConsentActions}>
+          <button type="button" onClick={() => gmailConsentDialog.current?.close()}>{ko ? "취소" : "Cancel"}</button>
+          <button type="submit" disabled={!gmailConsentChecked || googleBusy}>{ko ? "Google로 계속" : "Continue to Google"}</button>
+        </div>
+      </form>}
+    </dialog>
+  </>;
 }

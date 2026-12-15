@@ -24,6 +24,9 @@ import {
   type InvocationPlanEntry,
   type InvocationPlanStatus,
 } from "../../shared/invocation-plan";
+import { rustCall, rustFunctionMode } from "../rust-core/gate";
+import { loadRustCore, type RustCore } from "../rust-core/loader";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -41,7 +44,7 @@ function status(value: unknown): InvocationPlanStatus | undefined {
 }
 
 /** Codex app-server `turn/plan/updated` params. */
-export function planFromCodexTurnPlan(params: unknown): InvocationPlan | null {
+export function planFromCodexTurnPlanTs(params: unknown): InvocationPlan | null {
   const steps = record(params)?.plan;
   if (!Array.isArray(steps)) return null;
   return boundInvocationPlan({
@@ -50,7 +53,7 @@ export function planFromCodexTurnPlan(params: unknown): InvocationPlan | null {
 }
 
 /** `codex exec --json` `todo_list` item. The protocol carries only done/not done; no active step is invented. */
-export function planFromCodexTodoList(item: unknown): InvocationPlan | null {
+export function planFromCodexTodoListTs(item: unknown): InvocationPlan | null {
   const value = record(item);
   if (value?.type !== "todo_list" || !Array.isArray(value.items)) return null;
   return boundInvocationPlan({
@@ -62,7 +65,7 @@ export function planFromCodexTodoList(item: unknown): InvocationPlan | null {
 }
 
 /** ACP `session/update` with `sessionUpdate: "plan"`. Each update is the complete list (ACP spec). */
-export function planFromAcpPlanUpdate(update: unknown): InvocationPlan | null {
+export function planFromAcpPlanUpdateTs(update: unknown): InvocationPlan | null {
   const value = record(update);
   if (value?.sessionUpdate !== "plan" || !Array.isArray(value.entries)) return null;
   return boundInvocationPlan({
@@ -114,7 +117,7 @@ function rememberClaudeSessionTasks(sessionId: string, value: ClaudeSessionTasks
  * task. An update for a task the session never reported (no subject known) is
  * skipped rather than drawn with an invented name.
  */
-export class ClaudeTaskPlanTracker {
+export class ClaudeTaskPlanTrackerTs {
   private entries: InvocationPlanEntry[] = [];
   /** Every task of the native session this turn has a name for, by id (TaskCreate, TaskList, TaskGet, an earlier turn). */
   private known = new Map<string, InvocationPlanEntry>();
@@ -250,7 +253,7 @@ export class ClaudeTaskPlanTracker {
  * `merge: true` updates the turn's list by todo id (an unknown id is appended), `merge: false` replaces it; a
  * `cancelled` todo leaves the list (it has no checklist status). Returns the new full list, or null for a malformed one.
  */
-export class CursorTodoPlanTracker {
+export class CursorTodoPlanTrackerTs {
   private entries: InvocationPlanEntry[] = [];
 
   update(params: unknown): InvocationPlan | null {
@@ -279,7 +282,7 @@ export class CursorTodoPlanTracker {
   }
 }
 
-export function createRuntimePlanEmitter(onPlan: ((plan: InvocationPlan) => void) | undefined): (plan: InvocationPlan | null) => void {
+export function createRuntimePlanEmitterTs(onPlan: ((plan: InvocationPlan) => void) | undefined): (plan: InvocationPlan | null) => void {
   let last: InvocationPlan | null = null;
   return (plan) => {
     if (!onPlan || !plan) return;
@@ -289,5 +292,90 @@ export function createRuntimePlanEmitter(onPlan: ((plan: InvocationPlan) => void
     if (!last && bounded.entries.length === 0) return;
     last = bounded;
     onPlan(bounded);
+  };
+}
+
+// ---- Rust runtime group (crates/desktop-runtime plan.rs): the three stateless converters. The trackers keep state and stay TypeScript. ----
+export function planFromCodexTurnPlan(...args: Parameters<typeof planFromCodexTurnPlanTs>): ReturnType<typeof planFromCodexTurnPlanTs> {
+  return rustCall("runtime", "runtime.plan.codex_turn", () => planFromCodexTurnPlanTs(...args), (core) => runtimeRust(core, "plan.codex_turn", args));
+}
+export function planFromCodexTodoList(...args: Parameters<typeof planFromCodexTodoListTs>): ReturnType<typeof planFromCodexTodoListTs> {
+  return rustCall("runtime", "runtime.plan.codex_todo", () => planFromCodexTodoListTs(...args), (core) => runtimeRust(core, "plan.codex_todo", args));
+}
+export function planFromAcpPlanUpdate(...args: Parameters<typeof planFromAcpPlanUpdateTs>): ReturnType<typeof planFromAcpPlanUpdateTs> {
+  return rustCall("runtime", "runtime.plan.acp", () => planFromAcpPlanUpdateTs(...args), (core) => runtimeRust(core, "plan.acp", args));
+}
+
+// ---- Rust-held tracker state (crates/desktop-runtime plan.rs handles). The TypeScript tracker is fed every call, so its state is always whole;
+// the Rust handle runs in lockstep: shadow compares its answers, on answers from it, and any Rust failure answers from TypeScript for that call. ----
+export interface RustHandle { core: RustCore; id: number }
+const handleRegistry = typeof FinalizationRegistry === "function"
+  ? new FinalizationRegistry<RustHandle>((held) => { try { runtimeRust(held.core, "plan.handle.drop", [held.id]); } catch { /* the handle dies with the process */ } })
+  : null;
+
+export function openRustHandle(owner: object, kind: string, fn: string): RustHandle | null {
+  if (rustFunctionMode("runtime", fn) === "off") return null;
+  const core = loadRustCore();
+  if (!core) return null;
+  try {
+    const id = runtimeRust<number | undefined>(core, "plan.handle.new", [kind]);
+    if (typeof id !== "number") return null;
+    const handle = { core, id };
+    handleRegistry?.register(owner, handle);
+    return handle;
+  } catch {
+    return null;
+  }
+}
+
+export class ClaudeTaskPlanTracker {
+  private readonly ts = new ClaudeTaskPlanTrackerTs();
+  private rs: RustHandle | null = openRustHandle(this, "claude", "runtime.plan.claude_tracker");
+
+  toolUse(id: string | undefined, name: string, input: unknown, sessionId?: string): void {
+    this.ts.toolUse(id, name, input, sessionId);
+    if (!this.rs) return;
+    try {
+      runtimeRust(this.rs.core, "plan.handle.claude_use", [this.rs.id, { id, name, input, session: sessionId }]);
+    } catch {
+      this.rs = null;
+    }
+  }
+
+  toolResult(id: string | undefined, isError: boolean, structured: unknown): InvocationPlan | null {
+    const answer = this.ts.toolResult(id, isError, structured);
+    const rs = this.rs;
+    if (!rs) return answer;
+    return rustCall("runtime", "runtime.plan.claude_tracker", () => answer,
+      (core) => runtimeRust<InvocationPlan | null>(core, "plan.handle.claude_result", [rs.id, { id, isError, structured }]));
+  }
+}
+
+export class CursorTodoPlanTracker {
+  private readonly ts = new CursorTodoPlanTrackerTs();
+  private readonly rs: RustHandle | null = openRustHandle(this, "cursor", "runtime.plan.cursor_tracker");
+
+  update(params: unknown): InvocationPlan | null {
+    const answer = this.ts.update(params);
+    const rs = this.rs;
+    if (!rs) return answer;
+    return rustCall("runtime", "runtime.plan.cursor_tracker", () => answer,
+      (core) => runtimeRust<InvocationPlan | null>(core, "plan.handle.cursor", [rs.id, params === undefined ? { $u: 1 } : params]));
+  }
+}
+
+export function createRuntimePlanEmitter(onPlan: ((plan: InvocationPlan) => void) | undefined): (plan: InvocationPlan | null) => void {
+  let captured: InvocationPlan | null = null;
+  const tsEmit = createRuntimePlanEmitterTs(onPlan ? (plan) => { captured = plan; } : undefined);
+  const owner = {};
+  const rs = openRustHandle(owner, "emit", "runtime.plan.emit");
+  return (plan) => {
+    captured = null;
+    tsEmit(plan);
+    const answer = captured as InvocationPlan | null;
+    const sent = !rs ? answer : rustCall("runtime", "runtime.plan.emit", () => answer,
+      (core) => runtimeRust<InvocationPlan | null>(core, "plan.handle.emit", [rs.id, Boolean(onPlan), plan]));
+    if (sent && onPlan) onPlan(sent);
+    void owner;
   };
 }

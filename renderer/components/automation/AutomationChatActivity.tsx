@@ -48,6 +48,7 @@ import {
   IconUsers,
 } from "@/components/Icon";
 import { OneRunComet, oneRunCometHostClass } from "@/components/one/OneRunComet";
+import { ScheduleSwitch } from "@/components/PendingPromisesStrip";
 import rail from "@/components/workspace/TaskSidePanel.module.css";
 import styles from "./AutomationChatActivity.module.css";
 
@@ -431,16 +432,20 @@ export function automationTabRunning(snapshot: AutomationChatActivitySnapshot | 
   return Boolean(snapshot?.automations.some((item) => item.running));
 }
 
-export function AutomationRailPanel({ snapshot, locale }: { snapshot: AutomationChatActivitySnapshot | null; locale: Locale }) {
+export function AutomationRailPanel({ snapshot, locale, showScheduleControls = false }: {
+  snapshot: AutomationChatActivitySnapshot | null; locale: Locale; showScheduleControls?: boolean;
+}) {
   const ko = locale === "ko";
   if (!snapshot) return <p className={rail.artifactEmpty}>{ko ? "불러오는 중" : "Loading"}</p>;
   if (snapshot.automations.length === 0) return <p className={rail.artifactEmpty}>{ko ? "이 대화에 걸린 자동화가 없습니다" : "No automations belong to this conversation"}</p>;
-  return <div className={styles.railList} data-automation-rail="true">
-    {snapshot.automations.map((item) => <AutomationRailItem key={item.id} item={item} locale={locale} />)}
+  return <div className={styles.railList} data-automation-rail="true" role={showScheduleControls ? "list" : undefined}>
+    {snapshot.automations.map((item) => <AutomationRailItem key={item.id} item={item} locale={locale} showScheduleControls={showScheduleControls} />)}
   </div>;
 }
 
-function AutomationRailItem({ item, locale }: { item: AutomationChatActivityAutomation; locale: Locale }) {
+function AutomationRailItem({ item, locale, showScheduleControls }: {
+  item: AutomationChatActivityAutomation; locale: Locale; showScheduleControls: boolean;
+}) {
   const ko = locale === "ko";
   const [runs, setRuns] = useState<AutomationRunDigest[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -474,21 +479,30 @@ function AutomationRailItem({ item, locale }: { item: AutomationChatActivityAuto
   if (item.liveRun && !merged.some((run) => run.runId === item.liveRun!.runId)) merged.unshift(item.liveRun);
   const schedule = humanizeScheduleLabel(item.scheduleHuman, locale);
   const next = item.enabled && item.nextRunAt ? new Date(item.nextRunAt).toLocaleString(ko ? "ko-KR" : "en-US", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, ...(item.timezone ? { timeZone: item.timezone } : {}) }) : null;
-  return <section className={`${rail.artifactSection} ${styles.railItem}`} data-automation-rail-item={item.id} data-running={item.running ? "true" : "false"}>
+  // Origin-bound automations are the same schedules the composer projected as pending promises.
+  const scheduleControl = showScheduleControls && item.link === "origin";
+  const scheduleState = item.enabled ? (ko ? "켜짐" : "Active") : (ko ? "일시 중지" : "Paused");
+  return <section className={`${rail.artifactSection} ${styles.railItem}`} data-automation-rail-item={item.id} data-running={item.running ? "true" : "false"}
+    role={showScheduleControls ? "listitem" : undefined}>
     <header className={`${styles.railHeader} ${oneRunCometHostClass}`}>
       <OneRunComet running={item.running} locale={locale} />
-      <strong>{item.name}</strong>
+      {scheduleControl ? <div className={styles.scheduleHeading}>
+        <div>
+          <strong>{item.name}</strong>
+          <span data-schedule-enabled={item.enabled}>{scheduleState}</span>
+        </div>
+        <ScheduleSwitch id={item.id} enabled={item.enabled} label={item.name} text locale={locale} />
+      </div> : <strong>{item.name}</strong>}
       <small>
         {schedule}
         {next ? ` · ${ko ? "다음" : "Next"} ${next}` : ""}
-        {" · "}
-        <span data-automation-state={item.running ? "running" : item.enabled ? "idle" : "off"}>{item.running ? (ko ? "실행 중" : "Running") : item.enabled ? (ko ? "대기" : "Waiting") : (ko ? "꺼짐" : "Off")}</span>
+        {(!scheduleControl || item.running) && <>{" · "}<span data-automation-state={item.running ? "running" : item.enabled ? "idle" : "off"}>{item.running ? (ko ? "실행 중" : "Running") : item.enabled ? (ko ? "대기" : "Waiting") : (ko ? "꺼짐" : "Off")}</span></>}
       </small>
     </header>
-    <ol className={styles.timeline} data-automation-timeline="true">
+    {(merged.length > 0 || !scheduleControl) && <ol className={styles.timeline} data-automation-timeline="true">
       {merged.map((run) => <AutomationRailRun key={run.runId} run={run} locale={locale} />)}
       {merged.length === 0 && <li className={rail.artifactEmpty}>{ko ? "아직 실행 기록이 없습니다" : "No runs yet"}</li>}
-    </ol>
+    </ol>}
     {cursor && <button type="button" className={styles.more} disabled={loading} onClick={() => void loadOlder()} data-automation-more="true">
       {loading ? (ko ? "불러오는 중" : "Loading") : (ko ? "이전 실행 더 보기" : "Older runs")}
     </button>}

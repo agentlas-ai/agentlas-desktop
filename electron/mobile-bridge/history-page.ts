@@ -3,6 +3,8 @@ import type { MobileBridgeChatHistoryPageDto } from "../../shared/mobile-bridge"
 import { listChatMessagesPage, listChatMessagesBeforeUiAnchor } from "../store/chats";
 import { listUiInstances } from "../harness/ui-instances";
 import { MOBILE_CARD_WINDOW, isMobileCardInstance, mergeMobileInlineUiTranscript } from "./finance-ui-transcript";
+import { rustCall } from "../rust-core/gate";
+import { serviceCall } from "./rust-service";
 import { projectMobileBridgeHistory, type MobileBridgeHistoryConsumption, type MobileBridgeHistoryOptions } from "./projector";
 import { mobileBridgeJsonBytes, MOBILE_BRIDGE_INLINE_UI_TEXT_BYTES, MOBILE_BRIDGE_SAFE_PAYLOAD_BYTES } from "./sanitize";
 
@@ -15,7 +17,9 @@ function chatBinding(chatId: string): string {
   return createHash("sha256").update(chatId).digest("hex");
 }
 
-function decodeCursor(chatId: string, cursor: string): HistoryCursor {
+type CursorResult = { ok: true; value: HistoryCursor } | { ok: false };
+
+function decodeCursorTs(chatId: string, cursor: string): CursorResult {
   try {
     if (!/^[A-Za-z0-9_-]{1,1024}$/.test(cursor)) throw new Error();
     const bytes = Buffer.from(cursor, "base64url");
@@ -30,11 +34,42 @@ function decodeCursor(chatId: string, cursor: string): HistoryCursor {
       || typeof value.createdAt !== "string" || value.createdAt.length < 1 || value.createdAt.length > 128
       || /[\u0000-\u001f\u007f]/.test(value.createdAt)
       || !Number.isFinite(Date.parse(value.createdAt))) throw new Error();
-    return value;
+    return { ok: true, value };
   } catch {
-    throw new TypeError("Invalid history cursor for this chat");
+    return { ok: false };
   }
 }
+
+/**
+ * Rust twin (bridge service `bridgeHistoryPage`): same cursor object, same refusal. Whether `createdAt` parses never depends on the zone, so no offset is sent.
+ * The crate reads `createdAt` the way V8's `Date.parse` does (strict ISO, `Mon DD YYYY`, RFC 2822, `toString()`, `M/D/YYYY`, and the numeric `2026-1-1` /
+ * `2026-12-09 10:00` continuation), so a Rust "invalid" is final: no TypeScript re-decision. The bridge test fuzzes the spellings against `Date.parse`.
+ */
+function decodeCursor(chatId: string, cursor: string): HistoryCursor {
+  const result = rustCall<CursorResult>("bridge", "historyCursorDecode", () => decodeCursorTs(chatId, cursor), (core) => {
+    const answer = serviceCall(core, "bridgeHistoryPage", { op: "decode", chatId, cursor });
+    return "r" in answer ? { ok: true, value: answer.r as HistoryCursor } : { ok: false };
+  }, { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  if (!result.ok) throw new TypeError("Invalid history cursor for this chat");
+  return result.value;
+}
+
+/** The cursor a page hands out for its oldest walked row, checked the way a cursor from the phone is (a malformed legacy value never escapes). */
+function nextCursorOf(chatId: string, oldest: { id: string; createdAt: string }): string {
+  const cursorTs = (): string | null => {
+    const cursor = Buffer.from(JSON.stringify({ version: 1, chat: chatBinding(chatId), id: oldest.id, createdAt: oldest.createdAt } satisfies HistoryCursor)).toString("base64url");
+    return decodeCursorTs(chatId, cursor).ok ? cursor : null;
+  };
+  const made = rustCall<string | null>("bridge", "historyCursorEncode", cursorTs, (core) => {
+    const answer = serviceCall(core, "bridgeHistoryPage", { op: "encode", chatId, id: oldest.id, createdAt: oldest.createdAt });
+    return "r" in answer ? answer.r as string : null;
+  });
+  if (made === null) throw new TypeError("Invalid history cursor for this chat");
+  return made;
+}
+
+/** Tests only: the cursor pair of a page. */
+export const historyCursorForTests = { decodeCursor, nextCursorOf, decodeCursorTs, chatBinding };
 
 /** A history page carries the typed rows (report notice, file links, hand-off and receipt cards); a polled snapshot keeps the plain rows. */
 const HISTORY_PAGE_OPTIONS: MobileBridgeHistoryOptions = {
@@ -96,13 +131,8 @@ export async function readMobileBridgeHistoryPage(
   }
   const hasOlder = page.hasOlder || floor !== undefined || consumption.consumed < inline.history.length;
   const oldest = consumption.oldest;
-  const nextCursor = hasOlder && oldest
-    ? Buffer.from(JSON.stringify({
-        version: 1, chat: chatBinding(chatId), id: oldest.id, createdAt: oldest.createdAt,
-      } satisfies HistoryCursor)).toString("base64url")
-    : null;
-  // Validate generated cursors too: malformed legacy metadata must never escape.
-  if (nextCursor) decodeCursor(chatId, nextCursor);
+  // Generated cursors are validated too: malformed legacy metadata must never escape (nextCursorOf).
+  const nextCursor = hasOlder && oldest ? nextCursorOf(chatId, oldest) : null;
   const result = { messages, hasOlder, nextCursor };
   if (mobileBridgeJsonBytes(result) > MOBILE_BRIDGE_HISTORY_PAGE_BYTES) {
     throw new RangeError("History page exceeds the mobile page budget");

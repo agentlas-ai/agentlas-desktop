@@ -23,6 +23,7 @@ export interface RustCore {
   memoryApproxTokens(text: string): number;
   memoryBlockKey(text: string): string;
   rankHybridLocal(inputJson: string): string;
+  rankHybridLocalPacked(metaJson: string, vectors: Float64Array): string;
   lexicalOverlap(query: string, document: string): number;
   recallV2(inputJson: string): string;
   hashingEmbed(text: string, dimensions?: number | null, profile?: "reference" | "server" | "desktop" | null): Float64Array;
@@ -33,6 +34,33 @@ export interface RustCore {
   bridgeTruncateUtf8(value: string, maxBytes: number): string;
   bridgeRepairUtf16(value: string): string;
   bridgeCall(name: string, argsJson: string): string;
+  // group bridge, service granularity (crates/agentlas-core-node/src/bridge.rs): one JSON request in, one JSON answer out ({"r": value} or {"e": "Name: message"})
+  bridgeHistoryPage(requestJson: string): string;
+  bridgePushPlan(requestJson: string): string;
+  bridgeGoalPush(requestJson: string): string;
+  bridgeLongOps(requestJson: string): string;
+  /** The authority request port, one replay step (agentlas-core desktop-bridge authority_wire.rs); see mobile-bridge/authority-rust.ts. */
+  bridgeAuthority(requestJson: string): string;
+  bridgeConnectors(requestJson: string): string;
+  bridgeServerFrame(requestJson: string): string;
+  bridgeWireTables(): string;
+  // group runtime (crates/agentlas-core-node/src/runtime.rs): one operation by name on a JSON array of arguments
+  runtimeCall(name: string, argsJson: string): string;
+  // group one (crates/agentlas-core-node/src/one.rs): one decision of electron/one/* (oneCall) or electron/long-run/* + shared/auto-goal (longrunCall) by harness name, on the JSON object of its named arguments
+  oneCall(name: string, argsJson: string): string;
+  longrunCall(name: string, argsJson: string): string;
+  // group memory (crates/agentlas-core-node/src/memory.rs): one JSON request in, one JSON answer out, all synchronous
+  memoryReadUnion(requestJson: string): string;
+  memoryOpenForWrite(requestJson: string): string;
+  memoryForgetCatchUp(requestJson: string): string;
+  memorySetStores(requestJson: string): string;
+  memoryStoreForRow(requestJson: string): string;
+  memoryCloseStores(requestJson: string): string;
+  memoryReadAgentOwnRows(requestJson: string): string;
+  memoryStoreSkips(requestJson: string): string;
+  memoryUnionFingerprint(requestJson: string): string;
+  memoryRevokeOne(requestJson: string, host: (call: string) => string): string;
+  memoryStoreDelete(requestJson: string, host: (call: string) => string): string;
 }
 
 export interface RustCoreStatus { available: boolean; path: string | null; reason: string | null; info: unknown }

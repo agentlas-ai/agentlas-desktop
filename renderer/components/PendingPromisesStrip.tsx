@@ -3,7 +3,7 @@
 // Pending promises of one conversation, from its durable objects only (schedules, owed answers, the Goal's wait); read on a store signal, never a timer.
 import { useEffect, useState } from "react";
 import { IconChat, IconClock, IconRefresh, IconSlash, IconTarget } from "@/components/Icon";
-import { useT } from "@/lib/i18n";
+import { tFor, useT } from "@/lib/i18n";
 import { ipc } from "@/lib/ipc";
 import { subscribeStoreChanges } from "@/lib/store-change-bus";
 import { receiptTimeWord } from "@shared/receipt-card";
@@ -35,21 +35,25 @@ export function usePendingPromises(chatId: string | null | undefined): PendingPr
   return state.chatId === chatId ? state.items : [];
 }
 
-function ScheduleSwitch({ id, enabled, label }: { id: string; enabled: boolean; label: string }) {
-  const { t } = useT();
+export function ScheduleSwitch({ id, enabled, label, text = false, locale }: {
+  id: string; enabled: boolean; label: string; text?: boolean; locale?: "ko" | "en";
+}) {
+  const { t, locale: defaultLocale } = useT();
   const [busy, setBusy] = useState(false);
-  const word = enabled ? t("pending.strip.pause") : t("pending.strip.resume");
+  const key = enabled ? "pending.strip.pause" : "pending.strip.resume";
+  const word = locale && locale !== defaultLocale ? tFor(locale, key) : t(key);
   return (
-    <button type="button" className={s.stripAction} disabled={busy} data-pending-schedule-switch={id} title={word} aria-label={label ? `${word}: ${label}` : word}
+    <button type="button" className={text ? undefined : s.stripAction} disabled={busy} data-pending-schedule-switch={id} title={word} aria-label={label ? `${word}: ${label}` : word}
       onClick={() => { const api = ipc(); if (!api?.automations?.toggle || busy) return; setBusy(true); void api.automations.toggle(id, !enabled).catch(() => undefined).finally(() => setBusy(false)); }}>
-      {enabled ? <IconSlash size={12} aria-hidden="true" /> : <IconRefresh size={12} aria-hidden="true" />}
+      {text ? word : enabled ? <IconSlash size={12} aria-hidden="true" /> : <IconRefresh size={12} aria-hidden="true" />}
     </button>
   );
 }
 
-export function PendingPromisesStrip({ chatId }: { chatId: string | null | undefined }) {
+export function PendingPromisesStrip({ chatId, includeSchedules = true }: { chatId: string | null | undefined; includeSchedules?: boolean }) {
   const { t, locale } = useT();
-  const items = usePendingPromises(chatId);
+  const promises = usePendingPromises(chatId);
+  const items = includeSchedules ? promises : promises.filter((item) => item.kind !== "schedule");
   if (items.length === 0) return null;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (

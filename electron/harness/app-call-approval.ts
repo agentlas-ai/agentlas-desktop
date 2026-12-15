@@ -1,4 +1,4 @@
-import { classifyHostOperation } from "../runtime/approval-rule";
+import { classifyHostOperation } from "../runtime/approval-rule-main";
 import { defaultRuntimeToolPermission, getRuntimeToolPermissionArbiter, toolApprovalRefusalText, type RuntimeToolPermissionAsk } from "../runtime/tool-approval";
 
 /*

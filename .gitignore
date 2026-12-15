@@ -359,5 +359,8 @@ scripts/local/
 .claude/
 .codex/
 
-# Rust addon staged by scripts/build-agentlas-core.cjs (built per platform on its own runner; never committed)
-/build-resources/native/agentlas-core/
+# Rust addon: only the reviewed runtime binaries (no Rust source) and their sha256 manifest are committed; afterPack rejects anything that differs.
+/build-resources/native/agentlas-core/*
+!/build-resources/native/agentlas-core/manifest.json
+!/build-resources/native/agentlas-core/mac-arm64/
+!/build-resources/native/agentlas-core/mac-x64/

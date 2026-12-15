@@ -138,7 +138,7 @@ export function bridgeToolName(connectorId: string, tool: string): string { retu
 /** The longest a runtime accepts for `mcp__<server>__<tool>` (the Anthropic and OpenAI function-name ceiling; the in-process loop slices at 128 but the CLIs stop at 64). */
 export const RUNTIME_TOOL_NAME_MAX = 64;
 /** A tool whose bridged name a runtime would refuse (characters outside `[A-Za-z0-9_-]` or too long) is left out, and only that tool (contract section 4). */
-export function bridgeNameFits(name: string): boolean {
+export function bridgeNameFitsTs(name: string): boolean {
   return /^[A-Za-z0-9_-]+$/.test(name) && `mcp__${SERVER_APPS_CONFIG_KEY}__${name}`.length <= RUNTIME_TOOL_NAME_MAX;
 }
 
@@ -147,7 +147,7 @@ export interface BridgeTool { name: string; connectorId: string; tool: string; a
  * The tools a turn gets from a stored list: apps the computer also has itself are left out whole (the computer's wins unless `serverFirst` names it, one line only), a tool whose name does not fit
  * is left out alone, order is fixed (connector id, then tool name: the same bytes every turn while `rev` does not change). No app gives no tools.
  */
-export function bridgeTools(state: ServerAppsState, computerHas: ReadonlySet<string>, serverFirst: ReadonlySet<string> = new Set()): BridgeTool[] {
+export function bridgeToolsTs(state: ServerAppsState, computerHas: ReadonlySet<string>, serverFirst: ReadonlySet<string> = new Set()): BridgeTool[] {
   const out: BridgeTool[] = [];
   const names = new Set<string>();
   for (const app of [...state.apps].sort((a, b) => (a.connectorId < b.connectorId ? -1 : a.connectorId > b.connectorId ? 1 : 0))) {
@@ -157,7 +157,7 @@ export function bridgeTools(state: ServerAppsState, computerHas: ReadonlySet<str
     if ((computerHas.has(app.connectorId) || (app.desktopId !== undefined && computerHas.has(app.desktopId))) && !serverFirst.has(app.connectorId)) continue;
     for (const tool of [...app.tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const name = bridgeToolName(app.connectorId, tool.name);
-      if (!bridgeNameFits(name) || names.has(name)) continue;
+      if (!bridgeNameFitsTs(name) || names.has(name)) continue;
       names.add(name);
       out.push({ name, connectorId: app.connectorId, tool: tool.name, appName: app.name, description: tool.description,
         inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: true }, readOnly: tool.readOnly, destructive: tool.destructive, ...(tool.costsMoney ? { costsMoney: true as const } : {}), ...(tool.costsMoneyHosts ? { costsMoneyHosts: tool.costsMoneyHosts } : {}) });
@@ -458,4 +458,17 @@ export function createServerApps(ports: ServerAppsPorts) {
 export type ServerApps = ReturnType<typeof createServerApps>;
 
 /** The first 32 hex of a digest, for a gate to name a list the way the contract names `rev`. */
-export const listDigest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+export const listDigestTs = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function bridgeNameFits(...args: Parameters<typeof bridgeNameFitsTs>): ReturnType<typeof bridgeNameFitsTs> {
+  return rustCall("one", "one.server-apps.bridgeNameFits", () => bridgeNameFitsTs(...args), (core) => oneRust<ReturnType<typeof bridgeNameFitsTs>>(core, "sa_fits", { name: args[0] }));
+}
+export function bridgeTools(...args: Parameters<typeof bridgeToolsTs>): ReturnType<typeof bridgeToolsTs> {
+  return rustCall("one", "one.server-apps.bridgeTools", () => bridgeToolsTs(...args), (core) => oneRust<ReturnType<typeof bridgeToolsTs>>(core, "sa_bridge", { state: args[0], computerHas: [...args[1]], serverFirst: args[2] === undefined ? [] : [...args[2]] }));
+}
+export function listDigest(...args: Parameters<typeof listDigestTs>): ReturnType<typeof listDigestTs> {
+  return rustCall("one", "one.server-apps.listDigest", () => listDigestTs(...args), (core) => oneRust<ReturnType<typeof listDigestTs>>(core, "sa_digest", { value: args[0] }));
+}

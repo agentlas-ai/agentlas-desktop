@@ -171,6 +171,9 @@ export interface NativeRecall {
 // that is in the root, and nothing is read from a store this read may not open. In memory only, capped; with the layout switch off nothing is ever put here (the root answers alone, byte for byte as before).
 const SUB_STORE_NATIVE_MAX = 4_000;
 const subStoreNatives = new Map<string, NativeRecall>();
+/** The wordings kept for rows of other stores, as plain text by id (revocations.ts hands them to the Rust revoke path, which answers `nativeTextsFor` itself). */
+export function subStoreNativeSnapshot(): Record<string, string> { const out: Record<string, string> = {}; for (const [id, kept] of subStoreNatives) out[id] = kept.text; return out; }
+export function subStoreNativeCount(): number { return subStoreNatives.size; }
 type ReadableStore = { prepare(sql: string): { all(...params: unknown[]): unknown[] } };
 
 export function rememberSubStoreNatives(ids: readonly string[], stores: readonly ReadableStore[]): void {

@@ -110,7 +110,14 @@ export type OneCopyKey = keyof typeof ONE_COPY["ko"];
  * prefer the requested locale, fall back to English, then to the raw key, and
  * interpolate `{var}` placeholders from `vars`.
  */
-export function oneText(locale: OneCopyLocale, key: OneCopyKey, vars?: Args): string {
+export function oneTextTs(locale: OneCopyLocale, key: OneCopyKey, vars?: Args): string {
   const template = ONE_COPY[locale][key] ?? ONE_COPY.en[key] ?? key;
   return interpolate(template, vars);
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function oneText(...args: Parameters<typeof oneTextTs>): ReturnType<typeof oneTextTs> {
+  return rustCall("one", "one.one-copy.oneText", () => oneTextTs(...args), (core) => oneRust<ReturnType<typeof oneTextTs>>(core, "copy_text", { locale: args[0], key: args[1], vars: args[2] }));
 }

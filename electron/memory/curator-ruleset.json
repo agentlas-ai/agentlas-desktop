@@ -1,7 +1,7 @@
 {
   "schemaVersion": "agentlas.curator-ruleset.v1",
-  "rulesetVersion": "1.17.0",
-  "updatedAt": "2026-11-17",
+  "rulesetVersion": "1.18.0",
+  "updatedAt": "2026-12-14",
   "description": "Single canonical rule data for every Memory Curator executor (Desktop curator.ts, OS one_workspace.py, later terminal vendor). Executors load values from here; hard-coding a judgment value in an executor is a defect. memory-curator.md stays the human companion text.",
   "patterns": {
     "_note": "flags are declared separately for portability — inline (?i) is illegal in JS RegExp and scoped (?i:) needs Python 3.11+",
@@ -407,7 +407,7 @@
         "remember",
         "memory.record"
       ],
-      "input": "{\"tickets\":[{action, targets?, why?, scope, kind, text, en?, source, quote?, permission?, boundary?{type, from, to}}]}",
+      "input": "{\"tickets\":[{action, targets?, why?, scope, kind, text, en?, source, quote?, permission?, boundary?{type, from, to}, until?, hold?}]}",
       "minTickets": 1,
       "maxTickets": 5,
       "module": {
@@ -738,7 +738,10 @@
         "target_unknown",
         "target_scope",
         "targets_mixed_kind",
-        "over_limit"
+        "over_limit",
+        "until_unreadable",
+        "until_past",
+        "until_not_for_boundary"
       ],
       "askOwner": [
         "conflict"
@@ -752,6 +755,34 @@
         "unrecognized_shape"
       ],
       "sameText": "an add whose English line equals a shown line of the same scope and stored kind is answered merged with that line's id; two equal adds in one call save once"
+    },
+    "hold": {
+      "readers": [
+        "server (agentlas companion-facts.mjs, companion-memory-hold.mjs)"
+      ],
+      "readerPending": "The desktop receiver and the engine receiver (agentlas_cloud/memory_curation_v2.py) do not read these two fields yet: they ignore them and keep the line as before (no expiry). A receiver that reads them must follow this section; the shared vectors that carry no `until` or `hold` are unchanged.",
+      "note": "A line may be true only for a while (\"I am in Osaka until Friday\"). The model proposes how long at the turn's end with two optional ticket fields; the host resolves and clamps them by rule. A ticket without either field has no expiry, exactly as before.",
+      "fields": {
+        "until": "the last moment the line is true: YYYY-MM-DD (the close of that local day), an ISO date-time (with an offset, or without one: read in the person's time zone), `today`, or +Nh / +Nd / +Nw (hours from now; days and weeks end at the close of that local day)",
+        "hold": "volatile | slow | stable: how long the line should last. volatile = a state of the person for about a day; slow = a fact with a stated end; stable = no end (the default)"
+      },
+      "rules": {
+        "resolve": "the host turns `until` into an absolute time in the person's time zone (IANA name, else the phone's UTC offset, else UTC); the model is never asked to compute a time",
+        "past": "an `until` that is not after the turn's time is refused: invalid until_past (the model may write the ticket again once)",
+        "unreadable": "an `until` that is not one of the forms above is refused: invalid until_unreadable",
+        "boundary": "a boundary is a gate and does not run out by a date: `until` with kind boundary is refused: invalid until_not_for_boundary",
+        "holdFromUntil": "`until` present: the hold becomes volatile when the model said volatile, else slow (a stated end wins over the word stable; fix hold_stable_with_until)",
+        "volatileAlone": "hold volatile without `until`: the line ends cards.volatile.lifeSeconds from now",
+        "slowAlone": "hold slow without `until` is ignored (fix hold_slow_needs_until): a slow fact needs its end",
+        "ignoredHolds": "stable alone is the default and stores nothing; attempt is not a hold of a card (fix hold_not_for_cards); any other word is fix hold_unknown",
+        "clamp": "a date past the hold's cap (volatile cards.volatile.maxSeconds, slow cards.slow.maxSeconds) is cut to the cap (fix until_clamped)",
+        "remove": "on a remove ticket both fields are ignored (fix until_ignored)",
+        "noClock": "a host that gives the receiver no clock cannot date a line: both fields are ignored (fix hold_no_clock)",
+        "expiry": "an expired line is no longer shown to the model, no longer listed, and is retired through the card's existing forget path (a tombstone, the computer told) without blanking the conversation; it does not come back"
+      },
+      "limitsSource": "agentlas AgentsAtlas/app/companion-volatility-policy.json `cards` (numbers live there, with their reasons)",
+      "answer": "an ok answer for a line with an end also carries `until` (UTC ISO) and `hold`: what the host decided",
+      "hostFacts": "now_ms (the turn's epoch ms), time_zone (IANA name), utc_offset_minutes: given to the receiver only to read `until`"
     },
     "stored": {
       "lineFields": [

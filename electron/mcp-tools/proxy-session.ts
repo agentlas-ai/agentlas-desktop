@@ -16,7 +16,7 @@ import { bindPreparedMcpProxyAsk, preparedMcpConsentResource, preparedMcpTargetT
 import { mcpToolSchemaDigest } from "./tool-schema";
 import { bindMainToolConsentResource } from "../runtime/tool-consent";
 import { defaultRuntimeToolPermission, getRuntimeToolPermissionArbiter, toolApprovalRefusalText, type RuntimeToolPermissionAsk } from "../runtime/tool-approval";
-import { approvalToolAnnotations, type ApprovalToolAnnotations } from "../runtime/approval-rule";
+import { approvalToolAnnotations, type ApprovalToolAnnotations } from "../runtime/approval-rule-main";
 import { beginMainMcpEffect } from "./effect-receipts";
 import { RUNTIME_MCP_SUPPORT } from "../../shared/runtime-mcp";
 import type { RuntimeKind } from "../../shared/types";

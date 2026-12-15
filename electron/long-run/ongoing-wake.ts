@@ -9,7 +9,7 @@ const MAX_CYCLE_MS = 24 * 60 * 60_000;
 /** A plan's time is descriptive until the same episode's checkpoint and live
  * Main effect receipt bind it to the current Goal. Invalid/stale data retains
  * the existing bounded observation cadence, never an earlier action grant. */
-export function ongoingCycleWakeAt(input: {
+export function ongoingCycleWakeAtTs(input: {
   now: number; runId: string; goalRevision: number; invocationRunId: string;
   plan: RuntimePlanSnapshot | null; checkpoint: LongRunTaskCheckpoint | null;
   effectBoundary: Pick<InvocationEffectBoundary, "invocationRunId" | "effects" | "snapshotDigest" | "receiptEventId"> | null;
@@ -47,4 +47,11 @@ export function ongoingCycleWakeAt(input: {
     || !Number.isFinite(wakeMs) || wakeMs < input.now + MIN_CYCLE_MS
     || wakeMs > input.now + MAX_CYCLE_MS || wake !== new Date(wakeMs).toISOString()) return fallback;
   return wake;
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
+export function ongoingCycleWakeAt(...args: Parameters<typeof ongoingCycleWakeAtTs>): ReturnType<typeof ongoingCycleWakeAtTs> {
+  return rustCall("one", "longrun.ongoing-wake.ongoingCycleWakeAt", () => ongoingCycleWakeAtTs(...args), (core) => longrunRust<ReturnType<typeof ongoingCycleWakeAtTs>>(core, "ongoing_wake", { ...args[0], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
 }

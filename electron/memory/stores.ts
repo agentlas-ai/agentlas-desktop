@@ -23,6 +23,8 @@ import { specialStoreAgentId } from "./special-store-agents";
 import { dropDerivedBesideStore } from "./forget-derived";
 import { projectPathKey } from "./project-index";
 import { recallReasonOfError } from "./recall-contract";
+import { rustCallExclusive, rustMode } from "../rust-core/gate";
+import { noteAgentIndexRebuilt, rootFileOf, rustCloseStores, rustReadAgentOwnRows, rustReadUnion, rustStoreSkips, rustUnionFingerprint } from "./rust-memory";
 
 export const LAYOUT_KEY = "memory_layout";
 export const SPLIT_LAYOUT = "split-1";
@@ -169,6 +171,7 @@ export function agentFolderIndex(root: string = agentHomeRoot(), refresh = false
     for (const id of ownerIds(folder)) if (!byId.has(id)) byId.set(id, folder);
   }
   agentIndex = { base: root, stamp, byId };
+  noteAgentIndexRebuilt(); // the Rust side keeps its own index: it rebuilds when this one did
   return byId;
 }
 
@@ -234,16 +237,17 @@ function dropHandle(key: string): void {
   try { handle.db.close(); } catch { /* 이미 닫힘 */ }
 }
 /** 열린 연결과 캐시를 전부 닫는다(시험·종료·소유자 전환). */
-export function closeAllStores(): void { for (const key of [...handles.keys()]) dropHandle(key); cachedRows = 0; }
+export function closeAllStores(): void { for (const key of [...handles.keys()]) dropHandle(key); cachedRows = 0; rustCloseStores({ all: true }); }
 /** 폴더 아래의 저장소 연결을 닫는다(에이전트 삭제·이동·교체 전, Windows 에서 열린 연결이 폴더 삭제를 막는다). 닫은 연결 수. */
 export function closeStoresUnder(folder: string): number {
   const base = path.resolve(folder) + path.sep;
   let closed = 0;
   for (const key of [...handles.keys()]) if (path.resolve(key).startsWith(base)) { dropHandle(key); closed += 1; }
+  rustCloseStores({ under: folder });
   return closed;
 }
 /** 저장소 파일 하나의 연결을 닫는다. */
-export function closeStoreHandle(file: string): boolean { if (!handles.has(file)) return false; dropHandle(file); return true; }
+export function closeStoreHandle(file: string): boolean { rustCloseStores({ file }); if (!handles.has(file)) return false; dropHandle(file); return true; }
 
 function hasTable(db: Database.Database, name: string): boolean {
   return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
@@ -722,6 +726,11 @@ export interface UnionRead { rows: Row[]; notes: string[]; unread: string[] }
  * 중복 id 는 먼저 본 쪽이 이긴다(뿌리 → 프로젝트 → 에이전트). 던지지 않는다.
  */
 export function readUnionRows(context: StoreContext, scope: ReadScope, query: ReadQuery): UnionRead {
+  // Opening a store catches it up with the forget ledger (a write), so this is a writer for the switch: Rust or TypeScript for the whole call, never both.
+  const rootFile = rustMode("memory") === "on" ? rootFileOf(context) : null;
+  return rustCallExclusive("memory", "memoryReadUnion", () => readUnionRowsTs(context, scope, query), () => rustReadUnion(context, rootFile as string, scope, query) as UnionRead, { eligible: rootFile !== null });
+}
+function readUnionRowsTs(context: StoreContext, scope: ReadScope, query: ReadQuery): UnionRead {
   const rows: Row[] = [];
   const notes: string[] = [];
   const unread: string[] = [];
@@ -760,6 +769,10 @@ export function mergeRows<T extends { id: string; created_at: string }>(base: re
  * 핸들을 새로 열면 data_version 이 달라질 수 있으나 그건 한 번의 불필요한 재계산일 뿐 잘못된 적중이 아니다.
  */
 export function unionFingerprint(context: StoreContext, scope: ReadScope): string {
+  const rootFile = rustMode("memory") === "on" ? rootFileOf(context) : null;
+  return rustCallExclusive("memory", "memoryUnionFingerprint", () => unionFingerprintTs(context, scope), () => rustUnionFingerprint(context, rootFile as string, scope), { eligible: rootFile !== null });
+}
+function unionFingerprintTs(context: StoreContext, scope: ReadScope): string {
   if (!readsUnion(context.rootDb)) return "";
   const parts: string[] = [];
   for (const ref of storesForContext(context, scope)) {
@@ -807,6 +820,10 @@ export function openSetFor(context: StoreContext, scope: ReadScope): OpenSet {
  * 잊기 따라잡기를 못 한 저장소의 숨길 id 는 빠진다. 던지지 않는다. 호출자는 뿌리 행을 앞에 두고 `mergeRows` 로 합친다(중복 id 는 뿌리가 이긴다).
  */
 export function readAgentOwnRows(context: StoreContext, agentId: string, limit: number): Row[] {
+  const rootFile = rustMode("memory") === "on" ? rootFileOf(context) : null;
+  return rustCallExclusive("memory", "memoryReadAgentOwnRows", () => readAgentOwnRowsTs(context, agentId, limit), () => rustReadAgentOwnRows(context, rootFile as string, agentId, limit) as Row[], { eligible: rootFile !== null });
+}
+function readAgentOwnRowsTs(context: StoreContext, agentId: string, limit: number): Row[] {
   try {
     if (!readsUnion(context.rootDb)) return [];
     const agent = storeAgentId(agentId);
@@ -833,6 +850,10 @@ export interface StoreSkip {
  * 저장소를 여는 것뿐이고 행을 읽지 않는다(열린 연결은 캐시를 같이 쓴다). 던지지 않는다.
  */
 export function storeSkips(context: StoreContext, scope: ReadScope): StoreSkip[] {
+  const rootFile = rustMode("memory") === "on" ? rootFileOf(context) : null;
+  return rustCallExclusive("memory", "memoryStoreSkips", () => storeSkipsTs(context, scope), () => rustStoreSkips(context, rootFile as string, scope) as StoreSkip[], { eligible: rootFile !== null });
+}
+function storeSkipsTs(context: StoreContext, scope: ReadScope): StoreSkip[] {
   const out: StoreSkip[] = [];
   try {
     if (!readsUnion(context.rootDb)) return out;

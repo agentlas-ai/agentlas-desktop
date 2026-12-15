@@ -249,6 +249,12 @@
 .taskContents button{border-color:transparent;background:var(--im-in);border-radius:999px;padding:8px 14px}
 .taskContents button:hover{background:var(--im-in-strong)}
 .taskContents header button{background:transparent;padding:6px 8px}
+.drawerTabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--im-hair)}
+.taskContents .drawerTabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:6px 10px;font-size:13px}
+.taskContents .drawerTabs button[aria-selected=true]{border-bottom-color:var(--accent);color:var(--ink);font-weight:650}
+.drawerTabPanel:not([hidden]){display:flex;flex-direction:column;gap:12px;min-width:0}
+.taskContents .scheduleTabPanel header{display:grid;justify-content:stretch;align-items:stretch}
+.taskContents .scheduleTabPanel header button{border:1px solid var(--paper-edge-strong);border-radius:6px;background:var(--paper);padding:5px 9px}
 .taskList{display:flex;flex-direction:column;gap:8px}
 .taskList button{flex-direction:column;align-items:flex-start;gap:4px;border-radius:16px;padding:10px 14px}
 .taskList button[data-selected=true]{outline:2px solid var(--personal-bubble);outline-offset:-2px}

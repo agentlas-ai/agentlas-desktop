@@ -1,3 +1,5 @@
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 import { askUser, type AskUserOutcome, type AskUserRequest } from "../confirm/ask-user";
 
 export const CODEX_MCP_ELICITATION_METHOD = "mcpServer/elicitation/request" as const;
@@ -273,7 +275,7 @@ function questionFor(message: string, field: Field, retry: boolean): AskUserRequ
  * appeared over Settings. The approval is a tool permission, not a question, so it is answered by
  * the permission arbiter exactly like Codex's bash approval.
  */
-export function codexMcpToolApprovalFrom(params: Record<string, unknown>): { serverName: string; toolName: string; persistSession: boolean; toolParams?: Record<string, unknown> } | null {
+export function codexMcpToolApprovalFromTs(params: Record<string, unknown>): { serverName: string; toolName: string; persistSession: boolean; toolParams?: Record<string, unknown> } | null {
   const meta = record(params._meta);
   if (!meta || meta.codex_approval_kind !== "mcp_tool_call") return null;
   if (params.mode !== "form") return null;
@@ -390,4 +392,9 @@ export async function answerCodexMcpElicitation(
 
   if (!context.isCurrent() || context.signal?.aborted) return finish(context, form.serverName, "cancel", "stale", 0);
   return finish(context, form.serverName, "accept", "answered", Object.keys(content).length, content);
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime elicit.rs). The TypeScript original above keeps the *Ts name. ----
+export function codexMcpToolApprovalFrom(...args: Parameters<typeof codexMcpToolApprovalFromTs>): ReturnType<typeof codexMcpToolApprovalFromTs> {
+  return rustCall("runtime", "runtime.elicit.mcp_tool", () => codexMcpToolApprovalFromTs(...args), (core) => runtimeRust(core, "elicit.mcp_tool", args));
 }

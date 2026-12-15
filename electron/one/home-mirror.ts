@@ -66,15 +66,15 @@ const SERVER_CARD_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const sha = (text: string): Buffer => createHash("sha256").update(text).digest();
 const chars = (text: string): number => Array.from(text).length;
 /** The server's fingerprint of a line's words (companion-one-mirror-ids.mjs `factFingerprint`): letters and digits only (NFKC, lower case), sha-256, first 32 hex; null when nothing is left. */
-export function factFingerprint(text: string): string | null {
+export function factFingerprintTs(text: string): string | null {
   const folded = String(text ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   return folded === "" ? null : sha(folded).toString("hex").slice(0, 32);
 }
 /** A local id in the shape the server takes (`^[A-Za-z0-9_.:-]{1,64}$`); an id that is not that shape becomes `x_<30 hex of its sha-256>` (deterministic, so the same id is the same on every run). */
-export function wireId(id: string): string { return ID_RE.test(id) ? id : `x_${sha(id).toString("hex").slice(0, 30)}`; }
+export function wireIdTs(id: string): string { return ID_RE.test(id) ? id : `x_${sha(id).toString("hex").slice(0, 30)}`; }
 
 /** The turns a `gone` item of the server names: `turnId` and `turnIds` (a closed id shape each, at most 32 in all; one that is not an id is not read - the server reads a list with a bad id as not read at all, so does this). */
-export function goneTurnsOf(item: Record<string, unknown>): string[] {
+export function goneTurnsOfTs(item: Record<string, unknown>): string[] {
   const out: string[] = [];
   if (typeof item.turnId === "string" && ID_RE.test(item.turnId)) out.push(item.turnId);
   if (Array.isArray(item.turnIds) && item.turnIds.every((t) => typeof t === "string" && ID_RE.test(t))) {
@@ -99,8 +99,8 @@ export interface PersonalRow {
 export interface WireRow { id: string; kind: ServerKind; text: string; en?: string; boundary?: { type: string; from?: string; to?: string }; claimType?: string; verification?: string; createdAt: string }
 export type RowRefusal = "too_long" | "empty";
 
-/** The table of kinds, words and limits. A line that cannot be written within the server's limits is not cut: it is returned as a closed refusal word and stays here. */
-export function wireRowOf(row: PersonalRow, nowIso: string): { ok: true; row: WireRow; fp: string } | { ok: false; why: RowRefusal } {
+/** The table of kinds, words and limits (contract section 2, design S 5.1). A line that cannot be written within the server's limits is not cut: it is returned as a closed refusal word and stays here. */
+export function wireRowOfTs(row: PersonalRow, nowIso: string): { ok: true; row: WireRow; fp: string } | { ok: false; why: RowRefusal } {
   const native = row.native?.trim() || null;
   const content = row.content.trim();
   let text = native ?? content; let en: string | undefined = native && native !== content ? content : undefined;
@@ -110,7 +110,7 @@ export function wireRowOf(row: PersonalRow, nowIso: string): { ok: true; row: Wi
     if (native && content && chars(content) <= MIRROR_LIMITS.rowText) { text = content; en = undefined; } else return { ok: false, why: "too_long" };
   }
   if (en !== undefined && chars(en) > MIRROR_LIMITS.rowEn) en = undefined;   // the server leaves a long English line out anyway; the card keeps its text
-  const fp = factFingerprint(text);
+  const fp = factFingerprintTs(text);
   if (fp === null) return { ok: false, why: "empty" };
   // kind: a boundary only with its structure (a line the model folded into a preference has no structure and goes as a preference); identity as identity; else the Personal column.
   const kind: ServerKind = row.boundary && row.ticketKind === "boundary" ? "boundary" : row.ticketKind === "identity" ? "identity" : row.kind;
@@ -118,7 +118,7 @@ export function wireRowOf(row: PersonalRow, nowIso: string): { ok: true; row: Wi
   const verification = row.certainty === "self_reported" ? "self_reported" : row.certainty === "unverified" || row.certainty === "run_verified" || row.originClass === "result" ? "unverified" : undefined;
   const made = Date.parse(row.createdAt);
   const out: WireRow = {
-    id: row.serverCard ? `${SERVER_FACT_PREFIX}${row.serverCard}` : wireId(row.id), kind, text,
+    id: row.serverCard ? `${SERVER_FACT_PREFIX}${row.serverCard}` : wireIdTs(row.id), kind, text,
     ...(en !== undefined ? { en } : {}), ...(kind === "boundary" && row.boundary ? { boundary: row.boundary } : {}),
     ...(claimType ? { claimType } : {}), ...(verification ? { verification } : {}),
     createdAt: Number.isFinite(made) ? new Date(made).toISOString() : nowIso,
@@ -138,7 +138,7 @@ export type CardRefusal = "bad_card" | "too_long_text";
  *  - `low` (the ordinary take of the mirror): `observed` / `unverified`. A server that does not know the grades (an older one) or a card made before they existed must not come down as "the person said it themselves"; a server that grades writes both fields on every card it makes.
  *  - `top` (the move's import, `home-move-real.ts`): `user` / `self_reported`. contracts/mirror-trust.md section 5: the first alignment is itself the owner's approval ("everything the server held until then comes down whatever its grade"), so it is NOT changed.
  */
-export function cardWriteOf(item: unknown, missing: "low" | "top" = "low"): { ok: true; write: CardWrite } | { ok: false; why: CardRefusal } {
+export function cardWriteOfTs(item: unknown, missing: "low" | "top" = "low"): { ok: true; write: CardWrite } | { ok: false; why: CardRefusal } {
   const raw = (item !== null && typeof item === "object" && !Array.isArray(item) ? item : null) as Record<string, unknown> | null;
   if (!raw || typeof raw.id !== "string" || !SERVER_CARD_ID_RE.test(raw.id) || typeof raw.text !== "string" || !raw.text.trim()) return { ok: false, why: "bad_card" };
   const kind = raw.kind;
@@ -154,7 +154,7 @@ export function cardWriteOf(item: unknown, missing: "low" | "top" = "low"): { ok
       serverId: raw.id, kind: kind === "fact" ? "fact" : "preference", ticketKind: kind === "identity" || kind === "boundary" ? kind : null,
       boundary: kind === "boundary" && raw.boundary !== undefined ? raw.boundary : null,
       // The person's words (`text`) are never dropped or replaced. An English line that fits this computer's 200 is what it recalls by (`content`, the words kept as `native`); a longer or absent one is left out and the words are the line (the translation worker fills the English later). A long English line never refuses a card.
-      content: en && chars(en) <= MIRROR_LIMITS.rowText ? en : text, native: en && chars(en) <= MIRROR_LIMITS.rowText && en !== text ? text : null, originClass: claim, certainty, wireText: text, fp: factFingerprint(text),
+      content: en && chars(en) <= MIRROR_LIMITS.rowText ? en : text, native: en && chars(en) <= MIRROR_LIMITS.rowText && en !== text ? text : null, originClass: claim, certainty, wireText: text, fp: factFingerprintTs(text),
       homeId: raw.origin === "home" && typeof raw.homeId === "string" ? raw.homeId : null,
       replaces: Array.isArray(raw.replaces) ? raw.replaces.filter((r): r is string => typeof r === "string" && r.length <= 128).slice(0, 8) : [],
     },
@@ -213,7 +213,7 @@ function parseState(raw: string | null): MirrorState {
   } catch { return emptyState(); }
 }
 const rowFp = (value: string): string => value.split("@")[0];
-const rowWire = (localId: string, value: string): string => { const i = value.indexOf("@"); return i < 0 ? wireId(localId) : `${SERVER_FACT_PREFIX}${value.slice(i + 1)}`; };
+const rowWire = (localId: string, value: string): string => { const i = value.indexOf("@"); return i < 0 ? wireIdTs(localId) : `${SERVER_FACT_PREFIX}${value.slice(i + 1)}`; };
 
 // ───────────────────────── ports ─────────────────────────
 export interface MirrorMessage { id: string; wire: string; turnId: string; n: number; role: "user" | "friend"; text: string; saidAt: string; at: string; skip?: "too_long" | "too_many_bubbles" | "bad_date";
@@ -311,7 +311,7 @@ const SELECTION_MAX = 100;     // the server's own per-list limit (contracts/mir
 const BIDI_AND_CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const plain = (v: unknown, max: number): string => String(v ?? "").replace(BIDI_AND_CONTROL, " ").slice(0, max);
 /** A selection in the shape the server takes, or null (a list too long, an id that is not an id, nothing selected, a key that is not one of the four). */
-export function cleanSelection(input: unknown): WaitingSelection | null {
+export function cleanSelectionTs(input: unknown): WaitingSelection | null {
   if (!isRecord(input)) return null;
   const out: WaitingSelection = {};
   for (const key of Object.keys(input)) {
@@ -324,7 +324,7 @@ export function cleanSelection(input: unknown): WaitingSelection | null {
   return out.facts || out.gone || out.turns || out.profile ? out : null;
 }
 /** What the server's list answers, cut to the closed shapes (a field that is not one of them is dropped; a text is cut to 200 characters and made plain). */
-export function waitingItemsOf(raw: unknown, textMax: number = LIST_TEXT_MAX): WaitingItem[] {
+export function waitingItemsOfTs(raw: unknown, textMax: number = LIST_TEXT_MAX): WaitingItem[] {
   const out: WaitingItem[] = [];
   if (!Array.isArray(raw)) return out;
   // audit D10 (web `b3371650`): `chars` = the whole length, `cut: true` ONLY when the list shows less than there is (an older server sends neither; the field is not there when the text is whole)
@@ -476,7 +476,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
         goneIds.add(raw.id); if (fp) goneFps.add(fp);
         // VD + TH+MT F2: the server forgot these turns (`turnId`, and `turnIds` for a line gathered from several turns, at most 32): the files this computer took with their bubbles go, and so do the WORDS it took from them
         // (`hope-server:<seq>` lines linked to their turn, server-turns.ts) - before anything else is applied. A turn this computer never took deletes nothing; another turn's words are never named.
-        const turns = goneTurnsOf(raw);
+        const turns = goneTurnsOfTs(raw);
         for (const t of turns) { try { ports.files?.forgetTurn(userId, t); } catch { /* a file that cannot be removed now is removed by the 90-day sweep */ } }
         if (turns.length && store.forgetServerTurns) {
           try { report.down.words = (report.down.words ?? 0) + store.forgetServerTurns(turns); }
@@ -526,7 +526,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
       const ackIds: string[] = [];
       let s = state(userId);
       for (const raw of items) {
-        const parsed = cardWriteOf(raw);
+        const parsed = cardWriteOfTs(raw);
         if (!parsed.ok) { report.down.rejected += 1; refusedCards += 1; refusedWhy = parsed.why; continue; }     // not acked: the server keeps it (closed word counted, never cut); audit D8: and counted in the state
         const w = parsed.write;
         if (goneIds.has(w.serverId) || (w.fp && goneFps.has(w.fp))) { ackIds.push(w.serverId); continue; }   // the stamp came first: the card is told "taken" so it stops being offered, and nothing is written
@@ -606,7 +606,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
       const refused = s.refused[row.id];
       // a `capacity` refusal is asked again once per run of the app, and when this run's own deletions may have made room; every other refusal word is final for that line
       if (refused && !(refused === "capacity" && (!capacityAsked || pending.gone.length > 0))) continue;
-      const built = wireRowOf(row, nowIso);
+      const built = wireRowOfTs(row, nowIso);
       if (!built.ok) { pending.refusedNow.push([row.id, built.why]); continue; }
       const value = row.serverCard ? `${built.fp}@${row.serverCard}` : built.fp;
       pending.rows.push({ local: row.id, wire: built.row, fp: value });
@@ -861,7 +861,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
     const out = await ownerCall("mirror/pull", { section: "waiting", limit: MIRROR_LIMITS.pull });
     if (!("ok" in out)) return { ok: false, code: out.code };
     if (!out.ok) return { ok: false, code: out.code ?? (out.unreachable ? "server_unreachable" : "failed") };
-    const items = waitingItemsOf(out.body?.items);
+    const items = waitingItemsOfTs(out.body?.items);
     const total = Number.isSafeInteger(Number(out.body?.total)) ? Number(out.body?.total) : items.length;
     waiting = Math.max(0, total);
     cutKeys = new Set(items.filter((i) => (i.t === "words" || i.t === "forget") && i.cut === true).map((i) => (i.t === "words" ? `turns:${i.turnId}` : `gone:${(i as { id: string }).id}`)));
@@ -877,7 +877,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
     const out = await ownerCall("mirror/pull", { section: "waiting", item: id, limit: 1 });
     if (!("ok" in out)) return { ok: false, code: out.code };
     if (!out.ok) return { ok: false, code: out.code ?? (out.unreachable ? "server_unreachable" : "failed") };
-    const found = waitingItemsOf(out.body?.items, FULL_TEXT_MAX).find((i) => (i.t === "words" ? i.turnId === id && list === "turns" : i.t === "forget" && i.id === id && list === "gone"));
+    const found = waitingItemsOfTs(out.body?.items, FULL_TEXT_MAX).find((i) => (i.t === "words" ? i.turnId === id && list === "turns" : i.t === "forget" && i.id === id && list === "gone"));
     if (!found) return { ok: false, code: "not_waiting" };
     readKeys.add(`${list}:${id}`);
     return { ok: true, textOnly: true, item: found };
@@ -911,7 +911,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
    */
   async function confirmWaiting(decision: WaitingDecision, selection: WaitingSelection): Promise<{ ok: true; done: { facts: number; gone: number; turns: number; profile: number; apart?: number; newer?: number }; reupload: number } | { ok: false; code: string }> {
     const userId = ports.userId();
-    let sel = cleanSelection(selection);
+    let sel = cleanSelectionTs(selection);
     if (!userId || !sel || (decision !== "accept" && decision !== "reject")) return { ok: false, code: "invalid_args" };
     // audit D10, Main's own rule: whatever the caller says, a cut item that was not read whole (or that is not alone) is not carried by an accept
     let apartHere = 0;
@@ -923,7 +923,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
         apartHere += ids.length - keep.length;
         if (keep.length) next[list] = keep; else delete next[list];
       }
-      sel = cleanSelection(next);
+      sel = cleanSelectionTs(next);
       if (!sel) return { ok: false, code: "read_one_by_one" };
     }
     const out = await ownerCall("mirror/confirm", { [decision]: sel });
@@ -943,7 +943,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
       let s = state(userId);
       const rows = { ...s.rows }; const refused = { ...s.refused }; const held = new Set(s.held);
       for (const row of store.liveRows()) {
-        const wire = row.serverCard ? `${SERVER_FACT_PREFIX}${row.serverCard}` : wireId(row.id);
+        const wire = row.serverCard ? `${SERVER_FACT_PREFIX}${row.serverCard}` : wireIdTs(row.id);
         if (!want.has(wire)) continue;
         delete rows[row.id]; delete refused[row.id]; held.delete(row.id); again += 1;
       }
@@ -974,3 +974,28 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
   };
 }
 export type HomeMirror = ReturnType<typeof createHomeMirror>;
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
+export function factFingerprint(...args: Parameters<typeof factFingerprintTs>): ReturnType<typeof factFingerprintTs> {
+  return rustCall("one", "one.home-mirror.factFingerprint", () => factFingerprintTs(...args), (core) => oneRust<ReturnType<typeof factFingerprintTs>>(core, "mir_fp", { text: args[0] }));
+}
+export function wireId(...args: Parameters<typeof wireIdTs>): ReturnType<typeof wireIdTs> {
+  return rustCall("one", "one.home-mirror.wireId", () => wireIdTs(...args), (core) => oneRust<ReturnType<typeof wireIdTs>>(core, "mir_wire_id", { id: args[0] }));
+}
+export function goneTurnsOf(...args: Parameters<typeof goneTurnsOfTs>): ReturnType<typeof goneTurnsOfTs> {
+  return rustCall("one", "one.home-mirror.goneTurnsOf", () => goneTurnsOfTs(...args), (core) => oneRust<ReturnType<typeof goneTurnsOfTs>>(core, "mir_gone_turns", { item: args[0] }));
+}
+export function wireRowOf(...args: Parameters<typeof wireRowOfTs>): ReturnType<typeof wireRowOfTs> {
+  return rustCall("one", "one.home-mirror.wireRowOf", () => wireRowOfTs(...args), (core) => oneRust<ReturnType<typeof wireRowOfTs>>(core, "mir_wire_row", { row: args[0], nowIso: args[1], $tz: localOffsetMinutesAt(Date.now()) }), { eligible: localZoneIsFixed() });
+}
+export function cardWriteOf(...args: Parameters<typeof cardWriteOfTs>): ReturnType<typeof cardWriteOfTs> {
+  return rustCall("one", "one.home-mirror.cardWriteOf", () => cardWriteOfTs(...args), (core) => oneRust<ReturnType<typeof cardWriteOfTs>>(core, "mir_card_write", { item: args[0], missing: args[1] ?? "low" }), { eligible: (args[1] === undefined || args[1] === "low" || args[1] === "top") });
+}
+export function cleanSelection(...args: Parameters<typeof cleanSelectionTs>): ReturnType<typeof cleanSelectionTs> {
+  return rustCall("one", "one.home-mirror.cleanSelection", () => cleanSelectionTs(...args), (core) => oneRust<ReturnType<typeof cleanSelectionTs>>(core, "mir_selection", { input: args[0] }));
+}
+export function waitingItemsOf(...args: Parameters<typeof waitingItemsOfTs>): ReturnType<typeof waitingItemsOfTs> {
+  return rustCall("one", "one.home-mirror.waitingItemsOf", () => waitingItemsOfTs(...args), (core) => oneRust<ReturnType<typeof waitingItemsOfTs>>(core, "mir_waiting", args[1] === undefined ? { raw: args[0] } : { raw: args[0], textMax: args[1] }));
+}

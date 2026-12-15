@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 /** A verified checkpoint may keep one native session across bounded episodes.
  * The owner is not a permission grant: the caller must revalidate the current
  * checkpoint and settled effect boundary before every successor dispatch. */
-export function goalContinuationSessionIdentity(input: {
+export function goalContinuationSessionIdentityTs(input: {
   chatId: string;
   goalId: string;
   goalRevision: number;
@@ -26,4 +26,11 @@ export function goalContinuationSessionIdentity(input: {
   const ownerId = `goal-continuation:${createHash("sha256").update(identity)
     .update(reusable ? "" : `\0${input.invocationRunId}`).digest("hex")}`;
   return { ownerId, fingerprintSeed: JSON.stringify({ identity, baseSeed: input.baseSeed }), reusable };
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { longrunRust } from "../rust-core/one-call";
+export function goalContinuationSessionIdentity(...args: Parameters<typeof goalContinuationSessionIdentityTs>): ReturnType<typeof goalContinuationSessionIdentityTs> {
+  return rustCall("one", "longrun.goal-session-owner.goalContinuationSessionIdentity", () => goalContinuationSessionIdentityTs(...args), (core) => longrunRust<ReturnType<typeof goalContinuationSessionIdentityTs>>(core, "session_identity", { ...args[0] }));
 }

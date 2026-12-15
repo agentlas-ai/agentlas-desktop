@@ -15,6 +15,8 @@ import { AGENT_LOCAL_STATE_FOLDER, AGENT_OWNER_FILE } from "../agents/home";
 import { isOneMemoryActor } from "../../shared/memory-actor-family";
 import { MEMORY_STORE_SCHEMA_SQL } from "./schema";
 import { specialStoreAgentId } from "./special-store-agents";
+import { rustCall, rustCallExclusive, rustMode } from "../rust-core/gate";
+import { rootFileOf, rustOpenForWrite, rustStoreForRow } from "./rust-memory";
 import {
   CORE_SCHEMA_VERSION,
   accountDir,
@@ -95,6 +97,11 @@ export type RouteStay = "layout_not_split" | "personal" | "legacy_shared" | "ses
  * `store` 가 뿌리(`kind==='personal'`)면 이 행은 뿌리에 쓴다. 아무것도 만들지 않는다.
  */
 export function storeForRow(context: RouteContext, row: RowShape, projectRefHint?: string | null): { store: StoreRef; stay: RouteStay | null } {
+  // Read only (it may stat an agent home): shadow-able.
+  return rustCall("memory", "memoryStoreForRow", () => storeForRowTs(context, row, projectRefHint),
+    () => rustStoreForRow(context, row as unknown as Record<string, unknown>, projectRefHint) as { store: StoreRef; stay: RouteStay | null });
+}
+function storeForRowTs(context: RouteContext, row: RowShape, projectRefHint?: string | null): { store: StoreRef; stay: RouteStay | null } {
   const root = rootStoreRef(context.memoryRoot, context.owner);
   // `split2`(K1: 아직 부르는 곳이 없다 — 쓰기 입구 store.ts 는 `split` 일 때만 이 함수를 부른다)는 split-1 과 같은 표에 작업 지식 저장소 하나가 더해진 것이다.
   if (context.layout !== "split" && context.layout !== "split2") return { store: root, stay: "layout_not_split" };
@@ -233,12 +240,24 @@ export interface WritableStore { db: Database.Database; ref: StoreRef }
  * 부르는 쪽은 뿌리에 쓰는 것으로 물러난다. 새 행은 잊기를 다 반영하지 못한 파일에 들어가지 않는다.
  */
 export function openStoreForWrite(ref: StoreRef, owner: string, rootDb: Database.Database, memoryRoot: string): { store: WritableStore | null; code: string | null } {
-  const made = ensureStore(ref, owner, memoryRoot);
-  if (made) return { store: null, code: made };
-  const { store, code } = openStore(ref, owner, rootDb, memoryRoot);
-  if (!store) return { store: null, code: code ?? "store_unreadable" };
-  if (store.withheld.size) return { store: null, code: "forget_catchup_withheld" };
-  if (store.notes.some(note => note === "degraded:schema_version" || note === "degraded:core_schema_version")) return { store: null, code: "store_schema_newer" };
+  // The first half (create the store, open it with the forget catch-up, refuse withheld forgets and a newer schema) writes, so it runs in Rust OR in TypeScript for
+  // this call, never both. The write connection the caller gets is always opened here, in TypeScript (a better-sqlite3 handle cannot come from Rust); the Rust half
+  // has already run the same idempotent slice DDL and K1 step on a connection it closed again.
+  const context = { memoryRoot, owner, rootDb };
+  const rootFile = rustMode("memory") === "on" ? rootFileOf(context) : null;
+  const refused = rustCallExclusive<string | null>("memory", "memoryOpenForWrite", () => {
+    const made = ensureStore(ref, owner, memoryRoot);
+    if (made) return made;
+    const { store, code } = openStore(ref, owner, rootDb, memoryRoot);
+    if (!store) return code ?? "store_unreadable";
+    if (store.withheld.size) return "forget_catchup_withheld";
+    if (store.notes.some(note => note === "degraded:schema_version" || note === "degraded:core_schema_version")) return "store_schema_newer";
+    return null;
+  }, () => {
+    const answer = rustOpenForWrite(context, rootFile as string, ref, `${process.pid}-${randomBytes(4).toString("hex")}`);
+    return answer.ok ? null : answer.code ?? "store_unreadable";
+  }, { eligible: rootFile !== null });
+  if (refused) return { store: null, code: refused };
   try {
     const db = new Database(ref.path, { fileMustExist: true, timeout: 500 });
     try {

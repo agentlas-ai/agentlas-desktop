@@ -15,6 +15,8 @@ import { onJsonLines } from "./json-lines";
 import { NativeTransportDiagnostics, NativeProtocolDiagnostics, nativeRequestMethod, nativeSpawnErrorCode, type NativeTransportSnapshot, type NativeProtocolCounters, type NativeFailureEvidence } from "./native-runtime-diagnostics";
 import { types } from "node:util";
 import { StringDecoder } from "node:string_decoder";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 export { createNativeRuntimeDiagnostic, NativeProtocolDiagnostics, NativeTransportDiagnostics, nativeProcessErrorCode } from "./native-runtime-diagnostics";
 
 const acpFailures=new WeakMap<object,NativeFailureEvidence>();
@@ -274,7 +276,7 @@ function envVarMethodNames(method: Record<string, any>): string[] {
  * -32000 "Authentication required" with no browser), and a signed-out one gets the typed auth failure.
  * Never invent or ask for credentials.
  */
-export function chooseAuthMethod(
+function chooseAuthMethodTs(
   methods: Array<Record<string, any>>,
   env: NodeJS.ProcessEnv,
 ): Record<string, any> | undefined {
@@ -305,7 +307,7 @@ export function isAcpAuthRequired(error: unknown): boolean {
  * neither, gemini/cursor use one of the two). Parsing only — which mode a run
  * should pick is policy and lives in acp.ts.
  */
-export function modeOptionsFromNewSession(response: any): Array<{ id: string; name: string; description?: string; current?: boolean }> {
+function modeOptionsFromNewSessionTs(response: any): Array<{ id: string; name: string; description?: string; current?: boolean }> {
   const rows: Array<{ id: string; name: string; description?: string; current?: boolean }> = [];
   const seen = new Set<string>();
   const push = (id: unknown, name: unknown, description: unknown, current: boolean) => {
@@ -350,7 +352,7 @@ export interface AcpMcpTranslation {
  * and gates http/sse behind `agentCapabilities.mcpCapabilities`. stdio needs no
  * capability flag — it is the protocol's baseline transport.
  */
-export function acpMcpServersFromConfig(
+function acpMcpServersFromConfigTs(
   config: unknown,
   capabilities?: AcpMcpCapabilities | null,
 ): AcpMcpTranslation {
@@ -429,7 +431,7 @@ export interface AcpModelConfigOption {
  * semantic category match. An acknowledgement is located by the exact config
  * id originally selected: agents need not repeat category or option order.
  */
-export function modelConfigOptionFromSession(response: any, expectedConfigId?: string): AcpModelConfigOption | null {
+function modelConfigOptionFromSessionTs(response: any, expectedConfigId?: string): AcpModelConfigOption | null {
   const options: any[] = Array.isArray(response?.configOptions) ? response.configOptions : [];
   const picked = expectedConfigId !== undefined
     ? options.find((option) => option && option.id === expectedConfigId)
@@ -457,7 +459,7 @@ export interface AcpLegacyModelSelection {
   modelIds: string[];
 }
 
-export function legacyModelSelectionFromSession(response: any): AcpLegacyModelSelection | null {
+function legacyModelSelectionFromSessionTs(response: any): AcpLegacyModelSelection | null {
   const models = response?.models;
   if (!models || !Array.isArray(models.availableModels)) return null;
   const modelIds: string[] = [...new Set<string>(models.availableModels
@@ -473,7 +475,7 @@ export function legacyModelSelectionFromSession(response: any): AcpLegacyModelSe
 }
 
 /** Model options from a session/new response — configOptions[category=model] first, vendor models[] second. */
-export function modelOptionsFromNewSession(response: any): Array<{ id: string; name: string; description?: string; current?: boolean }> {
+function modelOptionsFromNewSessionTs(response: any): Array<{ id: string; name: string; description?: string; current?: boolean }> {
   const rows: Array<{ id: string; name: string; description?: string; current?: boolean }> = [];
   const seen = new Set<string>();
   const push = (id: unknown, name: unknown, description: unknown, current: boolean) => {
@@ -494,4 +496,24 @@ export function modelOptionsFromNewSession(response: any): Array<{ id: string; n
     for (const choice of vendor.availableModels) if (choice) push(choice.modelId ?? choice.id, choice.name, choice.description, (choice.modelId ?? choice.id) === vendor.currentModelId);
   }
   return rows;
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+export function chooseAuthMethod(...args: Parameters<typeof chooseAuthMethodTs>): ReturnType<typeof chooseAuthMethodTs> {
+  return rustCall("runtime", "runtime.acp.auth", () => chooseAuthMethodTs(...args), (core) => runtimeRust(core, "acp.auth", args));
+}
+export function modeOptionsFromNewSession(...args: Parameters<typeof modeOptionsFromNewSessionTs>): ReturnType<typeof modeOptionsFromNewSessionTs> {
+  return rustCall("runtime", "runtime.acp.modes", () => modeOptionsFromNewSessionTs(...args), (core) => runtimeRust(core, "acp.modes", args));
+}
+export function acpMcpServersFromConfig(...args: Parameters<typeof acpMcpServersFromConfigTs>): ReturnType<typeof acpMcpServersFromConfigTs> {
+  return rustCall("runtime", "runtime.acp.mcp", () => acpMcpServersFromConfigTs(...args), (core) => runtimeRust(core, "acp.mcp", args));
+}
+export function modelConfigOptionFromSession(...args: Parameters<typeof modelConfigOptionFromSessionTs>): ReturnType<typeof modelConfigOptionFromSessionTs> {
+  return rustCall("runtime", "runtime.acp.model_config", () => modelConfigOptionFromSessionTs(...args), (core) => runtimeRust(core, "acp.model_config", args));
+}
+export function legacyModelSelectionFromSession(...args: Parameters<typeof legacyModelSelectionFromSessionTs>): ReturnType<typeof legacyModelSelectionFromSessionTs> {
+  return rustCall("runtime", "runtime.acp.legacy_model", () => legacyModelSelectionFromSessionTs(...args), (core) => runtimeRust(core, "acp.legacy_model", args));
+}
+export function modelOptionsFromNewSession(...args: Parameters<typeof modelOptionsFromNewSessionTs>): ReturnType<typeof modelOptionsFromNewSessionTs> {
+  return rustCall("runtime", "runtime.acp.models", () => modelOptionsFromNewSessionTs(...args), (core) => runtimeRust(core, "acp.models", args));
 }

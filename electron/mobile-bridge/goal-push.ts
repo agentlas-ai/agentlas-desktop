@@ -19,6 +19,8 @@ import { getDb } from "../store/db";
 import { getLongRunByGoalId, goalOwnerAnswerHold, longRunOwnerHold, pendingBlockedGoalRetry } from "../store/long-runs";
 import { latestGoalWaitSubscription } from "../long-run/wait-subscriptions";
 import type { MobilePushNotice } from "./push";
+import { rustCall } from "../rust-core/gate";
+import { NAMES_ITS_OFFSET, localTimeHasNoDst, serviceValue, utcOffsetMinutes } from "./rust-service";
 
 /** A follow-up the host starts within this time is the same working session; later than that the Goal is resting and the owner is told. */
 export const GOAL_PUSH_NEXT_RUN_WITHIN_MS = 120_000;
@@ -30,9 +32,46 @@ const MAX_HELD_GOALS = 64;
 /** `continuing` carries `scheduled`: true when the ledger shows the next run (a follow-up or wait due within the window), false when it only has not shown a stop yet. */
 export type GoalPushVerdict = { state: "continuing"; scheduled: boolean } | { state: "dropped" } | { state: "stopped"; ownerAnswer: boolean; failed: boolean };
 
-/** What the Goal's ledger says about the next run, read at the moment of the question. */
-export function goalPushVerdict(goalId: string, now = Date.now()): GoalPushVerdict {
+/** What the Goal's ledger holds at the moment of the question, read in the order and with the short cuts of the decision below (nothing is read past the fact that settles it). */
+export interface GoalLedgerFacts {
+  run?: { status: string };
+  ownerAnswerHold?: boolean;
+  ownerHold?: boolean;
+  retry?: { nextAt: string };
+  wait?: { state: string; nextCheckAt: string | null };
+}
+
+export function readGoalLedgerFacts(goalId: string): GoalLedgerFacts {
+  const facts: GoalLedgerFacts = {};
   const run = getLongRunByGoalId(goalId);
+  if (!run) return facts;
+  facts.run = { status: run.status };
+  if (run.status === "cancelled" || run.status === "cancelling" || run.status === "completed" || run.status === "failed") return facts;
+  facts.ownerAnswerHold = Boolean(goalOwnerAnswerHold(run.id));
+  if (facts.ownerAnswerHold || run.status === "waiting_user") return facts;
+  facts.ownerHold = Boolean(longRunOwnerHold(run.id));
+  if (facts.ownerHold) return facts;
+  const retry = pendingBlockedGoalRetry(run.id);
+  if (retry) facts.retry = { nextAt: retry.nextAt };
+  const wait = latestGoalWaitSubscription(goalId);
+  if (wait && (wait.state === "pending" || wait.state === "claimed")) facts.wait = { state: wait.state, nextCheckAt: wait.nextCheckAt ?? null };
+  return facts;
+}
+
+/** What the Goal's ledger says about the next run, read at the moment of the question. Rust twin: bridge service `bridgeGoalPush`, ONE call per verdict (the ledger is read once, here). */
+export function goalPushVerdict(goalId: string, now = Date.now()): GoalPushVerdict {
+  return goalPushVerdictOfFacts(readGoalLedgerFacts(goalId), now);
+}
+
+export function goalPushVerdictOfFacts(facts: GoalLedgerFacts, now: number): GoalPushVerdict {
+  return rustCall<GoalPushVerdict>("bridge", "goalPushVerdict", () => goalPushVerdictOfFactsTs(facts, now),
+    (core) => serviceValue<GoalPushVerdict>(core, "bridgeGoalPush", { op: "verdict", facts, now, offsetMinutes: utcOffsetMinutes(now) }),
+    // A time text without its own offset is read in local time; the crate has one fixed offset, so such a text on a daylight-saving machine stays TypeScript.
+    { eligible: Number.isFinite(now) && ((!facts.retry || NAMES_ITS_OFFSET.test(facts.retry.nextAt)) && (!facts.wait?.nextCheckAt || NAMES_ITS_OFFSET.test(facts.wait.nextCheckAt)) || localTimeHasNoDst(now)), equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+}
+
+function goalPushVerdictOfFactsTs(facts: GoalLedgerFacts, now: number): GoalPushVerdict {
+  const run = facts.run;
   // The Goal went with its conversation: nothing to tell about.
   if (!run) return { state: "dropped" };
   // Stopped or deleted by the owner (closeGoal "cancelled"): the owner is looking at it.
@@ -40,13 +79,12 @@ export function goalPushVerdict(goalId: string, now = Date.now()): GoalPushVerdi
   if (run.status === "completed") return { state: "stopped", ownerAnswer: false, failed: false };
   if (run.status === "failed") return { state: "stopped", ownerAnswer: false, failed: true };
   // Held for the owner's answer (a decision card): the push says it is a question.
-  if (goalOwnerAnswerHold(run.id) || run.status === "waiting_user") return { state: "stopped", ownerAnswer: true, failed: false };
-  if (longRunOwnerHold(run.id)) return { state: "stopped", ownerAnswer: false, failed: false };
+  if (facts.ownerAnswerHold || run.status === "waiting_user") return { state: "stopped", ownerAnswer: true, failed: false };
+  if (facts.ownerHold) return { state: "stopped", ownerAnswer: false, failed: false };
   // Where the host would start the next run, if it will: its own follow-up, or the registered wait.
   const times: Array<number | null> = [];
-  const retry = pendingBlockedGoalRetry(run.id);
-  if (retry) times.push(Date.parse(retry.nextAt));
-  const wait = latestGoalWaitSubscription(goalId);
+  if (facts.retry) times.push(Date.parse(facts.retry.nextAt));
+  const wait = facts.wait;
   if (wait && (wait.state === "pending" || wait.state === "claimed")) times.push(wait.nextCheckAt ? Date.parse(wait.nextCheckAt) : null);
   if (times.length > 0) {
     // A wait with no time (a condition) rests until it holds: the owner is told. An unreadable time is treated the same way.
@@ -71,6 +109,15 @@ export function goalPushVerdict(goalId: string, now = Date.now()): GoalPushVerdi
  * One conversation, which has its own path, and not a room the personal agent supervises), and that carries a Goal's binding.
  */
 export function goalHeldFinal(
+  event: { kind?: string; agentId?: string | null; durableMessageId?: string | null; goalResult?: { goalId?: string | null } | null },
+  chat: { personalOne: boolean; pushable: boolean },
+): string | null {
+  return rustCall<string | null>("bridge", "goalHeldFinal", () => goalHeldFinalTs(event, chat), (core) => serviceValue<string | null>(core, "bridgeGoalPush", {
+    op: "held", chat, event: { kind: event.kind, agentId: event.agentId ?? null, durableMessageId: event.durableMessageId ?? null, goalResult: event.goalResult ? { goalId: event.goalResult.goalId ?? null } : null },
+  }), { sample: { always: 64, every: 16 } });
+}
+
+function goalHeldFinalTs(
   event: { kind?: string; agentId?: string | null; durableMessageId?: string | null; goalResult?: { goalId?: string | null } | null },
   chat: { personalOne: boolean; pushable: boolean },
 ): string | null {

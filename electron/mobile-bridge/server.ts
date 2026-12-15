@@ -35,6 +35,7 @@ import {
   type MobileBridgeRequestReplayStore,
 } from "./replay";
 import { mobileBridgeJsonBytes } from "./sanitize";
+import { parseRequestFrame } from "./rust-service";
 import { mobileBridgeMailReplayMayRerun } from "./mail-replay-policy";
 import { mobileBridgeIsOwnerMessage, mobileBridgeOrphanMayRerun, mobileBridgeTransientReplayMayRerun } from "./orphan-rerun-policy";
 import { isTransientSendRefusalCode, sendRefusalCode, isStoreBusyRefusedBeforeDispatch, transientSendBackoffMs } from "../../shared/transient-send-refusal";
@@ -1069,7 +1070,7 @@ export class AgentlasMobileBridgeServer {
       return;
     }
     if (this.onePhoneOwners.get(state)?.respond(state.context, decoded)) return;
-    const parsed = parseMobileBridgeRequest(decoded);
+    const parsed = parseRequestFrame(decoded, bytes);
     if (!parsed.ok) {
       this.send(state, parsed.error);
       return;

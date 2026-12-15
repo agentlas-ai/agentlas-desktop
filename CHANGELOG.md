@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.34 — 2026-12-15
+
+- On macOS (Apple silicon and Intel), a native Rust core now answers mobile bridge requests, runtime decisions and personal-agent work.
+- Work adds new slash commands and dialogs to resume a session, manage plugins and check usage.
+- The composer has a model menu, and a live browser card shows a browser task while it runs.
+- Approval records and screen activity are visible in the conversation, and the sidebar shows projects as a single list.
+- Connectors can hold more than one Google account, and Gmail asks for data-use consent before sign-in. Schedules moved into the automation view on the right.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.33 — 2026-12-14
 
 - Dashboard reasoning controls use the available width so their labels can wrap, and usage rows show the remaining percentage and reset time together.

@@ -32,6 +32,8 @@ import { RETAINED_CONTEXT_BLOCKS, retainContextOriginal } from "./context-origin
 import { looksSecret } from "../../shared/secret-patterns";
 import { innermostTypedCode, isTypedCode } from "../../shared/turn-settlement";
 import { currentAccountedRun } from "../long-run/accounting-context";
+import { rustCall, rustFunctionMode } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 export const MODEL_CALL_LEDGER_SCHEMA = "agentlas.model-call-ledger.v1";
 export const MODEL_CALL_LEDGER_EVENT_KIND = "model_call_ledger";
@@ -83,12 +85,18 @@ export function digestBlock(text: string | null | undefined, withDigest = true):
   return { ...(withDigest && text ? { digest: createHash("sha256").update(text).digest("hex").slice(0, 16) } : {}),
     bytes: Buffer.byteLength(text, "utf8") };
 }
+/** Where a retained original goes: the content-addressed store; a test may take its place (the equivalence harness reads what would be kept). */
+let retainHook: ((digest: string, text: string | null | undefined) => void) | null = null;
+export function setLedgerRetainHookForTests(hook: typeof retainHook): void { retainHook = hook; }
+function retainOriginal(digest: string, text: string | null | undefined): void {
+  if (retainHook) retainHook(digest, text); else retainContextOriginal(digest, text);
+}
 function digestsOf(entries: Partial<Record<BlockName, string | null | undefined>>): PayloadLedger["blockDigests"] {
   const out: NonNullable<PayloadLedger["blockDigests"]> = {};
   for (const [name, text] of Object.entries(entries) as Array<[BlockName, string | null | undefined]>) {
     const value = digestBlock(text, name !== "ownerText");
     if (value) out[name] = value;
-    if (value?.digest && RETAINED_CONTEXT_BLOCKS.includes(name)) retainContextOriginal(value.digest, text);
+    if (value?.digest && RETAINED_CONTEXT_BLOCKS.includes(name)) retainOriginal(value.digest, text);
   }
   return out;
 }
@@ -135,7 +143,7 @@ export function modelCallRunIdentity(scope: ModelCallScope | undefined, requestC
 }
 
 /** Task-force phase names (observeTaskForceModelCall) to ledger roles. */
-export function roleForTaskForcePhase(phase: string): ModelCallRole {
+export function roleForTaskForcePhaseTs(phase: string): ModelCallRole {
   if (/plan/.test(phase) && !/synthes/.test(phase)) return "planner";
   if (/synthes/.test(phase)) return "synthesis";
   if (/worker|escalation/.test(phase)) return "worker";
@@ -159,7 +167,7 @@ function emptyBlocks(): Record<BlockName, number | null> {
   return { instructions: null, tools: null, history: null, hostContext: null, attachments: null, ownerText: null, toolExchanges: null, framing: null };
 }
 
-export function blockSum(blocks: Record<BlockName, number | null>): number {
+export function blockSumTs(blocks: Record<BlockName, number | null>): number {
   return BLOCK_NAMES.reduce((sum, name) => sum + (blocks[name] ?? 0), 0);
 }
 
@@ -184,7 +192,7 @@ export interface ReportedPayload {
   userSideText?: string | null;
 }
 
-export function ledgerFromReport(report: ReportedPayload): PayloadLedger {
+export function ledgerFromReportTs(report: ReportedPayload): PayloadLedger {
   const blocks = emptyBlocks();
   if (report.instructions != null) blocks.instructions = tokens(report.instructions);
   if (report.tools != null) blocks.tools = tokens(report.tools.text);
@@ -198,7 +206,7 @@ export function ledgerFromReport(report: ReportedPayload): PayloadLedger {
   const whole = report.wholeText != null ? tokens(report.wholeText) : null;
   // Residual framing (wrappers, headings, JSON punctuation) only when the adapter gave us the whole text to compare to.
   if (whole !== null) {
-    const known = blockSum({ ...blocks, framing: null }) - (blocks.attachments ?? 0);
+    const known = blockSumTs({ ...blocks, framing: null }) - (blocks.attachments ?? 0);
     blocks.framing = Math.max(0, whole - known);
   }
   return {
@@ -212,7 +220,7 @@ export function ledgerFromReport(report: ReportedPayload): PayloadLedger {
 }
 
 /** Analyse the JSON body a stateless host loop (serving, BYOK, local) is about to POST. */
-export function ledgerFromApiBody(body: unknown, hints: {
+export function ledgerFromApiBodyTs(body: unknown, hints: {
   /** RunnerRequest.ledgerHints: sizes of the host context / owner text before placement folded them in. */
   ledgerHints?: RunnerRequest["ledgerHints"]; imageCount?: number; mode?: ModelCallMode;
 }): PayloadLedger {
@@ -323,7 +331,7 @@ export function ledgerFromApiBody(body: unknown, hints: {
  * then the residual of the sent text after history, host context and owner text, so it includes the adapter's own
  * wrapper and section headings.
  */
-export function ledgerFromCliSent(input: {
+export function ledgerFromCliSentTs(input: {
   mode: ModelCallMode; sentText: string; req: RunnerRequest;
   systemText?: string | null; instructionsInSentText?: boolean; historyInSentText?: boolean;
   hostContextText?: string; placement?: string;
@@ -365,7 +373,7 @@ export function ledgerFromCliSent(input: {
 }
 
 /** Pre-adapter view of a request. A fallback only: wrappers added by the adapter are not in it. */
-export function ledgerFromRequest(req: RunnerRequest): PayloadLedger {
+export function ledgerFromRequestTs(req: RunnerRequest): PayloadLedger {
   const blocks = emptyBlocks();
   blocks.instructions = tokens(req.systemPrompt);
   blocks.history = tokens(req.history.map((row) => row.text).join("\n"));
@@ -497,7 +505,7 @@ const sanitizeCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
 /** Provider wire dialect of a runtime identity (label only; the ledger stores already-logical counts). */
-export function usageDialectOf(identity: ModelCallIdentity): UsageDialect {
+export function usageDialectOfTs(identity: ModelCallIdentity): UsageDialect {
   const kind = identity.kind; const backend = String(identity.backend ?? "").toLowerCase();
   if (kind === "claude-code" || backend === "anthropic") return "anthropic";
   if (backend === "google" || backend === "gemini" || kind === "antigravity") return "gemini";
@@ -509,7 +517,7 @@ export function usageDialectOf(identity: ModelCallIdentity): UsageDialect {
 
 /** G16: run the one normalizer over the attempt's usage. Anthropic parts (raw input + read + creation) are re-summed
  * and cross-checked against the logical total the adapter reported; other shapes are validated as logical counts. */
-export function usageNormalizationFields(identity: ModelCallIdentity, usage: AttemptRecord["usage"], detail: AttemptRecord["detail"]): Record<string, unknown> {
+export function usageNormalizationFieldsTs(identity: ModelCallIdentity, usage: AttemptRecord["usage"], detail: AttemptRecord["detail"]): Record<string, unknown> {
   if (!usage) return {};
   const dialect = usageDialectOf(identity);
   const rawParts = detail && sanitizeCount(detail.rawInputTokens) !== undefined && sanitizeCount(detail.cacheCreationInputTokens) !== undefined
@@ -779,4 +787,42 @@ function emit(collector: Collector, input: {
       }),
     });
   });
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime ledger.rs). The TypeScript originals above keep the *Ts names. ----
+// The Rust builders also return the originals `digestsOf` keeps; only the call that answers from Rust (mode "on") keeps them, so a shadow run
+// (which answers from the TypeScript call that already kept them) never keeps one twice.
+interface RustLedger { ledger: PayloadLedger; retain: Array<[string, string]> }
+function ledgerFromRust(core: Parameters<Parameters<typeof rustCall>[3]>[0], fn: string, name: string, args: unknown[]): PayloadLedger {
+  const answer = runtimeRust<RustLedger>(core, name, args);
+  if (rustFunctionMode("runtime", fn) === "on") for (const [digest, text] of answer.retain) retainOriginal(digest, text);
+  return answer.ledger;
+}
+export function blockSum(...args: Parameters<typeof blockSumTs>): ReturnType<typeof blockSumTs> {
+  return rustCall("runtime", "runtime.ledger.block_sum", () => blockSumTs(...args), (core) => runtimeRust(core, "ledger.block_sum", args));
+}
+export function ledgerFromReport(...args: Parameters<typeof ledgerFromReportTs>): ReturnType<typeof ledgerFromReportTs> {
+  return rustCall("runtime", "runtime.ledger.from_report", () => ledgerFromReportTs(...args),
+    (core) => ledgerFromRust(core, "runtime.ledger.from_report", "ledger.from_report", args));
+}
+export function ledgerFromApiBody(...args: Parameters<typeof ledgerFromApiBodyTs>): ReturnType<typeof ledgerFromApiBodyTs> {
+  return rustCall("runtime", "runtime.ledger.from_api", () => ledgerFromApiBodyTs(...args),
+    (core) => ledgerFromRust(core, "runtime.ledger.from_api", "ledger.from_api", args));
+}
+export function ledgerFromCliSent(...args: Parameters<typeof ledgerFromCliSentTs>): ReturnType<typeof ledgerFromCliSentTs> {
+  return rustCall("runtime", "runtime.ledger.from_cli", () => ledgerFromCliSentTs(...args),
+    (core) => ledgerFromRust(core, "runtime.ledger.from_cli", "ledger.from_cli", args));
+}
+export function ledgerFromRequest(...args: Parameters<typeof ledgerFromRequestTs>): ReturnType<typeof ledgerFromRequestTs> {
+  return rustCall("runtime", "runtime.ledger.from_request", () => ledgerFromRequestTs(...args),
+    (core) => ledgerFromRust(core, "runtime.ledger.from_request", "ledger.from_request", args));
+}
+export function usageDialectOf(...args: Parameters<typeof usageDialectOfTs>): ReturnType<typeof usageDialectOfTs> {
+  return rustCall("runtime", "runtime.ledger.dialect", () => usageDialectOfTs(...args), (core) => runtimeRust(core, "ledger.dialect", args));
+}
+export function roleForTaskForcePhase(...args: Parameters<typeof roleForTaskForcePhaseTs>): ReturnType<typeof roleForTaskForcePhaseTs> {
+  return rustCall("runtime", "runtime.ledger.role_phase", () => roleForTaskForcePhaseTs(...args), (core) => runtimeRust(core, "ledger.role_phase", args));
+}
+export function usageNormalizationFields(...args: Parameters<typeof usageNormalizationFieldsTs>): ReturnType<typeof usageNormalizationFieldsTs> {
+  return rustCall("runtime", "runtime.ledger.usage_fields", () => usageNormalizationFieldsTs(...args), (core) => runtimeRust(core, "usage.fields", args.map((a) => (a === undefined ? { $u: 1 } : a))));
 }

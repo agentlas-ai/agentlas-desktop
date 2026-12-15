@@ -8,6 +8,9 @@
 // Every number below carries its ground and what happens when it is reached. "Set value - no ground" means nothing was measured and
 // nothing outside forces it; it is on the audit list.
 
+import { rustCall } from "../rust-core/gate";
+import { serviceValue } from "./rust-service";
+
 /** The longest a bridge request is given before the Desktop answers "unknown" (the existing default of the server; reads wait inside it). */
 export const MOBILE_BRIDGE_DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 
@@ -98,6 +101,14 @@ export interface LongOpsV1 {
 
 /** The value `bridge.ready` carries as `capabilities.longOpsV1`. Absent keys mean "your own default". */
 export function buildLongOpsV1(options: { notReadyWaitMs: number; bridgeBoundMs: number }): LongOpsV1 {
+  // Rust twin: bridge service `bridgeLongOps`, one call per `bridge.ready`. The number helpers (`longOpWriteMaxMs`, `longOpReadWaitMs`) stay TypeScript: a table lookup is
+  // far cheaper than the crossing, and the table above is their single source.
+  return rustCall<LongOpsV1>("bridge", "longOpsReady", () => buildLongOpsV1Ts(options),
+    (core) => serviceValue<LongOpsV1>(core, "bridgeLongOps", { op: "ready", notReadyWaitMs: options.notReadyWaitMs, bridgeBoundMs: options.bridgeBoundMs }),
+    { eligible: Number.isFinite(options.notReadyWaitMs) && Number.isFinite(options.bridgeBoundMs), equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+}
+
+function buildLongOpsV1Ts(options: { notReadyWaitMs: number; bridgeBoundMs: number }): LongOpsV1 {
   const readWaitMs: Record<string, number> = {};
   for (const [key, handlerMax] of Object.entries(READ_HANDLER_MAX_MS)) {
     readWaitMs[key] = longOpReadWaitMs(handlerMax, options.notReadyWaitMs, options.bridgeBoundMs);
@@ -162,6 +173,18 @@ function canonical(value: unknown): string {
  * slug + kind + release. `intent` is what must be equal for two requests to share one answer (flags that change what the operation does).
  */
 export function longOpJoinTarget(request: { method: string; params: Record<string, unknown> }): { target: string; intent: string } | null {
+  // Rust twin: bridge service `bridgeLongOps`, one call per write request. Only the three joinable methods carry a target; every other write is answered here
+  // without a crossing (the Rust answer for them is null as well, so nothing is compared away).
+  const method = request.method;
+  if (method !== "agents.cloudUploadSave" && method !== "agents.cloudPublishHub" && method !== "hub.install") return null;
+  // A null / undefined params object makes the TypeScript read throw ("Cannot read properties of null"); the Rust service answers null, so that case stays here and the error is the same in every gate mode.
+  if (request.params === null || request.params === undefined) return longOpJoinTargetTs(request);
+  return rustCall<{ target: string; intent: string } | null>("bridge", "longOpsJoin", () => longOpJoinTargetTs(request),
+    (core) => serviceValue<{ target: string; intent: string } | null>(core, "bridgeLongOps", { op: "join", method, params: request.params }),
+    { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+}
+
+function longOpJoinTargetTs(request: { method: string; params: Record<string, unknown> }): { target: string; intent: string } | null {
   const { method, params } = request;
   if (method === "agents.cloudUploadSave") {
     if (typeof params.agentLocalId !== "string") return null;

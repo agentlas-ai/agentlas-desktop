@@ -12,6 +12,8 @@
 // (store.invalidateProvider), so the next turn opens a fresh native session seeded from the Agentlas journal replay.
 import { resolveEffectiveContextWindow } from "../../shared/models";
 import { CODEX_CONTEXT_WINDOW_CODE } from "./codex-turn-failure";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 export const GENERATION_CONTEXT_RATIO = 0.8;
 
@@ -41,7 +43,7 @@ export type GenerationDecision =
   | { action: "continue" }
   | { action: "new_generation"; reason: "context_ratio" | "resume_failed" | "context_overflow" };
 
-export function decideGeneration(input: GenerationInput): GenerationDecision {
+export function decideGenerationTs(input: GenerationInput): GenerationDecision {
   if (input.symptom) return { action: "new_generation", reason: input.symptom };
   const window = input.contextWindowTokens, last = input.lastInputTokens;
   if (!window || !Number.isFinite(window) || window <= 0 || last === null || !Number.isFinite(last) || last <= 0) return { action: "continue" };
@@ -54,7 +56,7 @@ export function decideGeneration(input: GenerationInput): GenerationDecision {
  * generation cures them (decideGeneration symptom "context_overflow"); the host asks here, never by reading prose.
  */
 const CONTEXT_OVERFLOW_CODES: ReadonlySet<string> = new Set(["prompt_too_long", CODEX_CONTEXT_WINDOW_CODE]);
-export function isContextOverflowFailure(failure: { providerCode?: string } | null | undefined): boolean {
+export function isContextOverflowFailureTs(failure: { providerCode?: string } | null | undefined): boolean {
   return Boolean(failure?.providerCode && CONTEXT_OVERFLOW_CODES.has(failure.providerCode));
 }
 
@@ -126,7 +128,11 @@ export function runtimeContextWindow(kind: string, model: string | null | undefi
 
 /** A native compaction threshold at the same 80% of the model's window; undefined leaves the runtime's default. */
 export function compactionTokenLimit(kind: string, model: string | null | undefined, ratio: number = GENERATION_CONTEXT_RATIO): number | undefined {
-  const window = runtimeContextWindow(kind, model);
+  return compactionLimitFromWindow(runtimeContextWindow(kind, model), ratio);
+}
+
+/** `window ? Math.floor(window * ratio) : undefined`: the window is the number the host looked up (or null). */
+export function compactionLimitFromWindowTs(window: number | null, ratio: number = GENERATION_CONTEXT_RATIO): number | undefined {
   return window ? Math.floor(window * ratio) : undefined;
 }
 
@@ -154,3 +160,15 @@ export function nativeCompactionLimit(kind: string, model: string | null | undef
  * larger real window would need; the allocation profile offers local models a 16,000-token window instead of 32,000 (a smaller work packet, never a failed one).
  */
 export const LOCAL_RUNTIME_UNKNOWN_WINDOW = 16_000;
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime session.rs). The TypeScript originals above keep the *Ts names. ----
+export function decideGeneration(...args: Parameters<typeof decideGenerationTs>): ReturnType<typeof decideGenerationTs> {
+  return rustCall("runtime", "runtime.session.decide", () => decideGenerationTs(...args), (core) => runtimeRust(core, "session.decide", args));
+}
+export function isContextOverflowFailure(...args: Parameters<typeof isContextOverflowFailureTs>): ReturnType<typeof isContextOverflowFailureTs> {
+  return rustCall("runtime", "runtime.session.overflow", () => isContextOverflowFailureTs(...args), (core) => runtimeRust(core, "session.overflow", args));
+}
+export function compactionLimitFromWindow(window: number | null, ratio?: number): number | undefined {
+  const args = ratio === undefined ? [window] : [window, ratio];
+  return rustCall("runtime", "runtime.session.compaction", () => compactionLimitFromWindowTs(window, ratio), (core) => runtimeRust(core, "session.compaction", args));
+}

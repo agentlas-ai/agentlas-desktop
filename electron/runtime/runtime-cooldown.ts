@@ -24,6 +24,8 @@ import type { RunnerFailure, RunnerFailureKind } from "./runner";
 import type { RuntimeSelection, RuntimeStatus } from "../../shared/types";
 import { emitRuntimeSignal } from "./runtime-signals";
 import { runtimeAccountChanged, runtimeAccountFingerprint } from "./runtime-account";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 /**
  * 시한을 못 읽었을 때의 기본값 — 10분.
@@ -47,7 +49,7 @@ const MAX_COOLDOWN_MS = 2_147_483_647;
  * a quota for ten. A caller that waits out a limit on its own (the group room's lead router) never retries sooner than this, whatever
  * hint a provider keeps giving - a 20 ms hint repeated is 136 calls in 3 seconds otherwise (item 3). No new number: these two.
  */
-export function cooldownWindowMs(kind: RunnerFailureKind): number {
+function cooldownWindowMsTs(kind: RunnerFailureKind): number {
   return kind === "rate_limit" ? RATE_LIMIT_DEFAULT_COOLDOWN_MS : DEFAULT_COOLDOWN_MS;
 }
 /** 한도/인증만 시한부다. refused·empty·exit 는 요청 자체의 문제일 수 있어 런타임을 잠그지 않는다. */
@@ -128,7 +130,7 @@ function pickRecord<T>(map: ReadonlyMap<string, T>, runtime: RuntimeIdentity, ke
  * 런타임이 알려준 복구 시각을 밀리초로 옮긴다. 못 읽으면 null.
  * 형태 둘을 실측했다: ISO 시각(claude `rate_limit_info.resetsAt`), 사람 문장("Resets in 25m37s", agy).
  */
-export function parseRetryHint(hint: string | undefined, now: number): number | null {
+function parseRetryHintTs(hint: string | undefined, now: number): number | null {
   const text = String(hint ?? "").trim();
   if (!text) return null;
   const iso = Date.parse(text);
@@ -314,4 +316,17 @@ export function clearRuntimeCooldown(runtime: RuntimeIdentity): void {
 export function resetRuntimeCooldownsForTest(): void {
   signedOut.clear();
   cooldowns.clear();
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
+/** The Rust date reader takes one local offset: exact only where the zone has no daylight-saving change this year (else the TypeScript path answers). */
+function fixedLocalOffset(): boolean {
+  const year = new Date().getFullYear();
+  return new Date(year, 0, 1).getTimezoneOffset() === new Date(year, 6, 1).getTimezoneOffset();
+}
+export function cooldownWindowMs(...args: Parameters<typeof cooldownWindowMsTs>): ReturnType<typeof cooldownWindowMsTs> {
+  return rustCall("runtime", "runtime.cooldown.window", () => cooldownWindowMsTs(...args), (core) => runtimeRust(core, "cooldown.window", args));
+}
+export function parseRetryHint(...args: Parameters<typeof parseRetryHintTs>): ReturnType<typeof parseRetryHintTs> {
+  return rustCall("runtime", "runtime.cooldown.retry_hint", () => parseRetryHintTs(...args), (core) => runtimeRust(core, "cooldown.retry_hint", [args[0], args[1], -new Date().getTimezoneOffset()]), { eligible: fixedLocalOffset() });
 }

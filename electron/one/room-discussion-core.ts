@@ -162,8 +162,8 @@ export function findAddressedMembers(text: string, members: readonly RoomMember[
 const QUESTION_END = /(?:나요|까요|가요|니까|인가|할까|을까|ㄹ까|어때|어떨까|어떻게 생각)\s*[.!~]*\s*$/mu;
 
 /** A real question: a question mark, or a Korean sentence that ends as a question. */
-export function asksQuestion(text: string): boolean {
-  const body = stripMarkers(text);
+export function asksQuestionTs(text: string): boolean {
+  const body = stripMarkersTs(text);
   return /[?？]/.test(body) || QUESTION_END.test(body);
 }
 
@@ -177,7 +177,7 @@ const WORK_VERB_EN = /\b(create|build|make\s+(a|an|the|me|us)|write|upload|publi
 export const WORK_POST_MAX_CHARS = 280;
 export const WORK_POST_MAX_LINES = 3;
 
-export function isOwnerWork(text: string): boolean {
+export function isOwnerWorkTs(text: string): boolean {
   const body = text.trim();
   if (!body) return false;
   if (body.length > WORK_POST_MAX_CHARS) return true;
@@ -186,12 +186,12 @@ export function isOwnerWork(text: string): boolean {
 }
 
 /** Does the post read like an invitation to talk rather than a command for work? Used only to route; work always wins. */
-export function invitesDiscussion(text: string, members: readonly RoomMember[] = []): boolean {
+export function invitesDiscussionTs(text: string, members: readonly RoomMember[] = []): boolean {
   const body = text.trim();
   if (!body || body.startsWith("/")) return false;
-  if (isOwnerWork(body)) return false;
+  if (isOwnerWorkTs(body)) return false;
   if (findAddressedMembers(body, members).length > 0) return true;
-  if (asksQuestion(body)) return true;
+  if (asksQuestionTs(body)) return true;
   return /(토론|의견|생각|논의|각자|다같이|다 같이|함께 이야기|어때|찬성|반대|비교|장단점|브레인스토|discuss|debate|thoughts|opinion|what do you think|brainstorm|pros and cons)/iu.test(body);
 }
 
@@ -200,7 +200,7 @@ export function invitesDiscussion(text: string, members: readonly RoomMember[] =
 const MARKER = /^\s*\[\[(reply|comment):#(\d{1,9})\]\]\s*/iu;
 const PASS = /^\s*\[\[pass\]\]\s*$/iu;
 
-export function stripMarkers(text: string): string {
+export function stripMarkersTs(text: string): string {
   return text.replace(/\[\[(?:reply|comment):#\d{1,9}\]\]\s*/giu, "").replace(/\[\[pass\]\]/giu, "").trim();
 }
 
@@ -222,7 +222,7 @@ function clipToSentences(text: string, maxSentences: number, maxChars: number): 
  * names the earlier post being answered; it counts only when #n is a post the speaker could see (<= snapshot).
  * A comment is clipped to the cheap shape (two sentences).
  */
-export function parseSpeakerOutput(
+export function parseSpeakerOutputTs(
   raw: string | null | undefined,
   mode: TurnMode,
   plannedReplyTo: string | null,
@@ -345,7 +345,7 @@ export function detectFollowUps(roundPosts: readonly RoomPost[], members: readon
     if (post.author !== "member") continue;
     const others = members.filter((member) => member.agentId !== post.speakerAgentId);
     const addressed = findAddressedMembers(post.text, others).length > 0;
-    if (addressed || asksQuestion(post.text)) triggers.push(post);
+    if (addressed || asksQuestionTs(post.text)) triggers.push(post);
   }
   return { triggers, needsNextRound: triggers.length > 0 };
 }
@@ -372,7 +372,7 @@ export function selectNewPosts(
 }
 
 function clipPost(text: string): string {
-  const flat = stripMarkers(text).replace(/\n{3,}/g, "\n\n").trim();
+  const flat = stripMarkersTs(text).replace(/\n{3,}/g, "\n\n").trim();
   return flat.length > ROOM_DISCUSSION_DEFAULTS.maxPostChars ? `${flat.slice(0, ROOM_DISCUSSION_DEFAULTS.maxPostChars - 1).trimEnd()}…` : flat;
 }
 
@@ -392,7 +392,7 @@ export interface SpeakerPromptInput {
   ownerLabel?: string;
 }
 
-export function buildSpeakerPrompt(input: SpeakerPromptInput): string {
+export function buildSpeakerPromptTs(input: SpeakerPromptInput): string {
   const owner = input.ownerLabel ?? "Owner";
   const label = (post: RoomPost) => post.author === "owner" ? owner : (post.speakerName || "Member");
   let lines = input.newPosts.map((post) => `#${post.seq} [${label(post)}${post.kind === "comment" ? ", comment" : ""}] ${clipPost(post.text)}`);
@@ -690,7 +690,7 @@ export class RoomDiscussionEngine {
     const explicit = this.ports.state.setting(input.chatId);
     if (explicit === false) return { handled: false, reason: "discussion_off" };
     if (roster.members.length < 2) return { handled: false, reason: "too_few_members" };
-    if (!input.force && !invitesDiscussion(text, roster.members)) return { handled: false, reason: "not_a_discussion_post" };
+    if (!input.force && !invitesDiscussionTs(text, roster.members)) return { handled: false, reason: "not_a_discussion_post" };
     if (this.ports.roomBusy?.(input.chatId)) return { handled: false, reason: "room_busy" };
 
     const post = this.ports.log.appendOwnerPost(input.chatId, text);
@@ -1040,4 +1040,26 @@ export class RoomDiscussionEngine {
     this.emit(chatId);
     return { turn, parsed, refusedCode: null, post };
   }
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function asksQuestion(...args: Parameters<typeof asksQuestionTs>): ReturnType<typeof asksQuestionTs> {
+  return rustCall("one", "one.room-discussion-core.asksQuestion", () => asksQuestionTs(...args), (core) => oneRust<ReturnType<typeof asksQuestionTs>>(core, "room_asks", { text: args[0] }));
+}
+export function isOwnerWork(...args: Parameters<typeof isOwnerWorkTs>): ReturnType<typeof isOwnerWorkTs> {
+  return rustCall("one", "one.room-discussion-core.isOwnerWork", () => isOwnerWorkTs(...args), (core) => oneRust<ReturnType<typeof isOwnerWorkTs>>(core, "room_work", { text: args[0] }));
+}
+export function invitesDiscussion(...args: Parameters<typeof invitesDiscussionTs>): ReturnType<typeof invitesDiscussionTs> {
+  return rustCall("one", "one.room-discussion-core.invitesDiscussion", () => invitesDiscussionTs(...args), (core) => oneRust<ReturnType<typeof invitesDiscussionTs>>(core, "room_invites", { text: args[0], members: args[1] === undefined ? [] : args[1] }));
+}
+export function stripMarkers(...args: Parameters<typeof stripMarkersTs>): ReturnType<typeof stripMarkersTs> {
+  return rustCall("one", "one.room-discussion-core.stripMarkers", () => stripMarkersTs(...args), (core) => oneRust<ReturnType<typeof stripMarkersTs>>(core, "room_strip", { text: args[0] }));
+}
+export function parseSpeakerOutput(...args: Parameters<typeof parseSpeakerOutputTs>): ReturnType<typeof parseSpeakerOutputTs> {
+  return rustCall("one", "one.room-discussion-core.parseSpeakerOutput", () => parseSpeakerOutputTs(...args), (core) => oneRust<ReturnType<typeof parseSpeakerOutputTs>>(core, "room_parse_output", { raw: args[0], mode: args[1], plannedReplyTo: args[2], visible: [...args[3]] }));
+}
+export function buildSpeakerPrompt(...args: Parameters<typeof buildSpeakerPromptTs>): ReturnType<typeof buildSpeakerPromptTs> {
+  return rustCall("one", "one.room-discussion-core.buildSpeakerPrompt", () => buildSpeakerPromptTs(...args), (core) => oneRust<ReturnType<typeof buildSpeakerPromptTs>>(core, "room_prompt", { input: args[0] }));
 }

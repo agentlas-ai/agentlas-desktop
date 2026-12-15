@@ -36,7 +36,7 @@ const norm = (value: string): string => value.normalize("NFKC").toLowerCase();
 const isBoundary = (char: string | undefined): boolean => char === undefined || /[\s.,!?;:)\]}"'`~\-—–…，。！？、；：）」』]/u.test(char);
 
 /** Text with fenced and inline code blanked out (same length), so `@` inside code is never a mention. */
-export function blankCode(text: string): string {
+export function blankCodeTs(text: string): string {
   const blank = (chunk: string) => chunk.replace(/[^\n]/g, " ");
   // A full-width ＠ is the same sign (same length, so offsets hold).
   return text.replace(/＠/g, "@").replace(/```[\s\S]*?(?:```|$)/g, blank).replace(/`[^`\n]*`/g, blank);
@@ -59,7 +59,7 @@ function matchAt(text: string, at: number, members: readonly LeadMember[]): { me
 
 /** Every member the text addresses with `@name`, in order of appearance, once each. An unknown `@x` addresses no one. */
 export function findMentions(text: string, members: readonly LeadMember[]): LeadMember[] {
-  const plain = blankCode(text);
+  const plain = blankCodeTs(text);
   const found: LeadMember[] = [];
   for (let at = plain.indexOf("@"); at !== -1; at = plain.indexOf("@", at + 1)) {
     if (at > 0 && /[\p{L}\p{N}_]/u.test(plain[at - 1]!)) continue; // an e-mail address, not a mention
@@ -88,14 +88,14 @@ export function resolveOwnerTargets(text: string, members: readonly LeadMember[]
   const addressed = findMentions(text, members);
   if (addressed.length > 0) return addressed;
   // The person speaks to the whole room ("다들", "모두", "각자", "everyone"...): every member answers, in the room's order, as in a group chat.
-  if (addressesEveryone(text)) return [...members];
+  if (addressesEveryoneTs(text)) return [...members];
   const lead = leadOf(members);
   return lead ? [lead] : [];
 }
 
 /** Words a person uses to ask every member of a room at once (Korean and English), as whole words at the start or after a space. */
 const EVERYONE = /(?:^|[\s,.!?])(?:다들|모두들?|전부|각자|다\s?같이|여러분|팀원들|everyone|everybody|all of you|each of you)(?=$|[\s,.!?은는이가도에게한테])/i;
-export function addressesEveryone(text: string): boolean {
+export function addressesEveryoneTs(text: string): boolean {
   return EVERYONE.test(String(text ?? "").slice(0, 400));
 }
 
@@ -103,7 +103,7 @@ const LABEL_PREFIX = /^(?:\*\*\[[^\]\n]{1,40}\]\*\*|\[[^\]\n]{1,40}\])\s*/;
 
 /** The hand-offs in a member's answer: only a line that STARTS with `@name`. The speaker itself is never handed back its own turn. */
 export function lineHeadHandoffs(text: string, members: readonly LeadMember[], selfAgentId: string): LeadMember[] {
-  const plain = blankCode(text);
+  const plain = blankCodeTs(text);
   const found: LeadMember[] = [];
   let offset = 0;
   for (const line of plain.split("\n")) {
@@ -166,7 +166,7 @@ export interface SpeakerPromptInput {
  * desktop.one.room-lead.speaker-prompt (docs/PROMPT-COMPOSITION-POLICY.md, prompt-audit/composition-ledger.json): the rule never moves,
  * the member list changes only when the room's members change, the posts change every turn - the most variable part is last.
  */
-export function buildLeadSpeakerPrompt(input: SpeakerPromptInput): string {
+export function buildLeadSpeakerPromptTs(input: SpeakerPromptInput): string {
   const others = input.teammates.filter((name) => name !== input.selfName);
   return composeDeclaredPrompt([
     { id: "room-lead.speaker-rule", revision: 2, stability: "fixed-policy", changeTriggers: ["release"], order: 0,
@@ -183,7 +183,7 @@ export function buildLeadSpeakerPrompt(input: SpeakerPromptInput): string {
 }
 
 /** The room line of a turn that ended without an answer: the closed word of the cause when the run gave one (a person sees why), never silent. */
-export function failedTurnLine(name: string, failure: TurnFailure | undefined, korean: boolean): string {
+export function failedTurnLineTs(name: string, failure: TurnFailure | undefined, korean: boolean): string {
   const code = failure?.code;
   const why = code === "runtime_silent_timeout"
     ? (korean ? "한동안 아무 출력이 없어 앱이 턴을 끝냈어요" : "it produced no output for a long while, so the app ended the turn")
@@ -709,3 +709,19 @@ export interface GoalHold {
 }
 
 export type LeadRouter = ReturnType<typeof createLeadRouter>;
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function blankCode(...args: Parameters<typeof blankCodeTs>): ReturnType<typeof blankCodeTs> {
+  return rustCall("one", "one.room-lead-router.blankCode", () => blankCodeTs(...args), (core) => oneRust<ReturnType<typeof blankCodeTs>>(core, "lead_blank", { text: args[0] }));
+}
+export function addressesEveryone(...args: Parameters<typeof addressesEveryoneTs>): ReturnType<typeof addressesEveryoneTs> {
+  return rustCall("one", "one.room-lead-router.addressesEveryone", () => addressesEveryoneTs(...args), (core) => oneRust<ReturnType<typeof addressesEveryoneTs>>(core, "lead_everyone", { text: args[0] }));
+}
+export function buildLeadSpeakerPrompt(...args: Parameters<typeof buildLeadSpeakerPromptTs>): ReturnType<typeof buildLeadSpeakerPromptTs> {
+  return rustCall("one", "one.room-lead-router.buildLeadSpeakerPrompt", () => buildLeadSpeakerPromptTs(...args), (core) => oneRust<ReturnType<typeof buildLeadSpeakerPromptTs>>(core, "lead_prompt", { input: args[0] }));
+}
+export function failedTurnLine(...args: Parameters<typeof failedTurnLineTs>): ReturnType<typeof failedTurnLineTs> {
+  return rustCall("one", "one.room-lead-router.failedTurnLine", () => failedTurnLineTs(...args), (core) => oneRust<ReturnType<typeof failedTurnLineTs>>(core, "lead_failed", { name: args[0], failure: args[1], korean: args[2] }));
+}

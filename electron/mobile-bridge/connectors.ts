@@ -18,6 +18,8 @@ import { MCP_TOOL_CATALOG } from "../mcp-tools/catalog";
 import { getServer, installFromCatalog, listInstalledServers, setServerConnectionEnabled } from "../mcp-tools/registry";
 import { testServerById } from "../mcp-tools/client";
 import { sanitizeMobileBridgeText } from "./sanitize";
+import { rustCall } from "../rust-core/gate";
+import { serviceValue } from "./rust-service";
 
 const DEDICATED_LAUNCHER = "plugin-tool-launcher.js";
 const MAX_ROWS = 100;
@@ -75,6 +77,12 @@ const SLUG = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
 
 /** The Hub plugin that installed this row (renderer toolsModel.ts pluginSlugOfServer, mirrored). */
 export function pluginSlugOfConnector(server: InstalledMcpServer): string | null {
+  // TypeScript only, on purpose: it runs once per row inside the list, and the list is ONE Rust call (`bridgeConnectors` op list). A Rust call per row is the
+  // per-name anti-pattern this service layer replaces.
+  return pluginSlugOfConnectorTs(server);
+}
+
+function pluginSlugOfConnectorTs(server: InstalledMcpServer): string | null {
   if (server.catalogId) {
     const hub = server.catalogId.startsWith("hub:") ? server.catalogId.slice(4) : null;
     return hub && SLUG.test(hub) ? hub : null;
@@ -144,9 +152,34 @@ function projectInstalled(server: InstalledMcpServer, catalogById: Map<string, M
   };
 }
 
+/** The fields the Rust twin reads of a catalog entry (everything else is left at home: the catalog is large and the call is made on every list). */
+const catalogWire = (entry: McpToolCatalogEntry) => ({
+  id: entry.id, name: entry.name, nameEn: entry.nameEn, description: entry.description, descriptionEn: entry.descriptionEn, category: entry.category,
+  transport: entry.transport, trust: entry.trust, command: entry.command, args: entry.args,
+  envRequirements: entry.envRequirements.map((requirement) => ({ required: requirement.required })),
+});
+const installedWire = (server: InstalledMcpServer) => ({
+  id: server.id, catalogId: server.catalogId, name: server.name, nameEn: server.nameEn, transport: server.transport, command: server.command, args: server.args,
+  enabled: server.enabled, configurationValid: server.configurationValid, envKeys: server.envKeys,
+});
+
+/**
+ * The whole list the phone reads, in ONE Rust call (bridge service `bridgeConnectors`; every text is sanitized inside it, so a 100-row list is one native call and
+ * not several hundred). Bytes are the TypeScript list's `JSON.stringify`.
+ */
 export function listMobileConnectors(
   installed: readonly InstalledMcpServer[] = listInstalledServers(),
   facts: ConnectorHostFacts = hostFacts(),
+): MobileConnectorList {
+  return rustCall<MobileConnectorList>("bridge", "connectorsList", () => listMobileConnectorsTs(installed, facts),
+    (core) => serviceValue<MobileConnectorList>(core, "bridgeConnectors", {
+      op: "list", execPath: facts.execPath, installed: installed.map(installedWire), catalog: facts.catalog.map(catalogWire),
+    }), { sample: { always: 64, every: 16 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+}
+
+function listMobileConnectorsTs(
+  installed: readonly InstalledMcpServer[],
+  facts: ConnectorHostFacts,
 ): MobileConnectorList {
   const hostIds = hostCatalogIds(facts);
   const catalogById = new Map(facts.catalog.map((entry) => [entry.id, entry]));
@@ -208,6 +241,12 @@ export interface MobileConnectorTest {
 }
 
 export function projectConnectorTest(status: McpServerStatus): MobileConnectorTest {
+  return rustCall<MobileConnectorTest>("bridge", "connectorTest", () => projectConnectorTestTs(status), (core) => serviceValue<MobileConnectorTest>(core, "bridgeConnectors", {
+    op: "test", status: { id: status.id, connected: status.connected, tools: new Array(status.tools.length).fill(0), missingEnv: new Array(status.missingEnv.length).fill(0), failureCode: status.failureCode ?? null, checkedAt: status.checkedAt },
+  }), { sample: { always: 64, every: 16 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+}
+
+function projectConnectorTestTs(status: McpServerStatus): MobileConnectorTest {
   return {
     id: text(status.id, 256),
     connected: status.connected,

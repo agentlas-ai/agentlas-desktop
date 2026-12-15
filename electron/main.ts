@@ -1121,6 +1121,7 @@ const desktopGoogleServerApps = createDesktopGoogleServerApps({
   },
   request: ({ body, rev, waitMs }) => {
     const url = desktopGoogleConnectionsEndpoint("/tools");
+    url.searchParams.set("accounts", "1");
     if (rev) url.searchParams.set("rev", rev);
     return requestDesktopGoogleConnections(url, body, waitMs);
   },
@@ -2546,9 +2547,9 @@ app.whenReady().then(async () => {
     assertGoogleConnectionsWindow(event);
     return desktopGoogleConnections.read();
   });
-  ipcMain.handle("googleConnections:start", (event, id, refreshPicker) => {
+  ipcMain.handle("googleConnections:start", (event, id, options) => {
     assertGoogleConnectionsWindow(event);
-    return desktopGoogleConnections.start(id, refreshPicker);
+    return desktopGoogleConnections.start(id, options);
   });
   ipcMain.handle("googleConnections:cancel", (event) => {
     assertGoogleConnectionsWindow(event);

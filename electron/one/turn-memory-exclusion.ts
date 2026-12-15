@@ -54,7 +54,7 @@ const WINDOW = 24;
  * Does this memory candidate restate what the room said? A run of 24 characters taken from the room's text, or most of the
  * candidate's own words (at least 4, 60 % or more) found in it. A candidate about something else shares neither.
  */
-export function restatesRoomContent(candidate: string, roomText: string): boolean {
+export function restatesRoomContentTs(candidate: string, roomText: string): boolean {
   const room = normalize(roomText);
   const text = normalize(candidate);
   if (!room || !text) return false;
@@ -77,7 +77,7 @@ export function turnRoomContent(chatId: string | null | undefined, runId: string
  * Whether a call of the personal agent's tools returns the CONTENT of another conversation (a room's talk, a task's result). A read of
  * state without content (a status list, approvals, a receipt for a sent message) does not.
  */
-export function roomContentToolCall(name: string, input: Record<string, unknown>): boolean {
+export function roomContentToolCallTs(name: string, input: Record<string, unknown>): boolean {
   if (name === "one_supervisor_status") return typeof input.task_id === "string" && input.task_id.trim().length > 0;
   if (name === "one_app_call") {
     const operation = typeof input.operation === "string" ? input.operation : "";
@@ -97,7 +97,7 @@ const sameWord = (a: string, b: string): boolean => a === b || (a.length >= 2 &&
  * A candidate that rests only on what the room-reading tool returned has neither. Both wordings the model wrote are tried
  * (`content`, and `content_native` in the owner's language). No model call.
  */
-export function groundedInOwnerWords(event: Pick<RawMemoryEvent, "content" | "content_native" | "suggested_scope" | "memory_kind">, ownerText: string, roomText: string): boolean {
+export function groundedInOwnerWordsTs(event: Pick<RawMemoryEvent, "content" | "content_native" | "suggested_scope" | "memory_kind">, ownerText: string, roomText: string): boolean {
   const owner = [...new Set(words(ownerText))];
   if (owner.length === 0) return false;
   const room = new Set(words(roomText));
@@ -107,7 +107,7 @@ export function groundedInOwnerWords(event: Pick<RawMemoryEvent, "content" | "co
     if (own.length === 0) continue;
     const shared = own.filter((word) => owner.some((said) => sameWord(said, word)));
     if (shared.length >= 2 && shared.length / own.length >= 0.5) return true;
-    if (personal && !restatesRoomContent(String(wording), roomText) && shared.some((word) => ![...room].some((seen) => sameWord(seen, word)))) return true;
+    if (personal && !restatesRoomContentTs(String(wording), roomText) && shared.some((word) => ![...room].some((seen) => sameWord(seen, word)))) return true;
   }
   return false;
 }
@@ -126,6 +126,19 @@ export function ownerGroundedEvents(
 ): { replyText: string; events: RawMemoryEvent[]; dropped: number } {
   const parsed = parseMemoryEvents(replyText);
   const all = [...carried, ...parsed.events];
-  const events = all.filter((event) => groundedInOwnerWords(event, ownerText, roomText));
+  const events = all.filter((event) => groundedInOwnerWordsTs(event, ownerText, roomText));
   return { replyText: parsed.cleanedText, events, dropped: all.length - events.length };
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function restatesRoomContent(...args: Parameters<typeof restatesRoomContentTs>): ReturnType<typeof restatesRoomContentTs> {
+  return rustCall("one", "one.turn-memory-exclusion.restatesRoomContent", () => restatesRoomContentTs(...args), (core) => oneRust<ReturnType<typeof restatesRoomContentTs>>(core, "tme_restates", { candidate: args[0], roomText: args[1] }));
+}
+export function roomContentToolCall(...args: Parameters<typeof roomContentToolCallTs>): ReturnType<typeof roomContentToolCallTs> {
+  return rustCall("one", "one.turn-memory-exclusion.roomContentToolCall", () => roomContentToolCallTs(...args), (core) => oneRust<ReturnType<typeof roomContentToolCallTs>>(core, "tme_tool", { name: args[0], input: args[1] }));
+}
+export function groundedInOwnerWords(...args: Parameters<typeof groundedInOwnerWordsTs>): ReturnType<typeof groundedInOwnerWordsTs> {
+  return rustCall("one", "one.turn-memory-exclusion.groundedInOwnerWords", () => groundedInOwnerWordsTs(...args), (core) => oneRust<ReturnType<typeof groundedInOwnerWordsTs>>(core, "tme_grounded", { event: args[0], ownerText: args[1], roomText: args[2] }));
 }

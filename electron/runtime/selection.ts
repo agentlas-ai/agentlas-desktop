@@ -56,6 +56,9 @@ import { currentModelCallScope, withModelCallLedger } from "./model-call-ledger"
 import { currentRunPriority, harnessOpenedTurn, slotPriorityForCall } from "./run-priority";
 import { withRemoteCurationRuntime } from "./remote-curation-binding";
 import { withMemorySourceRunner } from "../memory/source-custody";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
+import { hostedRust } from "../rust-core/hosted-call";
 
 /**
  * The auth probe is an observation: its result is logged (and refreshes the connect chips' cache), and nothing decides on
@@ -381,7 +384,7 @@ export interface AgentAppRuntimeChoice extends RuntimeChoice {
  * `max` to Spark (whose live profile stops at `xhigh`) and the provider rejected
  * the entire turn before any answer could be committed.
  */
-export function effortForSelectedModel(
+function effortForSelectedModelTs(
   runtime: RuntimeStatus,
   model: string | null | undefined,
   requested: string | null | undefined,
@@ -612,7 +615,7 @@ function applyRoleSelection(runtime: RuntimeStatus, role: RuntimeRole): RuntimeS
   };
 }
 
-export function pickActive(
+export function pickActiveTs(
   list: RuntimeStatus[],
   role: RuntimeRole = "orchestrator",
 ): RuntimeStatus | null {
@@ -675,7 +678,7 @@ function runtimeSelectionUnavailableReason(
  * Why an exact runtime the owner chose cannot take a dispatch right now (null = usable). A room's pinned model that
  * serves its teammates is checked with this before each dispatch: an unusable pin is a typed refusal, never a swap.
  */
-export function pinnedRuntimeUnavailableReason(runtime: RuntimeStatus): string | null {
+export function pinnedRuntimeUnavailableReasonTs(runtime: RuntimeStatus): string | null {
   const cooling = runtimeCooldown(runtime);
   if (cooling) return `cooldown-${cooling.kind}`;
   return runtimeSelectionUnavailableReason(runtime, runtimeStatusSelection(runtime)) ?? null;
@@ -694,7 +697,7 @@ function runtimeStatusSelection(runtime: RuntimeStatus): import("../../shared/ty
   };
 }
 
-export function runtimeMatchesSelection(
+function runtimeMatchesSelectionTs(
   runtime: RuntimeStatus,
   selection: Pick<RuntimeSelection, "kind" | "backend" | "source" | "acpAgentId">,
 ): boolean {
@@ -741,7 +744,7 @@ export function runtimeForOwnerSelection(
 }
 
 /** Only host/provider machine markers block replay; diagnostic prose is not authority. */
-export function runtimeFailureBlocksReplay(failure: Pick<RunnerFailure, "providerCode"> | null | undefined): boolean {
+function runtimeFailureBlocksReplayTs(failure: Pick<RunnerFailure, "providerCode"> | null | undefined): boolean {
   return failure?.providerCode === "serving_reconciliation_required"
     || failure?.providerCode === "runtime_turn_unsettled"
     || failure?.providerCode === "automation_no_progress_loop";
@@ -752,7 +755,7 @@ export function runtimeFailureBlocksReplay(failure: Pick<RunnerFailure, "provide
  * nothing for it, and a caller that adds a candidate of its own (the light front's own lane) asks the same question first,
  * so an empty pool that merely has nobody left is told apart from a replay guard.
  */
-export function roleFallbackBlocked(options: {
+function roleFallbackBlockedTs(options: {
   failedRuntime?: RuntimeStatus;
   failure?: Pick<RunnerFailure, "kind" | "providerCode">;
   /**
@@ -783,7 +786,7 @@ export function roleFallbackBlocked(options: {
  * because detection order is not the owner's priority list. An empty worker
  * pool inherits the orchestrator pool, matching the store contract.
  */
-export function rolePriorityRuntimes(
+export function rolePriorityRuntimesTs(
   runtimes: RuntimeStatus[],
   role: RuntimeRole,
   options: {
@@ -880,7 +883,7 @@ export function rolePriorityRuntimes(
  * `pinned` keeps the owner's exact pick, `browserOnly` (toolMode "browser") keeps the runtime, and a pool with nobody capable keeps the runtime: both run answer-only on it
  * (antigravity.ts antigravityAnswerOnlyRequest), so no read step ends refused.
  */
-export function routeReadStepRuntime(
+export function routeReadStepRuntimeTs(
   active: RuntimeStatus,
   pool: readonly RuntimeStatus[],
   options: { permission: string | undefined; pinned?: boolean; browserOnly?: boolean },
@@ -897,7 +900,7 @@ export function routeReadStepRuntime(
  * leaves out what is cooling down, exhausted or without a runner), then any other connected runtime that can take a dispatch
  * by the same test an unavailable Library assignment uses. Null = nothing can run. Never used for a runtime the owner pinned.
  */
-export function nextRunnableRuntime(
+export function nextRunnableRuntimeTs(
   runtimes: RuntimeStatus[],
   unrunnable: RuntimeStatus,
   role: RuntimeRole = "orchestrator",
@@ -930,7 +933,7 @@ function sameRuntimeModel(left: RuntimeStatus, right: RuntimeStatus): boolean {
 }
 
 /** Quota/rate-limit/auth is provider-wide (for open ACP seats: seat-wide); other failures stay scoped to one runtime/model pair. */
-export function runtimeFailureSharesProviderDomain(
+function runtimeFailureSharesProviderDomainTs(
   candidate: RuntimeStatus,
   failed: RuntimeStatus,
   failure: Pick<RunnerFailure, "kind">,
@@ -953,7 +956,7 @@ export function runtimeFailureSharesProviderDomain(
  * model does not offer, an inventory that changed since the pin). A pin that names no model leaves the model to the
  * role's pick, which is no difference.
  */
-export function goalRuntimePinDrift(
+function goalRuntimePinDriftTs(
   pinned: Pick<import("../../shared/types").RuntimeSelection, "kind" | "backend" | "source" | "model" | "effort" | "longContext" | "acpAgentId">,
   confirmed: Pick<import("../../shared/types").RuntimeSelection, "kind" | "backend" | "source" | "model" | "effort" | "longContext">,
   confirmedAcpAgentId: string | null | undefined,
@@ -1067,7 +1070,7 @@ export function ownOrderFallbackRuntimes(
   return out;
 }
 
-export function selectRuntimeForTargets(
+export function selectRuntimeForTargetsTs(
   runtimes: RuntimeStatus[],
   targets: RuntimeOverrideTarget[],
   role: RuntimeRole = "orchestrator",
@@ -1244,4 +1247,69 @@ export function selectAgentAppRuntimeForTargets(
     capabilityRuntimeEligible: false,
     fallbackFromKind: preferred.active.kind,
   };
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
+/** The fields the identity tests read (what crosses to Rust; `undefined` stays undefined). */
+const idFields = (r: any): unknown => (r == null ? r : { kind: r.kind, backend: r.backend, source: r.source, acpAgentId: r.acpAgentId });
+const sameFields = (r: any): unknown => (r == null ? r : { kind: r.kind, backend: r.backend, source: r.source, acpAgentId: r.acpAgentId, model: r.model });
+export function effortForSelectedModel(...args: Parameters<typeof effortForSelectedModelTs>): ReturnType<typeof effortForSelectedModelTs> {
+  return rustCall("runtime", "runtime.select.effort", () => effortForSelectedModelTs(...args), (core) => runtimeRust(core, "select.effort", [args[0] == null ? args[0] : { allocationModelProfiles: args[0].allocationModelProfiles }, args[1], args[2]]));
+}
+export function runtimeMatchesSelection(...args: Parameters<typeof runtimeMatchesSelectionTs>): ReturnType<typeof runtimeMatchesSelectionTs> {
+  return rustCall("runtime", "runtime.select.matches", () => runtimeMatchesSelectionTs(...args), (core) => runtimeRust(core, "select.matches", [idFields(args[0]), idFields(args[1])]));
+}
+export function runtimeFailureBlocksReplay(...args: Parameters<typeof runtimeFailureBlocksReplayTs>): ReturnType<typeof runtimeFailureBlocksReplayTs> {
+  return rustCall("runtime", "runtime.select.blocks_replay", () => runtimeFailureBlocksReplayTs(...args), (core) => runtimeRust(core, "select.blocks_replay", args));
+}
+export function runtimeFailureSharesProviderDomain(...args: Parameters<typeof runtimeFailureSharesProviderDomainTs>): ReturnType<typeof runtimeFailureSharesProviderDomainTs> {
+  return rustCall("runtime", "runtime.select.shares_domain", () => runtimeFailureSharesProviderDomainTs(...args), (core) => runtimeRust(core, "select.shares_domain", [sameFields(args[0]), sameFields(args[1]), args[2]]));
+}
+export function goalRuntimePinDrift(...args: Parameters<typeof goalRuntimePinDriftTs>): ReturnType<typeof goalRuntimePinDriftTs> {
+  return rustCall("runtime", "runtime.select.pin_drift", () => goalRuntimePinDriftTs(...args), (core) => runtimeRust(core, "select.pin_drift", args));
+}
+export function roleFallbackBlocked(...args: Parameters<typeof roleFallbackBlockedTs>): ReturnType<typeof roleFallbackBlockedTs> {
+  return rustCall("runtime", "runtime.select.role_blocked", () => roleFallbackBlockedTs(...args), (core) => runtimeRust(core, "select.role_blocked", [args[0] == null ? args[0] : { failure: args[0].failure, unsettledNoEffectProven: args[0].unsettledNoEffectProven, failedRuntime: args[0].failedRuntime == null ? args[0].failedRuntime : { credentialAccess: args[0].failedRuntime.credentialAccess } }]));
+}
+
+// ---- host-ordered selection (crates/desktop-runtime hosted.rs): Rust decides, the host answers each question once, in the original's order. ----
+/** The real host behind each question the Rust port asks (rust-core/hosted-call.ts). A null where the original passed `undefined`. */
+function hostedAnswer(question: string, a: unknown[], picks: unknown[]): unknown {
+  switch (question) {
+    case "cooldown": { const c = runtimeCooldown(a[0] as RuntimeStatus); return c ? { kind: c.kind } : null; }
+    case "cooldown_for_selection": return runtimeCooldownForSelection(a[0] as RuntimeSelection) ? {} : null;
+    case "pick": { const r = pickRunner(a[0] as RuntimeStatus); if (!r) return null; picks.push(r); return { $pick: picks.length - 1 }; }
+    case "quota": return peekProviderQuotaExhausted(a[0] as string, Date.now(), (a[1] ?? undefined) as string | undefined);
+    case "credits": return peekAgentlasCreditsAvailable();
+    case "members": return listModelRoleMembers((a[0] ?? undefined) as RuntimeRole);
+    case "reads": return runtimeReadsWithTools(a[0] as string);
+    case "find_override": return findAgentRuntimeOverride(a[0] as RuntimeOverrideTarget[]) ?? null;
+    case "followed_role": return agentFollowedRole((a[0] ?? undefined) as string | undefined) ?? null;
+    case "own_order": return agentOwnOrderOverrides((a[0] ?? undefined) as string);
+    default: throw new Error(`hosted question ${question}`);
+  }
+}
+export function rolePriorityRuntimes(...args: Parameters<typeof rolePriorityRuntimesTs>): ReturnType<typeof rolePriorityRuntimesTs> {
+  return rustCall("runtime", "runtime.hosted.role_priority", () => rolePriorityRuntimesTs(...args), (core) => hostedRust(core, "role_priority", args, hostedAnswer));
+}
+export function nextRunnableRuntime(...args: Parameters<typeof nextRunnableRuntimeTs>): ReturnType<typeof nextRunnableRuntimeTs> {
+  return rustCall("runtime", "runtime.hosted.next_runnable", () => nextRunnableRuntimeTs(...args), (core) => hostedRust(core, "next_runnable", args, hostedAnswer));
+}
+export function routeReadStepRuntime(...args: Parameters<typeof routeReadStepRuntimeTs>): ReturnType<typeof routeReadStepRuntimeTs> {
+  return rustCall("runtime", "runtime.hosted.route_read", () => routeReadStepRuntimeTs(...args), (core) => {
+    const routed = hostedRust<RuntimeStatus>(core, "route_read_step", args, hostedAnswer);
+    // The original returns the caller's own object (`active` or a member of `pool`): give that object back, not a copy.
+    if (routed == null) return args[0]; // an absent `active` comes back as the caller passed it (undefined or null)
+    const text = JSON.stringify(routed);
+    return JSON.stringify(args[0]) === text ? args[0] : args[1].find((candidate) => JSON.stringify(candidate) === text) ?? routed;
+  });
+}
+export function pinnedRuntimeUnavailableReason(...args: Parameters<typeof pinnedRuntimeUnavailableReasonTs>): ReturnType<typeof pinnedRuntimeUnavailableReasonTs> {
+  return rustCall("runtime", "runtime.hosted.pinned_reason", () => pinnedRuntimeUnavailableReasonTs(...args), (core) => hostedRust(core, "pinned_reason", args, hostedAnswer));
+}
+export function selectRuntimeForTargets(...args: Parameters<typeof selectRuntimeForTargetsTs>): ReturnType<typeof selectRuntimeForTargetsTs> {
+  return rustCall("runtime", "runtime.hosted.select_targets", () => selectRuntimeForTargetsTs(...args), (core) => hostedRust(core, "select_targets", args, hostedAnswer));
+}
+export function pickActive(...args: Parameters<typeof pickActiveTs>): ReturnType<typeof pickActiveTs> {
+  return rustCall("runtime", "runtime.hosted.pick_active", () => pickActiveTs(...args), (core) => hostedRust(core, "pick_active", args, hostedAnswer));
 }

@@ -76,7 +76,7 @@ import {
   type RuntimeToolPermissionAsk,
   type RuntimeToolPermissionDecision,
 } from "./tool-approval";
-import { approvalToolAnnotations, type ApprovalToolAnnotations } from "./approval-rule";
+import { approvalToolAnnotations, type ApprovalToolAnnotations } from "./approval-rule-main";
 import type { BuiltinToolContext, ToolPermission } from "../../shared/builtin-tools";
 import { WEB_TOOL_NAMES, runtimeGetsWebTools } from "../../shared/web-tool-runtimes";
 import type { ToolInvocationOrigin } from "../../shared/tool-invocation-origin";

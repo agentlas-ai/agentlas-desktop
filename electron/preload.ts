@@ -1865,8 +1865,7 @@ contextBridge.exposeInMainWorld("agentlasFiles", {
 });
 contextBridge.exposeInMainWorld("agentlasGoogleConnections", {
   read: () => ipcRenderer.invoke("googleConnections:read"),
-  start: (id: import("../shared/desktop-google-connections").DesktopGoogleConnectionId, refreshPicker?: boolean) =>
-    ipcRenderer.invoke("googleConnections:start", id, refreshPicker),
+  start: (id, options) => ipcRenderer.invoke("googleConnections:start", id, options),
   cancel: () => ipcRenderer.invoke("googleConnections:cancel"),
   onChanged: (handler: () => void) => {
     const wrapped = () => handler();

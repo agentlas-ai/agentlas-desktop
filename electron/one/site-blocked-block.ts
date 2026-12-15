@@ -10,7 +10,7 @@ export const PLURAL_WATCH_MARK = "[서버 감시";
 export const SITE_FIRST_LINE = /^[\s`*_>#-]*SITE\s*:\s*BLOCKED\s+\S{1,255}\s+(?:bot_check|datacenter_block|http_403|login_required)\b/i;
 export const SITE_BLOCKED_LINE = `\n\n${PLURAL_SITE_MARK} — 사이트가 기계 접속을 막으면(캡차·사람 확인 화면, 클라우드·데이터센터 접속 차단, 403 접근 거부, 로그인 요구) 우회하거나 풀려고 하지 말고, 답의 첫 줄에 SITE:BLOCKED <사이트 호스트> <bot_check|datacenter_block|http_403|login_required> 한 줄만 쓴다(감시 확인이면 WATCH 줄 대신 이 줄). 둘째 줄부터 본 것을 한두 문장으로 쓴다.]`;
 /** True when the first non-empty line of a reply is the blocked marker. */
-export const startsWithSiteBlocked = (text: string): boolean => SITE_FIRST_LINE.test(String(text ?? "").replace(/\r/g, "").split("\n").find(l => l.trim() !== "") ?? "");
+export const startsWithSiteBlockedTs = (text: string): boolean => SITE_FIRST_LINE.test(String(text ?? "").replace(/\r/g, "").split("\n").find(l => l.trim() !== "") ?? "");
 
 /** The watch block of LEFT WORDS of a watch the service owns (the service asks again at each interval, so this answer sets the watch up and checks once). Turn context, never part of the stored message. */
 export const SERVER_WATCH_MESSAGE_LINE = `\n\n${PLURAL_WATCH_MARK} — 이 요청은 서버가 정해진 간격으로 다시 확인한다. 지금은 대상과 조건을 정리하고 한 번만 확인한다. 반복·예약·자동화(스케줄, 타이머, 알림 예약)는 만들지 않는다.]`;
@@ -19,6 +19,16 @@ export const SERVER_WATCH_MESSAGE_LINE = `\n\n${PLURAL_WATCH_MARK} — 이 요�
  * (supervisor-command-binding.ts): the binding stays an exact comparison, derived from what is stored (the payload text, the payload's serverWatch flag, the persisted dispatch frame's siteBlocked) - the stored/visible message never holds an instruction.
  * Modules: desktop.supervisor.site-blocked-turn rev 2 (turn-context). Pure.
  */
-export function turnPromptOf(text: string, parts: { serverWatch?: boolean; siteBlocked?: boolean }): string {
+export function turnPromptOfTs(text: string, parts: { serverWatch?: boolean; siteBlocked?: boolean }): string {
   return text + (parts.serverWatch === true ? SERVER_WATCH_MESSAGE_LINE : "") + (parts.siteBlocked === true ? SITE_BLOCKED_LINE : "");
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { oneRust } from "../rust-core/one-call";
+export function startsWithSiteBlocked(...args: Parameters<typeof startsWithSiteBlockedTs>): ReturnType<typeof startsWithSiteBlockedTs> {
+  return rustCall("one", "one.site-blocked-block.startsWithSiteBlocked", () => startsWithSiteBlockedTs(...args), (core) => oneRust<ReturnType<typeof startsWithSiteBlockedTs>>(core, "pl_site_blocked", { text: args[0] }), { eligible: (typeof args[0] === "string") });
+}
+export function turnPromptOf(...args: Parameters<typeof turnPromptOfTs>): ReturnType<typeof turnPromptOfTs> {
+  return rustCall("one", "one.site-blocked-block.turnPromptOf", () => turnPromptOfTs(...args), (core) => oneRust<ReturnType<typeof turnPromptOfTs>>(core, "pl_turn_prompt", { text: args[0], serverWatch: args[1]?.serverWatch, siteBlocked: args[1]?.siteBlocked }));
 }

@@ -9,15 +9,19 @@ import {
   activeBorrowedOwnerScopeKey,
   DEVICE_LOCAL_BORROWED_OWNER_SCOPE,
 } from "../agents/borrowed-owner-scope";
-import { getMemoryDb as getDb, getMemoryStoreInfo, memoryRoot as storeMemoryRoot, purgeLegacyMemoryCopies } from "./database";
+import { getMemoryDb as getDb, getMemoryStoreInfo, legacyScrubIsNoop, memoryRoot as storeMemoryRoot, purgeLegacyMemoryCopies } from "./database";
 import { nativeTextsFor } from "./native-text";
 import { clearSelectedMemoryContextCache } from "./selected-context-cache";
 import { purgeGeneratedMemoryViews } from "./projections";
 import { isOneMemoryActor, memoryActorIds, ONE_MEMORY_ACTOR_IDS, sameMemoryActor } from "../../shared/memory-actor-family";
 import { BUILTIN_ONE_AGENT_ID } from "../../shared/builtin-agent-ids";
 import { FORGOTTEN_IMPORT_SOURCE, importSourceKey } from "./import-source-receipt";
-import { layoutOf, listExistingStores, openStore, ROOT_RESIDUE_PENDING_KEY, type StoreRef } from "./stores";
-import { completeForgetInStores, findRowInStores, matchRowsInStores, noteForgetCodes, ticketsOfRows } from "./forget-stores";
+import { layoutOf, listExistingStores, openStore, ROOT_RESIDUE_PENDING_KEY, storeEnumerationStats, type StoreRef } from "./stores";
+import { completeForgetInStores, findRowInStores, matchRowsInStores, noteForgetCodes, retireRetainedAgentRoot, ticketsOfRows } from "./forget-stores";
+import { rustCallExclusive, rustMode } from "../rust-core/gate";
+import { loadableFlags, rootFileOf, rustRevokeOne } from "./rust-memory";
+import { subStoreNativeCount, subStoreNativeSnapshot } from "./native-text";
+import { projectPathKey } from "./project-index";
 
 /**
  * Cleanup-target source id for the original-wording twin of a translated
@@ -963,7 +967,7 @@ function redactTurnRecords(ticketIds: readonly string[]): void {
  * projection in one IMMEDIATE transaction. Filesystem/nest projections are
  * reconciled by the caller from the bounded return value.
  */
-export function revokeOneMemoryEntry(memoryId: string, expectedAgentId: string, options?: {
+function revokeOneMemoryEntryTs(memoryId: string, expectedAgentId: string, options?: {
   /** Owner inspector validates owner/actor/revision/epoch in its enclosing transaction. */
   bindingActor?: boolean;
   /** Internal: the older version of the line being forgotten. Audit 55 D1: it is blanked by its id alone, tied to `ancestorStamp` as a source; its words get no stamp and no other line is matched by them. Never set by a caller. */
@@ -1339,6 +1343,80 @@ export function revokeOneMemoryEntry(memoryId: string, expectedAgentId: string, 
     if (result.olderLeft && !options?.nested && !options?.deferOlder && !getDb().inTransaction) finishOlderVersions(result, expectedAgentId, options);
   }
   return result;
+}
+
+type RevokeOneOptions = Parameters<typeof revokeOneMemoryEntryTs>[2];
+
+/** The calls the Rust revoke path makes back into this process (all of them outside the memory store file; the ones that need the product connection inside the same transaction
+ *  - `purgeLegacyMemoryCopies`, `purgeLegacyOneArchivedBodies` - are provably no-ops when `rustRevokeEligible` says yes, so Rust answers them itself). */
+/** Test hook (scripts/rust-core-memory-test.ts): makes one host call of the Rust revoke path fail, to prove the fallback / no-redo rules. Null in production. */
+export const revokeTestHooks: { failCall: string | null } = { failCall: null };
+function revokeHostCall(raw: string): string {
+  const ok = (value: unknown): string => JSON.stringify({ ok: value ?? null });
+  try {
+    const call = JSON.parse(raw) as { m: string; path?: string; reach?: string[] | null; epoch?: number };
+    if (revokeTestHooks.failCall === call.m) return JSON.stringify({ err: `injected:${call.m}` });
+    switch (call.m) {
+      case "uuid": return ok(randomUUID());
+      case "nestScope": return ok(activeBorrowedOwnerScopeKey());
+      case "cacheClear": clearSelectedMemoryContextCache(); return ok(null);
+      case "viewsPurge": purgeGeneratedMemoryViews(); return ok(null);
+      case "retire": retireRetainedAgentRoot(); return ok(null);
+      case "pathKey": return ok(projectPathKey(call.path as string));
+      case "sessionsForget": {
+        const sessions = require("./session-store") as typeof import("./session-store");
+        if (call.reach) sessions.forgetSessionActors(call.reach, call.epoch as number); else sessions.purgeSessionFile();
+        return ok(null);
+      }
+      default: return JSON.stringify({ err: `unknown_host_call:${call.m}` });
+    }
+  } catch (error) { return JSON.stringify({ err: String((error as Error)?.message ?? error) }); }
+}
+
+/** The root file for a Rust revoke, or null (then TypeScript runs it). Never inside a transaction (one transaction never spans both languages), never for an internal chain call (`ancestor`),
+ *  never when a legacy scrub could act (`legacyScrubIsNoop`: it needs the product connection inside the same transaction) or when the account holds a One-legacy archive (same reason). */
+function rustRevokeEligible(options: RevokeOneOptions): { context: { memoryRoot: string; owner: string; rootDb: ReturnType<typeof getDb> }; rootFile: string } | null {
+  if (rustMode("memory") !== "on" || options?.ancestor || options?.ancestorStamp) return null;
+  try {
+    const flags = loadableFlags();
+    if (!flags.revocations || !flags.stamp || subStoreNativeCount() > 5000) return null;
+    const context = { memoryRoot: storeMemoryRoot(), owner: getMemoryStoreInfo().ownerNamespace, rootDb: getDb() };
+    if (!legacyScrubIsNoop()) return null;
+    if (context.rootDb.prepare("SELECT 1 FROM memory_store_meta WHERE key LIKE 'one-legacy-asset:%' LIMIT 1").get()) return null;
+    const rootFile = rootFileOf(context);
+    return rootFile ? { context, rootFile } : null;
+  } catch { return null; }
+}
+
+const COMMITTED_THEN_FAILED = Symbol("revoke_committed_then_failed");
+
+/**
+ * `revokeOneMemoryEntry` (the stamp, the blanking of every direct projection, then the other stores): Rust or TypeScript for the WHOLE call, never both. The stamp is one IMMEDIATE transaction, so a Rust error before
+ * its commit leaves nothing and TypeScript runs it from the start. After the commit the original can still throw (the cache clear, the host calls) - the caller then gets that error, exactly as from the original:
+ * when the line is stamped after a failed Rust call, the error is thrown, not retried (a retry would find nothing left to forget and hand the caller `null`).
+ */
+export function revokeOneMemoryEntry(memoryId: string, expectedAgentId: string, options?: RevokeOneOptions): ForgottenMemoryProjection | null {
+  const eligible = rustRevokeEligible(options);
+  const stamped = (): boolean => { try { return Boolean(getDb().prepare("SELECT 1 FROM memory_revocation_sources WHERE source_memory_id=?").get(memoryId)); } catch { return false; } };
+  const result = rustCallExclusive<ForgottenMemoryProjection | null | { [COMMITTED_THEN_FAILED]: unknown }>("memory", "memoryRevokeOne",
+    () => revokeOneMemoryEntryTs(memoryId, expectedAgentId, options),
+    () => {
+      const before = stamped();
+      try {
+        const opts: Record<string, boolean> = {};
+        for (const key of ["bindingActor", "ownerOnly", "remote", "deferOlder", "nested"] as const) if (options?.[key]) opts[key] = true;
+        const out = rustRevokeOne(eligible!.context, eligible!.rootFile, memoryId, expectedAgentId, opts, subStoreNativeSnapshot(), revokeHostCall);
+        if (out.codes.length) noteForgetCodes(out.codes);
+        storeEnumerationStats.listings += out.enum.listings; storeEnumerationStats.statted += out.enum.statted;
+        if (out.cleanupQueued) notifyCleanupQueued();
+        return out.receipt as ForgottenMemoryProjection | null;
+      } catch (error) {
+        if (!before && stamped()) return { [COMMITTED_THEN_FAILED]: error };
+        throw error;
+      }
+    }, { eligible: eligible !== null });
+  if (result && typeof result === "object" && COMMITTED_THEN_FAILED in result) throw (result as { [COMMITTED_THEN_FAILED]: unknown })[COMMITTED_THEN_FAILED];
+  return result as ForgottenMemoryProjection | null;
 }
 
 /** How many more rounds of FORGET_CHAIN_MAX_DEPTH generations `finishOlderVersions` goes (a chain of 16 + 8 x 16 = 144 generations ends clean; more ends with the code `supersede_depth`). */

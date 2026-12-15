@@ -80,12 +80,10 @@ export function ComposerModelMenu({ ko, rows, runtime, selectedId, write, query,
       if (!choices.length) return;
       event.preventDefault();
       const index = choices.indexOf(event.target as HTMLButtonElement);
-      const direction = event.key === "ArrowDown" ? 1 : -1;
-      if (index < 0) {
-        choices[direction === 1 ? 0 : choices.length - 1].focus();
-        return;
-      }
-      choices[(index + direction + choices.length) % choices.length].focus();
+      // From outside the list (the search field) ArrowDown enters at the first choice and ArrowUp at the last one.
+      const next = index < 0 ? (event.key === "ArrowDown" ? 0 : choices.length - 1)
+        : (index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+      choices[next].focus();
     }
   }}>
     {focused && destination ? <>

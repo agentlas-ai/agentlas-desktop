@@ -12,7 +12,7 @@ import { isAutoMessageGoalId } from "../../shared/auto-goal";
  * from a message (auto-message id) qualifies: an explicit Goal the owner started, an ongoing mandate and a Goal that is still driven by
  * its own plan never close here. No model words are read.
  */
-export function automaticGoalClosesWhenIdle(input: {
+export function automaticGoalClosesWhenIdleTs(input: {
   goalId: string | null | undefined;
   idleYield: boolean;
   lifecycle: string | null | undefined;
@@ -27,7 +27,7 @@ export function automaticGoalClosesWhenIdle(input: {
  * a conversation; if it later does real multi-step work the existing intake opens a Goal again. Typed facts only: the auto-message id, the finite
  * lifecycle, the host's own pending-question flag and the effect boundary. No wording is read.
  */
-export function automaticGoalClosesOnFirstQuestion(input: {
+export function automaticGoalClosesOnFirstQuestionTs(input: {
   goalId: string | null | undefined;
   lifecycle: string | null | undefined;
   pendingQuestion: boolean;
@@ -41,4 +41,14 @@ export function automaticGoalClosesOnFirstQuestion(input: {
     && b!.effects === "settled"
     && b!.artifactRefs.length === 0
     && b!.pendingEffectRefs.length === 0;
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { longrunRust } from "../rust-core/one-call";
+export function automaticGoalClosesWhenIdle(...args: Parameters<typeof automaticGoalClosesWhenIdleTs>): ReturnType<typeof automaticGoalClosesWhenIdleTs> {
+  return rustCall("one", "longrun.auto-goal-quiescence.automaticGoalClosesWhenIdle", () => automaticGoalClosesWhenIdleTs(...args), (core) => longrunRust<ReturnType<typeof automaticGoalClosesWhenIdleTs>>(core, "closes_idle", { goalId: args[0].goalId, idleYield: args[0].idleYield, lifecycle: args[0].lifecycle }));
+}
+export function automaticGoalClosesOnFirstQuestion(...args: Parameters<typeof automaticGoalClosesOnFirstQuestionTs>): ReturnType<typeof automaticGoalClosesOnFirstQuestionTs> {
+  return rustCall("one", "longrun.auto-goal-quiescence.automaticGoalClosesOnFirstQuestion", () => automaticGoalClosesOnFirstQuestionTs(...args), (core) => longrunRust<ReturnType<typeof automaticGoalClosesOnFirstQuestionTs>>(core, "closes_first_question", { goalId: args[0].goalId, lifecycle: args[0].lifecycle, pendingQuestion: args[0].pendingQuestion, boundary: args[0].boundary }));
 }

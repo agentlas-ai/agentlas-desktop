@@ -124,7 +124,8 @@ export function mobileBridgeDecisionTextCurrent(value: string): boolean {
   return sanitizeMobileBridgeText(value, Buffer.byteLength(value, "utf8") + 64) === value;
 }
 
-/** Longest text (UTF-16 units) handed to the Rust twin: its ECMAScript regex engine is a recursive matcher, so very long text stays on this path. */
+/** Longest text (UTF-16 units) handed to the Rust twin: its ECMAScript regex engine is a recursive matcher, so very long text stays on this path. Rust runs a text of up to
+ *  384 units on the calling thread and a longer one on its big-stack worker (bridge.rs SYNC_UNITS). */
 const RUST_SANITIZE_MAX_UNITS = 65_536;
 
 /** Rust twin: agentlas-core desktop-bridge `sanitize::sanitize_text`, behind AGENTLAS_RUST_BRIDGE (off | shadow | on; shadow by default,

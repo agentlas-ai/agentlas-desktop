@@ -29,6 +29,9 @@ extraMetadata:
 extraResources:
   - from: build-resources/native/macos/agentlas-input-driver
     to: native/macos/agentlas-input-driver
+  # The Rust addon is a top-level resource of the base config; this list replaces it, so the candidate repeats the entry.
+  - from: build-resources/native/agentlas-core/${os}-${arch}
+    to: native/agentlas-core
 
 mac:
   # electron-builder extends the base mac config. Null clears only the

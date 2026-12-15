@@ -7,7 +7,9 @@
 // ★스위치가 `central` 이면 부르는 쪽이 이 파일을 부르지 않는다(결과는 지금과 같다).
 import fs from "node:fs";
 import type Database from "better-sqlite3";
-import { findAgentHome, listExistingStores, openStore, rootClock, storeAgentId, type ExistingStore, type StoreRef } from "./stores";
+import { findAgentHome, listExistingStores, openStore, rootClock, storeAgentId, storeEnumerationStats, type ExistingStore, type StoreRef } from "./stores";
+import { rustCall } from "../rust-core/gate";
+import { rustSetStores } from "./rust-memory";
 
 export const CACHE_MAX_ROWS = 20_000;
 /** 시험이 숫자로 단언한다: 스냅샷 수, 실제로 연 저장소 수, 캐시로 건너뛴 수, 계산(질의) 수. */
@@ -23,6 +25,18 @@ const sig = (item: ExistingStore): string => `${item.size}:${item.mtimeMs}:${ite
 
 /** 이 필터로 읽을 저장소 파일들(stat 만 한다). */
 export function setStores(context: SetContext, filter: SetFilter = {}): ExistingStore[] {
+  // Read only (stat): shadow-able. In `on` the Rust listing counts into the same enumeration numbers the TypeScript one would.
+  return rustCall("memory", "memorySetStores", () => setStoresTs(context, filter), () => {
+    const out = rustSetStores(context, filter.agentId);
+    storeEnumerationStats.listings += out.enum.listings; storeEnumerationStats.statted += out.enum.statted;
+    return out.stores.map(item => ({ ref: { kind: item.ref.kind as StoreRef["kind"], key: item.ref.key, path: item.ref.path }, mtimeMs: item.mtimeMs, size: item.size, ctimeMs: item.ctimeMs }));
+  }, { equal: (a, b) => sameStoreList(a, b) });
+}
+/** Same stores, same order, same stat numbers. The listing counters are not part of the answer. */
+function sameStoreList(a: readonly ExistingStore[], b: readonly ExistingStore[]): boolean {
+  return a.length === b.length && a.every((x, i) => x.ref.kind === b[i].ref.kind && x.ref.key === b[i].ref.key && x.ref.path === b[i].ref.path && x.mtimeMs === b[i].mtimeMs && x.size === b[i].size && (x.ctimeMs ?? 0) === (b[i].ctimeMs ?? 0));
+}
+function setStoresTs(context: SetContext, filter: SetFilter = {}): ExistingStore[] {
   const all = listExistingStores(context.memoryRoot, context.owner);
   if (filter.agentId === undefined) return all;
   const wanted = filter.agentId === null ? null : storeAgentId(filter.agentId);

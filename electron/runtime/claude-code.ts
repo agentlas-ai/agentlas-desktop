@@ -1,4 +1,6 @@
 import { serverFailureCodeForStatus } from "./provider-overload";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 import { MODEL_REQUIRES_CREDITS_CLI_CODE, MODEL_REQUIRES_CREDITS_CODE } from "../../shared/runtime-failure-scope";
 import { BUILTIN_ORCHESTRATOR_AGENT_ID } from "../../shared/builtin-agent-ids";
 import { claudeCommandBlock, claudeInlineImages, claudeInputBlocks, disabledClaudeNames, needsClaudeCommandRefresh, projectCommandVersions, projectCommandSuffix, residentCommandNames } from "./claude-project-commands";
@@ -10,7 +12,7 @@ import { reportModelPayload, ledgerFromCliSent } from "./model-call-ledger";
 import { recordNativeCompaction } from "./native-compaction-event";
 import { nativeCompactionLimit, recordObservedContextWindow, runtimeContextWindow } from "./session-generation";
 import { internalCompactionRatio } from "./internal-session";
-import { ClaudeTaskPlanTracker, createRuntimePlanEmitter } from "./runtime-plan";
+import { ClaudeTaskPlanTracker, createRuntimePlanEmitter, openRustHandle, type RustHandle } from "./runtime-plan";
 import { claudeMcpIsolation, withClaudePersonalContext, withDisallowedTools } from "./claude-personal-context";
 import { builtinEgressReceipt, claudeBuiltinEgressDenial } from "./runtime-builtin-egress-policy";
 import { mcpToolSurfaceDenial } from "../mcp-tools/hephaestus-tool-surface";
@@ -116,7 +118,7 @@ import { cliUserHome } from "./product-home-identity";
 /** Claude exposes file mutations as a typed tool_use input followed by a
  * tool_result. Admit only exact paths from known mutation tools; Main still
  * opens and seals every candidate before it can reach One Outputs. */
-export function claudeArtifactPathsFromToolUse(name: string, input: unknown): string[] {
+export function claudeArtifactPathsFromToolUseTs(name: string, input: unknown): string[] {
   if (!input || typeof input !== "object") return [];
   const record = input as Record<string, unknown>;
   if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/iu.test(name)) {
@@ -163,7 +165,7 @@ export function claudeArtifactPathsFromToolUse(name: string, input: unknown): st
  * Read only that typed host result for the two canonical capture tools. Model
  * prose and arbitrary MCP text never enter this boundary.
  */
-export function claudeArtifactPathsFromToolResult(name: string, content: unknown): string[] {
+export function claudeArtifactPathsFromToolResultTs(name: string, content: unknown): string[] {
   if (!/^mcp__cua-driver__(?:get_screen|get_app_state)$/u.test(name) || !Array.isArray(content)) return [];
   const paths = new Set<string>();
   for (const item of content.slice(0, 16)) {
@@ -441,7 +443,7 @@ export function claudeBuiltinPreAllowedTools(
  *
  * @returns 모델 id, 못 읽으면 null(짐작하지 않는다)
  */
-export function observedClaudeModelId(modelUsage: unknown): string | null {
+export function observedClaudeModelIdTs(modelUsage: unknown): string | null {
   if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return null;
   let best: { id: string; tokens: number } | null = null;
   for (const [rawKey, value] of Object.entries(modelUsage as Record<string, unknown>)) {
@@ -467,7 +469,7 @@ export function observedClaudeModelId(modelUsage: unknown): string | null {
  * null when the root model is unknown, not in the map, reported with two different windows, or 0 (crash/startup results
  * carry zeroed values): never a guess.
  */
-export function claudeReportedContextWindow(modelUsage: unknown, turnModel: string | null): number | null {
+export function claudeReportedContextWindowTs(modelUsage: unknown, turnModel: string | null): number | null {
   if (!turnModel || !modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return null;
   const windows = new Set<number>();
   for (const [rawKey, value] of Object.entries(modelUsage as Record<string, unknown>)) {
@@ -479,7 +481,7 @@ export function claudeReportedContextWindow(modelUsage: unknown, turnModel: stri
 }
 
 /** Only root assistant messages emitted in this turn identify its actual model. */
-export class ClaudeTurnModelTracker {
+export class ClaudeTurnModelTrackerTs {
   private readonly models = new Set<string>();
 
   observe(event: unknown): void {
@@ -1023,7 +1025,7 @@ function systemFingerprint(req: RunnerRequest, executableFingerprint: string): s
  * content, a stream_event with a typed inner event, a rate-limit event with info, or a system/result line whose
  * subtype / is_error are the documented types. Well-formed JSON of the wrong shape is NOT an event.
  */
-export function claudeStreamEventRecognized(ev: unknown): boolean {
+export function claudeStreamEventRecognizedTs(ev: unknown): boolean {
   if (!ev || typeof ev !== "object" || Array.isArray(ev)) return false;
   const e = ev as { type?: unknown; subtype?: unknown; is_error?: unknown; message?: unknown; event?: unknown; rate_limit_info?: unknown };
   switch (e.type) {
@@ -1087,7 +1089,7 @@ function claudeErrorLead(code: string | undefined, locale: string | undefined): 
   }
 }
 
-export function claudeFailureFromEvent(
+export function claudeFailureFromEventTs(
   ev: { type?: string; subtype?: string; error?: unknown; is_error?: boolean; result?: unknown; terminal_reason?: string;
         errors?: unknown; api_error_status?: number | null; rate_limit_info?: { status?: string; resetsAt?: number; errorCode?: string };
         startup_failure_reason?: unknown },
@@ -1185,11 +1187,11 @@ function claudeBackgroundOrigin(ev: ClaudeStreamEvent): boolean {
  */
 /** Startup codes the Claude Code CLI writes when the session named by --resume is not on disk (claude 2.x stream-json result). */
 const CLAUDE_RESUME_TARGET_GONE_CODES: ReadonlySet<string> = new Set(["resume_target_not_found"]);
-export function claudeResumeTargetGone(code: string | undefined): boolean {
+export function claudeResumeTargetGoneTs(code: string | undefined): boolean {
   return !!code && CLAUDE_RESUME_TARGET_GONE_CODES.has(code);
 }
 
-export function claudeStartupRefusal(ev: Record<string, unknown>): string | undefined {
+export function claudeStartupRefusalTs(ev: Record<string, unknown>): string | undefined {
   if (ev.type !== "result" || ev.is_error !== true || ev.num_turns !== 0 || ev.parent_tool_use_id || ev.isSidechain === true) return undefined;
   return claudeProviderCode(ev.startup_failure_reason);
 }
@@ -1199,7 +1201,7 @@ export function claudeStartupRefusal(ev: Record<string, unknown>): string | unde
  * fields the CLI types as codes, each validated, never the provider's words. It tells an uncertain pass from a refused
  * start, an interrupted turn or a background-attributed result.
  */
-export function claudeResultFactsStatus(ev: Record<string, unknown>, facts: { rootAccepted: boolean; own: boolean; backgroundLive: number }): string {
+export function claudeResultFactsStatusTs(ev: Record<string, unknown>, facts: { rootAccepted: boolean; own: boolean; backgroundLive: number }): string {
   const code = (value: unknown): string => claudeProviderCode(value) ?? "none";
   const origin = ev.origin && typeof ev.origin === "object" ? (ev.origin as { kind?: unknown }).kind : undefined;
   return `[runtime-session] result_facts kind=${KIND} subtype=${code(ev.subtype)}`
@@ -1240,7 +1242,7 @@ export interface ClaudeResultUsage {
  * Returns `prior` unchanged for a block that is not an exact, non-negative integer count (or whose sum would stop being
  * one): an impossible report never poisons the receipt.
  */
-export function addClaudeResultUsage(prior: ClaudeUsageReceipt | undefined, usage: ClaudeResultUsage | null | undefined): ClaudeUsageReceipt | undefined {
+export function addClaudeResultUsageTs(prior: ClaudeUsageReceipt | undefined, usage: ClaudeResultUsage | null | undefined): ClaudeUsageReceipt | undefined {
   if (!usage) return prior;
   const inputParts = [usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens];
   if (!inputParts.some((value) => value !== undefined && value !== null)
@@ -1274,7 +1276,7 @@ export interface ClaudeUsageReceipt {
  * and background_tasks_changed, the level signal that replaces the whole set. Ambient (housekeeping) tasks are not work
  * of the turn. Product runs set CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, so this stays 0 unless a CLI starts one anyway.
  */
-export class ClaudeBackgroundTasks {
+export class ClaudeBackgroundTasksTs {
   private readonly live = new Set<string>();
   observe(ev: Record<string, unknown>): void {
     if (ev.type !== "system") return;
@@ -3725,3 +3727,81 @@ export const runClaudeCode: Runner = (req: RunnerRequest, events: RunnerEvents):
   const observeNativeFile = bindNativeFileProofObserver();
   return runClaudeTurn(req, events, true, observeNativeFile);
 };
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime claude.rs). The TypeScript originals above keep the *Ts names. ----
+export function claudeArtifactPathsFromToolUse(...args: Parameters<typeof claudeArtifactPathsFromToolUseTs>): ReturnType<typeof claudeArtifactPathsFromToolUseTs> {
+  return rustCall("runtime", "runtime.claude.paths_use", () => claudeArtifactPathsFromToolUseTs(...args), (core) => runtimeRust(core, "claude.paths_use", args));
+}
+export function claudeArtifactPathsFromToolResult(...args: Parameters<typeof claudeArtifactPathsFromToolResultTs>): ReturnType<typeof claudeArtifactPathsFromToolResultTs> {
+  return rustCall("runtime", "runtime.claude.paths_result", () => claudeArtifactPathsFromToolResultTs(...args), (core) => runtimeRust(core, "claude.paths_result", args));
+}
+export function observedClaudeModelId(...args: Parameters<typeof observedClaudeModelIdTs>): ReturnType<typeof observedClaudeModelIdTs> {
+  return rustCall("runtime", "runtime.claude.model_id", () => observedClaudeModelIdTs(...args), (core) => runtimeRust(core, "claude.model_id", args));
+}
+export function claudeReportedContextWindow(...args: Parameters<typeof claudeReportedContextWindowTs>): ReturnType<typeof claudeReportedContextWindowTs> {
+  return rustCall("runtime", "runtime.claude.window", () => claudeReportedContextWindowTs(...args), (core) => runtimeRust(core, "claude.window", args));
+}
+export function claudeStreamEventRecognized(...args: Parameters<typeof claudeStreamEventRecognizedTs>): ReturnType<typeof claudeStreamEventRecognizedTs> {
+  return rustCall("runtime", "runtime.claude.recognized", () => claudeStreamEventRecognizedTs(...args), (core) => runtimeRust(core, "claude.recognized", args));
+}
+export function claudeFailureFromEvent(...args: Parameters<typeof claudeFailureFromEventTs>): ReturnType<typeof claudeFailureFromEventTs> {
+  return rustCall("runtime", "runtime.claude.failure", () => claudeFailureFromEventTs(...args), (core) => runtimeRust(core, "claude.failure", args));
+}
+export function claudeResumeTargetGone(...args: Parameters<typeof claudeResumeTargetGoneTs>): ReturnType<typeof claudeResumeTargetGoneTs> {
+  return rustCall("runtime", "runtime.claude.resume_gone", () => claudeResumeTargetGoneTs(...args), (core) => runtimeRust(core, "claude.resume_gone", args));
+}
+export function claudeStartupRefusal(...args: Parameters<typeof claudeStartupRefusalTs>): ReturnType<typeof claudeStartupRefusalTs> {
+  return rustCall("runtime", "runtime.claude.startup_refusal", () => claudeStartupRefusalTs(...args), (core) => runtimeRust(core, "claude.startup_refusal", args));
+}
+export function claudeResultFactsStatus(...args: Parameters<typeof claudeResultFactsStatusTs>): ReturnType<typeof claudeResultFactsStatusTs> {
+  return rustCall("runtime", "runtime.claude.result_facts", () => claudeResultFactsStatusTs(...args), (core) => runtimeRust(core, "claude.result_facts", [args[0], null, args[1]]));
+}
+export function addClaudeResultUsage(...args: Parameters<typeof addClaudeResultUsageTs>): ReturnType<typeof addClaudeResultUsageTs> {
+  return rustCall("runtime", "runtime.claude.add_usage", () => addClaudeResultUsageTs(...args), (core) => runtimeRust(core, "claude.add_usage", args));
+}
+
+// ---- Rust-held turn state (plan.rs handles). The TypeScript object is fed every event so its state is always whole; the Rust handle
+// runs in lockstep: shadow compares its answer after each event, on answers from it, and any Rust failure answers from TypeScript. ----
+export class ClaudeTurnModelTracker {
+  private readonly ts = new ClaudeTurnModelTrackerTs();
+  private rs: RustHandle | null = openRustHandle(this, "model", "runtime.claude.model_tracker");
+  private last: string | null = null;
+
+  observe(event: unknown): void {
+    this.ts.observe(event);
+    const answer = this.ts.observedModel;
+    const rs = this.rs;
+    if (!rs) { this.last = answer; return; }
+    try {
+      this.last = rustCall("runtime", "runtime.claude.model_tracker", () => answer,
+        (core) => runtimeRust<string | null>(core, "plan.handle.observe", [rs.id, event === undefined ? { $u: 1 } : event]));
+    } catch {
+      this.rs = null;
+      this.last = answer;
+    }
+  }
+
+  get observedModel(): string | null { return this.last; }
+}
+
+export class ClaudeBackgroundTasks {
+  private readonly ts = new ClaudeBackgroundTasksTs();
+  private rs: RustHandle | null = openRustHandle(this, "background", "runtime.claude.background_tasks");
+  private last = 0;
+
+  observe(ev: Record<string, unknown>): void {
+    this.ts.observe(ev);
+    const answer = this.ts.count;
+    const rs = this.rs;
+    if (!rs) { this.last = answer; return; }
+    try {
+      this.last = rustCall("runtime", "runtime.claude.background_tasks", () => answer,
+        (core) => runtimeRust<number>(core, "plan.handle.observe", [rs.id, ev === undefined ? { $u: 1 } : ev]));
+    } catch {
+      this.rs = null;
+      this.last = answer;
+    }
+  }
+
+  get count(): number { return this.last; }
+}

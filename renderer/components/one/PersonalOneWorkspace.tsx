@@ -2,7 +2,7 @@
 import { MessageActions, MessageReplyPreview } from "../MessageActions";
 import { AnswerWebSources } from "../AnswerWebSources";
 import { composeMessageReply, displayMessageReply, type MessageReply } from "@/lib/message-reply";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ipc, ipcEvents, grantForDroppedFile, grantForPastedAttachment, grantForPastedImage } from "@/lib/ipc";
 import { HandoffCard } from "@/components/PluralHandoffCards";
@@ -13,6 +13,7 @@ import { withdrawnWords } from "@/lib/chat-stop";
 import { CHAT_SIGNAL_SAFETY_MS } from "@/lib/chat-signal";
 import { ReceiptRowCard } from "@/components/ReceiptCard";
 import { PendingPromisesStrip } from "@/components/PendingPromisesStrip";
+import { AutomationRailPanel, useAutomationChatActivity } from "@/components/automation/AutomationChatActivity";
 import { createCoalescedRefresh } from "@/lib/one-refresh-coordinator";
 import { createStoreChangeThrottle, sameSnapshotIgnoring } from "@/lib/store-change-policy";
 import { ChatContinuationProjector, type ChatContinuationRow } from "@/lib/chat-continuations";
@@ -239,6 +240,8 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   const [workRuntime,setWorkRuntime]=useState<RuntimeSelection|null>(null);
   useEffect(()=>{setWorkRuntime(null);},[snapshot?.oneId]);
   const [workPending,setWorkPending]=useState(false); const [controlPending,setControlPending]=useState(false); const [tasksOpen,setTasksOpen]=useState(false);
+  const [drawerTab,setDrawerTab]=useState<"tasks"|"schedules">("tasks");
+  const drawerTabId=useId();
   const [taskPreviewOnly,setTaskPreviewOnly]=useState(false); const [selectedHandoff,setSelectedHandoff]=useState<string|null>(null); const [file,setFile]=useState<PersonalOneFile|null>(null);
   const [requestedTaskUnavailable,setRequestedTaskUnavailable]=useState(false);
   const [artifactOpen,setArtifactOpen]=useState(false);
@@ -246,8 +249,10 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   const [pendingWebLink,setPendingWebLink]=useState<{file:LinkedFileArtifact;chatId:string}|null>(null);
   const [outputPanelEmpty,setOutputPanelEmpty]=useState(false);
   const taskDrawerVisible=tasksOpen&&!file&&!artifactOpen;
+  const scheduleChatId=taskDrawerVisible&&drawerTab==="schedules"?snapshot?.conversationChatId:null;
+  const scheduleSnapshot=useAutomationChatActivity({chatId:scheduleChatId});
   const outputPanelVisible=taskDrawerVisible||((!!file||artifactOpen)&&!outputPanelEmpty);
-  const showTaskDrawer=useCallback(()=>{setTasksOpen(true);setArtifactOpen(false);setFile(null);setBrowserChatId(null);setPendingWebLink(null);},[]);
+  const showTaskDrawer=useCallback((tab:"tasks"|"schedules"="tasks")=>{setDrawerTab(tab);setTasksOpen(true);setArtifactOpen(false);setFile(null);setBrowserChatId(null);setPendingWebLink(null);},[]);
   useEffect(()=>{if(!requestedTaskId||!snapshot||consumedTask.current===requestedTaskId)return;const exact=snapshot.tasks.find(item=>item.taskId===requestedTaskId);
     if(!exact){
       // A notification can name a task the snapshot has not caught up with yet: read again once and say nothing for a few seconds;
@@ -726,7 +731,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
         <div className={styles.headerIdentity}><button ref={identityTrigger} type="button" className={`${styles.headerIdentityButton} titlebar-nodrag`} onClick={()=>void openIdentity()} disabled={identityLoading} aria-label={copy("이름과 사진 편집","Edit name and photo")} aria-busy={identityLoading}><span className={styles.headerAvatar} aria-hidden="true"><OneAgentPortrait label={name} status="quiet" size="small" tone={snapshot?.avatarIcon ?? "character:orange-dino"} revision={snapshot?.profileVersion}/></span><span className={styles.headerIdentityName}>{name}</span></button><small role="status">{!snapshot?copy("연결 확인 중","Checking connection"):error?copy("마지막 관측 표시","Last observation"):copy("이 데스크탑에 연결됨","Connected to this computer")}</small></div>
         <div className={`${styles.headerSide} titlebar-nodrag`} data-side="end">
           {detached&&<button className={styles.iconButton} type="button" aria-label={copy("항상 위에 두기","Always on top")} aria-pressed={pinned} title={copy("항상 위에 두기","Always on top")} onClick={()=>void togglePinned()}><span aria-hidden="true">⌖</span></button>}
-          <button type="button" className={styles.iconButton} aria-label={copy("결과·작업 보기","Show results and work")} aria-expanded={taskDrawerVisible} title={copy("결과·작업 보기","Show results and work")} onClick={()=>{if(taskDrawerVisible)setTasksOpen(false);else showTaskDrawer();setTaskPreviewOnly(Boolean(selected));}}><IconPanelRight size={17}/></button>
+          <button type="button" className={styles.iconButton} aria-label={copy("결과·작업 보기","Show results and work")} aria-expanded={taskDrawerVisible} title={copy("결과·작업 보기","Show results and work")} onClick={()=>{if(taskDrawerVisible)setTasksOpen(false);else showTaskDrawer(drawerTab);setTaskPreviewOnly(Boolean(selected));}}><IconPanelRight size={17}/></button>
           <button ref={headerMenuTrigger} type="button" className={styles.iconButton} aria-label={copy("One 메뉴","One menu")} aria-expanded={menuOpen} aria-controls="personal-one-menu" onClick={()=>setMenuOpen(value=>!value)}><IconMoreHorizontal size={19}/></button>
         </div>
       </header>
@@ -812,7 +817,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
       </div>
       </IntellectUiActions.Provider>
       <div ref={composerDock} className={styles.composerDock}>
-        <PendingPromisesStrip chatId={snapshot?.conversationChatId}/>
+        <PendingPromisesStrip chatId={snapshot?.conversationChatId} includeSchedules={false}/>
         <OneHomeMoveCards />
         <OneFrontNote view={front.view} locale={ko?"ko":"en"} onOpenSetting={()=>void appearance()}/>
         <div className={styles.decisionStack}>
@@ -891,12 +896,24 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
         <div className={styles.panelResize} role="separator" tabIndex={0} aria-label={copy("결과 영역 너비","Result panel width")} aria-orientation="vertical" aria-valuemin={280} aria-valuemax={Math.round(panelMaxWidth)} aria-valuenow={Math.round(shownPanelWidth)}
           onKeyDown={event=>{if(event.key==="ArrowLeft"||event.key==="ArrowRight"){event.preventDefault();resizePanel(shownPanelWidth+(event.key==="ArrowLeft"?24:-24));}}}
           onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();const element=event.currentTarget;const start=event.clientX;const width=element.parentElement?.getBoundingClientRect().width ?? shownPanelWidth;element.setPointerCapture(event.pointerId);const move=(next:PointerEvent)=>resizePanel(width+start-next.clientX);const end=()=>{element.removeEventListener("pointermove",move);element.removeEventListener("pointerup",end);element.removeEventListener("pointercancel",end);};element.addEventListener("pointermove",move);element.addEventListener("pointerup",end);element.addEventListener("pointercancel",end);}}/>
-        <div className={styles.taskContents} aria-label={copy("독립 작업","Independent tasks")}><header><h2 id="one-task-heading">{copy("작업과 결과","Tasks and results")}</h2>{viewportWidth>=860&&<button type="button" aria-label={shownPanelWidth>=panelMaxWidth-1?copy("결과 너비 자동 맞춤","Fit result width automatically"):copy("결과 펼치기","Expand result")} aria-pressed={shownPanelWidth>=panelMaxWidth-1} title={copy("같은 결과를 넓게 보기","Review the same result at full available width")} onClick={()=>shownPanelWidth>=panelMaxWidth-1?setAutoPanelWidth(true):resizePanel(panelMaxWidth)}><IconExpand size={16}/></button>}{taskPreviewOnly&&<button type="button" onClick={()=>setTaskPreviewOnly(false)}>{copy("모든 작업","All tasks")}</button>}<button type="button" aria-label={copy("작업 닫기","Close tasks")} onClick={()=>setTasksOpen(false)}><IconClose size={17}/></button></header>
+        <div className={styles.taskContents} aria-label={copy("독립 작업","Independent tasks")}><header><h2 id="one-task-heading">{copy("작업과 결과","Tasks and results")}</h2>{viewportWidth>=860&&<button type="button" aria-label={shownPanelWidth>=panelMaxWidth-1?copy("결과 너비 자동 맞춤","Fit result width automatically"):copy("결과 펼치기","Expand result")} aria-pressed={shownPanelWidth>=panelMaxWidth-1} title={copy("같은 결과를 넓게 보기","Review the same result at full available width")} onClick={()=>shownPanelWidth>=panelMaxWidth-1?setAutoPanelWidth(true):resizePanel(panelMaxWidth)}><IconExpand size={16}/></button>}{drawerTab==="tasks"&&taskPreviewOnly&&<button type="button" onClick={()=>setTaskPreviewOnly(false)}>{copy("모든 작업","All tasks")}</button>}<button type="button" aria-label={copy("작업 닫기","Close tasks")} onClick={()=>setTasksOpen(false)}><IconClose size={17}/></button></header>
+      <div className={styles.drawerTabs} role="tablist" aria-label={copy("오른쪽 패널 보기","Right panel views")} onKeyDown={event=>{
+        if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+        event.preventDefault();
+        const tab=event.key==="Home"?"tasks":event.key==="End"?"schedules":drawerTab==="tasks"?"schedules":"tasks";
+        setDrawerTab(tab);
+        event.currentTarget.querySelector<HTMLButtonElement>(`[data-drawer-view="${tab}"]`)?.focus();
+      }}>
+        {(["tasks","schedules"] as const).map(tab=><button type="button" role="tab" key={tab} id={`${drawerTabId}-${tab}-tab`}
+          data-drawer-view={tab} aria-controls={`${drawerTabId}-${tab}`} aria-selected={drawerTab===tab} tabIndex={drawerTab===tab?0:-1}
+          onClick={()=>setDrawerTab(tab)}>{tab==="tasks"?copy("작업","Tasks"):copy("예약","Schedules")}</button>)}
+      </div>
+      <div className={styles.drawerTabPanel} role="tabpanel" id={`${drawerTabId}-tasks`} aria-labelledby={`${drawerTabId}-tasks-tab`} hidden={drawerTab!=="tasks"}>
       {!taskPreviewOnly&&<>
       <label>{copy("Work에 맡길 일","Hand work to Work")}<textarea value={work} onChange={event=>setWork(event.target.value)} maxLength={8000}/></label>
       <div role="group" aria-label={copy("이 Work 업무의 실행 모델","Execution model for this Work task")} data-one-work-runtime="true">
         <p>{copy("이 Work 업무의 실행 모델","Execution model for this Work task")}</p>
-        {taskDrawerVisible&&<OneRuntimeChips chatId={null} locale={ko?"ko":"en"} disabled={workPending||!snapshot} draftSelection={{value:workRuntime,onChange:setWorkRuntime}} />}
+        {taskDrawerVisible&&drawerTab==="tasks"&&<OneRuntimeChips chatId={null} locale={ko?"ko":"en"} disabled={workPending||!snapshot} draftSelection={{value:workRuntime,onChange:setWorkRuntime}} />}
       </div>
       <label>{copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")}<Select aria-label={copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")} value={budgetId} onChange={event=>setBudgetId(event.target.value)}><option value="">{copy("제한 없이 관측만 (기본)","Unrestricted observation (default)")}</option>{budgets.items.filter(item=>item.limitUsd!==null).map(item=><option key={item.budgetId} value={item.budgetId}>{personalOneBudgetName(item,ko?"ko":"en")}</option>)}{budgetSelectionUnconfirmed&&<option value={budgetId}>{copy("선택 예산 확인 필요","Selected budget needs review")}</option>}</Select></label>
       <p className={styles.feedback}>{budgetSelectionUnconfirmed?copy("선택한 예산의 최신 정책을 확인하지 못했습니다. 예산 관측을 확인하거나 기본 관측으로 직접 변경해 주세요.","The selected budget policy is unconfirmed. Review budget observations or explicitly choose the default observation mode."):budgetId?copy("이 업무의 후속 실행도 같은 예산에서 예약합니다. 공급자의 실제 청구 상한을 보장하지 않습니다.","Follow-up runs reserve from the same task budget. Actual provider charges are not capped."):copy("예산을 선택하지 않으면 제한 없이 관측합니다. 실제 청구가 미확정일 수 있습니다.","Without a selected budget, execution is unrestricted observation. Actual billing may remain unconfirmed.")}</p>
@@ -910,10 +927,15 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
         {task.controls.includes("steer")&&<><textarea aria-label={copy("이 작업에 추가 지시","Direction for this task")} value={direction} onChange={event=>setDirection(event.target.value)} maxLength={8000}/><button disabled={controlPending||!direction.trim()} onClick={()=>void control(task,"steer")}>{copy("이 작업에 지시 전달","Send direction to this task")}</button></>}
         {(!terminal(task.state)||task.controls.includes("cancel"))&&<button disabled={stopPending===task.taskId} onClick={()=>void stopTask(task)}>{copy("이 작업 중지 요청","Request task stop")}</button>}
         <small>Work · {copy('내 데스크탑','This computer')} · {copy('관측','Observed')} {new Date(task.observedAt).toLocaleTimeString()}</small>
-        {snapshot&&<PersonalOneTaskResult key={task.taskId} oneId={snapshot.oneId} task={task} requestedRunId={handoff?.runId ?? undefined} locale={ko?"ko":"en"} fallbackText={exactResult} visible={taskDrawerVisible} onOpenLinkedFile={reference=>{if(task.chatId)openFile(reference,task.chatId);}} onRefresh={()=>void sync()}/>}
+        {snapshot&&<PersonalOneTaskResult key={task.taskId} oneId={snapshot.oneId} task={task} requestedRunId={handoff?.runId ?? undefined} locale={ko?"ko":"en"} fallbackText={exactResult} visible={taskDrawerVisible&&drawerTab==="tasks"} onOpenLinkedFile={reference=>{if(task.chatId)openFile(reference,task.chatId);}} onRefresh={()=>void sync()}/>}
         {!exactResult&&<p>{handoff&&task.runId!==handoff.runId?copy('이 작업은 새 실행으로 이어졌습니다. 원래 작업에서 확인하세요.','This task has moved to a new attempt. Review its originating work.'):copy('관측된 결과가 나오면 이곳에서 확인할 수 있습니다.','An observed result will appear here.')}</p>}
         {task.chatId&&<button className={styles.goToTask} onClick={()=>void openMain(taskRoute(task))}>{copy("원래 대화 열기","Go to chat")}</button>}
       </section>}
+      </div>
+      <div className={`${styles.drawerTabPanel} ${styles.scheduleTabPanel}`} role="tabpanel" id={`${drawerTabId}-schedules`} aria-labelledby={`${drawerTabId}-schedules-tab`} hidden={drawerTab!=="schedules"}>
+        {taskDrawerVisible&&drawerTab==="schedules"&&<AutomationRailPanel locale={ko?"ko":"en"} showScheduleControls
+          snapshot={scheduleSnapshot?.chatId===scheduleChatId?scheduleSnapshot:null} />}
+      </div>
     </div>
       </aside>
       <TaskSidePanel key={panelChatId ?? "one-files"} items={[]} locale={ko?'ko':'en'} visible={!!file||artifactOpen} onEmptyChange={setOutputPanelEmpty} screenChatId={panelChatId} browserScopeKey={panelChatId ?? 'personal-one-unbound'} width={shownPanelWidth} minWidth={280} maxWidth={panelMaxWidth} onResize={resizePanel} onRequestReadableWidth={resizePanel} onRequestOpen={()=>setArtifactOpen(true)} onClose={()=>{setFile(null);setArtifactOpen(false);setBrowserChatId(null);setPendingWebLink(null);}}/>

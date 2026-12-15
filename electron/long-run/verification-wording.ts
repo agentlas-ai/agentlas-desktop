@@ -4,7 +4,7 @@
  * verification receipts read "unavailable (invocation_failed)", "(verification_boundary_unconfirmed)" or "(durable_evidence_ready)",
  * the last one contradicting itself ("unavailable" while the cause says ready). The code stays the typed source; only the sentence changes.
  */
-export function durableEvidenceUnavailableSentence(reason: string): string {
+export function durableEvidenceUnavailableSentenceTs(reason: string): string {
   switch (reason) {
     case "verification_boundary_unconfirmed":
       return "The host could not pin this Goal, its source and the turn's effect record, so nothing could be checked against them yet.";
@@ -21,4 +21,11 @@ export function durableEvidenceUnavailableSentence(reason: string): string {
       return "The host has no saved evidence of this turn's result yet.";
     }
   }
+}
+
+// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+import { rustCall } from "../rust-core/gate";
+import { longrunRust } from "../rust-core/one-call";
+export function durableEvidenceUnavailableSentence(...args: Parameters<typeof durableEvidenceUnavailableSentenceTs>): ReturnType<typeof durableEvidenceUnavailableSentenceTs> {
+  return rustCall("one", "longrun.verification-wording.durableEvidenceUnavailableSentence", () => durableEvidenceUnavailableSentenceTs(...args), (core) => longrunRust<ReturnType<typeof durableEvidenceUnavailableSentenceTs>>(core, "evidence_sentence", { reason: args[0] }));
 }

@@ -134,6 +134,8 @@ import {
   getRuntimeToolPermissionArbiter,
   type RuntimeToolPermissionAsk,
 } from "./tool-approval";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 const KIND = "codex";
 /** Longest wait for the compaction turn a context overflow starts (it calls the model to summarize the thread). */
@@ -689,7 +691,7 @@ interface CodexUsageBaseline {
  * baseline 을 모르면 null(=usage 를 비운다). 카운터가 줄었으면 누적의 연속일 수 없으므로
  * 새 epoch의 typed proof 없이는 이번 턴으로 귀속하지 않고 null을 반환한다.
  */
-export function deltaFromBaseline(reported: number | undefined, baseline: number | null): number | null {
+function deltaFromBaselineTs(reported: number | undefined, baseline: number | null): number | null {
   if (reported == null || !Number.isSafeInteger(reported) || reported < 0) return null;
   if (baseline == null || !Number.isSafeInteger(baseline) || baseline < 0) return null;
   return reported >= baseline ? reported - baseline : null;
@@ -697,7 +699,7 @@ export function deltaFromBaseline(reported: number | undefined, baseline: number
 
 /** Native `last` is one response, not the whole tool loop. Subtract only a
  * known baseline belonging to this exact thread; missing fields stay unknown. */
-export function codexObservedTurnUsage(
+function codexObservedTurnUsageTs(
   total: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number } | null,
   baseline: CodexUsageBaseline,
 ): ObservedTokenUsage | undefined {
@@ -733,7 +735,7 @@ function codexUsageCounters(run: CodexRunResult): {
  * codex 한도는 표식이 없다(거절문이 agent_message + turn.completed) — 그 케이스는
  * 완주 시점의 detectRuntimeRefusal 휴리스틱이 맡는다(출처 heuristic).
  */
-export function codexFailureFromEvent(
+function codexFailureFromEventTs(
   ev: { type?: string; item?: { type?: string; message?: unknown }; error?: { message?: unknown } },
 ): RunnerFailure | null {
   if (ev.type === "item.completed" && ev.item?.type === "error") {
@@ -755,7 +757,7 @@ export function codexFailureFromEvent(
  * turn.started/failed, turn.completed with absent-or-object usage, item.started/completed with a typed item object,
  * or a rollout-style event_msg/response_item carrying a typed payload. Wrong-shape JSON is not an event.
  */
-export function codexExecEventRecognized(ev: unknown): boolean {
+function codexExecEventRecognizedTs(ev: unknown): boolean {
   if (!ev || typeof ev !== "object" || Array.isArray(ev)) return false;
   const e = ev as { type?: unknown; thread_id?: unknown; usage?: unknown; item?: unknown; payload?: unknown };
   const typed = (v: unknown): boolean => Boolean(v) && typeof v === "object" && !Array.isArray(v) && typeof (v as { type?: unknown }).type === "string";
@@ -779,7 +781,7 @@ export function codexExecEventRecognized(ev: unknown): boolean {
  * Only a turn-level failure can override such a completed answer. When no
  * completed answer exists, retain the item error as the best failure evidence.
  */
-export function resolveCodexRunFailure(input: {
+function resolveCodexRunFailureTs(input: {
   code: number | null;
   text: string;
   turnCompleted: boolean;
@@ -817,7 +819,7 @@ export function resolveCodexRunFailure(input: {
  * 기계 표식이므로 **문구가 아니라 그 코드로** 종류를 정한다 — 한도 소진이 "실패"로만
  * 보이던 자리를 여기서 되찾는다(exec 경로는 표식이 없어 휴리스틱에 기댔다).
  */
-export function codexFailureFromTurn(turn: {
+function codexFailureFromTurnTs(turn: {
   status?: string;
   error?: { message?: unknown; additionalDetails?: unknown; codexErrorInfo?: unknown } | null;
 } | null | undefined): RunnerFailure | null {
@@ -1562,7 +1564,7 @@ function codexMcpResultFailed(result: unknown): boolean {
   return value.isError === true || value.is_error === true;
 }
 
-export function codexToolEventFromItem(item: any, completed: boolean): {
+function codexToolEventFromItemTs(item: any, completed: boolean): {
   name: string;
   args?: string;
   result?: string;
@@ -1721,13 +1723,13 @@ export function codexToolEventFromItem(item: any, completed: boolean): {
 }
 
 /** Native protocol types, not display-name allowlists. New item types leave coverage open. */
-export function codexNativeItemEffectCoverage(item: any): boolean {
+function codexNativeItemEffectCoverageTs(item: any): boolean {
   if (!item || typeof item.type !== "string") return false;
   if (["reasoning", "Reasoning", "agentMessage", "AgentMessage", "agent_message", "userMessage", "UserMessage", "plan", "contextCompaction", "error"].includes(item.type)) return true;
   return Boolean(codexNativeOperationalItemId(item)) && (codexToolEventFromItem(item, false) !== null
     || ["command_execution", "mcp_tool_call", "function_call", "file_change", "web_search"].includes(item.type));
 }
-export function codexNativeOperationalItemId(item: any): string | undefined {
+function codexNativeOperationalItemIdTs(item: any): string | undefined {
   if (!item || ["reasoning", "Reasoning", "agentMessage", "AgentMessage", "agent_message", "userMessage", "UserMessage", "plan", "contextCompaction", "error"].includes(item.type)) return undefined;
   return typeof item.id === "string" && item.id.trim() ? item.id : undefined;
 }
@@ -1736,7 +1738,7 @@ export function codexNativeOperationProgressCovered(params: any, threadId: strin
     && typeof params?.turnId === "string" && params.turnId === turnId && Boolean(turnId)
     && typeof params?.itemId === "string" && Boolean(params.itemId) && operationStarted(params.itemId);
 }
-export function codexNativeItemMayOutliveTurn(item: any): boolean {
+function codexNativeItemMayOutliveTurnTs(item: any): boolean {
   if (!item || !["commandExecution", "command_execution"].includes(item.type)) return false;
   return item.background === true || item.sessionId != null || item.terminalSessionId != null
     || item.status === "inProgress" || item.status === "in_progress"
@@ -1760,7 +1762,7 @@ function rememberCodexOwnership(set: Set<string>, id: string): void {
   while (set.size > CODEX_PRIOR_OWNERSHIP_LIMIT) set.delete(set.values().next().value!);
 }
 /** Child thread ids an item names: codex 0.163 collabAgentToolCall.receiverThreadIds (spawn: the new agent) and subAgentActivity.agentThreadId. */
-export function codexChildThreadIds(item: any): string[] {
+function codexChildThreadIdsTs(item: any): string[] {
   if (!item || typeof item !== "object") return [];
   const valid = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 256;
   if (item.type === "collabAgentToolCall" && Array.isArray(item.receiverThreadIds)) return item.receiverThreadIds.filter(valid).slice(0, 64);
@@ -4292,4 +4294,39 @@ export function codexInlineCapturePaths(toolName: string, output: unknown): stri
     if (filePath) paths.push(filePath);
   }
   return paths;
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+export function deltaFromBaseline(...args: Parameters<typeof deltaFromBaselineTs>): ReturnType<typeof deltaFromBaselineTs> {
+  return rustCall("runtime", "runtime.codex.delta", () => deltaFromBaselineTs(...args), (core) => runtimeRust(core, "codex.delta", args));
+}
+export function codexObservedTurnUsage(...args: Parameters<typeof codexObservedTurnUsageTs>): ReturnType<typeof codexObservedTurnUsageTs> {
+  return rustCall("runtime", "runtime.codex.usage", () => codexObservedTurnUsageTs(...args), (core) => runtimeRust(core, "codex.usage", args));
+}
+export function codexFailureFromEvent(...args: Parameters<typeof codexFailureFromEventTs>): ReturnType<typeof codexFailureFromEventTs> {
+  return rustCall("runtime", "runtime.codex.failure_event", () => codexFailureFromEventTs(...args), (core) => runtimeRust(core, "codex.failure_event", args));
+}
+export function codexExecEventRecognized(...args: Parameters<typeof codexExecEventRecognizedTs>): ReturnType<typeof codexExecEventRecognizedTs> {
+  return rustCall("runtime", "runtime.codex.recognized", () => codexExecEventRecognizedTs(...args), (core) => runtimeRust(core, "codex.recognized", args));
+}
+export function resolveCodexRunFailure(...args: Parameters<typeof resolveCodexRunFailureTs>): ReturnType<typeof resolveCodexRunFailureTs> {
+  return rustCall("runtime", "runtime.codex.resolve", () => resolveCodexRunFailureTs(...args), (core) => runtimeRust(core, "codex.resolve", args));
+}
+export function codexFailureFromTurn(...args: Parameters<typeof codexFailureFromTurnTs>): ReturnType<typeof codexFailureFromTurnTs> {
+  return rustCall("runtime", "runtime.codex.from_turn", () => codexFailureFromTurnTs(...args), (core) => runtimeRust(core, "codex.from_turn", args));
+}
+export function codexToolEventFromItem(...args: Parameters<typeof codexToolEventFromItemTs>): ReturnType<typeof codexToolEventFromItemTs> {
+  return rustCall("runtime", "runtime.codex.tool_event", () => codexToolEventFromItemTs(...args), (core) => runtimeRust(core, "codex.tool_event", args));
+}
+export function codexNativeItemEffectCoverage(...args: Parameters<typeof codexNativeItemEffectCoverageTs>): ReturnType<typeof codexNativeItemEffectCoverageTs> {
+  return rustCall("runtime", "runtime.codex.coverage", () => codexNativeItemEffectCoverageTs(...args), (core) => runtimeRust(core, "codex.coverage", args));
+}
+export function codexNativeOperationalItemId(...args: Parameters<typeof codexNativeOperationalItemIdTs>): ReturnType<typeof codexNativeOperationalItemIdTs> {
+  return rustCall("runtime", "runtime.codex.op_id", () => codexNativeOperationalItemIdTs(...args), (core) => runtimeRust(core, "codex.op_id", args));
+}
+export function codexNativeItemMayOutliveTurn(...args: Parameters<typeof codexNativeItemMayOutliveTurnTs>): ReturnType<typeof codexNativeItemMayOutliveTurnTs> {
+  return rustCall("runtime", "runtime.codex.outlive", () => codexNativeItemMayOutliveTurnTs(...args), (core) => runtimeRust(core, "codex.outlive", args));
+}
+export function codexChildThreadIds(...args: Parameters<typeof codexChildThreadIdsTs>): ReturnType<typeof codexChildThreadIdsTs> {
+  return rustCall("runtime", "runtime.codex.children", () => codexChildThreadIdsTs(...args), (core) => runtimeRust(core, "codex.children", args));
 }

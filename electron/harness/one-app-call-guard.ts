@@ -29,7 +29,7 @@ export async function guardOneAppCall(binding: { chatId?: string | null; supervi
     async () => (await import("./app-call-approval")).approveAppOperation({ operation: path, chatId, permission: binding.permission ?? "read", unattended: binding.unattended === true }),
     pending.APP_CALL_ANSWER_WINDOW_MS, () => waiting);
   if (approval === waiting) {
-    const { approvalRefusalResultText, classifyHostOperation } = await import("../runtime/approval-rule");
+    const { approvalRefusalResultText, classifyHostOperation } = await import("../runtime/approval-rule-main");
     const action = classifyHostOperation(path);
     throw coded("approval_refused", action === "other" ? "nobody answered the approval card yet" : approvalRefusalResultText({ action, cause: "no_answer" }));
   }

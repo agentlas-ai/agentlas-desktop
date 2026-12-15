@@ -12044,7 +12044,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
               <OneFirstRequestCards locale={appLocale} entry={firstRequestEntry} cards={firstRequestCards} onInsert={insertFirstRequestPrompt} hasDraft={composerHasText} />
             )}
             <MessageReplyPreview reply={messageReply} locale={appLocale} onDismiss={() => setMessageReply(null)} />
-            {!activeSeatDissolved && !activePersonalAgentRoom && <PendingPromisesStrip chatId={activeThreadChatId} />}
+            {!activeSeatDissolved && !activePersonalAgentRoom && <PendingPromisesStrip chatId={activeThreadChatId} includeSchedules={false} />}
             {!activeSeatDissolved && !activePersonalAgentRoom && <WaitingRetryStop chatId={activeThreadChatId} locale={appLocale === "ko" ? "ko" : "en"} live={busy}
               onWithdrawn={(words) => setComposer((current) => [current, ...words].filter(Boolean).join("\n"))} />}
             <form className={styles.composer} data-one-composer="true" data-has-files={attachmentDrafts.length > 0 ? "true" : undefined} data-unavailable={activeDirectSessionUnavailable ? "true" : undefined} style={activeSeatDissolved || activePersonalAgentRoom || activeAgentDeleted ? { display: "none" } : undefined} onSubmit={(event) => {
@@ -12522,6 +12522,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
             return true;
           }}
           screenChatId={activeThreadChatId}
+          showScheduleControls={!activeSeatDissolved && !activePersonalAgentRoom}
           browserScopeKey={activeThreadChatId ?? selected?.taskId ?? conversation?.id}
           navigationKey={JSON.stringify([selectedTaskId, selectedConversationId])}
           browserHistoryUrl={outputStateIsCurrent ? durableThreadBrowserUrl : undefined}

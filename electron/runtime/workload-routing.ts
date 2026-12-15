@@ -4,6 +4,8 @@ import type { AgentRuntimeOverride, RuntimeStatus } from "../../shared/types";
 import { createHash } from "node:crypto";
 import { runtimeReadsWithTools } from "../../shared/runtime-capabilities";
 import { buildShadowRoutingEvaluation } from "./routing-evaluation";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 /**
  * A parent LLM assigns provider-neutral capacity. Deterministic host code only
@@ -119,7 +121,7 @@ function cleanText(value: unknown, max: number): string {
   return value.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, max);
 }
 
-export function normalizeWorkloadTier(value: unknown): WorkloadModelTier | null {
+function normalizeWorkloadTierTs(value: unknown): WorkloadModelTier | null {
   const raw = cleanText(value, 40).toLowerCase();
   if (raw === "economy" || raw === "balanced" || raw === "frontier") return raw;
   for (const [tier, aliases] of Object.entries(TIER_ALIASES) as Array<[WorkloadModelTier, string[]]>) {
@@ -144,7 +146,7 @@ function normalizeModelId(value: unknown): string | null {
   return raw ? raw : null;
 }
 
-export function normalizeEffort(value: unknown): WorkloadEffort | null {
+function normalizeEffortTs(value: unknown): WorkloadEffort | null {
   const raw = cleanText(value, 24).toLowerCase();
   return EFFORT_TOKEN_RE.test(raw) ? raw : null;
 }
@@ -268,7 +270,7 @@ function effectiveHostPolicy(explicit?: WorkloadHostPolicy): { policy: WorkloadH
   }
 }
 
-export function defaultWorkloadAllocation(
+export function defaultWorkloadAllocationTs(
   phase: WorkloadPhase,
   reasonCode = "missing-ai-allocation",
 ): WorkloadAllocation {
@@ -286,7 +288,7 @@ export function defaultWorkloadAllocation(
 }
 
 /** Accepts tier names and the user-facing model-family aliases (tera included). */
-export function normalizeWorkloadAllocation(
+export function normalizeWorkloadAllocationTs(
   value: unknown,
   expectedPhase: WorkloadPhase,
 ): WorkloadAllocation {
@@ -410,7 +412,7 @@ function inventoryRepresentatives(runtimes: RuntimeStatus[]): number[] {
 }
 
 /** Value-safe inventory shown to the parent LLM. It intentionally has no paths, account IDs, prompts or secrets. */
-export function workloadRuntimeInventory(runtimes: RuntimeStatus[]): WorkloadRuntimeInventoryEntry[] {
+export function workloadRuntimeInventoryTs(runtimes: RuntimeStatus[]): WorkloadRuntimeInventoryEntry[] {
   const representatives = inventoryRepresentatives(runtimes);
   // Ids keep their position in the host list, so an id the parent never saw still resolves and an advertised one never moves.
   return runtimes.flatMap((runtime, index) => representatives[index] === index ? [inventoryEntry(runtime, index)] : []);
@@ -426,7 +428,7 @@ export function workloadRuntimeInventory(runtimes: RuntimeStatus[]): WorkloadRun
 export type WorkloadPromptInventoryEntry = Omit<WorkloadRuntimeInventoryEntry, "modelProfiles"> & {
   modelProfiles: Record<string, Partial<WorkloadRuntimeInventoryEntry["modelProfiles"][string]>>;
 };
-export function workloadRuntimeInventoryForPrompt(runtimes: RuntimeStatus[]): WorkloadPromptInventoryEntry[] {
+export function workloadRuntimeInventoryForPromptTs(runtimes: RuntimeStatus[]): WorkloadPromptInventoryEntry[] {
   return compactWorkloadInventoryForPrompt(workloadRuntimeInventory(runtimes));
 }
 /** The same projection for a caller that already holds the structure (it also needs it for its response schema). */
@@ -620,7 +622,7 @@ function exactModelPolicyIssue(input: {
 }
 
 /** Host-authored control-plane calls may lower effort without accepting parent model data. */
-export function resolveHostControlPlaneRuntime(
+export function resolveHostControlPlaneRuntimeTs(
   runtime: RuntimeStatus,
   requestedEffort: WorkloadEffort,
 ): RuntimeStatus {
@@ -630,7 +632,7 @@ export function resolveHostControlPlaneRuntime(
   return { ...runtime, effort: resolvedEffortOrCurrent(effort.effort, runtime.effort) };
 }
 
-export function resolveWorkloadAllocation(input: {
+export function resolveWorkloadAllocationTs(input: {
   allocation?: WorkloadAllocation | null;
   runtime: RuntimeStatus;
   phase: WorkloadPhase;
@@ -718,7 +720,7 @@ export function resolveWorkloadAllocation(input: {
  * Resolve the parent AI's exact decision across live runtimes. Manual/scoped
  * pins still win. Missing or invalid pairs preserve the active fallback as-is.
  */
-export function resolveWorkloadAllocationAcrossRuntimes(input: Parameters<typeof resolveAllocationAcrossRuntimes>[0]): WorkloadResolution {
+export function resolveWorkloadAllocationAcrossRuntimesTs(input: Parameters<typeof resolveAllocationAcrossRuntimes>[0]): WorkloadResolution {
   const resolution = resolveAllocationAcrossRuntimes(input);
   if (!input.readStep || input.readStep.pinned) return resolution;
   if (runtimeReadsWithTools(resolution.runtime.kind)) return resolution;
@@ -835,7 +837,7 @@ function resolveAllocationAcrossRuntimes(input: {
 }
 
 /** Replace the planned effort with the exact value the runner put on its CLI/API request. */
-export function reconcileWorkloadRunnerResult(
+export function reconcileWorkloadRunnerResultTs(
   resolution: WorkloadResolution,
   result: { appliedEffort?: unknown },
 ): WorkloadResolution {
@@ -857,12 +859,12 @@ export function reconcileWorkloadRunnerResult(
   };
 }
 
-export function modelRoleForWorkloadPhase(phase: WorkloadPhase): "orchestrator" | "worker" {
+function modelRoleForWorkloadPhaseTs(phase: WorkloadPhase): "orchestrator" | "worker" {
   return phase === "delegate" ? "worker" : "orchestrator";
 }
 
 /** Receipt deliberately excludes user prompts, briefs, history, and tool data. */
-export function workloadAllocationReceipt(
+export function workloadAllocationReceiptTs(
   resolution: WorkloadResolution,
   observedUsage?: { inputTokens: number; outputTokens: number } | null,
 ): Record<string, unknown> {
@@ -996,4 +998,62 @@ export function workloadAllocationInventoryPrompt(
   runtimes: RuntimeStatus | RuntimeStatus[],
 ): string {
   return workloadAllocationInventoryPromptParts(runtimes).map(part => part.text).join("\n");
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
+export function normalizeWorkloadTier(...args: Parameters<typeof normalizeWorkloadTierTs>): ReturnType<typeof normalizeWorkloadTierTs> {
+  return rustCall("runtime", "runtime.workload.tier", () => normalizeWorkloadTierTs(...args), (core) => runtimeRust(core, "workload.tier", args));
+}
+export function normalizeEffort(...args: Parameters<typeof normalizeEffortTs>): ReturnType<typeof normalizeEffortTs> {
+  return rustCall("runtime", "runtime.workload.effort", () => normalizeEffortTs(...args), (core) => runtimeRust(core, "workload.effort", args));
+}
+export function modelRoleForWorkloadPhase(...args: Parameters<typeof modelRoleForWorkloadPhaseTs>): ReturnType<typeof modelRoleForWorkloadPhaseTs> {
+  return rustCall("runtime", "runtime.workload.phase_role", () => modelRoleForWorkloadPhaseTs(...args), (core) => runtimeRust(core, "workload.phase_role", args));
+}
+
+// The allocation a parent model wrote, normalized, and the runtime inventory shown to it (workload.rs).
+export function defaultWorkloadAllocation(...args: Parameters<typeof defaultWorkloadAllocationTs>): ReturnType<typeof defaultWorkloadAllocationTs> {
+  return rustCall("runtime", "runtime.workload.default", () => defaultWorkloadAllocationTs(...args), (core) => runtimeRust(core, "workload.default", args));
+}
+export function normalizeWorkloadAllocation(...args: Parameters<typeof normalizeWorkloadAllocationTs>): ReturnType<typeof normalizeWorkloadAllocationTs> {
+  return rustCall("runtime", "runtime.workload.allocation", () => normalizeWorkloadAllocationTs(...args), (core) => runtimeRust(core, "workload.allocation", args));
+}
+export function workloadRuntimeInventory(...args: Parameters<typeof workloadRuntimeInventoryTs>): ReturnType<typeof workloadRuntimeInventoryTs> {
+  return rustCall("runtime", "runtime.workload.inventory", () => workloadRuntimeInventoryTs(...args), (core) => runtimeRust(core, "workload.inventory", args));
+}
+export function workloadRuntimeInventoryForPrompt(...args: Parameters<typeof workloadRuntimeInventoryForPromptTs>): ReturnType<typeof workloadRuntimeInventoryForPromptTs> {
+  return rustCall("runtime", "runtime.workload.inventory_prompt", () => workloadRuntimeInventoryForPromptTs(...args), (core) => runtimeRust(core, "workload.inventory_prompt", args));
+}
+
+// The resolution half (resolve.rs). What the original reads from outside arrives as `extra`: the env policy text, the identity of the
+// fallback runtime in its pool (JSON loses object identity), and `runtimeReadsWithTools` for every kind involved.
+function resolveEnv(): string | null {
+  return process.env.AGENTLAS_MODEL_ALLOCATION_POLICY_JSON ?? null;
+}
+export function resolveWorkloadAllocation(...args: Parameters<typeof resolveWorkloadAllocationTs>): ReturnType<typeof resolveWorkloadAllocationTs> {
+  return rustCall("runtime", "runtime.workload.resolve", () => resolveWorkloadAllocationTs(...args), (core) => runtimeRust(core, "workload.resolve", [args[0], { env: resolveEnv() }]));
+}
+export function resolveWorkloadAllocationAcrossRuntimes(...args: Parameters<typeof resolveWorkloadAllocationAcrossRuntimesTs>): ReturnType<typeof resolveWorkloadAllocationAcrossRuntimesTs> {
+  return rustCall("runtime", "runtime.workload.resolve_across", () => resolveWorkloadAllocationAcrossRuntimesTs(...args), (core) => {
+    const input = args[0];
+    const runtimes = Array.isArray(input?.runtimes) ? input.runtimes : [];
+    const readsTools: Record<string, boolean> = {};
+    for (const candidate of [...runtimes, input?.fallbackRuntime]) {
+      const kind = String(candidate?.kind);
+      readsTools[kind] = runtimeReadsWithTools(kind);
+    }
+    const index = Array.isArray(input?.runtimes) ? input.runtimes.indexOf(input.fallbackRuntime) : -1;
+    return runtimeRust(core, "workload.resolve_across", [input, { env: resolveEnv(), fallbackIndex: index >= 0 ? index : null, readsTools }]);
+  });
+}
+export function resolveHostControlPlaneRuntime(...args: Parameters<typeof resolveHostControlPlaneRuntimeTs>): ReturnType<typeof resolveHostControlPlaneRuntimeTs> {
+  return rustCall("runtime", "runtime.workload.control_plane", () => resolveHostControlPlaneRuntimeTs(...args), (core) => runtimeRust(core, "workload.control_plane", [args[0], args[1], { env: resolveEnv() }]));
+}
+export function reconcileWorkloadRunnerResult(...args: Parameters<typeof reconcileWorkloadRunnerResultTs>): ReturnType<typeof reconcileWorkloadRunnerResultTs> {
+  // An own `appliedEffort: undefined` is a different answer from no key, and JSON cannot carry it: that one stays TypeScript.
+  if (Object.prototype.hasOwnProperty.call(args[1], "appliedEffort") && args[1].appliedEffort === undefined) return reconcileWorkloadRunnerResultTs(...args);
+  return rustCall("runtime", "runtime.workload.reconcile", () => reconcileWorkloadRunnerResultTs(...args), (core) => runtimeRust(core, "workload.reconcile", args));
+}
+export function workloadAllocationReceipt(...args: Parameters<typeof workloadAllocationReceiptTs>): ReturnType<typeof workloadAllocationReceiptTs> {
+  return rustCall("runtime", "runtime.workload.receipt", () => workloadAllocationReceiptTs(...args), (core) => runtimeRust(core, "workload.receipt", args));
 }

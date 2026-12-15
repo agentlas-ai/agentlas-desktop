@@ -777,6 +777,33 @@ jobs:
           npm run package:mac
           AGENTLAS_PRIVATE_STAGE
 
+      # Load proof for the shipped Rust addon, from the signed app that was just packaged (workflow-only; no gate pin or manifest changes).
+      # The x64 package is built on this arm64 runner, so its addon runs under Rosetta with the x64 Electron inside the package.
+      - name: Load the shipped Rust addon from the signed app
+        shell: bash
+        run: |
+          app="$(find release -maxdepth 3 -name 'Agentlas.app' -type d -print -quit)"
+          test -n "$app"
+          addon="$app/Contents/Resources/native/agentlas-core/agentlas-core.node"
+          if [ ! -f "$addon" ]; then
+            echo "::notice::This package ships without the Rust addon (TypeScript path)."
+            exit 0
+          fi
+          runner=(env ELECTRON_RUN_AS_NODE=1)
+          if [ "${{ matrix.arch }}" = "x64" ] && [ "$(uname -m)" = "arm64" ]; then
+            arch -x86_64 /usr/bin/true || { echo "::error::x64 addon shipped but this runner cannot execute x86_64 code (no Rosetta)."; exit 1; }
+            runner=(arch -x86_64 env ELECTRON_RUN_AS_NODE=1)
+          fi
+          "${runner[@]}" "$app/Contents/MacOS/Agentlas" -e '
+            const core = require(process.argv[1]);
+            const info = JSON.parse(core.coreInfo());
+            const want = { runtime: ["runtimeCall"], one: ["oneCall", "longrunCall"], bridge: ["bridgeAuthority"] };
+            for (const [g, names] of Object.entries(want)) for (const n of names) {
+              if (typeof core[n] !== "function" || !(info.groups?.[g] ?? []).includes(n)) throw new Error("addon lacks " + g + "." + n);
+            }
+            console.log("rust addon loads", process.arch, Object.keys(core).length, "exports");
+          ' "$addon"
+
       - name: Upload this architecture's signed Mac packages
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

@@ -9,6 +9,7 @@ const embeddedCoreContract = require("./embedded-core-contract.cjs");
 const runtimeReleasePin = require("./runtime-release-pin.cjs");
 const { verifySharpRuntimePackage } = require("./sharp-native.cjs");
 const { verifyPackagedVerificationBoundary } = require("./runtime-verification-boundary.cjs");
+const { verifyPackagedRustAddon } = require("./rust-core-addon-contract.cjs");
 
 const execFileAsync = promisify(execFile);
 const MODEL2VEC_ASSET_PARTS = ["assets", "model2vec", "potion-multilingual-128M-int8"];
@@ -1020,6 +1021,10 @@ exports.default = async function afterPackClean(context) {
   await repairLinuxAppImageEntrypoint(context);
   await verifyEmbeddedAgentlasOs(context);
   await verifyMacComputerUseDriver(context);
+  // Release packages must carry the reviewed Rust addon (AGENTLAS_REQUIRE_RUST_ADDON=0 lets a local candidate without one through).
+  if (process.env.AGENTLAS_REQUIRE_RUST_ADDON !== "0") {
+    console.log(`[afterPack] verified Rust addon ${JSON.stringify(verifyPackagedRustAddon(context, studioResources))}`);
+  }
   // electron-builder skips afterSign when identity=null. Normalize the
   // explicitly isolated local candidate here; the official app is normalized
   // only after its pinned signing identity has been verified by afterSign.

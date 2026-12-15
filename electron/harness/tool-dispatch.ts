@@ -8,7 +8,7 @@ import { redactSecrets } from "../../shared/secret-patterns";
 import { redactToolJson, redactToolText } from "./tool-result-store";
 import { didYouMean } from "../../shared/did-you-mean";
 import { waitForAbort } from "../runtime/abortable-wait";
-import { approvalToolAnnotations, type ApprovalToolAnnotations } from "../runtime/approval-rule";
+import { approvalToolAnnotations, type ApprovalToolAnnotations } from "../runtime/approval-rule-main";
 
 /*
  * Harness tool dispatch ports (docs/2026-10-13-native-harness/15 §7-8):

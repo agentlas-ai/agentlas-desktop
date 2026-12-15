@@ -10,7 +10,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
-import { accountDir, forgottenIds, layoutOf, listExistingStores, openStore, rootClock, contentHash, closeStoresUnder, type ExistingStore, type StoreRef } from "./stores";
+import { accountDir, forgottenIds, layoutOf, listExistingStores, openStore, rootClock, contentHash, closeStoresUnder, storeEnumerationStats, type ExistingStore, type StoreRef } from "./stores";
+import { rustCallExclusive, rustMode } from "../rust-core/gate";
+import { rootFileOf, rustForgetCatchUp } from "./rust-memory";
 import { dropRecallIndex, removeMemoryMdBeside } from "./forget-derived";
 
 export interface StoreRow {
@@ -95,7 +97,7 @@ export function ticketsOfRows(matches: readonly StoreMatch[]): string[] {
 
 export { dropRecallIndex };
 /** 잊기가 끝난 뒤 보존된 이전 에이전트 루트를 정리한다(기다리지 않는다). 보존본이 없으면 저널 파일 하나를 읽고 끝난다. 던지지 않는다. */
-function retireRetainedAgentRoot(): void {
+export function retireRetainedAgentRoot(): void {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     void (require("../agents/root-move") as typeof import("../agents/root-move")).retireRetainedRootAfterErase();
@@ -232,6 +234,16 @@ export function invalidateCatchUpMarker(): void {
  * 열린 만큼만 센다 — 시험이 숫자로 단언한다. 던지지 않는다.
  */
 export function forgetCatchUpAll(context: { memoryRoot: string; owner: string; rootDb: Database.Database }): { opened: number; skipped: string[]; upToDate?: boolean } {
+  // A writer (the catch-up of every store): Rust or TypeScript for the whole pass, never both. The open-codes list stays here: Rust says whether the pass got as far as recomputing them.
+  const rootFile = rustMode("memory") === "on" ? rootFileOf(context) : null;
+  return rustCallExclusive("memory", "memoryForgetCatchUp", () => forgetCatchUpAllTs(context), () => {
+    const done = rustForgetCatchUp(context, rootFile as string);
+    storeEnumerationStats.listings += done.enum.listings; storeEnumerationStats.statted += done.enum.statted;
+    if (done.ran) { dropStoreForgetCodes(); noteForgetCodes(done.codes); }
+    return done.upToDate ? { opened: done.opened, skipped: done.skipped, upToDate: true } : { opened: done.opened, skipped: done.skipped };
+  }, { eligible: rootFile !== null });
+}
+function forgetCatchUpAllTs(context: { memoryRoot: string; owner: string; rootDb: Database.Database }): { opened: number; skipped: string[]; upToDate?: boolean } {
   const skipped: string[] = [];
   let opened = 0;
   try {

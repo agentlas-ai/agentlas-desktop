@@ -14,6 +14,8 @@
  */
 import { createHash } from "node:crypto";
 import { estimateTextTokens } from "./token-estimate";
+import { rustCall } from "../rust-core/gate";
+import { runtimeRust } from "../rust-core/runtime-call";
 
 export type CacheLayer = "S0" | "S1" | "S2" | "S3" | "S4" | "S5";
 /**
@@ -233,7 +235,7 @@ const count = (v: unknown): number | undefined => (typeof v === "number" && Numb
  *   prefix_partially_read        0 < cached < half the expected stable-prefix tokens.
  *   prefix_below_min_cacheable   as prefix_not_read but the prefix is under the provider minimum.
  */
-export function cacheLedgerFields(plan: CachePlan | null | undefined, observedCachedInput: unknown): Record<string, unknown> {
+export function cacheLedgerFieldsTs(plan: CachePlan | null | undefined, observedCachedInput: unknown): Record<string, unknown> {
   if (!plan) return {};
   const out: Record<string, unknown> = { cachePlannedBreakpoints: plan.anthropicBreakpoints.length };
   if (plan.stablePrefixDigest) out.cacheStablePrefixDigest = plan.stablePrefixDigest;
@@ -250,4 +252,9 @@ export function cacheLedgerFields(plan: CachePlan | null | undefined, observedCa
     else if (cached < expected / 2) out.cacheLossReason = "prefix_partially_read";
   }
   return out;
+}
+
+// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime ledger.rs). The TypeScript original above keeps the *Ts name. ----
+export function cacheLedgerFields(...args: Parameters<typeof cacheLedgerFieldsTs>): ReturnType<typeof cacheLedgerFieldsTs> {
+  return rustCall("runtime", "runtime.ledger.cache_fields", () => cacheLedgerFieldsTs(...args), (core) => runtimeRust(core, "cache.fields", args.map((a) => (a === undefined ? { $u: 1 } : a))));
 }
