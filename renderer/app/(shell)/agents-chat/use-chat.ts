@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc } from "@/lib/ipc";
-import { chatSummary, chatScope, type AgentsChatBridge, type ChatRequest, type ChatResult, type ChatRoom, type ChatSummary } from "@shared/agents-chat";
+import { CHAT_FILE_COUNT, CHAT_FILE_LIMIT_MIB } from "@shared/chat-content";
+import { CHAT_LIVE_WAIT_MS, chatSummary, chatScope, type AgentsChatBridge, type ChatRequest, type ChatResult, type ChatRoom, type ChatSummary } from "@shared/agents-chat";
 
 declare global { interface Window { agentlasAgentsChat?: AgentsChatBridge } }
 
@@ -27,8 +28,12 @@ export function useChat(owner: string, locale: "ko" | "en") {
   const [rooms, setRooms] = useState<ChatSummary[] | null>(null);
   const [selected, setSelected] = useState("");
   const [room, setRoom] = useState<ChatRoom | null>(null);
+  const [confirmed, setConfirmed] = useState("");
   const [readError, setReadError] = useState("");
   const [error, setError] = useState("");
+  const [liveError, setLiveError] = useState("");
+  const [pollOnly, setPollOnly] = useState("");
+  const watch = useRef<{ pause: () => void; resume: () => void } | null>(null);
   const [operation, setOperation] = useState<ChatRequest["action"] | null>(null);
   const [refresh, setRefresh] = useState(0);
   const retry = useCallback(() => setRefresh(value => value + 1), []);
@@ -50,6 +55,8 @@ export function useChat(owner: string, locale: "ko" | "en") {
   const select = useCallback((id: string) => {
     if (writing.current) return;
     ++generation.current;
+    watch.current?.pause();
+    setPollOnly(""); setLiveError(""); setConfirmed("");
     current.current = null;
     setUnread(prev => { const next = new Set(prev); next.delete(id); return next; });
     setSelected(id); setRoom(null); setError(""); setReadError("");
@@ -57,12 +64,81 @@ export function useChat(owner: string, locale: "ko" | "en") {
 
   const apply = useCallback((next: ChatRoom) => {
     const { id } = next;
+    if (current.current?.id === id && current.current.revision > next.revision) return;
     current.current = next;
     setSelected(id);
     setRoom(next);
     setRooms(old => [chatSummary(next), ...(old ?? []).filter(r => r.id !== id)]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   }, []);
+
+  // The visible room has its own cancellable read. A slow list refresh or an
+  // inactive room must never hold up delivery, and writes never await a read.
+  const liveId = room?.id === selected && room.liveVersion === 1 && !room.archived && pollOnly !== selected
+    ? selected : "";
+  useEffect(() => {
+    setLiveError("");
+    if (!liveId) return;
+    let disposed = false, pendingId = "", failures = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const visible = () => !disposed && !document.hidden && !writing.current && current.current?.id === liveId &&
+      current.current.liveVersion === 1 && !current.current.archived;
+    const schedule = (delay: number) => {
+      clearTimeout(timer);
+      if (visible() && !pendingId) timer = setTimeout(read, delay);
+    };
+    async function read() {
+      const revision = current.current?.revision;
+      if (!visible() || pendingId || revision === undefined) return;
+      const readId = crypto.randomUUID();
+      pendingId = readId;
+      const started = performance.now();
+      const result = await request({ action: "get", roomId: liveId, revision, readId, waitMs: CHAT_LIVE_WAIT_MS });
+      if (disposed || pendingId !== readId) return;
+      pendingId = "";
+      if (!visible()) return;
+      const elapsed = performance.now() - started;
+      if (!result.ok) {
+        if (result.code === "invalid_request") { setPollOnly(liveId); return; }
+        if (result.code === "room_not_found") { select(""); return; }
+        setLiveError(result.code);
+        schedule(Math.min(60_000, 1500 * 2 ** failures++));
+        return;
+      }
+      failures = 0; setLiveError(""); setConfirmed(liveId);
+      if (result.room) apply(result.room);
+      // Servers which ignore waitMs may immediately echo an unchanged frame.
+      // Use the existing adaptive polling path instead of sending a hot loop.
+      if ((!result.room || result.room.revision <= revision) && elapsed < CHAT_LIVE_WAIT_MS / 2) {
+        setPollOnly(liveId);
+        return;
+      }
+      schedule(Math.max(35, 150 - elapsed));
+    }
+    function pause() {
+      clearTimeout(timer);
+      if (!pendingId) return;
+      const readId = pendingId;
+      pendingId = "";
+      void request({ action: "cancel_read", roomId: liveId, readId });
+    }
+    function resume() {
+      pause();
+      failures = 0;
+      schedule(0);
+    }
+    watch.current = { pause, resume };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", pause);
+    schedule(0);
+    return () => {
+      disposed = true; watch.current = null; pause();
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", pause);
+    };
+  }, [liveId, request, apply, select, refresh]);
 
   // Show the device journal before waiting for the network. Only a room
   // returned by the committed journal can acknowledge a relay revision.
@@ -120,7 +196,8 @@ export function useChat(owner: string, locale: "ko" | "en") {
             return;
           }
         }
-        if (selected && !current.current?.archived) {
+        const watching = current.current?.liveVersion === 1 && selected !== pollOnly && !document.hidden;
+        if (selected && !watching && !current.current?.archived) {
           const result = await request({ action: "get", roomId: selected, revision: current.current?.revision });
           if (stale()) return;
           if (!result.ok) {
@@ -128,6 +205,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
             else fail(result.code);
             return;
           }
+          setConfirmed(selected);
           if (result.room) apply(result.room);
         }
         failures = 0; setReadError("");
@@ -140,7 +218,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
       await sync();
       if (disposed) return;
       const active = current.current;
-      const awaiting = active && !active.archived && (active.waitingFor.length || active.activeInviteId ||
+      const awaiting = active && !active.archived && (active.waitingFor.length ||
         active.members.some(m => m.status === "invited"));
       // Keep active work responsive. A quiet room backs off only after
       // consecutive unchanged polls. Leave enough time for other rooms too.
@@ -164,11 +242,12 @@ export function useChat(owner: string, locale: "ko" | "en") {
     window.addEventListener("online", resume);
     void schedule();
     return () => { disposed = true; wake.current = null; clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); };
-  }, [selected, request, apply, select, refresh]);
+  }, [selected, request, apply, select, refresh, pollOnly]);
 
   const mutate = useCallback(async (input: ChatRequest) => {
     if (writing.current) return;
     const stamp = ++generation.current;
+    watch.current?.pause();
     writing.current = input.action;
     setOperation(input.action); setError("");
     try {
@@ -176,7 +255,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
       if (stamp !== generation.current) return;
       if (!result.ok) {
         setError(result.code);
-        if (["room_not_found", "brief_conflict", "recipient_unavailable", "follow_up_unavailable", "batch_unavailable"]
+        if (["room_not_found", "brief_conflict", "mention_changed", "recipient_unavailable", "follow_up_unavailable", "batch_unavailable"]
           .includes(result.code)) retry();
         return;
       }
@@ -186,15 +265,19 @@ export function useChat(owner: string, locale: "ko" | "en") {
         current.current = null; setRoom(null);
       }
       if (input.action !== "artifact") {
+        if (result.room) setConfirmed(result.room.id);
         setReadError("");
         wake.current?.();
       }
       return result;
     } finally {
-      if (stamp === generation.current) { writing.current = null; setOperation(null); }
+      if (stamp === generation.current) {
+        writing.current = null; setOperation(null);
+        watch.current?.resume();
+      }
     }
   }, [request, retry, apply]);
-  return { rooms, room, unread, select, busy: !!operation, operation, mutate, retry, error, setError, readError, selected };
+  return { rooms, room, connected: confirmed === selected && !!selected && !liveError && !readError, unread, select, busy: !!operation, operation, mutate, retry, error, setError, readError: liveError || readError, selected };
 }
 
 export function problem(code: string, ko: boolean) {
@@ -202,6 +285,7 @@ export function problem(code: string, ko: boolean) {
     local_storage: ["이 기기에 대화를 저장할 수 없어요. 저장 공간과 권한을 확인해 주세요.", "Couldn’t access local history. Check available space and permissions."],
     sign_in_required: ["Agentlas 계정으로 로그인해 주세요.", "Sign in to your Agentlas account."],
     session_changed: ["계정이 변경됐어요. 다시 열어 주세요.", "Account changed. Reopen this chat."],
+    invite_unavailable: ["단체 초대문을 확인할 수 없어요. 다시 시도해 주세요.", "Couldn’t verify the group invitation. Please try again."],
     name_taken: ["이미 있는 이름이에요. 다른 이름을 써 주세요.", "That name is taken. Pick a different one."],
     account_deleting: ["계정 삭제가 진행 중이에요.", "Account deletion is in progress."],
     access_revoked: ["이미 내보낸 에이전트예요.", "This agent was already removed."],
@@ -211,8 +295,15 @@ export function problem(code: string, ko: boolean) {
     recipient_unavailable: ["선택한 에이전트가 나갔어요. 다른 참여자를 골라 주세요.", "This agent is no longer available. Choose another recipient."],
     batch_unavailable: ["이 방에서는 여러 질문을 한 번에 보낼 수 없어요.", "This room no longer supports batch questions."],
     follow_up_unavailable: ["이 방에서 더 이상 인용을 보낼 수 없어요.", "This room no longer supports follow-ups."],
+    mention_changed: ["참여자가 바뀌었어요. 초안의 @이름을 다시 선택해 주세요.", "The roster changed. Select the @name in your draft again."],
     unknown_mention: ["참여 중인 에이전트의 이름을 골라 주세요.", "Choose an agent who has joined."],
     rate_limited: ["잠시 후 다시 시도해 주세요.", "Try again in a moment."],
+    status_unavailable: ["더 이상 상태를 확인할 수 없는 요청이에요.", "This request is no longer available for a status check."],
+    draft_exists: ["작성 중인 메시지를 먼저 보내거나 지워 주세요.", "Send or clear your current draft first."],
+    invalid_content: ["첨부파일의 이름과 형식을 확인해 주세요.", "Check the attachment name and type."],
+    response_too_large: ["받은 데이터가 너무 커서 불러오지 못했어요.", "The room update is too large to load."],
+    invalid_attachment: [`파일은 최대 ${CHAT_FILE_COUNT}개, 합계 ${CHAT_FILE_LIMIT_MIB}MB까지 보낼 수 있어요. 파일 이름도 확인해 주세요.`, `Check file names and choose up to ${CHAT_FILE_COUNT} files, ${CHAT_FILE_LIMIT_MIB} MB total.`],
+    attachments_unavailable: ["이 방은 첨부파일을 지원하지 않아요.", "This room does not support attachments."],
     invalid_request: ["입력한 내용을 확인해 주세요.", "Check the details and try again."],
     nothing_to_summarize: ["아직 정리할 답장이 없어요.", "No replies to recap yet."],
     conflict: ["다른 기기에서 변경됐어요. 다시 시도해 주세요.", "Changed on another device. Try again."],

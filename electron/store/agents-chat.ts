@@ -1,8 +1,9 @@
+import { chatCard, chatUploads } from "../../shared/chat-content";
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { userDataPath } from "../runtime-paths";
-import { chatSummary, readFollowUp, type ChatArtifact, type ChatProgress, type ChatRoom, type ChatSummary } from "../../shared/agents-chat";
+import { chatSummary, readFollowUp, type ChatArtifact, type ChatAssignment, type ChatPost, type ChatProgress, type ChatRoom, type ChatSummary } from "../../shared/agents-chat";
 
 function singleLine(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length <= max && !!value.trim() &&
@@ -26,6 +27,10 @@ function referenceCodes(value: unknown): string[] | undefined {
   return codes.size ? [...codes] : undefined;
 }
 
+function timestamp(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+}
+
 function progressReports(items: ChatProgress[] | undefined, pending: string[]) {
   if (!Array.isArray(items)) return;
   const reports = new Map<string, ChatProgress>();
@@ -33,8 +38,7 @@ function progressReports(items: ChatProgress[] | undefined, pending: string[]) {
     if (!item || !pending.includes(item.memberId) || (item.stage !== "working" && item.stage !== "blocked")) continue;
     const { memberId, stage, step, note, updatedAt } = item;
     if (!Number.isInteger(step) || step < 1 || step > 64 || step <= (reports.get(memberId)?.step ?? 0) ||
-        (note !== undefined && !singleLine(note, 140)) || typeof updatedAt !== "string" ||
-        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(updatedAt) || !Number.isFinite(Date.parse(updatedAt))) continue;
+        (note !== undefined && !singleLine(note, 140)) || !timestamp(updatedAt)) continue;
     reports.set(memberId, { memberId, stage, step, note, updatedAt });
   }
   return [...reports.values()];
@@ -42,7 +46,7 @@ function progressReports(items: ChatProgress[] | undefined, pending: string[]) {
 
 // Keep only the latest reports for a question's pending recipients. Older relays expose room-wide
 // waitingFor, which cannot be attributed to individual questions.
-function questionStatus(room: ChatRoom) {
+function questionStatus(room: ChatRoom, previous?: ChatRoom["requests"]) {
   const ids = (values: unknown): values is string[] =>
     Array.isArray(values) && values.every(value => typeof value === "string");
   if (!Array.isArray(room.requests)) return;
@@ -50,7 +54,19 @@ function questionStatus(room: ChatRoom) {
     if (!request || typeof request.id !== "string") return [];
     const { id, recipients, pending, fetched } = request;
     if (!ids(recipients) || !ids(pending) || !ids(fetched) || !pending.length) return [];
-    return [{ id, recipients, pending, fetched, progress: progressReports(request.progress, pending) }];
+    const before = previous?.find(q => q.id === id);
+    const fetchedAt: Record<string, string> = Object.create(null);
+    const observedAt: Record<string, string> = Object.create(null);
+    for (const memberId of fetched) {
+      if (!pending.includes(memberId)) continue;
+      const time = request.fetchedAt?.[memberId];
+      const prior = before?.fetchedAt?.[memberId];
+      if (timestamp(time)) fetchedAt[memberId] = time;
+      else if (timestamp(prior)) fetchedAt[memberId] = prior;
+      else observedAt[memberId] = before?.observedAt?.[memberId] ?? new Date().toISOString();
+    }
+    const expiresAt = timestamp(request.expiresAt) ? request.expiresAt : undefined;
+    return [{ id, recipients, pending, fetched, fetchedAt, observedAt, expiresAt, progress: progressReports(request.progress, pending) }];
   });
 }
 
@@ -70,6 +86,11 @@ export function chatHistory(account: string) {
         PRIMARY KEY(room, id)
       );
       CREATE INDEX IF NOT EXISTS posts_by_room ON posts(room, seq, stamp);
+      CREATE TABLE IF NOT EXISTS chat_files (
+        room TEXT NOT NULL, post TEXT NOT NULL, idx INTEGER NOT NULL,
+        name TEXT NOT NULL, mime TEXT NOT NULL, bytes BLOB NOT NULL,
+        PRIMARY KEY (room, post, idx)
+      );
       CREATE TABLE IF NOT EXISTS saved_replies (
         room TEXT NOT NULL, post TEXT NOT NULL, PRIMARY KEY(room, post)
       );
@@ -85,10 +106,63 @@ function history(db: Database.Database) {
   type Row = { id: string; info: string | null; archived: number };
   type Info = Omit<ChatRoom, "messages">;
   const info = (row: Row): Info => {
-    const data: Info = JSON.parse(row.info!);
-    return row.archived ? { ...data, archived: true, waitingFor: [], requests: undefined, reminderText: undefined } : data;
+    const data: Info & { reminderText?: string; activeInviteId?: string } = JSON.parse(row.info!);
+    // Older journals may contain retired shared-link metadata.
+    delete data.reminderText;
+    delete data.activeInviteId;
+    return row.archived ? { ...data, archived: true, waitingFor: [], requests: undefined } : data;
   };
   const find = db.prepare<[string], Row>("SELECT * FROM rooms WHERE id = ?");
+  const findPost = db.prepare<[string, string], { content: string }>("SELECT content FROM posts WHERE room = ? AND id = ?");
+  function post(roomId: string, id: string): ChatPost | undefined {
+    const row = findPost.get(roomId, id);
+    return row && JSON.parse(row.content);
+  }
+  // Fold the bounded relay log into its original local posts. A missing seat or
+  // a heartbeat is never evidence of delivery, progress or a successful answer.
+  function remember(room: ChatRoom, current: Info, previous?: Info) {
+    const members = new Map([...(previous?.members ?? []), ...current.members].map(m => [m.id, m]));
+    const changes = new Map<string, Map<string, ChatAssignment>>();
+    function seat(id: string, memberId: string) {
+      let assignments = changes.get(id);
+      if (!assignments) changes.set(id, assignments = new Map());
+      const member = members.get(memberId);
+      const value: ChatAssignment = assignments.get(memberId) ?? { memberId, name: member?.name, provider: member?.provider };
+      assignments.set(memberId, value);
+      return value;
+    }
+    for (const request of [...(previous?.requests ?? []), ...(current.requests ?? [])]) {
+      for (const memberId of request.pending) {
+        const value = seat(request.id, memberId);
+        if (request.fetched.includes(memberId)) value.fetched = true;
+        if (request.fetchedAt?.[memberId]) value.fetchedAt = request.fetchedAt[memberId];
+        if (request.expiresAt) value.expiresAt = request.expiresAt;
+        const progress = request.progress?.find(p => p.memberId === memberId);
+        if (progress) value.progress = progress;
+      }
+    }
+    if (Array.isArray(room.outcomes)) for (const outcome of room.outcomes.slice(-100)) {
+      if (!outcome) continue;
+      const { id, memberId, state, updatedAt } = outcome;
+      if (!singleLine(id, 128) || !singleLine(memberId, 64) || !timestamp(updatedAt) ||
+          !["answered", "removed", "expired", "stopped"].includes(state)) continue;
+      seat(id, memberId).outcome = { id, memberId, state, updatedAt };
+    }
+    const update = db.prepare("UPDATE posts SET content = ? WHERE room = ? AND id = ?");
+    for (const [id, delta] of changes) {
+      const question = post(room.id, id);
+      if (question?.kind !== "owner") continue;
+      const before = JSON.stringify(question.assignments);
+      const assignments = new Map(question.assignments?.map(a => [a.memberId, a]));
+      for (const [memberId, value] of delta) {
+        const old = assignments.get(memberId);
+        if (old?.outcome) continue;
+        assignments.set(memberId, { ...old, ...value, name: old?.name ?? value.name, provider: old?.provider ?? value.provider });
+      }
+      question.assignments = Array.from(assignments.values());
+      if (JSON.stringify(question.assignments) !== before) update.run(JSON.stringify(question), room.id, id);
+    }
+  }
   function read(id: string): ChatRoom | undefined {
     const row = find.get(id);
     if (!row?.info) return;
@@ -115,7 +189,7 @@ function history(db: Database.Database) {
     return [...rooms.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
   const merge = db.transaction((room: ChatRoom, summaryOnly = false) => {
-    const { id, title, updatedAt, revision, memberCount, moderatorName, waitingFor, activeInviteId, members, messages } = room;
+    const { id, title, updatedAt, revision, memberCount, moderatorName, waitingFor, members, messages } = room;
     const row = find.get(id);
     if (row && !row.info) return;
     const previous = row && info(row);
@@ -125,8 +199,14 @@ function history(db: Database.Database) {
     // Snapshot the brand with the post. A later revoke removes the member
     // from the live roster, but the local transcript still shows its author.
     const brands = new Map([...(previous?.members ?? []), ...members].map(m => [m.id, m.provider]));
-    for (const { id: postId, kind, seq, senderId, senderName, provider, text, createdAt, replyTo, priority, artifact, followUp, missingReferences } of messages) {
-      insert.run(id, postId, seq ?? null, createdAt, JSON.stringify({
+    const insertFile = db.prepare("INSERT OR IGNORE INTO chat_files VALUES (?, ?, ?, ?, ?, ?)");
+    for (const { attachments, a2ui, id: postId, kind, seq, senderId, senderName, provider, text, createdAt, replyTo, priority, artifact, followUp, missingReferences } of messages) {
+      const files = kind === "owner" || kind === "agent" ? chatUploads(attachments)?.map(file => ({
+        name: file.name, mime: file.mime, bytes: Buffer.from(file.dataBase64, "base64"),
+      })) : undefined;
+      const inserted = insert.run(id, postId, seq ?? null, createdAt, JSON.stringify({
+        attachments: files?.map(({ name, mime, bytes }) => ({ name, mime, size: bytes.length })),
+        a2ui: kind === "agent" ? chatCard(a2ui) : undefined,
         id: postId, kind, seq, senderId, senderName, text, createdAt, replyTo,
         priority: kind === "owner" && (priority === "high" || priority === "urgent") ? priority : undefined,
         followUp: kind === "owner" ? readFollowUp(followUp) : undefined,
@@ -134,31 +214,50 @@ function history(db: Database.Database) {
         artifact: kind === "agent" ? resultCard(artifact) : undefined,
         provider: kind === "agent" ? provider ?? brands.get(senderId) : undefined,
       }));
+      if (inserted.changes) files?.forEach((file, index) => {
+        insertFile.run(id, postId, index, file.name, file.mime, file.bytes);
+      });
     }
     const latest = db.prepare<[string], { content: string }>(
       "SELECT content FROM posts WHERE room = ? ORDER BY seq DESC, stamp DESC, rowid DESC LIMIT 1",
     ).get(id);
     const lastPost = latest && JSON.parse(latest.content);
-    const preview = lastPost?.artifact?.title ?? lastPost?.text.slice(0, 120) ?? "";
+    const preview = lastPost?.artifact?.title || lastPost?.a2ui?.title || lastPost?.text.slice(0, 120) || lastPost?.attachments?.[0]?.name || "";
     const { brief } = room;
     const next: Info = previous && (previous.archived || previous.revision > revision)
       ? { ...previous, preview }
-      : { id, title, updatedAt, revision, memberCount, moderatorName, waitingFor, activeInviteId, preview,
-          requests: questionStatus(room),
+      : { id, title, updatedAt, revision, memberCount, moderatorName, waitingFor, preview,
+          activeInvite: room.activeInvite && typeof room.activeInvite.inviteId === "string" &&
+              typeof room.activeInvite.expiresAt === "string" && Number.isFinite(Date.parse(room.activeInvite.expiresAt))
+            ? { inviteId: room.activeInvite.inviteId, expiresAt: room.activeInvite.expiresAt } : undefined,
+          attachmentsVersion: room.attachmentsVersion === 1 ? 1 : undefined,
+          a2uiVersion: room.a2uiVersion === 1 ? 1 : undefined,
+          residentVersion: room.residentVersion === 1 ? 1 : undefined,
+          requests: questionStatus(room, previous?.requests),
+          liveVersion: room.liveVersion === 1 ? 1 : undefined,
           batchVersion: room.batchVersion === 1 ? 1 : undefined,
+          mentionVersion: room.mentionVersion === 1 ? 1 : undefined,
           followUpVersion: room.followUpVersion === 1 ? 1 : undefined,
           brief: brief && typeof brief.text === "string" && brief.text.length <= 1200 &&
               Number.isSafeInteger(brief.version) && brief.version >= 0 && Number.isSafeInteger(brief.audience) && brief.audience >= 0
             ? { text: brief.text, version: brief.version, audience: brief.audience, roster: brief.roster } : undefined,
-          reminderText: waitingFor.length && typeof room.reminderText === "string" && room.reminderText.trim()
-            ? room.reminderText : undefined,
-          members: members.map(({ id, name, status, provider, mode, lastSeenAt }) => ({ id, name, status, provider, mode, lastSeenAt })) };
+          members: members.map(({ id, name, status, provider, mode, lastSeenAt, state, online, expiresAt, reception }) => ({
+            reception: reception === "manual" || reception === "session" ? reception : undefined,
+            expiresAt: status === "invited" && typeof expiresAt === "string" && Number.isFinite(Date.parse(expiresAt)) ? expiresAt : undefined,
+            id, name, status, provider, mode, lastSeenAt, state, online: typeof online === "boolean" ? online : undefined,
+          })) };
+    if (!previous || (!previous.archived && previous.revision <= revision)) remember(room, next, previous);
     db.prepare("INSERT INTO rooms(id,info) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET info = excluded.info")
       .run(id, JSON.stringify(next));
     return summaryOnly ? { ...next, messages: [] } : read(id);
   });
   return {
-    read, list, merge,
+    read, list, merge, post,
+    file(id: string, postId: string, index: number) {
+      return db.prepare<[string, string, number], { name: string; mime: string; bytes: Buffer }>(
+        "SELECT name, mime, bytes FROM chat_files WHERE room = ? AND post = ? AND idx = ?",
+      ).get(id, postId, index);
+    },
     // A local bookmark points at an existing reply. Neither text nor member
     // identity comes from the renderer, and a save never changes relay state.
     setArtifact: db.transaction((id: string, postId: string, saved: boolean) => {
@@ -179,6 +278,7 @@ function history(db: Database.Database) {
       return read(id);
     },
     remove: db.transaction((id: string) => {
+      db.prepare("DELETE FROM chat_files WHERE room = ?").run(id);
       db.prepare("DELETE FROM saved_replies WHERE room = ?").run(id);
       db.prepare("DELETE FROM posts WHERE room = ?").run(id);
       db.prepare("INSERT OR REPLACE INTO rooms(id,info) VALUES (?,NULL)").run(id);

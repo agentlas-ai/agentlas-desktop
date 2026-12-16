@@ -390,6 +390,7 @@ export const APP_CONTROL_ARGUMENT_SCHEMAS: Readonly<Record<string, Record<string
 "computerHistory.setConsent":{"type":"object","properties":{"enabled":{"enum":[false,true]}},"required":["enabled"],"additionalProperties":false},
 "computerUse.capturePreview":{"type":"object","properties":{"sourceId":{"type":"string"},
 "options":{"type":"object","properties":{"mode":{"enum":["screen","window"]}},"additionalProperties":false}},"additionalProperties":false},
+"computerUse.instant":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false},
 "computerUse.revealPreview":{"type":"object","properties":{},"additionalProperties":false},
 "config.getCustomBaseUrl":{"type":"object","properties":{},"additionalProperties":false},
 "config.getTerminalProfiles":{"type":"object","properties":{},"additionalProperties":false},

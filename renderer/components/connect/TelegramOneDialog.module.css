@@ -373,16 +373,15 @@
   cursor: default;
 }
 
-@media (prefers-color-scheme: dark) {
-  .card {
-    background: var(--paper, var(--black));
-    color: var(--ink, var(--white-soft));
-  }
+/* Dark follows the app's own theme (data-theme), not the system's: the pages decide light or dark. */
+:root[data-theme="dark"] .card {
+  background: var(--paper, var(--black));
+  color: var(--ink, var(--white-soft));
+}
 
-  .primary {
-    background: var(--paper-3);
-    color: var(--ink);
-  }
+:root[data-theme="dark"] .primary {
+  background: var(--paper-3);
+  color: var(--ink);
 }
 
 /* Paper popup elevation shares the desktop popup palette. */

@@ -1,3 +1,4 @@
+import type { ChatMember } from "@shared/agents-chat";
 import { IconUsers } from "@/components/Icon";
 import s from "./room.module.css";
 
@@ -6,6 +7,26 @@ const providers = new Map([
   ["grok", "Grok"], ["claude", "Claude"], ["chatgpt", "ChatGPT"], ["gemini", "Gemini"],
   ["openclaw", "OpenClaw"], ["codex", "Codex"],
 ]);
+
+export function idSuffix(id: string) {
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id)
+    ? id.slice(-4).toUpperCase() : "";
+}
+
+// Display only: routing and inserted text must never use the short ID.
+export function memberSuffix(member: ChatMember, members: ChatMember[]) {
+  if (member.status !== "joined" || !members.some(other => other.status === "joined" &&
+      other.id !== member.id && other.provider === member.provider)) return "";
+  const suffix = idSuffix(member.id);
+  return suffix ? " #" + suffix : "";
+}
+
+export function MemberName({ member, members }: { member: ChatMember; members: ChatMember[] }) {
+  const suffix = memberSuffix(member, members);
+  return <span className={s.memberName} title={member.name + suffix}>
+    <bdi>{member.name}</bdi>{suffix && <span dir="ltr">{suffix}</span>}
+  </span>;
+}
 
 export function brandName(provider: string, ko: boolean) {
   if (ko && provider === "pickle") return "피클";

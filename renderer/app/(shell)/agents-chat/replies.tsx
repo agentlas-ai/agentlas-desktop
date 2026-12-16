@@ -1,34 +1,11 @@
-import type { ChatPost, ChatQuestionStatus, ChatRoom } from "@shared/agents-chat";
-import { useEffect, useState, type ReactNode } from "react";
-import { IconCheck, IconCopy } from "@/components/Icon";
-import { PopupFrame, PopupDetails } from "@/components/Popup";
-import { WaitingDetails, ResultBody, MissingReferences } from "./room-results";
+import { readFollowUp, type ChatPost, type ChatQuestionStatus, type ChatRoom } from "@shared/agents-chat";
+import type { ReactNode } from "react";
+import { IconReply } from "@/components/Icon";
+import type { StartFollowUp } from "./follow-up";
+import { PopupDetails } from "@/components/Popup";
+import { ResultBody, MissingReferences } from "./room-results";
 import { Avatar } from "./agent-avatar";
 import s from "./room.module.css";
-
-export function Reminder({ text, ko }: { text: string; ko: boolean }) {
-  const [status, setStatus] = useState<"ready" | "copied" | "manual">("ready");
-  useEffect(() => {
-    if (status !== "copied") return;
-    const timer = setTimeout(() => setStatus("ready"), 2500);
-    return () => clearTimeout(timer);
-  }, [status]);
-  const label = ko ? "호출 문구 복사" : "Copy reminder";
-  const hint = ko ? "답장이 없는 에이전트의 앱에서 기존 대화에 붙여넣어 보내세요." : "Paste this in the existing chat with each agent that hasn’t replied.";
-  return <>
-    <button type="button" title={hint} aria-live="polite" onClick={async () => {
-      try { await navigator.clipboard.writeText(text); setStatus("copied"); }
-      catch { setStatus("manual"); }
-    }}>
-      {status === "copied" ? <><IconCheck size={14} />{ko ? "복사했어요" : "Copied"}</> : <><IconCopy size={14} />{label}</>}
-    </button>
-    {status === "manual" && <PopupFrame title={label} closeLabel={ko ? "닫기" : "Close"} onClose={() => setStatus("ready")}>
-      <p role="alert" className={s.help}>{ko ? "자동 복사할 수 없어요. 아래 문구를 직접 복사하세요." : "Clipboard unavailable. Copy the text below manually."}</p>
-      <textarea autoFocus readOnly className={s.ticket} aria-label={ko ? "호출 문구" : "Reminder"} value={text} onFocus={e => e.currentTarget.select()} />
-      <p className={s.help}>{hint}</p>
-    </PopupFrame>}
-  </>;
-}
 
 export type Question = { post: ChatPost; replies: ChatPost[]; status?: ChatQuestionStatus };
 
@@ -62,10 +39,41 @@ export function replyCount(question: Question, ko: boolean) {
   return ko ? `답변 ${count}개` : count === 1 ? "1 reply" : `${count} replies`;
 }
 
-export function ReplyComparison({ question, room, ko, artifact }: {
-  question: Question; room: ChatRoom; ko: boolean; artifact: (reply: ChatPost) => ReactNode;
-}) {
+type ComparisonProps = {
+  question: Question; room: ChatRoom; ko: boolean; start?: StartFollowUp; busy: boolean;
+};
+
+// Only build the attachment for an open comparison. The user still chooses
+// the recipient and writes the question in the normal follow-up composer.
+function SynthesisAction({ question, room, ko, start, busy }: ComparisonProps) {
   const { post, status, replies } = question;
+  if (!start || room.archived || room.followUpVersion !== 1 || status?.pending.length ||
+      (!room.requests && room.waitingFor.length) || replies.length < 2) return null;
+  const authors = new Set(replies.map(reply => reply.senderId));
+  if (authors.size < 2 || new Set(replies.map(reply => reply.text.trim()).filter(Boolean)).size < 2) return null;
+  const joined = room.members.filter(m => m.status === "joined");
+  const target = joined.find(m => m.online && authors.has(m.id)) ?? joined.find(m => authors.has(m.id)) ?? joined[0];
+  if (!target) return null;
+  const text = JSON.stringify({
+    question: post.text,
+    answers: replies.map(reply => ({ name: reply.senderName, text: reply.text })),
+  });
+  if (text.length > 4000) return <p className={s.help}>
+    {ko ? "한 번에 인용하기엔 너무 길어요. 필요한 답변에서 ‘이어서 질문’을 선택하세요."
+      : "These replies are too long to quote together. Choose Follow up on an individual reply."}
+  </p>;
+  const quote = readFollowUp({ memberId: target.id, sourceName: ko ? "답변 비교" : "Reply comparison", text });
+  if (!quote) return null;
+  return <button type="button" className={s.followButton} disabled={busy} onClick={() => start(quote)}>
+    <IconReply size={14} />{ko ? "한 명에게 종합 요청" : "Ask one agent to synthesize"}
+  </button>;
+}
+
+export function ReplyComparison({ question, room, ko, start, busy, artifact, rows }: ComparisonProps & {
+  rows: ReactNode;
+  artifact: (reply: ChatPost) => ReactNode;
+}) {
+  const { post, replies } = question;
   const members = new Map(room.members.map(m => [m.id, m]));
   const groups = new Map<string, ChatPost[]>();
   for (const reply of replies) {
@@ -77,9 +85,8 @@ export function ReplyComparison({ question, room, ko, artifact }: {
   return <div className={s.comparison}>
     <strong className={s.message}>{post.text}</strong>
     <p className={s.help} role="status">{replyCount(question, ko)} · {ko ? "이 기기에서 받은 답변" : "Received on this device"}</p>
-    {status && <WaitingDetails room={room} status={status} ko={ko}>
-      {room.reminderText && <div className={s.actions}><Reminder text={room.reminderText} ko={ko} /></div>}
-    </WaitingDetails>}
+    {rows}
+    <SynthesisAction question={question} room={room} ko={ko} start={start} busy={busy} />
     {groups.size > 0 && <div className={s.answers}>
       {Array.from(groups.values(), authors => {
         const { text, artifact: card } = authors[0];

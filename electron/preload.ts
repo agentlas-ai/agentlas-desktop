@@ -932,6 +932,7 @@ const api: AgentlasIpc = {
     capturePreview: (sourceId?: string, options?: { mode?: "screen" | "window" }) =>
       ipcRenderer.invoke("computerUse:capturePreview", sourceId, options),
     revealPreview: () => ipcRenderer.invoke("computerUse:revealPreview"),
+    instant: (text: string) => ipcRenderer.invoke("computerUse:instant", text),
   },
   projects: {
     list: () => ipcRenderer.invoke("projects:list"),

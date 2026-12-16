@@ -1,9 +1,29 @@
-import { batchIssue, chatSummary, chatScope, isRosterStamp, readFollowUp, type AgentsChatBridge, type ChatRequest, type ChatResult } from "../shared/agents-chat";
+import { chatUploads } from "../shared/chat-content";
+import { CHAT_LIVE_WAIT_MS, batchIssue, canCheckStatus, statusReference, statusRequestId, chatSummary, chatScope, isRosterStamp, readFollowUp, type AgentsChatBridge, type ChatInvite, type ChatRequest, type ChatResult } from "../shared/agents-chat";
 import { fetchWithHubSession, getAuthSession, getSessionCookieHeader, webBaseUrl } from "./auth";
 import { chatHistory } from "./store/agents-chat";
 
-const actions = new Set(["local", "artifact", "list", "get", "create", "invite", "revoke", "send", "send_batch", "brief", "stop", "close"]);
-type Live = Exclude<ChatRequest, { action: "local" | "artifact" }>;
+const actions = new Set(["local", "file", "artifact", "cancel_read", "list", "get", "create", "invite", "revoke", "send", "send_batch", "brief", "stop", "end", "close"]);
+type Live = Exclude<ChatRequest, { action: "local" | "file" | "artifact" | "cancel_read" }>;
+// Per-read IDs stay local. Different windows can watch the same account and room.
+const reads = new Map<string, AbortController>();
+function readKey(account: string, roomId: string, readId: string) {
+  return JSON.stringify([account, roomId, readId]);
+}
+
+// The UUID identifies the revocable room grant. Only the relay's two-line message
+// may reach the clipboard, and the code must match the one it issued.
+function validSetupInvite(ticket: ChatInvite & { code?: unknown }, locale: "ko" | "en") {
+  if (typeof ticket.inviteId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket.inviteId) ||
+      typeof ticket.code !== "string" || !/^[A-Z2-7]{5}(?:-[A-Z2-7]{5}){3}$/.test(ticket.code) ||
+      typeof ticket.message !== "string") return false;
+  const lines = ticket.message.split("\n");
+  if (lines.length !== 2 || lines[1] !== "https://agentlas.cloud/api/agents-chat/guest/setup.md") return false;
+  const format = locale === "ko"
+    ? /^다음 지침에 따라 Agentlas 단톡방에 참여하세요\. 참여 코드 ([A-Z2-7-]+)$/
+    : /^Follow these instructions to join the Agentlas group chat\. Join code ([A-Z2-7-]+)$/;
+  return format.exec(lines[0])?.[1] === ticket.code;
+}
 
 // Explicit wire projection: no persisted history, local metadata or invite
 // credentials can hitch a ride on a refresh or a new room.
@@ -11,28 +31,57 @@ function payload(input: Live) {
   switch (input.action) {
     case "list": return {};
     case "create": return { title: input.title, moderatorName: input.moderatorName };
-    case "get": return { roomId: input.roomId, revision: input.revision };
+    case "get": return { roomId: input.roomId, revision: input.revision, waitMs: input.waitMs };
     case "send_batch": return { roomId: input.roomId, questions: input.questions, clientId: input.clientId };
     case "send": return {
       roomId: input.roomId, text: input.text, clientId: input.clientId, priority: input.priority,
-      followUp: readFollowUp(input.followUp),
+      followUp: readFollowUp(input.followUp), attachments: input.attachments, expectedMentionIds: input.expectedMentionIds,
     };
     case "brief": return {
       roomId: input.roomId, text: input.text, expectedVersion: input.expectedVersion,
       ...(input.text && input.expectedRoster && { expectedRoster: input.expectedRoster }),
     };
+    case "invite": return { roomId: input.roomId, multiUse: true };
     case "revoke": return { roomId: input.roomId, memberId: input.memberId };
     default: return { roomId: input.roomId };
   }
 }
 
-async function relay(cookie: string, input: Live & { locale: "ko" | "en" }) {
+// A 30 MiB batch becomes 40 MiB in base64, plus room text and metadata.
+// Count the decoded HTTP body (including chunked/compressed responses) before
+// parsing. Never acknowledge a revision if the snapshot was too large.
+const responseLimit = 48 * 1024 * 1024;
+async function readSnapshot(response: Response): Promise<(ChatResult & { relayVersion?: number }) | null> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > responseLimit) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, code: "response_too_large" };
+      }
+      parts.push(part.value);
+    }
+    return JSON.parse(Buffer.concat(parts, bytes).toString("utf8"));
+  } catch {
+    return null;
+  } finally { reader.releaseLock(); }
+}
+
+async function relay(cookie: string, input: Live & { locale: "ko" | "en" }, cancel?: AbortSignal) {
   const origin = webBaseUrl();
+  const timeout = input.action === "get" || (input.action === "send" && input.attachments)
+    ? 120_000 + (cancel ? CHAT_LIVE_WAIT_MS : 0) : input.action === "send" ? 45_000 : 12_000;
   return fetchWithHubSession(cookie, origin + "/api/agents-chat/live", {
     method: "POST", redirect: "error", cache: "no-store",
     headers: { Accept: "application/json", "Content-Type": "application/json", Origin: origin },
-    body: JSON.stringify({ action: input.action, locale: input.locale, relayVersion: 2, ...payload(input) }),
-  }, 12_000);
+    body: JSON.stringify({ action: input.action === "end" ? "close" : input.action, locale: input.locale, relayVersion: 2, ...payload(input) }),
+  }, timeout, cancel);
 }
 
 export const agentsChatRequest: AgentsChatBridge["request"] = async (account, input) => {
@@ -41,6 +90,13 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
       !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 ||
       (input.expectedRoster !== undefined && !isRosterStamp(input.expectedRoster)))) {
     return { ok: false, code: "invalid_request" };
+  }
+  if (input.action === "cancel_read") {
+    // Even a signed-out page can release its own pending read. Never hit the relay.
+    if (typeof account !== "string" || typeof input.roomId !== "string" || typeof input.readId !== "string")
+      return { ok: false, code: "invalid_request" };
+    reads.get(readKey(account, input.roomId, input.readId))?.abort();
+    return { ok: true };
   }
   const session = getAuthSession();
   if (!account || chatScope(session) !== account) {
@@ -54,6 +110,31 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
   };
   if (input.action === "local") {
     return local(db => input.roomId ? { ok: true, room: db.read(input.roomId) } : { ok: true, rooms: db.list() });
+  }
+  if (input.action === "file") {
+    if (typeof input.roomId !== "string" || typeof input.postId !== "string" ||
+        !Number.isInteger(input.index) || input.index < 0 || typeof input.save !== "boolean")
+      return { ok: false, code: "invalid_request" };
+    // Resolve the signed-in profile's local attachment. The renderer never
+    // supplies a path, remote URL or bytes to write. No guest action opens a file.
+    try {
+      const db = chatHistory(account);
+      const file = (() => {
+        try { return db.file(input.roomId, input.postId, input.index); }
+        finally { db.close(); }
+      })();
+      if (!file) return { ok: false, code: "file_missing" };
+      if (!input.save) return { ok: true, bytes: Uint8Array.from(file.bytes) };
+      const { dialog, shell } = await import("electron");
+      const { writeFile } = await import("node:fs/promises");
+      const name = file.name.replace(/[<>:"|?*\/]/g, "_").replace(/^[. ]+|[. ]+$/g, "") || "attachment";
+      const chosen = await dialog.showSaveDialog({ defaultPath: name });
+      if (chosen.canceled || !chosen.filePath) return { ok: false, code: "cancelled" };
+      if (chatScope(getAuthSession()) !== account) return { ok: false, code: "session_changed" };
+      await writeFile(chosen.filePath, file.bytes, { mode: 0o600 });
+      shell.showItemInFolder(chosen.filePath);
+      return { ok: true };
+    } catch { return { ok: false, code: "local_storage" }; }
   }
   if (input.action === "artifact") {
     if (typeof input.saved !== "boolean" || typeof input.roomId !== "string" || typeof input.postId !== "string")
@@ -74,6 +155,35 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
     } catch { /* retried at next list */ }
     return removed;
   }
+  if (input.action === "invite") {
+    if (typeof input.roomId !== "string" || input.multiUse !== true) return { ok: false, code: "invalid_request" };
+    const check = local(db => {
+      const info = db.committed(input.roomId);
+      return info?.residentVersion === 1 && !info.archived ? { ok: true } : { ok: false, code: "invite_unavailable" };
+    });
+    if (!check.ok) return check;
+  }
+  if (input.action === "send" && input.expectedMentionIds !== undefined) {
+    const ids = input.expectedMentionIds;
+    if (input.followUp || !Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
+        ids.some(id => typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))
+      return { ok: false, code: "invalid_request" };
+    const check = local(db => {
+      const room = db.committed(input.roomId);
+      return room?.mentionVersion === 1 && !room.archived &&
+        ids.every(id => room.members.some(m => m.id === id && m.status === "joined"))
+        ? { ok: true } : { ok: false, code: "mention_changed" };
+    });
+    if (!check.ok) return check;
+  }
+  if (input.action === "send" && input.attachments !== undefined) {
+    const files = chatUploads(input.attachments);
+    if (!files || typeof input.text !== "string") return { ok: false, code: "invalid_attachment" };
+    const info = local(db => db.committed(input.roomId)?.attachmentsVersion === 1
+      ? { ok: true } : { ok: false, code: "attachments_unavailable" });
+    if (!info.ok) return info;
+    input.attachments = files;
+  }
   if (input.action === "send_batch") {
     if (batchIssue(input.questions) || typeof input.clientId !== "string" || !input.clientId.trim() || input.clientId.length > 128 ||
         typeof input.roomId !== "string" || "priority" in input || "followUp" in input || "text" in input)
@@ -87,18 +197,33 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
   if (input.action === "send" && input.followUp !== undefined) {
     // A malformed or stale targeted request must never turn into a room-wide send.
     const quote = readFollowUp(input.followUp);
+    const statusId = statusRequestId(quote);
     if (!quote) return { ok: false, code: "invalid_request" };
     const check = local(db => {
       const info = db.committed(input.roomId);
       if (info?.archived || info?.followUpVersion !== 1) return { ok: false, code: "follow_up_unavailable" };
+      if (statusId && (quote.text !== statusReference(statusId) || input.attachments !== undefined ||
+          !canCheckStatus(info, db.post(input.roomId, statusId), quote.memberId, Date.now())))
+        return { ok: false, code: "status_unavailable" };
       return info.members.some(m => m.status === "joined" && m.id === quote.memberId)
         ? { ok: true } : { ok: false, code: "recipient_unavailable" };
     });
     if (!check.ok) return check;
   }
+  let watch: { key: string; controller: AbortController } | undefined;
+  if (input.action === "get" && input.waitMs !== undefined) {
+    if (!Number.isInteger(input.waitMs) || input.waitMs < 1 || input.waitMs > CHAT_LIVE_WAIT_MS ||
+        input.summaryOnly || !Number.isSafeInteger(input.revision) || input.revision! < 0 ||
+        typeof input.roomId !== "string" || typeof input.readId !== "string" || !input.readId || input.readId.length > 64)
+      return { ok: false, code: "invalid_request" };
+    const key = readKey(account, input.roomId, input.readId);
+    if (reads.has(key)) return { ok: false, code: "conflict" };
+    watch = { key, controller: new AbortController() };
+  }
   if (input.action === "get" && input.revision !== undefined) {
     const check = local(db => {
       const saved = db.committed(input.roomId);
+      if (watch && (saved?.liveVersion !== 1 || saved.archived)) return { ok: false, code: "invalid_request" };
       return saved && input.revision! <= saved.revision
         ? { ok: true }
         : { ok: false, code: "conflict" };
@@ -108,13 +233,27 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
   try {
     const cookie = getSessionCookieHeader();
     if (!cookie) return { ok: false, code: "sign_in_required" };
-    const response = await relay(cookie, input);
+    if (watch) reads.set(watch.key, watch.controller);
+    const response = await relay(cookie, input, watch?.controller.signal);
     if (response.status === 401) return { ok: false, code: "sign_in_required" };
+    if (response.status === 413) return { ok: false, code: "invalid_attachment" };
     if (response.status === 429) return { ok: false, code: "rate_limited" };
-    const value = await response.json().catch(() => null) as (ChatResult & { relayVersion?: number }) | null;
+    const value = await readSnapshot(response);
+    // If cancellation raced with body decoding, discard the frame before
+    // touching the journal or marking a closed room as archived.
+    if (watch?.controller.signal.aborted) return { ok: false, code: "cancelled" };
     const active = getAuthSession();
     if (cookie !== getSessionCookieHeader() || chatScope(active) !== account) {
       return { ok: false, code: "session_changed" };
+    }
+    // End the live room without erasing local history. Archive only after
+    // confirmation, including a retry when the first response got lost.
+    if (input.action === "end" && ((response.ok && value?.ok && value.relayVersion === 2 && Array.isArray(value.rooms)) ||
+        (value?.ok === false && value.code === "room_not_found"))) {
+      return local(db => {
+        const room = db.archive(input.roomId);
+        return room ? { ok: true, room } : { ok: false, code: "room_not_found" };
+      });
     }
     if (value?.ok === false && typeof value.code === "string") {
       if (value.code === "room_not_found" && input.action === "get") {
@@ -147,16 +286,22 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
           if (!room) return { ok: false, code: "room_not_found" };
           if (background) return { ok: true, summary: chatSummary(room) };
           if (input.action !== "invite") return { ok: true, room };
-          const ticket = value.invite;
-          if (!ticket?.text || ticket.shared !== true || !ticket.id || !Number.isFinite(Date.parse(ticket.expiresAt)))
-            return { ok: false, code: "unavailable" };
-          if (room.activeInviteId !== ticket.id) return { ok: false, code: "conflict" };
-          return { ok: true, room, invite: ticket };
+          const ticket = value.invitation;
+          if (!ticket || room.residentVersion !== 1 || !validSetupInvite(ticket, input.locale) ||
+              ticket.multiUse !== true || typeof ticket.expiresAt !== "string" ||
+              !Number.isFinite(Date.parse(ticket.expiresAt))) return { ok: false, code: "invite_unavailable" };
+          const { inviteId, message, expiresAt } = ticket;
+          if (room.archived || Date.parse(expiresAt) <= Date.now() ||
+              room.activeInvite?.inviteId !== inviteId || room.activeInvite.expiresAt !== expiresAt)
+            return { ok: false, code: "conflict" };
+          return { ok: true, room, invitation: { inviteId, multiUse: true, message, expiresAt } };
         });
       }
     }
     return { ok: false, code: "unavailable" };
   } catch {
     return { ok: false, code: "network" };
+  } finally {
+    if (watch) reads.delete(watch.key);
   }
 };

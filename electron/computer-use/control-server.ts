@@ -5,7 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { screen } from "electron";
+import { app as electronApp, screen } from "electron";
 import { checkComputerUsePermissions } from "../mac-permissions";
 import { captureComputerUsePreview } from "./preview";
 import { saveScreenCaptureArtifact } from "../media/capture-artifacts";
@@ -30,6 +30,9 @@ import { launchApp, waitUntil } from "../reach/launch";
 import { nodeExec } from "../reach/host";
 import { isSensitiveApp } from "../reach/explore-policy";
 import { noteScreenControl } from "../one/screen-control";
+import { runActLines, type ActLinesResult } from "./act-lines";
+import { screenAct, ScreenActUnavailable } from "./screen-act";
+import { drawGuide, type GuideShape } from "./guide-overlay";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_AUDIT_ROWS = 200;
@@ -166,6 +169,61 @@ function serializeObservation(app: string, observation: NativeAppObservation): R
       };
     }),
   };
+}
+
+/** Runs the lines of one `act` call and keeps each line's clock on this machine only (userData/computer-use-clocks.jsonl). */
+async function actLines(body: Record<string, unknown>, signal: AbortSignal): Promise<ActLinesResult> {
+  const result = await runActLines(body, {
+    act: screenAct,
+    runAction: (one) => runAction(one, signal),
+    delay: (ms) => abortableDelay(ms, signal),
+    now: () => Date.now(),
+  });
+  recordActClocks(result);
+  if (result.guide.length > 0) {
+    const shapes = guideShapes(result.guide, body);
+    if (shapes.length > 0) await drawGuide(shapes).catch(() => undefined);
+  }
+  return result;
+}
+/** Guide lines in frame pixels (or #N elements) → screen coordinates for the ink window; a line that cannot be placed is skipped. */
+function guideShapes(lines: ActLinesResult["guide"], body: Record<string, unknown>): GuideShape[] {
+  const sourceId = typeof body.sourceId === "string" ? body.sourceId : undefined;
+  const geometry = sourceGeometry(sourceId ?? null);
+  const scale = geometry ? geometry.bounds.width / geometry.frameWidth : 1;
+  const at = (x: unknown, y: unknown) => mapPoint({ x, y, ...(sourceId ? { sourceId } : {}) });
+  const observationId = typeof body.observationId === "string" ? body.observationId : undefined;
+  const elementCenter = (ref: unknown) => {
+    if (!observationId || typeof ref !== "number") return null;
+    const frame = (observations.get(observationId) ?? retiredObservations.get(observationId))?.frames[ref];
+    return frame ? { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 } : null;
+  };
+  const out: GuideShape[] = [];
+  for (const line of lines) {
+    if (line.op === "clear") { out.push({ kind: "clear" }); continue; }
+    if (line.op === "point") {
+      const p = typeof line.ref === "number" ? elementCenter(line.ref) : at(line.x, line.y);
+      if (p) out.push({ kind: "point", x: p.x, y: p.y, ...(typeof line.label === "string" ? { label: line.label } : {}) });
+    } else if (line.op === "circle") {
+      const p = at(line.x, line.y);
+      if (p) out.push({ kind: "circle", x: p.x, y: p.y, r: Number(line.r) * scale });
+    } else if (line.op === "arrow") {
+      const a = at(line.x1, line.y1), b = at(line.x2, line.y2);
+      if (a && b) out.push({ kind: "arrow", x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+    } else if (line.op === "highlight") {
+      const p = at(line.x, line.y);
+      if (p) out.push({ kind: "highlight", x: p.x, y: p.y, w: Number(line.w) * scale, h: Number(line.h) * scale });
+    }
+  }
+  return out;
+}
+function recordActClocks(result: ActLinesResult): void {
+  try {
+    const at = new Date().toISOString();
+    const rows = result.receipts.map((receipt) => JSON.stringify({ at, op: receipt.op, ok: receipt.ok, ...(receipt.error ? { error: receipt.error } : {}),
+      clocks: (screenAct("clocks", { marks: receipt.marks }) as { segments?: unknown }).segments ?? null }));
+    if (rows.length > 0) fs.appendFileSync(path.join(electronApp.getPath("userData"), "computer-use-clocks.jsonl"), rows.join("\n") + "\n", { mode: 0o600 });
+  } catch { /* a clock that cannot be written never fails the action */ }
 }
 
 function writeJson(res: http.ServerResponse, status: number, value: unknown): void {
@@ -470,7 +528,46 @@ async function runAction(body: Record<string, unknown>, requestSignal?: AbortSig
   // See observeApp: a revoked capability answers with its code and words, not "action-failed".
   let lifetime: ReturnType<typeof executionLifetime>;
   try { lifetime = executionLifetime(body, requestSignal); } catch (error) { return osFailure(error); }
-  try { return await runActionWithin(body, lifetime.signal); } finally { lifetime.dispose(); }
+  try {
+    const result = await runActionWithin(body, lifetime.signal);
+    // The screen target instant commands act on: the app of the last action that worked (never a native-guest scope).
+    if (result.ok && typeof body.app === "string" && !body.app.startsWith("native-guest:") && body.action !== "status" && body.action !== "listApps") {
+      liveTarget = { app: body.app, at: Date.now(), ...(typeof body.sourceId === "string" ? { sourceId: body.sourceId } : {}) };
+    }
+    return result;
+  } finally { lifetime.dispose(); }
+}
+
+let liveTarget: { app: string; at: number; sourceId?: string } | null = null;
+let lastInstant: unknown = null;
+export interface InstantScreenCommandResult { handled: boolean; ok?: boolean; id?: string; text?: string; error?: string; app?: string }
+/**
+ * Instant commands: a whole message such as "아래로" or "새 탭" runs on the live screen target
+ * with no model call. screen-act decides whether the words are one (and whether the target is still live); anything else is
+ * { handled: false } and the message goes to the model as before.
+ */
+export async function runInstantScreenCommand(text: string): Promise<InstantScreenCommandResult> {
+  if (typeof text !== "string" || !liveTarget) return { handled: false };
+  const platform = process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "linux";
+  let match: { id?: string; text?: string; state?: unknown } | null;
+  try {
+    match = screenAct("instant_match", { text, surface: "desktop", platform, now_ms: Date.now(), target_at_ms: liveTarget.at, last: lastInstant }) as typeof match;
+  } catch { return { handled: false }; }
+  if (!match || typeof match.text !== "string") return { handled: false };
+  const target = liveTarget;
+  const controller = new AbortController();
+  const run = () => actLines({ app: target.app, lines: match!.text, ...(target.sourceId ? { sourceId: target.sourceId } : {}) }, controller.signal);
+  const execute = actionQueue.then(run, run);
+  actionQueue = execute.then(() => undefined, () => undefined);
+  try {
+    const result = await execute;
+    noteScreenControl("computer-use");
+    lastInstant = match.state ?? null;
+    const failed = result.receipts.find((receipt) => !receipt.ok);
+    return { handled: true, ok: result.ok, id: match.id, text: match.text, app: target.app, ...(failed?.error ? { error: failed.error } : {}) };
+  } catch (error) {
+    return { handled: true, ok: false, id: match.id, text: match.text, app: target.app, error: error instanceof ScreenActUnavailable ? error.code : "instant-failed" };
+  }
 }
 async function runActionWithin(body: Record<string, unknown>, requestSignal: AbortSignal): Promise<NativeInputResult> {
   assertRequestCurrent(requestSignal);
@@ -894,6 +991,17 @@ export function startComputerUseControlServer(): Promise<number> {
           actionQueue = execute.then(() => undefined, () => undefined);
           void execute.then((result) => writeJson(res, result.ok ? 200 : 409, result), () => {
             writeJson(res, 500, { ok: false, error: "action-failed" });
+          });
+          return;
+        }
+        if (req.url === "/act-lines") {
+          // Many steps per call: each line runs through runAction exactly as /action would.
+          noteScreenControl("computer-use");
+          const run = () => actLines(body, requestController.signal);
+          const execute = actionQueue.then(run, run);
+          actionQueue = execute.then(() => undefined, () => undefined);
+          void execute.then((result) => writeJson(res, result.ok ? 200 : 409, result), (error) => {
+            writeJson(res, error instanceof ScreenActUnavailable ? 503 : 500, { ok: false, error: error instanceof ScreenActUnavailable ? error.code : "act-lines-failed" });
           });
           return;
         }

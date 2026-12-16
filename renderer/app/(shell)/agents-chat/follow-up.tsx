@@ -1,4 +1,5 @@
-import { readFollowUp, type ChatFollowUp, type ChatMember, type ChatPost } from "@shared/agents-chat";
+import { memberSuffix } from "./agent-avatar";
+import { readFollowUp, statusRequestId, type ChatFollowUp, type ChatMember, type ChatPost } from "@shared/agents-chat";
 import { IconClose, IconReply } from "@/components/Icon";
 import s from "./room.module.css";
 
@@ -17,11 +18,22 @@ export function FollowUpButton({ post, start, ko, busy, close }: {
   </button>;
 }
 
-export function FollowUpPreview({ ko, quote, joined, supported, busy, choose }: {
+export function FollowUpPreview({ ko, quote, joined, supported, busy, choose, stale }: {
+  stale?: boolean;
   ko: boolean; quote: ChatFollowUp; joined: ChatMember[]; supported: boolean; busy: boolean;
   choose: (quote?: ChatFollowUp) => void;
 }) {
   const target = joined.find(m => m.id === quote.memberId);
+  if (statusRequestId(quote)) {
+    const cancel = ko ? "상태 확인 취소" : "Cancel status check";
+    return <div className={s.statusDraft}>
+      <span role={stale ? "alert" : "status"}>{stale
+        ? ko ? "요청이 끝났거나 연결을 확인할 수 없어요." : "Request ended or connection unavailable."
+        : <><bdi>{target?.name}</bdi>{ko ? "에게만 상태를 물어요. 원문은 다시 보내지 않아요." : " · Status only. The original task won’t be resent."}</>}</span>
+      <button type="button" className={s.control} disabled={busy} aria-label={cancel} title={cancel}
+        onClick={() => choose()}><IconClose size={16} /></button>
+    </div>;
+  }
   const label = ko ? "답변 요청" : "Ask";
   const cancel = ko ? "인용 취소" : "Cancel follow-up";
   const select = (memberId: string) => choose({ ...quote, memberId });
@@ -37,13 +49,13 @@ export function FollowUpPreview({ ko, quote, joined, supported, busy, choose }: 
     {supported && joined.length > 0 && <div className={s.recipients} role="group" aria-label={label}>
       <strong>{label}</strong>
       {joined.length <= 4 && <div className={s.quickPicks}>
-        {joined.map(member => <button key={member.id} type="button" aria-pressed={target?.id === member.id} title={member.name}
-          disabled={busy} onClick={() => select(member.id)}><bdi>{member.name}</bdi></button>)}
+        {joined.map(member => <button key={member.id} type="button" aria-pressed={target?.id === member.id} title={member.name + memberSuffix(member, joined)}
+          disabled={busy} onClick={() => select(member.id)}><bdi>{member.name + memberSuffix(member, joined)}</bdi></button>)}
       </div>}
       <select className={s.priority} aria-label={ko ? "답변할 에이전트" : "Follow-up recipient"}
         disabled={busy} value={target?.id ?? ""} onChange={event => select(event.target.value)}>
         {!target && <option disabled value="">{ko ? "참여자 선택" : "Choose an agent"}</option>}
-        {joined.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+        {joined.map(member => <option key={member.id} value={member.id}>{member.name + memberSuffix(member, joined)}</option>)}
       </select>
     </div>}
     <p role={target && supported ? "status" : "alert"}>{!supported ? ko ? "이 방에서는 더 이상 인용을 보낼 수 없어요." : "This room no longer supports follow-ups."

@@ -16,6 +16,7 @@ const REQUIRED_GROUPS = Object.freeze({
   runtime: ["runtimeCall"],
   one: ["oneCall", "longrunCall"],
   bridge: ["bridgeAuthority"],
+  act: ["screenActCall"],
 });
 const OS_DIR = { darwin: "mac", win32: "win", linux: "linux" };
 

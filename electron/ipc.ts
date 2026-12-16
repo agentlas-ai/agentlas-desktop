@@ -4626,6 +4626,12 @@ export function registerIpcHandlers(): void {
     assertTrustedSitePublishIpcSender(event);
     return focusBrowserLiveTarget(typeof targetId === "string" ? targetId.slice(0, 256) : undefined);
   });
+  ipcMain.handle("computerUse:instant", async (event, text?: unknown) => {
+    assertTrustedSitePublishIpcSender(event);
+    if (typeof text !== "string" || text.length > 2000) return { handled: false };
+    const { runInstantScreenCommand } = await import("./computer-use/control-server");
+    return runInstantScreenCommand(text);
+  });
   ipcMain.handle("computerUse:capturePreview", (event, sourceId?: unknown, rawOptions?: unknown) => {
     assertTrustedSitePublishIpcSender(event);
     const options = rawOptions && typeof rawOptions === "object" && !Array.isArray(rawOptions)

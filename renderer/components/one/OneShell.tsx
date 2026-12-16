@@ -7526,6 +7526,18 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         : `The message is too long to send (${sizeKb} KB, limit ${limitKb} KB). Attach long content as a file instead. Your text is still in the composer.`);
       return;
     }
+    // Instant screen command (computer use, no model): a whole message such as "아래로" or "새 탭" runs on the app the
+    // computer use acted on last, while that target is still live. Anything else is handled=false and sends as before.
+    if (!resume && attachmentSnapshot.length === 0 && !submittedReply && typeof ipc()?.computerUse?.instant === "function") {
+      const instant = await ipc()!.computerUse.instant(rawReply).catch(() => null);
+      if (instant?.handled) {
+        if (instant.ok && composerInputRef.current?.value === text) setComposer("");
+        setActionNotice(instant.ok
+          ? (appLocale === "ko" ? `${instant.app ?? "화면"}에서 바로 실행했어요: ${rawReply}` : `Done on ${instant.app ?? "the screen"} right away: ${rawReply}`)
+          : (appLocale === "ko" ? `화면 명령을 실행하지 못했어요 (${instant.error ?? "실패"}). 글은 그대로 두었어요.` : `The screen command did not run (${instant.error ?? "failed"}). Your text is kept.`));
+        return;
+      }
+    }
     const currentSubmitChatId = selected?.chatId ?? conversation?.id;
     // A saved send resumes only in its own room, which the owner has open.
     if (resume && (!currentSubmitChatId || resume.chatId !== currentSubmitChatId)) return;

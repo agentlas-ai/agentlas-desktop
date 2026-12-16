@@ -38,15 +38,18 @@
   },
   "favicon": "https://icons.duckduckgo.com/ip3/{host}.ico",
   "source": {
-    "schema": "agentlas.web-source.v1",
+    "schema": "agentlas.web-source.v2",
     "fields": {
-      "url": "https absolute address the tool itself opened or the search page listed (never an address a model wrote)",
+      "url": "required for `search` and `page`, optional for `tool`, absent for `screen`: https absolute address the tool itself opened or the search page listed (never an address a model wrote)",
       "title": "the page or result title as the page gave it, 1-300 characters; the host when there is none",
       "site": "the host without a leading `www.`",
       "snippet": "optional, the search result's own description, at most 500 characters",
-      "kind": "`search` (a result listed by a search page) or `page` (a page the tool opened and read)"
+      "kind": "`search` (a result listed by a search page), `page` (a page the tool opened and read), `tool` (a result a connected app or a host tool returned; url optional), or `screen` (a phone or computer screen the agent read; no url)",
+      "app": "for kind `screen`: the app whose screen the agent read, as the phone named it, 1-60 characters",
+      "at": "for kind `screen`: when that screen was read, ISO 8601 UTC",
+      "image": "for kind `screen`, optional: { \"local\": \"<id>\" } - the phone's own frame id (phone.app.use result `frameRef`); the image stays on the phone; absent for a protected screen"
     },
     "maxPerAnswer": 20,
-    "order": "pages that were opened and read first, in the order they were read; then search results in the order the searches listed them; one entry per address"
+    "order": "pages first (in the order read), then search results (in the order listed), then tool results, then screens (in the order read); one entry per address; a reader that does not know a kind skips that entry"
   }
 }

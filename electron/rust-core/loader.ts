@@ -49,6 +49,8 @@ export interface RustCore {
   // group one (crates/agentlas-core-node/src/one.rs): one decision of electron/one/* (oneCall) or electron/long-run/* + shared/auto-goal (longrunCall) by harness name, on the JSON object of its named arguments
   oneCall(name: string, argsJson: string): string;
   longrunCall(name: string, argsJson: string): string;
+  // group act (crates/agentlas-core-node/src/act.rs, crate screen-act): one screen-act function by name, JSON in, JSON out
+  screenActCall(name: string, argsJson: string): string;
   // group memory (crates/agentlas-core-node/src/memory.rs): one JSON request in, one JSON answer out, all synchronous
   memoryReadUnion(requestJson: string): string;
   memoryOpenForWrite(requestJson: string): string;

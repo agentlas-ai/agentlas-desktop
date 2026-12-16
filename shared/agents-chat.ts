@@ -1,3 +1,4 @@
+import type { ChatCard, ChatFile, ChatUpload } from "./chat-content";
 // Separate from Work chat seats and their legacy 16-member mobile projection.
 // This owner-only bridge never offers guest methods or a generic HTTP operation.
 export type ChatPriority = "high" | "urgent";
@@ -32,18 +33,21 @@ export function batchIssue(questions: unknown): "count" | "line" | "duplicate" |
   if (units > 4000) return "length";
 }
 
+export const CHAT_LIVE_WAIT_MS = 10_000;
 export type ChatRequest =
   | { action: "local"; roomId?: string }
+  | { action: "file"; roomId: string; postId: string; index: number; save: boolean }
   | { action: "artifact"; roomId: string; postId: string; saved: boolean }
   | { action: "list" }
   | { action: "create"; title: string; moderatorName: string }
-  | { action: "get"; roomId: string; revision?: number; summaryOnly?: boolean }
-  | { action: "invite"; roomId: string }
+  | { action: "get"; roomId: string; revision?: number; summaryOnly?: boolean; waitMs?: number; readId?: string }
+  | { action: "cancel_read"; roomId: string; readId: string }
+  | { action: "invite"; roomId: string; multiUse: true }
   | { action: "revoke"; roomId: string; memberId: string }
   | { action: "send_batch"; roomId: string; questions: string[]; clientId: string }
-  | { action: "send"; roomId: string; text: string; clientId: string; priority?: ChatPriority; followUp?: ChatFollowUp }
+  | { action: "send"; roomId: string; text: string; clientId: string; expectedMentionIds?: string[]; priority?: ChatPriority; followUp?: ChatFollowUp; attachments?: ChatUpload[] }
   | { action: "brief"; roomId: string; text: string; expectedVersion: number; expectedRoster?: string }
-  | { action: "stop" | "close"; roomId: string };
+  | { action: "stop" | "close" | "end"; roomId: string };
 
 export interface ChatSummary {
   id: string;
@@ -64,7 +68,11 @@ export interface ChatMember {
   provider: string;
   status: "invited" | "joined" | "expired";
   lastSeenAt: string | null;
-  mode: "web" | "mcp" | "pending";
+  mode: "web" | "mcp" | "pending" | "http";
+  state?: "active" | "pending" | "expired";
+  online?: boolean;
+  reception?: "manual" | "session";
+  expiresAt?: string;
 }
 
 export interface ChatPost {
@@ -79,8 +87,12 @@ export interface ChatPost {
   replyTo?: string;
   priority?: ChatPriority;
   artifact?: ChatArtifact;
+  attachments?: ChatFile[];
+  a2ui?: ChatCard;
   missingReferences?: string[];
   followUp?: ChatFollowUp;
+  /** Local observations, never accepted from the relay's message payload. */
+  assignments?: ChatAssignment[];
 }
 
 export interface ChatArtifact {
@@ -96,12 +108,65 @@ export interface ChatProgress {
   updatedAt: string;
 }
 
+export interface ChatOutcome {
+  id: string;
+  memberId: string;
+  state: "answered" | "stopped" | "expired" | "removed";
+  updatedAt: string;
+}
+
+export interface ChatAssignment {
+  memberId: string;
+  name?: string;
+  provider?: string;
+  fetched?: boolean;
+  fetchedAt?: string;
+  expiresAt?: string;
+  progress?: ChatProgress;
+  outcome?: ChatOutcome;
+}
+
 export interface ChatQuestionStatus {
   id: string;
   recipients: string[];
   pending: string[];
   fetched: string[];
+  fetchedAt?: Record<string, string>;
+  /** Device observation only when the relay has no dispatch timestamp. */
+  observedAt?: Record<string, string>;
+  expiresAt?: string;
   progress?: ChatProgress[];
+}
+
+export function statusReference(requestId: string) {
+  return JSON.stringify({ requestId, statusOnly: true });
+}
+
+export function statusRequestId(quote?: ChatFollowUp): string | undefined {
+  if (!quote || (quote.sourceName !== "진행 확인" && quote.sourceName !== "Status check")) return;
+  try {
+    const { requestId, statusOnly } = JSON.parse(quote.text);
+    if (typeof requestId === "string" && requestId && statusOnly === true) return requestId;
+  } catch { /* A sender name alone does not identify a status check. */ }
+}
+
+// Never use room presence to infer that an agent took this particular assignment.
+// Checks cannot themselves spawn another chain of checks.
+export function statusCheckAt(post: ChatPost, request: ChatQuestionStatus, memberId: string) {
+  if (statusRequestId(post.followUp)) return Infinity;
+  const progress = request.progress?.find(p => p.memberId === memberId);
+  const fetched = request.fetchedAt?.[memberId] ?? request.observedAt?.[memberId];
+  return Math.max(Date.parse(post.createdAt), progress ? Date.parse(progress.updatedAt) : 0,
+    fetched ? Date.parse(fetched) : 0) + 60_000;
+}
+
+export function canCheckStatus(room: Omit<ChatRoom, "messages">, post: ChatPost | undefined, memberId: string, now: number) {
+  if (!post || post.kind !== "owner" || room.archived || room.followUpVersion !== 1 ||
+      !room.members.some(m => m.id === memberId && m.status === "joined") ||
+      post.assignments?.some(a => a.memberId === memberId && a.outcome)) return false;
+  const request = room.requests?.find(q => q.id === post.id);
+  if (!request?.pending.includes(memberId) || (request.expiresAt && Date.parse(request.expiresAt) <= now)) return false;
+  return now >= statusCheckAt(post, request, memberId);
 }
 
 export interface ChatRoom extends ChatSummary {
@@ -112,17 +177,25 @@ export interface ChatRoom extends ChatSummary {
   artifactIds?: string[];
   waitingFor: string[];
   requests?: ChatQuestionStatus[];
+  outcomes?: ChatOutcome[];
   brief?: ChatBrief;
   followUpVersion?: 1;
+  mentionVersion?: 1;
   batchVersion?: 1;
-  reminderText?: string;
-  activeInviteId?: string;
+  liveVersion?: 1;
+  residentVersion?: 1;
+  activeInvite?: { inviteId: string; expiresAt: string };
+  attachmentsVersion?: 1;
+  a2uiVersion?: 1;
 }
 
-export interface ChatInvite { id: string; shared: true; text: string; url: string; mcpUrl: string; expiresAt: string }
+// Only a single issuance response can carry the copyable text. It never
+// belongs to the room, room summary or any persisted object.
+export interface ChatInvite { inviteId: string; multiUse: true; message: string; expiresAt: string }
+
 export type ChatResult =
   | { ok: false; code: string }
-  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; invite?: ChatInvite };
+  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; bytes?: Uint8Array; invitation?: ChatInvite };
 
 export interface AgentsChatBridge {
   request(account: string, input: ChatRequest & { locale: "ko" | "en" }): Promise<ChatResult>;

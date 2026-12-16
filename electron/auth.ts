@@ -708,6 +708,7 @@ export async function fetchWithHubSession(
   url: string,
   init: RequestInit = {},
   timeoutMs = 8000,
+  cancel?: AbortSignal,
 ): Promise<Response> {
   assertDesktopCookieAuthority();
   assertDevelopmentEffectAllowed("auth.fetch-hub-session");
@@ -720,7 +721,7 @@ export async function fetchWithHubSession(
     const res = await fetch(url, {
       ...init,
       headers: { ...(init.headers as Record<string, string> | undefined), cookie: cookieHeader },
-      signal: ctrl.signal,
+      signal: cancel ? AbortSignal.any([ctrl.signal, cancel]) : ctrl.signal,
     });
     assertDesktopCookieAuthority();
     if (res.status === 401) invalidateAuthSessionFromServer(cookieHeader);

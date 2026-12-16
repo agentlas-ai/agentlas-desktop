@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.40 — 2026-12-17
+
+- Computer use runs many steps in one go: the agent writes one command per line, each line runs exactly like a single action, and the run stops at the first line that fails.
+- Short commands typed in the One composer such as "아래로", "새 탭" or "다시" act right away on the app computer use is working in, without waiting for the model.
+- Guide mode: the agent can point, circle, draw an arrow or highlight on your screen to show you where to click, on a layer your clicks pass through.
+- Agents Chat!!: mention a room member inline while typing, and quick successive messages keep their order; room updates show up immediately.
+- Agents Chat!!: each invitation is single-use and names its seat, the room shows who is joining and working, members can send files and copy replies, and the same service with two accounts shows as two members.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.39 — 2026-12-16
 
 - Agents Chat!!: a new desktop room where you invite several agents (Claude, Codex, Gemini, Grok and your own custom agents) into one chat, ask them questions together, and compare their original replies side by side. Guests can join by invitation link, and you moderate the room.

@@ -111,6 +111,17 @@ const tools = [
     }, ["app", "key"]),
   },
   {
+    name: "act",
+    description: "Run several steps in one call, one command per line, in order; it stops at the first line that fails and reports each line. Lines: click X Y [left|right|middle] [x2] | click #N | double X Y | drag X1 Y1 X2 Y2 | scroll DX DY | scroll X Y DX DY | type \"text\" | type #N \"text\" | press #N | press KEY+KEY (command, shift, option, control, return, tab, escape, arrows, letters) | focus #N | open \"App\" | wait MS | say \"text\" | done \"summary\". X Y are screenshot pixels from get_screen; #N is element_index from get_app_state (pass its observation_id). Call get_app_state or get_screen again after it to see the result. To show the person where something is without acting, set guide true and use point X Y \"label\" | point #N | circle X Y R | arrow X1 Y1 X2 Y2 | highlight X Y W H | clear (acting lines are refused in guide mode).",
+    inputSchema: exact({
+      app: point.app,
+      lines: { type: "string", minLength: 1, maxLength: 32768 },
+      observation_id: element.observation_id,
+      source_id: point.source_id,
+      guide: { type: "boolean" },
+    }, ["app", "lines"]),
+  },
+  {
     name: "select_text",
     description: "Select an unambiguous substring in an observed editable element, using optional prefix/suffix. Without an element, select all in the focused field.",
     inputSchema: exact({ app: point.app, ...element, text: { type: "string", maxLength: 16384 }, prefix: { type: "string", maxLength: 500 }, suffix: { type: "string", maxLength: 500 }, selection_type: { type: "string", enum: ["text", "cursor_before", "cursor_after"] } }, ["app"]),
@@ -328,6 +339,11 @@ async function handle(request) {
       }
     }
     return state;
+  }
+  if (name === "act") {
+    const result = await controlRequest("/act-lines", { ...actionBody("act", args), lines: args.lines, ...(args.observation_id ? { observationId: args.observation_id } : {}), ...(args.guide === true ? { guide: true } : {}) }, 180000);
+    if (args.app && args.app.startsWith("native-guest:")) nativeSources.delete(args.app);
+    return result && (result.ok || Array.isArray(result.receipts)) ? (result.ok ? textResult(result) : { content: [{ type: "text", text: JSON.stringify(result) }], isError: true }) : errorResult(result);
   }
   const hasElement = args.element_index !== undefined || args.observation_id !== undefined;
   if (hasElement) {

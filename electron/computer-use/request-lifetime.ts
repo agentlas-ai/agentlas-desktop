@@ -3,6 +3,7 @@
 export const COMPUTER_USE_REQUEST_BUDGET_SOURCE = String.raw`function computerUseRequestBudget(route, body, readBudgetMs = 8000) {
   if (route.endsWith('/action') && body.action !== 'listApps') return body.action === 'drag' ? 45000 : 40000;
   if (route.endsWith('/observe')) return 20000;
+  if (route.endsWith('/act-lines')) return 180000;
   return Math.max(500, Math.min(readBudgetMs, 12000));
 }`;
 

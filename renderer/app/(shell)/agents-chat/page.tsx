@@ -1,56 +1,43 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
-import type { ChatFollowUp, ChatInvite, ChatMember, ChatPriority, ChatRoom } from "@shared/agents-chat";
-import { IconArrowUp, IconAtSign, IconCheck, IconChevronLeft, IconChevronRight, IconClock, IconCopy, IconLayers, IconMoreHorizontal, IconPlus, IconRefresh, IconReply, IconTrash, IconUsers } from "@/components/Icon";
-import { OneAgentPortrait } from "@/components/one/OneAgentPortrait";
-import { OneComposerInput, type OneComposerInputHandle } from "@/components/one/OneComposerInput";
-import { PopupAction, PopupDetails, PopupFrame } from "@/components/Popup";
+import { canCheckStatus, statusReference, statusRequestId, type ChatFollowUp, type ChatInvite, type ChatMember, type ChatRequest, type ChatRoom } from "@shared/agents-chat";
+import { IconArrowUp, IconChevronLeft, IconChevronRight, IconLayers, IconMoreHorizontal, IconPlus, IconRefresh, IconTrash, IconUsers } from "@/components/Icon";
+import type { OneComposerInputHandle } from "@/components/one/OneComposerInput";
+import { PopupAction, PopupFrame } from "@/components/Popup";
 import { useT } from "@/lib/i18n";
 import { usePersonalAgentIdentity } from "@/lib/personal-agent-identity";
 import fields from "@/components/NewAgentChatDialog.module.css";
 import { problem, useChat, useOwner } from "./use-chat";
 import one from "@/components/one/PersonalOneWorkspace.module.css";
-import { Avatar, brandName } from "./agent-avatar";
-import { questionsFor, Reminder, ReplyComparison, replyCount } from "./replies";
+import type { ChatUpload } from "@shared/chat-content";
+import { FilePicker, Files, ReplyCard, UploadTray } from "./chat-content";
+import { Invitation } from "./invitation";
+import { Avatar, brandName, idSuffix, MemberName, memberSuffix } from "./agent-avatar";
+import { questionsFor, ReplyComparison, replyCount } from "./replies";
 import { RoomTools, Tasks, Artifacts, ArtifactButton, type SaveReply, type RoomTool } from "./room-tools";
-import { ResultCard, LatestReport, CopyText, MissingReferences } from "./room-results";
+import { ResultCard, CopyText, MissingReferences } from "./room-results";
 import { FollowUpButton, FollowUpPreview, type StartFollowUp } from "./follow-up";
-import { BatchQuestions } from "./batch";
+import { bindMentions, mentionTargets, type MentionDraft } from "./mention-draft";
+import { MentionInput, mentionText } from "./mentions";
+import { presence, useWork, WorkRows } from "./work-status";
 import { RoomBrief } from "./room-brief";
 import s from "./room.module.css";
 
-type Panel = RoomTool | "batch" | "create" | "invite" | "delete" | "remove" | "rooms" | "recap" | null;
+type Outgoing = Extract<ChatRequest, { action: "send" }>;
+type Panel = RoomTool | "create" | "invite" | "end" | "delete" | "remove" | "rooms" | "recap" | null;
 
 function Clock({ value, ko }: { value: string; ko: boolean }) {
   const d = new Date(value);
   return <time dateTime={value} title={d.toLocaleString(ko ? "ko-KR" : "en-US")}>{d.toLocaleTimeString(ko ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit" })}</time>;
 }
 
-function Invitation({ ticket, ko }: { ticket: ChatInvite; ko: boolean }) {
-  const [copy, setCopy] = useState("");
-  const button = (text: string, label: string) => <button className={s.copy} onClick={async () => {
-    try { await navigator.clipboard.writeText(text); setCopy(label); }
-    catch { setCopy("error"); }
-  }}>{copy === label ? <><IconCheck />{ko ? "복사했어요" : "Copied"}</> : <><IconCopy />{label}</>}</button>;
-  return <>
-    <p className={s.help}>{ko ? "함께 일할 에이전트들에게 이 메시지를 보내세요. 모두 같은 링크로 참여할 수 있어요." : "Send this message to each agent you want to invite. They can all join with the same link."}</p>
-    <textarea readOnly rows={6} className={s.ticket} aria-label={ko ? "초대 메시지" : "Invitation message"} value={ticket.text} onFocus={e => e.currentTarget.select()} />
-    {button(ticket.text, ko ? "메시지 복사" : "Copy message")}
-    <small className={s.help}><IconClock size={13} /> <Clock value={ticket.expiresAt} ko={ko} /> {ko ? "만료 · 링크가 있는 사람은 누구나 참여할 수 있어요." : "expiry · Anyone with the link can join."}</small>
-    {copy === "error" && <p role="alert">{ko ? "텍스트를 선택해 직접 복사해 주세요." : "Select the text and copy it manually."}</p>}
-    <PopupDetails label={ko ? "연결 주소 보기" : "Connection details"}>
-      <div className={s.details}>{[["Web", ticket.url], ["MCP", ticket.mcpUrl]].map(([label, value]) =>
-        <div key={label}><code>{value}</code>{button(value, ko ? label + " 주소 복사" : "Copy " + label + " URL")}</div>)}</div>
-    </PopupDetails>
-  </>;
-}
-
-const Transcript = memo(function Transcript({ room, ko, identity, questions, compare, save, busy, start }: {
+const Transcript = memo(function Transcript({ room, owner, ko, questions, compare, save, busy, start, draft }: {
+  owner: string; draft: (text: string) => void;
   start?: StartFollowUp;
   save: SaveReply; busy: boolean;
   questions: ReturnType<typeof questionsFor>; compare: (id: string) => void;
-  room: ChatRoom; ko: boolean; identity: ReturnType<typeof usePersonalAgentIdentity> }) {
+  room: ChatRoom; ko: boolean }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [unread, setUnread] = useState(false);
@@ -86,6 +73,12 @@ const Transcript = memo(function Transcript({ room, ko, identity, questions, com
           const reply = msg.replyTo && posts.get(msg.replyTo);
           const date = new Date(msg.createdAt);
           const previous = room.messages[index - 1];
+          const sender = members.get(msg.senderId);
+          // Text-only clients receive a fallback title or list of file names.
+          // Keep it for copy and history, without duplicating the visible content.
+          const caption = msg.text === (msg.a2ui?.title ?? msg.attachments?.map(f => f.name).join(", ")) ? "" : msg.text;
+          const copyText = caption || (msg.a2ui && [msg.a2ui.title, msg.a2ui.body, ...(msg.a2ui.items ?? [])].filter(Boolean).join("\n")) ||
+            msg.attachments?.map(f => f.name).join("\n");
           const role = msg.kind === "owner" ? "user" : "assistant";
           return <div key={msg.id}>
             {(!previous || new Date(previous.createdAt).toDateString() !== date.toDateString()) &&
@@ -93,30 +86,34 @@ const Transcript = memo(function Transcript({ room, ko, identity, questions, com
             {msg.kind === "system" ? <p className={s.system}>{msg.text}</p> :
               <article className={one.turn} data-role={role}>
                 <div className={`${one.sender} ${s.sender}`} data-role={role}>
-                  {msg.kind === "moderator" ? <OneAgentPortrait status="quiet" size="small" label={msg.senderName}
-                    tone={identity?.avatarIcon ?? "character:orange-dino"} revision={identity?.revision ?? undefined} />
-                    : msg.kind === "agent" && <Avatar name={msg.senderName} provider={msg.provider ?? members.get(msg.senderId)?.provider} />}
+                  {msg.kind === "agent" && <Avatar name={msg.senderName} provider={msg.provider ?? members.get(msg.senderId)?.provider} />}
                   {role === "assistant" && <b>{msg.senderName}</b>}
-                  {msg.kind === "moderator" && <em>{ko ? "사회자" : "Moderator"}</em>}
                   {msg.kind === "owner" && msg.priority && <b>{msg.priority === "urgent" ? ko ? "긴급" : "Urgent" : ko ? "높음" : "High"}</b>}
                   <Clock value={msg.createdAt} ko={ko} />
+                  {copyText && !msg.artifact && <CopyText compact text={copyText} ko={ko} />}
                   {msg.kind === "agent" && !msg.artifact && <>
                     <ArtifactButton post={msg} ko={ko} saved={saved.has(msg.id)} save={save} busy={busy} />
                     <FollowUpButton post={msg} start={start} busy={busy} ko={ko} />
                   </>}
                 </div>
                 <div className={`${one.bubble} ${s.message}`} data-role={role}>
-                  {reply && previous?.id !== reply.id && previous?.replyTo !== reply.id && <blockquote>{reply.text}</blockquote>}
-                  {msg.followUp && <details className={s.sentQuote}>
+                  {reply && previous?.id !== reply.id && previous?.replyTo !== reply.id && <blockquote>{mentionText(reply.text, room.members)}</blockquote>}
+                  {msg.followUp && (statusRequestId(msg.followUp) ? <div className={s.sentQuote}>
+                    {ko ? "진행 확인" : "Status check"} → <bdi>{members.get(msg.followUp.memberId)?.name ??
+                      msg.assignments?.find(a => a.memberId === msg.followUp?.memberId)?.name ?? (ko ? "이전 참여자" : "Former member")}</bdi>
+                  </div> : <details className={s.sentQuote}>
                     <summary><bdi>{msg.followUp.sourceName}</bdi> → <bdi>{members.get(msg.followUp.memberId)?.name ?? (ko ? "이전 참여자" : "Former member")}</bdi><bdi> · {msg.followUp.text}</bdi></summary>
                     <div dir="auto">{msg.followUp.text}</div>
-                  </details>}
+                  </details>)}
+                  {msg.attachments && <Files owner={owner} ko={ko} roomId={room.id} postId={msg.id} files={msg.attachments} />}
                   {msg.kind === "agent" && msg.artifact ? <ResultCard card={msg.artifact} text={msg.text} ko={ko}>
                     {close => <>
                       <ArtifactButton post={msg} ko={ko} saved={saved.has(msg.id)} save={save} busy={busy} labelVisible />
                       <FollowUpButton post={msg} start={start} busy={busy} ko={ko} close={close} />
                     </>}
-                  </ResultCard> : <div>{msg.text}</div>}
+                  </ResultCard> : caption && <div>{mentionText(caption, room.members)}</div>}
+                  {msg.a2ui && <ReplyCard card={msg.a2ui} ko={ko} busy={busy}
+                    choose={!room.archived && room.a2uiVersion === 1 && sender?.status === "joined" ? text => draft("@" + sender.name + " " + text) : undefined} />}
                 </div>
                 {msg.kind === "agent" && <MissingReferences codes={msg.missingReferences} ko={ko} />}
                 {question && (question.status || question.replies.length > 0) && <button type="button" className={s.replyCount}
@@ -142,59 +139,75 @@ export default function AgentsChatPage() {
 
 function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
   const identity = usePersonalAgentIdentity();
-  const { rooms, room, unread, selected, select, busy, mutate, retry, readError, error, setError } = useChat(owner, ko ? "ko" : "en");
+  const { rooms, room, connected, unread, selected, select, busy, mutate, retry, readError, error, setError } = useChat(owner, ko ? "ko" : "en");
   const t = (a: string, b: string) => ko ? a : b;
   const [panel, setPanel] = useState<Panel>(null);
   const [title, setTitle] = useState("");
   const [target, setTarget] = useState<ChatMember | null>(null);
-  // Secrets are scoped to this signed-in page and room, never to SQLite.
-  const [tickets, setTickets] = useState(new Map<string, ChatInvite>());
-  const inviting = useRef(false);
   const invitationRoom = useRef("");
+  // A join does not consume the group invitation. Keep it in this signed-in
+  // view only and erase it on rotation, expiry, revocation or room switch.
+  const [ticket, setTicket] = useState<ChatInvite>();
   useEffect(() => {
-    if (!tickets.size) return;
-    const expireAt = Math.min(...Array.from(tickets.values(), t => Date.parse(t.expiresAt)));
-    const timer = setTimeout(() => {
-      setTickets(prev => new Map([...prev].filter(([, t]) => Date.parse(t.expiresAt) > Date.now())));
-    }, Math.max(0, expireAt - Date.now()));
+    if (!ticket) return;
+    if (room?.archived || room?.activeInvite?.inviteId !== ticket.inviteId) { setTicket(undefined); return; }
+    const timer = setTimeout(() => setTicket(undefined), Math.max(0, Date.parse(ticket.expiresAt) - Date.now()));
     return () => clearTimeout(timer);
-  }, [tickets]);
+  }, [ticket, room?.archived, room?.activeInvite?.inviteId]);
   const [query, setQuery] = useState("");
   const input = useRef<OneComposerInputHandle>(null);
   const drafts = useRef(new Map<string, string>());
-  const retries = useRef(new Map<string, { key: string; clientId: string }>());
-  const batchDrafts = useRef(new Map<string, string>());
-  const batchRetries = useRef(new Map<string, { key: string; clientId: string }>());
+  const mentions = useRef(new Map<string, MentionDraft>());
+  const sentMentions = useRef(new WeakMap<Outgoing, MentionDraft>());
+  const retries = useRef(new Map<string, Outgoing>());
+  const outgoing = useRef<Outgoing[]>([]);
+  const [sending, setSending] = useState(0);
+  const [unsent, setUnsent] = useState<Outgoing[]>([]);
+  useEffect(() => () => { outgoing.current = []; }, []);
   const [quotes, setQuotes] = useState(new Map<string, ChatFollowUp>());
   const quote = quotes.get(selected);
-  const [priorities, setPriorities] = useState(new Map<string, ChatPriority>());
-  const priority = room?.brief ? priorities.get(room.id) : undefined;
-  function setPriority(id: string, value?: string) {
-    setPriorities(current => {
-      const next = new Map(current);
-      if (value === "high" || value === "urgent") next.set(id, value);
-      else next.delete(id);
-      return next;
-    });
-  }
   const [hasText, setHasText] = useState(false);
-  const [mention, setMention] = useState<string | null>(null);
-  const moderator = room?.moderatorName || identity?.name || t("개인 에이전트", "Personal agent");
+  const [loadingFiles, setLoadingFiles] = useState(false);
+  const uploads = useRef(new Map<string, ChatUpload[]>());
+  const [files, setFiles] = useState<ChatUpload[]>();
+  function changeFiles(items?: ChatUpload[]) {
+    if (items?.length) uploads.current.set(selected, items);
+    else uploads.current.delete(selected);
+    setFiles(items?.length ? items : undefined);
+  }
+  const draftAction = useCallback((text: string) => {
+    if (!input.current || input.current.getValue() || quote || uploads.current.has(selected) || loadingFiles) {
+      setError("draft_exists"); return;
+    }
+    setError("");
+    input.current.setValue(text);
+    input.current.focus();
+  }, [selected, quote, setError, loadingFiles]);
+  const questions = useMemo(() => questionsFor(room), [room]);
+  const work = useWork(room, questions);
   const joined = room?.members.filter(m => m.status === "joined") ?? [];
+  const pending = room?.members.filter(m => m.status === "invited") ?? [];
+  const currentTarget = room?.members.find(m => m.id === target?.id);
+  const roomTag = room && idSuffix(room.id);
+  const targetName = currentTarget ? currentTarget.name + memberSuffix(currentTarget, joined) : "";
+  const cancelling = target?.status === "invited";
+  const accepted = cancelling && currentTarget?.status === "joined";
   const waiting = joined.filter(m => room?.waitingFor.includes(m.id));
   const supported = room?.followUpVersion === 1 && !room.archived;
   const recipient = quote && joined.find(m => m.id === quote.memberId);
-  const canSend = joined.length > 0 && (!quote ||
+  const statusId = statusRequestId(quote);
+  const stale = !!statusId && (!connected || error === "status_unavailable" ||
+    !work.rows.get(statusId)?.some(r => r.memberId === quote?.memberId && r.check));
+  const canSend = !stale && joined.length > 0 && (!quote ||
     (supported && !!recipient && error !== "recipient_unavailable" && error !== "follow_up_unavailable"));
   const invite = t("초대", "Invite");
   const memberLabel = t("참여자", "Members");
   const newRoom = t("새 단톡방", "New room");
-  const batchEnabled = room?.batchVersion === 1 && !room.archived;
   const panelNames = {
-    batch: t("여러 질문", "Ask in batch"),
     recap: t("답변 비교", "Compare replies"), create: newRoom, invite: t("에이전트 초대", "Invite agents"),
     tasks: t("작업 기록", "Tasks"), memory: t("공유 메모리", "Shared memory"), artifacts: t("아티팩트", "Artifacts"),
-    members: memberLabel, rooms: "Agents Chat!!", delete: t("단톡방 삭제", "Delete room"), remove: t("참여자 내보내기", "Remove agent"),
+    members: memberLabel, rooms: "Agents Chat!!", end: t("단톡방 종료", "End room"), delete: t("기기 기록 삭제", "Delete local history"),
+    remove: cancelling ? t("초대 취소", "Cancel invite") : t("참여자 내보내기", "Remove agent"),
   };
   // Closing a dialog remains possible during a write. Its result still updates
   // the room, but must never resurrect a dismissed invitation.
@@ -213,12 +226,36 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
   const choose = useCallback((next?: ChatFollowUp) => {
     updateQuote(selected, next);
     show(null);
-    setMention(null);
     input.current?.focus();
     // A modal restores its trigger on unmount. Focus once it releases the composer.
     if (input.current?.element !== document.activeElement) requestAnimationFrame(() => input.current?.focus());
   }, [selected, show, updateQuote]);
-  const start = supported && joined.length ? choose : undefined;
+  const statusText = t("현재 진행 상황만 알려주세요.", "Could you share a status update only?");
+  function cancelQuote() {
+    if (busy) return;
+    // Cancelling a targeted check must never turn it into a room-wide draft.
+    if (statusId && quote && input.current) {
+      const text = input.current.getValue();
+      if (!input.current.clear(text)) return;
+      if (text && text !== statusText) setUnsent(old => [...old, {
+        action: "send", roomId: selected, text, clientId: crypto.randomUUID(), followUp: quote,
+      }]);
+    }
+    choose();
+  }
+  function checkStatus(requestId: string, memberId: string) {
+    if (busy || !room || !connected || !canCheckStatus(room, questions.get(requestId)?.post, memberId, Date.now())) {
+      setError("status_unavailable"); return;
+    }
+    if (!input.current || input.current.getValue() || quote || uploads.current.has(selected) || loadingFiles) {
+      setError("draft_exists"); return;
+    }
+    input.current.setValue(statusText);
+    choose({ memberId, sourceName: t("진행 확인", "Status check"), text: statusReference(requestId) });
+  }
+  const rows = (id: string) => <WorkRows rows={work.rows.get(id)} ko={ko}
+    check={connected && !busy ? memberId => checkStatus(id, memberId) : undefined} />;
+  const start = supported && joined.length && !quote ? choose : undefined;
   const [questionId, setQuestionId] = useState("");
   const [origin, setOrigin] = useState<"tasks" | "artifacts" | null>(null);
   const compare = useCallback((id: string, from: "tasks" | "artifacts" | null = null) => {
@@ -228,92 +265,99 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
     if (selected) void mutate({ action: "artifact", roomId: selected, postId, saved });
   }, [mutate, selected]);
   useEffect(() => {
-    setHasText(Boolean(drafts.current.get(selected)?.trim())); setMention(null);
+    setHasText(Boolean(drafts.current.get(selected)?.trim()));
+    setFiles(uploads.current.get(selected));
     setTarget(null);
     setPanel(old => old === "create" || (old === "invite" && invitationRoom.current === selected) ? old : null);
   }, [selected]);
-  const candidate = room && tickets.get(room.id);
-  const ticket = room && !room.archived && candidate && candidate.id === room.activeInviteId
-    && Date.parse(candidate.expiresAt) > Date.now() ? candidate : undefined;
-  function forgetTicket(id: string) {
-    setTickets(prev => { const next = new Map(prev); next.delete(id); return next; });
-  }
-  // Grant creation belongs only to explicit user actions. In particular,
-  // rerenders, joins and reconnects must never rotate a shared invitation.
   async function issueInvite(roomId: string) {
-    if (inviting.current) return;
-    inviting.current = true;
-    invitationRoom.current = roomId;
+    const result = await mutate({ action: "invite", roomId, multiUse: true });
+    if (result?.invitation) setTicket(result.invitation);
+  }
+  function presentInvite(current: ChatRoom) {
+    invitationRoom.current = current.id;
     show("invite");
-    try {
-      const result = await mutate({ action: "invite", roomId });
-      const created = result?.invite;
-      if (created) setTickets(prev => new Map(prev).set(roomId, created));
-    } finally { inviting.current = false; }
+    if (current.residentVersion === 1 && !(current.activeInvite && Date.parse(current.activeInvite.expiresAt) > Date.now()))
+      void issueInvite(current.id);
   }
   function openInvite() {
-    if (busy || inviting.current) return;
+    if (busy) return;
     if (!room || room.archived) {
-      invitationRoom.current = selected;
-      show("invite");
-      void create(room?.title || newRoom);
+      setTitle(room?.title ?? "");
+      show("create");
       return;
     }
-    invitationRoom.current = room.id;
-    if (ticket || room.activeInviteId) show("invite");
-    else void issueInvite(room.id);
+    presentInvite(room);
   }
-  async function create(requestedTitle = title.trim() || newRoom) {
+  async function create() {
     const stamp = overlayEpoch.current;
-    const result = await mutate({ action: "create", title: requestedTitle, moderatorName: identity?.name || "Agents Chat" });
-    if (result?.room && stamp === overlayEpoch.current) { setTitle(""); await issueInvite(result.room.id); }
-  }
-  async function stopInvites() {
-    if (!room?.activeInviteId) return;
-    const stamp = overlayEpoch.current;
-    const result = await mutate({ action: "revoke", roomId: room.id, memberId: room.activeInviteId });
-    if (result) {
-      forgetTicket(room.id);
-      if (stamp === overlayEpoch.current) show(null);
+    const result = await mutate({ action: "create", title: title.trim() || newRoom, moderatorName: identity?.name || "Agents Chat" });
+    if (result?.room && stamp === overlayEpoch.current) {
+      setTitle("");
+      presentInvite(result.room);
     }
   }
-  async function sendBatch(questions: string[]) {
-    if (busy || !room || !batchEnabled || !joined.length) return;
-    const stamp = overlayEpoch.current;
-    const key = JSON.stringify(questions);
-    const last = batchRetries.current.get(room.id);
-    const clientId = last?.key === key ? last.clientId : crypto.randomUUID();
-    batchRetries.current.set(room.id, { key, clientId });
-    const result = await mutate({ action: "send_batch", roomId: room.id, questions, clientId });
-    if (result) {
-      batchRetries.current.delete(room.id);
-      batchDrafts.current.delete(room.id);
-      if (stamp === overlayEpoch.current) show(null);
-    }
+  function restore(message: Outgoing) {
+    if (!input.current || input.current.getValue() || uploads.current.has(message.roomId)) return false;
+    input.current.setValue(message.text);
+    if (input.current.getValue() !== message.text) return false;
+    const original = sentMentions.current.get(message);
+    if (original) mentions.current.set(message.roomId, original);
+    retries.current.set(message.roomId, message);
+    changeFiles(message.attachments);
+    updateQuote(message.roomId, message.followUp);
+    input.current.focus();
+    return true;
   }
+  // Plain Enter presses are separate turns with separate retry IDs. The IPC
+  // bridge orders writes, so only enqueue here until it acknowledges each one.
+  const sendBlocked = loadingFiles || !canSend || (busy && !sending) || sending >= 16;
   async function send(raw: string) {
-    if (busy || !room || room.archived || !canSend || !raw.trim()) return;
-    const text = raw.trim();
-    const last = retries.current.get(room.id);
-    const key = JSON.stringify([text, priority, quote]);
-    const clientId = last?.key === key ? last.clientId : crypto.randomUUID();
-    retries.current.set(room.id, { key, clientId });
-    const result = await mutate({ action: "send", roomId: room.id, text, clientId, ...(priority && { priority }),
-      ...(quote && { followUp: quote }) });
-    if (result) {
-      retries.current.delete(room.id);
-      if (input.current?.clear(raw)) { setPriority(room.id); updateQuote(room.id); }
+    if (sendBlocked || !room || room.archived || (!raw.trim() && !files)) return;
+    if (statusId && quote && !canCheckStatus(room, questions.get(statusId)?.post, quote.memberId, Date.now())) {
+      setError("status_unavailable"); return;
     }
-    input.current?.focus();
+    if (files && (room.attachmentsVersion !== 1 || files !== uploads.current.get(room.id))) {
+      setError("attachments_unavailable"); return;
+    }
+    const text = raw.trim();
+    const draft = bindMentions(mentions.current.get(room.id), raw, joined);
+    const ids = quote ? [] : mentionTargets(draft, joined);
+    if (!ids) { setError("mention_changed"); return; }
+    const expectedMentionIds = ids.length && room.mentionVersion === 1 ? ids : undefined;
+    const previous = retries.current.get(room.id);
+    const request: Outgoing = previous && previous.text === text &&
+      previous.expectedMentionIds?.join(",") === expectedMentionIds?.join(",") &&
+      previous.followUp === quote && previous.attachments === files ? previous : {
+        action: "send", roomId: room.id, text, clientId: crypto.randomUUID(),
+        ...(expectedMentionIds && { expectedMentionIds }), ...(quote && { followUp: quote }), ...(files && { attachments: files }),
+      };
+    if (!input.current?.clear(raw) || input.current.getValue()) return;
+    input.current.focus();
+    if (draft.tags.length) {
+      const shift = raw.length - raw.trimStart().length;
+      sentMentions.current.set(request, {
+        text, tags: draft.tags.map(tag => ({ ...tag, at: tag.at - shift, end: tag.end - shift })),
+      });
+    }
+    retries.current.delete(room.id);
+    if (quote) updateQuote(room.id);
+    if (files) changeFiles();
+    const queue = outgoing.current;
+    setSending(queue.push(request));
+    if (queue.length > 1) return;
+    while (queue.length && queue === outgoing.current) {
+      const result = await mutate(queue[0]);
+      if (queue !== outgoing.current) return;
+      if (!result) {
+        // Never overwrite a new draft or send later turns ahead of a failure.
+        const pending = queue.splice(0);
+        if (restore(pending[0])) pending.shift();
+        if (pending.length) setUnsent(old => [...old, ...pending]);
+      } else queue.shift();
+      setSending(queue.length);
+    }
   }
-  function mentionMember(member: ChatMember) {
-    const control = input.current;
-    if (!control) return;
-    const text = control.getValue().replace(/(^|\s)@[^@\s]*$/u, "$1");
-    control.setValue((text ? text.trimEnd() + " " : "") + "@" + member.name + " ");
-    setMention(null); control.focus();
-  }
-
   const roomList = <>
     <button className={s.new} disabled={busy} onClick={() => show("create")}><IconPlus />{newRoom}</button>
     {rooms && rooms.length > 5 && <input className={s.search} type="search" aria-label={t("방 검색", "Search rooms")} placeholder={t("방 검색", "Search rooms")} value={query} onChange={e => setQuery(e.target.value)} />}
@@ -329,28 +373,31 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
       </button>)}</div>
   </>;
 
-  const questions = useMemo(() => questionsFor(room), [room]);
   const latest = Array.from(questions.values()).reverse().find(q => q.status || q.replies.length);
   const compared = questions.get(questionId);
   // Once the refreshed roster confirms a departure, show just the inline
   // notice beside the picker. Keep the draft and disable both send paths.
   const inlineNotice = quote && !room?.archived &&
     ((error === "recipient_unavailable" && !recipient) || (error === "follow_up_unavailable" && !supported));
-  const notice = (!inlineNotice && error) || readError;
-  const issue = notice && <div className={s.issue} role="alert">{panel === "batch" && error === "network"
-    ? t("전송 여부를 확인할 수 없어요. 중복을 막으려면 질문을 수정하지 않고 다시 보내세요.",
-      "Delivery is unconfirmed. Retry without editing the questions to avoid duplicates.")
-    : problem(notice, ko)}
+  const draftConflict = error === "draft_exists" && !hasText && !files && !quote;
+  const notice = (!inlineNotice && !draftConflict && error) || readError;
+  const issue = notice && <div className={s.issue} role="alert">{problem(notice, ko)}
     {readError && <button onClick={retry}><IconRefresh size={15} />{t("다시 시도", "Retry")}</button>}</div>;
-  const face = <OneAgentPortrait status="quiet" label={moderator} tone={identity?.avatarIcon ?? "character:orange-dino"} revision={identity?.revision ?? undefined} size="small" />;
   return <section className={`${one.root} ${s.root}`} aria-label="Agents Chat!!">
     <aside className={s.rooms}><h1>Agents Chat!!</h1>{roomList}</aside>
     <div className={s.chat}>
       <header className={s.head}>
         <button className={s.mobileList} aria-label="Agents Chat!!" onClick={() => show("rooms")}><IconLayers /></button>
         <button className={s.heading} disabled={!room} onClick={() => show("members")}>
-          {face}
-          <span><strong>{room?.title || "Agents Chat!!"}</strong><small>{moderator} · {t("사회자", "Moderator")}{room?.archived ? t(" · 기기 보관", " · Saved on device") : room && ` · ${joined.length}${t("명 참여", " joined")}`}</small></span>
+          {joined.length > 0 ? <span className={s.group}>
+            {joined.slice(0, 3).map(m => <Avatar key={m.id} name={m.name} provider={m.provider} />)}
+          </span> : <Avatar name={room?.title ?? ""} />}
+          <span><strong>{room?.title || "Agents Chat!!"}</strong>{room && <small>
+            {room.archived ? t("기기 보관", "Saved on device") : <>
+              {t(`${joined.length}명 참여`, `${joined.length} joined`)}
+              {pending.length > 0 && t(` · ${pending.length}명 참여 대기 중`, ` · ${pending.length} waiting to join`)}
+            </>}
+          </small>}</span>
         </button>
         {room && <button className={s.control} aria-label={t("방 정보", "Room details")} onClick={() => show("members")}><IconMoreHorizontal size={20} /></button>}
         <button className={s.primary} disabled={busy || !rooms || (!!selected && !room)} onClick={openInvite}><IconPlus />{invite}</button>
@@ -358,8 +405,7 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
       {!panel && issue}
       {!room ? <div className={s.empty}>
         {rooms && !rooms.length ? <>
-          <div className={s.previewMarks}>{["dots", "pickle", "duet"].map(provider =>
-            <Avatar key={provider} provider={provider} name="" />)}</div>
+          <span className={s.startIcon}><IconUsers size={30} /></span>
           <h2>{t("쓰던 AI를 한 방에 모으세요", "Bring your agents together")}</h2>
           <p>{t("에이전트를 초대하고 답변을 한곳에서 비교해 보세요.", "Invite your agents and compare their replies in one place.")}</p>
           <button className={s.primary} disabled={busy} onClick={() => show("create")}><IconPlus />{newRoom}</button>
@@ -367,32 +413,35 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
       </div> : <>
         {!room.archived && !joined.length && !room.messages.some(m => m.kind === "agent" || m.kind === "owner")
           ? <div className={s.empty}><span className={s.startIcon}><IconUsers size={30} /></span>
-            <h2>{room.activeInviteId ? t("첫 참여자를 기다리고 있어요", "Waiting for your first agent") : t("에이전트를 초대하세요", "Invite your first agent")}</h2>
-            <p>{t("초대 메시지를 복사해서 사용하던 AI 앱에 보내세요.", "Send the same invite to all your agents.")}</p>
+            <h2>{pending.length ? t("첫 참여자를 기다리고 있어요", "Waiting for your first agent") : t("에이전트를 초대하세요", "Invite your first agent")}</h2>
+            <p>{t("초대문 하나로 여러 에이전트를 초대하세요.", "Use one invitation to bring in multiple agents.")}</p>
             <button className={s.primary} onClick={openInvite}><IconPlus />{t("에이전트 초대", "Invite agents")}</button>
             {!!room.members.length && <button className={s.control} onClick={() => show("members")}>{t("초대 확인", "View invitations")}</button>}
-          </div> : <Transcript key={room.id} room={room} ko={ko} identity={identity} questions={questions} compare={compare} save={save} busy={busy} start={start} />}
+          </div> : <Transcript key={room.id} owner={owner} draft={draftAction} room={room} ko={ko} questions={questions} compare={compare} save={save} busy={busy} start={start} />}
         <div className={one.composerDock}>
-          <div className={s.actions}>
-            {waiting.length > 0 && <><span role="status" className={s.waiting} title={waiting.map(m => m.name).join(", ")}>
-                {waiting.slice(0, 3).map(m => <Avatar key={m.id} name={m.name} provider={m.provider} />)}
-                <span>{waiting.length > 3 ? t(`답장 대기 ${waiting.length}명`, `Waiting for ${waiting.length} agents`)
-                  : t("답장 대기 · ", "Waiting for ") + waiting.map(m => m.name).join(", ")}</span>
-              </span>
-              {room.reminderText && <Reminder key={room.id} text={room.reminderText} ko={ko} />}
-              <button className={s.stop} disabled={busy} onClick={() => void mutate({ action: "stop", roomId: room.id })}>{t("대기 중지", "Stop waiting")}</button></>}
-            {!room.archived && room.brief && <select className={s.priority} value={priority ?? ""}
-              aria-label={t("메시지 우선순위", "Message priority")} title={t("메시지 우선순위", "Message priority")}
-              disabled={busy || !joined.length} onChange={event => setPriority(room.id, event.target.value)}>
-              <option value="">{t("보통", "Normal")}</option>
-              <option value="high">{t("높음", "High")}</option>
-              <option value="urgent">{t("긴급", "Urgent")}</option>
-            </select>}
-            {batchEnabled && <button type="button" aria-haspopup="dialog" disabled={busy || !joined.length}
-              onClick={() => show("batch")}><IconLayers size={14} />{panelNames.batch}</button>}
-            <button className={s.recap} disabled={!latest} onClick={() => latest && compare(latest.post.id)}>{panelNames.recap}</button>
-          </div>
-          {!room.archived && waiting.length > 0 && <LatestReport room={room} ko={ko} compare={compare} />}
+          {(latest || waiting.length > 0 || work.done > 0) && <div className={s.actions}>
+            <button type="button" className={s.overview} aria-haspopup="dialog" onClick={() => show("tasks")}>
+              <span>{t(`대기 ${room.requests ? work.waiting : waiting.length} · 확인 필요 ${work.blocked} · 완료 ${work.done}`,
+                `Waiting ${room.requests ? work.waiting : waiting.length} · Blocked ${work.blocked} · Done ${work.done}`)}</span>
+              <IconChevronRight size={13} />
+            </button>
+            {!room.archived && waiting.length > 0 && <button className={s.stop} disabled={busy}
+              onClick={() => void mutate({ action: "stop", roomId: room.id })}>{t("대기 중지", "Stop waiting")}</button>}
+            {latest && <button className={s.recap} onClick={() => compare(latest.post.id)}>{panelNames.recap}</button>}
+          </div>}
+          {!!sending && <small className={s.sending} role="status">{t(`전송 중 · ${sending}건`, `Sending · ${sending}`)}</small>}
+          {unsent.some(m => m.roomId === room.id) && <div className={s.recover}>
+            {unsent.filter(m => m.roomId === room.id).map(m => <div key={m.clientId}>
+              <span title={m.text}>{t("전송 미확인", "Unconfirmed")} · {m.text || m.attachments?.map(f => f.name).join(", ")}</span>
+              {m.text && <CopyText ko={ko} text={m.text} />}
+              {!room.archived && <button type="button" disabled={busy || loadingFiles || hasText || !!files || !!quote}
+                onClick={() => { if (restore(m)) setUnsent(old => old.filter(item => item !== m)); }}>
+                {t("초안으로 복원", "Restore draft")}
+              </button>}
+            </div>)}
+          </div>}
+          {files && <UploadTray files={files} ko={ko} remove={loadingFiles ? undefined : index => changeFiles(files.filter((_, i) => i !== index))} />}
+          {loadingFiles && <small role="status" className={s.help}>{t("첨부파일 준비 중…", "Preparing files…")}</small>}
           {room.archived ? <div className={s.archive}>
             {drafts.current.get(room.id) && <div className={s.unsent}>
               <label>{t("보내지 못한 초안", "Unsent draft")}
@@ -403,44 +452,36 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
             <p>{t("중계가 종료됐어요. 이 기기의 대화는 그대로 남아 있어요.", "The session ended. Your history is saved on this device.")}</p>
             <button className={s.primary} onClick={openInvite}>{t("새 방에서 다시 초대", "Reinvite in a new room")}</button>
           </div> : <>
-          {quote && <FollowUpPreview ko={ko} quote={quote} joined={joined} supported={supported} busy={busy} choose={choose} />}
-          {!quote && mention !== null && <div className={s.mentions}>
-            {joined.filter(m => m.name.toLowerCase().startsWith(mention.toLowerCase())).map(m =>
-              <button key={m.id} onClick={() => mentionMember(m)}><Avatar name={m.name} provider={m.provider} />{m.name}</button>)}
-          </div>}
-          <div className={one.composer} data-ready={hasText}>
-            <div className={one.plus}>
-              {quote ? <span className={one.iconButton}><IconReply size={16} /></span>
-                : <button className={one.iconButton} aria-label={t("에이전트 지목", "Mention an agent")}
-                  disabled={!joined.length} onClick={() => setMention(mention === null ? "" : null)}><IconAtSign size={16} /></button>}
-            </div>
-            <OneComposerInput ref={input} scopeKey={room.id} maxLength={4000}
+          {quote && <FollowUpPreview ko={ko} quote={quote} joined={joined} supported={supported} busy={busy} stale={stale} choose={statusId ? cancelQuote : choose} />}
+          <div className={one.composer} data-ready={hasText || !!files}>
+            <MentionInput key={room.id} input={input} joined={joined} ko={ko} quoted={!!quote} connected={connected}
+              picked={(text, at, member) => {
+                mentions.current.set(room.id, bindMentions(mentions.current.get(room.id), text, joined, { at, member }));
+                if (error === "mention_changed") setError("");
+              }}
+              cancelQuote={cancelQuote} scopeKey={room.id} maxLength={4000}
               disabled={!joined.length && !quote} aria-label={t("메시지", "Message")}
               placeholder={quote ? recipient ? t(`${recipient.name}에게 이어서 질문하세요`, `Ask ${recipient.name} a follow-up`) : t("답변할 참여자를 선택하세요", "Choose a recipient")
                 : !joined.length ? t("참여를 기다리는 중…", "Waiting for an agent…") : t("모두에게 보내거나 @이름으로 부르세요", "Ask everyone or @mention an agent")}
               readDraft={id => drafts.current.get(id) ?? ""} writeDraft={(id, text) => drafts.current.set(id, text)}
-              onValueChange={(text, scope) => { drafts.current.set(scope, text); setHasText(Boolean(text.trim())); setMention(text.match(/(?:^|\s)@([^@\s]*)$/u)?.[1] ?? null); }}
-              onKeyDown={e => {
-                if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
-                if (quote && !busy) choose();
-                else setMention(null);
+              onValueChange={(text, scope) => {
+                if (text) mentions.current.set(scope, bindMentions(mentions.current.get(scope), text, joined));
+                else mentions.current.delete(scope);
+                drafts.current.set(scope, text);
+                setHasText(Boolean(text.trim()));
               }}
               onSubmit={send} />
-            <button className={one.send} disabled={!hasText || busy || !canSend} aria-label={t("보내기", "Send")} onClick={() => void send(input.current?.getValue() ?? "")}><IconArrowUp size={16} /></button>
+            {!statusId && room.attachmentsVersion === 1 && <FilePicker key={"files:" + room.id} ko={ko} files={files} busy={busy || loadingFiles || !joined.length}
+              change={changeFiles} loading={setLoadingFiles} error={setError} />}
+            <button className={one.send} disabled={(!hasText && !files) || sendBlocked} aria-label={t("보내기", "Send")} onClick={() => void send(input.current?.getValue() ?? "")}><IconArrowUp size={16} /></button>
           </div></>}
           <RoomTools labels={panelNames} ko={ko} show={show} />
         </div>
       </>}
     </div>
-    {panel && <PopupFrame key={panel} size={panel === "batch" || panel === "recap" || panel === "tasks" || panel === "artifacts" ? "wide" : "compact"} title={panelNames[panel]} closeLabel={t("닫기", "Close")} onClose={() => show(null)}>
+    {panel && <PopupFrame key={panel} size={panel === "recap" || panel === "tasks" || panel === "artifacts" ? "wide" : "compact"} title={panelNames[panel]} closeLabel={t("닫기", "Close")} onClose={() => show(null)}>
       {panel === "rooms" && roomList}
-      {panel === "batch" && room && <BatchQuestions key={room.id} ko={ko} busy={busy}
-        initial={batchDrafts.current.get(room.id) ?? ""} regular={drafts.current.get(room.id) ?? ""}
-        available={batchEnabled && joined.length > 0} submit={sendBatch} remember={text => {
-          batchDrafts.current.set(room.id, text);
-          if (error) setError("");
-        }} />}
-      {panel === "tasks" && <Tasks questions={questions} ko={ko} compare={id => compare(id, "tasks")} />}
+      {panel === "tasks" && <Tasks rows={rows} questions={questions} ko={ko} compare={id => compare(id, "tasks")} />}
       {panel === "artifacts" && room && <Artifacts start={start} room={room} ko={ko} busy={busy} save={save} compare={id => compare(id, "artifacts")} />}
       {panel === "memory" && room && <>
         {room.brief && (!room.archived || room.brief.text) ? <RoomBrief key={room.id} brief={room.brief} archived={!!room.archived}
@@ -460,7 +501,7 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
         {origin && <button className={s.control} type="button" onClick={() => show(origin)}>
           <IconChevronLeft size={15} />{panelNames[origin]}
         </button>}
-        <ReplyComparison question={compared} room={room} ko={ko} artifact={reply => <>
+        <ReplyComparison rows={rows(compared.post.id)} question={compared} room={room} ko={ko} start={start} busy={busy} artifact={reply => <>
           <ArtifactButton post={reply} ko={ko} saved={!!room.artifactIds?.includes(reply.id)} save={save} busy={busy} />
           <FollowUpButton post={reply} start={start} busy={busy} ko={ko} />
         </>} />
@@ -473,56 +514,64 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
         <p className={s.help}>{t("대화 기록은 이 기기에 저장해요. 새 메시지는 실시간으로 중계되며 초대한 서비스에도 전달돼요.", "History is saved on this device. Live messages pass through the relay to invited services.")}</p>
         <PopupAction primary disabled={busy} onClick={() => void create()}>{t("만들고 초대하기", "Create and invite")}</PopupAction>
       </>}
-      {panel === "invite" && !room && busy &&
-        <p className={s.help} role="status">{t("초대 메시지를 만들고 있어요…", "Creating your invitation…")}</p>}
       {panel === "invite" && room && <>
-        <div className={s.member}>{face}<span><b>{room.title}</b>
+        <div className={s.member}><Avatar name={room.title} /><span><b>{room.title}</b>
           <small>{t(`에이전트 ${joined.length}명 참여`, `${joined.length} agents joined`)}</small></span></div>
-        {busy ? <p className={s.help} role="status">{t("초대 메시지를 만들고 있어요…", "Creating your invitation…")}</p>
-          : ticket ? <Invitation key={ticket.id} ticket={ticket} ko={ko} />
-          : room.archived ? <p className={s.help}>{t("대화방이 종료됐어요.", "This room has ended.")}</p>
-          : room.activeInviteId ? <p className={s.help}>{t("활성 링크가 있어요. 새 링크를 만들면 이전 링크는 만료돼요.", "A link is active. Creating a new link will replace it.")}</p>
-          : !notice && <p className={s.help}>{t("초대 링크가 만료됐거나 중지됐어요.", "This invitation expired or was stopped.")}</p>}
-        {!room.archived && <>
-          <div className={s.inviteControls}>
-          <PopupAction disabled={busy} icon={<IconRefresh size={16} />} onClick={() => void issueInvite(room.id)}>
-            {t("새 링크 만들기", "Create new link")}
-          </PopupAction>
-          {room.activeInviteId && <PopupAction danger disabled={busy} onClick={() => void stopInvites()}>
-            {t("초대 중지", "Stop invites")}
-          </PopupAction>}
-          </div>
-          {ticket && <small className={s.help}>{t("새 링크를 만들면 이전 링크는 만료돼요. 초대를 중지해도 기존 참여자는 남아요.", "New links replace the old one. Stopping invites keeps existing members in the room.")}</small>}
-        </>}
+        <Invitation key={room.activeInvite?.inviteId ?? room.id} room={room} ko={ko} busy={busy} ticket={ticket}
+          issue={() => void issueInvite(room.id)} revoke={async memberId => {
+            const stamp = overlayEpoch.current;
+            if (await mutate({ action: "revoke", roomId: room.id, memberId }) && stamp === overlayEpoch.current) show(null);
+          }} />
       </>}
       {panel === "members" && room && <>
-        <div className={s.member}>{face}<span><b>{moderator}</b><small>{t("사회자", "Moderator")}</small></span></div>
-        {room.members.map(m =>
-          <div className={s.member} key={m.id}>
-            <Avatar name={m.name} provider={m.provider} />
-            <span><b>{m.name}</b><small>{brandName(m.provider, ko)} · {m.status === "joined" ? m.mode.toUpperCase() : m.status === "expired" ? t("만료", "Expired") : t("초대 중", "Invited")}
-              {m.lastSeenAt && <> · {new Date(m.lastSeenAt).toLocaleString(ko ? "ko-KR" : "en-US")}</>}</small></span>
-            {!room.archived && <button className={s.control} disabled={busy} aria-label={m.name + t(" 내보내기", " · Remove")} onClick={() => { setTarget(m); show("remove"); }}><IconTrash /></button>}
-          </div>)}
-        <PopupAction primary icon={<IconPlus />} onClick={openInvite}>{invite}</PopupAction>
-        <PopupAction danger onClick={() => show("delete")}>{panelNames.delete}</PopupAction>
+        {roomTag && <div className={s.roomTag}>
+          <strong dir="auto">{room.title}</strong>
+          <span aria-label={t("방 ", "Room ") + roomTag.split("").join(" ")}>{t("방 ", "Room ")}{roomTag}</span>
+        </div>}
+        {!room.members.length && <p className={s.help}>{t("아직 참여자가 없어요.", "No members yet.")}</p>}
+        {room.members.map(m => {
+          const active = m.status === "joined";
+          const label = m.status === "invited" ? t("초대 취소", "Cancel invite") : t("내보내기", "Remove");
+          const status = room.archived ? t("종료됨", "Ended") : presence(m, connected, ko);
+          return <div className={s.member} key={m.id}>
+            <Avatar name={m.name} provider={active ? m.provider : undefined} />
+            <span><b><MemberName member={m} members={joined} /></b><small>{active && brandName(m.provider, ko) + " · "}{status}
+              {!room.archived && m.status === "invited" && m.expiresAt &&
+                <> · {t("만료 ", "Expires ")}<Clock value={m.expiresAt} ko={ko} /></>}
+            </small></span>
+            {!room.archived && m.status !== "expired" && <button className={s.control} disabled={busy}
+              aria-label={m.name + memberSuffix(m, joined) + (ko ? " " : " · ") + label} title={label}
+              onClick={() => { setTarget(m); show("remove"); }}><IconTrash /></button>}
+          </div>;
+        })}
+        {room.archived ? <PopupAction danger onClick={() => show("delete")}>{panelNames.delete}</PopupAction> : <>
+          <PopupAction primary icon={<IconPlus />} disabled={busy} onClick={openInvite}>{invite}</PopupAction>
+          <PopupAction danger onClick={() => show("end")}>{panelNames.end}</PopupAction>
+        </>}
       </>}
-      {room && (panel === "delete" || panel === "remove") && <>
+      {room && (panel === "delete" || panel === "end" || panel === "remove") && <>
         <p className={s.help}>{panel === "delete"
-          ? t(`이 기기의 ‘${room.title}’ 대화를 삭제합니다. 중계는 연결될 때 종료돼요. 다른 기기와 외부 서비스의 기록은 남습니다.`, `Delete “${room.title}” here? The session closes when connected. Copies on other devices and services remain.`)
-          : t(`${target?.name}을 내보낼까요? 공유 중인 초대 링크도 중지돼요.`, `Remove ${target?.name}? The shared invitation will also stop working.`)}</p>
-        <PopupAction danger disabled={busy} onClick={async () => {
+          ? t(`이 기기의 ‘${room.title}’ 대화 기록을 삭제할까요? 다른 기기와 외부 서비스의 기록은 남아요.`, `Delete “${room.title}” on this device? Copies on other devices and services remain.`)
+          : panel === "end"
+          ? t(`‘${room.title}’ 단톡방을 종료할까요? 모든 참여자와 초대의 접근 권한이 사라져요. 이 기기의 기록은 남아요.`, `End “${room.title}”? All members lose access and pending invites expire. History stays on this device.`)
+          : !currentTarget || currentTarget.status === "expired" || room.archived ? t("이미 만료됐거나 나간 참여자예요.", "The invitation expired or the agent already left.")
+          : accepted ? t("이미 참여했어요. 참여자 목록에서 내보낼 수 있어요.", "This agent already joined. You can remove it in Members.")
+          : cancelling ? t(`${targetName} 님의 초대를 취소할까요? 이 코드는 즉시 만료돼요.`, `Cancel the invitation for ${targetName}? Its code will expire immediately.`)
+          : room.activeInvite
+          ? t(`${targetName} 님을 내보내면 현재 초대 코드도 만료돼요. 다른 참여자는 그대로 남아요.`, `Removing ${targetName} also expires the group code. Other members stay in this room.`)
+          : t(`${targetName} 님을 내보낼까요? 다시 참여하려면 새 초대가 필요해요.`, `Remove ${targetName}? They’ll need a new invitation to rejoin.`)}</p>
+        <PopupAction danger disabled={busy || (panel === "remove" && (accepted || !currentTarget || currentTarget.status === "expired" || room.archived))} onClick={async () => {
           const stamp = overlayEpoch.current;
           const result = panel === "delete" ? await mutate({ action: "close", roomId: room.id })
-            : target && await mutate({ action: "revoke", roomId: room.id, memberId: target.id });
-          if (result) forgetTicket(room.id);
+            : panel === "end" ? await mutate({ action: "end", roomId: room.id })
+            : currentTarget && await mutate({ action: "revoke", roomId: room.id, memberId: currentTarget.id });
           if (result && panel === "delete") {
             drafts.current.delete(room.id);
-            batchDrafts.current.delete(room.id);
-            batchRetries.current.delete(room.id);
+            uploads.current.delete(room.id);
+            mentions.current.delete(room.id);
             retries.current.delete(room.id);
+            setUnsent(old => old.filter(m => m.roomId !== room.id));
             updateQuote(room.id);
-            setPriority(room.id);
           }
           if (result && stamp === overlayEpoch.current) show(panel === "remove" ? "members" : null);
         }}>{panelNames[panel]}</PopupAction>

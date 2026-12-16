@@ -3,7 +3,7 @@
  *
  * ONE pure place that reads "which pages did this tool open or list" out of a tool event, for every runtime. The record shape,
  * the 20-per-answer cap, the order (pages read first, then search results) and the favicon rule are the `source` block of
- * web-search.json (agentlas.web-source.v1). An address enters here only from what a tool opened (its own arguments / the page URL
+ * web-search.json (agentlas.web-source.v2). An address enters here only from what a tool opened (its own arguments / the page URL
  * the browser reported) or what a search listed (the search tool's own result) — never from words the model wrote in its answer.
  *
  * No imports: the main process, the renderer and the contract test all load this file as is.
@@ -81,6 +81,8 @@ export function parseWebSources(value: unknown): WebSource[] {
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
+    // A kind this reader does not know (`tool`, `screen`, a later one) is skipped, not relabelled (web-search.json agentlas.web-source.v2 `order`).
+    if (record.kind !== undefined && record.kind !== "page" && record.kind !== "search") continue;
     const source = makeSource({ url: record.url, title: record.title, site: record.site, snippet: record.snippet, kind: record.kind === "page" ? "page" : "search" });
     if (source) out.push(source);
     if (out.length >= WEB_SOURCES_MAX_PER_ANSWER * 2) break;

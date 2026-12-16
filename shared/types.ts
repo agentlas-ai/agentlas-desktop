@@ -8141,6 +8141,8 @@ export interface AgentlasIpc {
   computerUse: {
     capturePreview: (sourceId?: string, options?: ComputerUseCaptureOptions) => Promise<ComputerUsePreview>;
     revealPreview: () => Promise<{ ok: boolean }>;
+    /** Instant screen command with no model (computer use): handled=false means send the message to the model as usual. */
+    instant: (text: string) => Promise<{ handled: boolean; ok?: boolean; id?: string; text?: string; error?: string; app?: string }>;
   };
   projects: {
     mentionFiles: (id: string) => Promise<string[]>;

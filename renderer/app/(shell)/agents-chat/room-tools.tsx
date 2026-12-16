@@ -1,9 +1,10 @@
+import type { ReactNode } from "react";
 import type { ChatPost, ChatRoom } from "@shared/agents-chat";
 import { IconArchive, IconBrain, IconCheck, IconChevronRight, IconClock, IconUsers } from "@/components/Icon";
-import { ResultBody, CopyText, TaskReport, MissingReferences } from "./room-results";
+import { ResultBody, CopyText, MissingReferences } from "./room-results";
 import { FollowUpButton, type StartFollowUp } from "./follow-up";
 import { Avatar } from "./agent-avatar";
-import { replyCount, type Question } from "./replies";
+import type { Question } from "./replies";
 import s from "./room.module.css";
 
 export type RoomTool = "members" | "tasks" | "memory" | "artifacts";
@@ -28,22 +29,24 @@ function stamp(post: ChatPost, ko: boolean) {
   return new Date(post.createdAt).toLocaleString(ko ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
-export function Tasks({ questions, ko, compare }: {
+export function Tasks({ questions, ko, compare, rows }: {
+  rows: (id: string) => ReactNode;
   questions: Map<string, Question>; ko: boolean; compare: (id: string) => void;
 }) {
   if (!questions.size) return <p className={s.help}>{ko ? "이 방에 보낸 질문과 답변이 여기에 표시돼요." : "Your questions and their replies will appear here."}</p>;
   return <div className={s.taskList}>
-    {Array.from(questions.values()).reverse().map(q => <button key={q.post.id} type="button" onClick={() => compare(q.post.id)}>
+    {Array.from(questions.values()).reverse().map(q => <section key={q.post.id}><button type="button" onClick={() => compare(q.post.id)}>
       <span>
         <small>{stamp(q.post, ko)}{q.post.priority === "urgent" ? ko ? " · 긴급" : " · Urgent"
           : q.post.priority === "high" ? ko ? " · 높음" : " · High" : ""}</small>
-        <b>{q.post.text}</b>
-        <small>{replyCount(q, ko)}{q.status ? ko ? ` · ${q.status.pending.length}명 대기 중` : ` · Waiting for ${q.status.pending.length}`
-          : !q.replies.length ? ko ? " · 이 기기에 받은 답변 없음" : " · No replies on this device" : ""}</small>
-        {q.status && <TaskReport status={q.status} ko={ko} />}
+        <b>{q.post.text || q.post.attachments?.map(a => a.name).join(", ")}</b>
+        {!q.post.assignments?.length && !q.status && !q.replies.length &&
+          <small>{ko ? "이 기기에 받은 답변 없음" : "No replies on this device"}</small>}
       </span>
       <IconChevronRight size={16} />
-    </button>)}
+    </button>
+    {rows(q.post.id)}
+    </section>)}
   </div>;
 }
 
