@@ -26,7 +26,7 @@ import { mapInlineVisualProse } from "@shared/inline-visual";
 import { InlineUiInstances, useInlineUiInstances, inlineUiForReply } from "@/components/UiInstances";
 import { AnswerCardsForTurns } from "@/components/AnswerCards";
 import { IntellectUiActions } from "@/lib/intellect-ui-actions";
-import { IconArrowUp, IconBrain, IconCheck, IconChevronRight, IconClose, IconMoreHorizontal, IconExpand, IconFileUp, IconHome, IconLayers, IconPanelRight, IconPlus, IconPuzzle, IconSidebar, IconRefresh, IconSettings } from "@/components/Icon";
+import { IconUsers, IconArrowUp, IconBrain, IconCheck, IconChevronRight, IconClose, IconMoreHorizontal, IconExpand, IconFileUp, IconHome, IconLayers, IconPanelRight, IconPlus, IconPuzzle, IconSidebar, IconRefresh, IconSettings } from "@/components/Icon";
 import type { OneSupervisorSnapshot, SupervisorCommandReceipt, SupervisorTask, SupervisorDelegation, SupervisorReplyTurn } from "../../../shared/one-supervisor";
 import { ONE_BUBBLE_COLORS, type OneBubbleColor, type OneProfile } from "../../../shared/one-profile";
 import { stripAgentControlBlocks, stripAgentIdentityBadges, stripAgentRoutingBanners } from "../../../shared/agent-control-blocks";
@@ -722,7 +722,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
     {!detached&&<aside id="personal-one-navigation" className={styles.navigation} data-collapsed={navCollapsed} hidden={navCollapsed||settingsSection!==null} aria-label={copy("One 탐색","One navigation")}>
       <div className="titlebar-drag" style={{height:28}}/><div className={styles.navigationLinks} style={{marginTop:0}}><button type="button" data-personal-back-home="true" onClick={()=>void openMain("/dashboard")}><IconHome size={16}/>{copy("대시보드","Dashboard")}</button></div>
       <button className={styles.personalEntry} data-personal-one-entry="true" aria-current="page"><OneAgentPortrait label={name} status="quiet" size="small" tone={snapshot?.avatarIcon ?? "character:orange-dino"} revision={snapshot?.profileVersion}/><span className={styles.personalIdentity}><strong>{name}</strong><small>{copy("개인 에이전트","Personal agent")}</small></span></button>
-      <div className={styles.navigationLinks}><button onClick={()=>void appearance()}><IconSettings size={16}/>{copy("이름과 말풍선","Name and bubbles")}</button><button onClick={()=>void openMemory()}><IconBrain size={16}/>{copy("메모리","Memory")}</button><button type="button" data-one-capabilities-entry="true" onClick={openCapabilityCatalog}><IconPuzzle size={16}/>{copy("능력","Capabilities")}</button><button onClick={()=>setHistoryOpen(true)}>{copy("개인 에이전트와 지난 대화","Previous conversations with the personal agent")}</button></div>
+      <div className={styles.navigationLinks}><button type="button" onClick={()=>void openMain("/agents-chat")}><IconUsers size={16}/>Agents Chat!!</button><button onClick={()=>void appearance()}><IconSettings size={16}/>{copy("이름과 말풍선","Name and bubbles")}</button><button onClick={()=>void openMemory()}><IconBrain size={16}/>{copy("메모리","Memory")}</button><button type="button" data-one-capabilities-entry="true" onClick={openCapabilityCatalog}><IconPuzzle size={16}/>{copy("능력","Capabilities")}</button><button onClick={()=>setHistoryOpen(true)}>{copy("개인 에이전트와 지난 대화","Previous conversations with the personal agent")}</button></div>
       <p className={styles.localLabel}>{copy("이 데스크탑에서 실행","Runs on this computer")}</p>
     </aside>}
     <main className={styles.conversation} hidden={settingsSection!==null}>

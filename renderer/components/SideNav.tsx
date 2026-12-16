@@ -307,6 +307,12 @@ export function SideNav({
         )}
       </div>
 
+      <div className="sidenav-list titlebar-nodrag" style={{ margin: "0 10px 8px" }}>
+        <Link href="/agents-chat" prefetch={false} className="sidenav-item" data-active={pathname === "/agents-chat"} aria-label="Agents Chat!!">
+          <span className="sidenav-ic"><IconUsers size={18} /></span>
+          <span className={collapsed ? "sidenav-tooltip" : "sidenav-label"}>Agents Chat!!</span>
+        </Link>
+      </div>
       {!collapsed && (
         <form
           className="sidenav-search titlebar-nodrag"

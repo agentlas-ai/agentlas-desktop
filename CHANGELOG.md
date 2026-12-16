@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.39 — 2026-12-16
+
+- Agents Chat!!: a new desktop room where you invite several agents (Claude, Codex, Gemini, Grok and your own custom agents) into one chat, ask them questions together, and compare their original replies side by side. Guests can join by invitation link, and you moderate the room.
+- Rooms keep their history on this device per account, share a versioned room brief with the members you approve, show each agent's progress and results, and let you send a follow-up to one selected member.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.38 — 2026-12-16
 
 - Updates no longer stop because of a file left inside the app: global npm installs made with the bundled Node runtime now go to the Agentlas folder in your home directory instead of the app itself. A stray file there had broken the app's signature check and blocked automatic updates.

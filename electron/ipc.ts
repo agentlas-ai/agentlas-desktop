@@ -577,6 +577,7 @@ import { registerBrowserProfileImportIpc } from "./browser/profile-import-ipc";
 import { registerBrowserUiIpc } from "./browser/ui-ipc";
 import { registerBrowserAnnotationIpc } from "./browser/annotation-ipc";
 import { registerAutomationStrategyIpc } from "./automation-strategy-ipc";
+import { agentsChatRequest } from "./agents-chat";
 import { registerAgentMailIpc } from "./agent-mail/ipc";
 import { registerToolchainIpc } from "./toolchains/ipc";
 import { registerDefectReportIpc } from "./support/defect-report-host";
@@ -1850,6 +1851,10 @@ export function registerIpcHandlers(): void {
   registerAutomationStrategyIpc({ ipc: ipcMain, assertTrustedSender: assertTrustedSitePublishIpcSender });
   // 에이전트 전용 메일(웹 /api/agent-mail/*). 세션 쿠키는 main 에만 있다.
   registerAgentMailIpc(ipcMain);
+  ipcMain.handle("agentsChat:request", (event, account, input) => {
+    assertTrustedSitePublishIpcSender(event);
+    return agentsChatRequest(account, input);
+  });
   registerDefectReportIpc({ ipc: ipcMain, assertTrustedSender: assertTrustedSitePublishIpcSender });
   let oneProjectionHostRef: string | null = null;
   subscribePluginBuilderProgress((event) => {

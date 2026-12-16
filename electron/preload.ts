@@ -146,6 +146,11 @@ contextBridge.exposeInMainWorld("agentlasWorkStart", {
   },
 });
 
+// Invitations are scoped to this owner's screen and stay out of the model-facing app catalog.
+contextBridge.exposeInMainWorld("agentlasAgentsChat", {
+  request: (account, input) => ipcRenderer.invoke("agentsChat:request", account, input),
+} satisfies import("../shared/agents-chat").AgentsChatBridge);
+
 // Optional dedicated bridge for the composer's "@" menu (plugins of one conversation's domain tool menu).
 contextBridge.exposeInMainWorld("agentlasComposerMentions", {
   plugins: (chatId: string | null) => ipcRenderer.invoke("composer:mentionPlugins", chatId),

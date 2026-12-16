@@ -5,7 +5,7 @@ import { navigate } from "@/lib/navigation";
 import { requestNewChat } from "@/lib/new-chat-request";
 import { listCopy } from "@/lib/workspace-list-copy";
 import { useT } from "@/lib/i18n";
-import { IconHome, IconPlus, IconSidebar } from "./Icon";
+import { IconUsers, IconHome, IconPlus, IconSidebar } from "./Icon";
 import { HomeTree } from "./HomeTree";
 import { WorkspaceRulesRow } from "./workspace-rules/WorkspaceRulesRow";
 import { NewChatHost } from "./NewChatHost";
@@ -43,6 +43,12 @@ export function ProjectSidebar() {
       <IconSidebar size={16} />
     </button>
   );
+  const agentsChat = (
+    <button type="button" className="project-sidebar-dashboard" onClick={() => { rail.closeOverlay(); navigate("/agents-chat"); }}
+      aria-label="Agents Chat!!" title={rail.collapsed ? "Agents Chat!!" : undefined}>
+      <IconUsers size={15} />{rail.collapsed ? null : "Agents Chat!!"}
+    </button>
+  );
   const dashboard = (
     <button
       type="button"
@@ -74,6 +80,7 @@ export function ProjectSidebar() {
       <aside className="project-sidebar glass-thin" {...railState} aria-label={ko ? "작업 사이드바" : "Work sidebar"}>
         <div className="project-sidebar-drag titlebar-drag" />
         <div className="project-sidebar-head titlebar-nodrag"><PersonalAgentRow compact />{toggle}</div>
+        {agentsChat}
         {dashboard}
         {newChat}
         <NewChatHost locale={ko ? "ko" : "en"} />
@@ -89,6 +96,7 @@ export function ProjectSidebar() {
       style={resizable ? { position: "relative", width: sidebar.width, flexBasis: sidebar.width } : undefined}>
       <div className="project-sidebar-drag titlebar-drag" />
       <div className="project-sidebar-head titlebar-nodrag"><PersonalAgentRow />{toggle}</div>
+      {agentsChat}
       {dashboard}
       {newChat}
       <NewChatHost locale={ko ? "ko" : "en"} />

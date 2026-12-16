@@ -2,6 +2,7 @@
 // Regenerate after adding or removing a renderer page: node scripts/generate-app-screen-routes.cjs
 export const APP_SCREEN_PAGES: readonly string[] = [
   "/",
+  "/agents-chat",
   "/apps",
   "/apps/document-studio",
   "/apps/generated",
