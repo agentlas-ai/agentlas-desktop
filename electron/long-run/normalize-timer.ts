@@ -13,7 +13,7 @@ export function normalizeGoalWaitTimerTs(intent:GoalWaitIntent,authority:TimerWa
   return {...intent,subject:{kind:"timer",notBefore:new Date(due).toISOString()}};
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustCall } from "../rust-core/gate";
 import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function normalizeGoalWaitTimer(...args: Parameters<typeof normalizeGoalWaitTimerTs>): ReturnType<typeof normalizeGoalWaitTimerTs> {

@@ -65,7 +65,7 @@ const LOCKED_NODE_ASSETS: Record<string, LockedNodeAsset> = {
     "nodeSha256": "ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32",
     "nodeByteLength": 93580104,
     "npmCliSha256": "8e5f6f3429f8cdbe693cdc29904e9d5a7b127a494bd15c804bd54c7403bfcbe7",
-    "runtimeTreeSha256": "fd00f0cdaccf70d0ac84d566b169ef728b956631866a98dc13a234c9f3a44ba2"
+    "runtimeTreeSha256": "a6291870201a7ff02f655c5bfae3c5b244a03c8cb0072d341e032e6e58c7a26c"
   },
   "win32:arm64": {
     "archiveName": "node-v24.21.0-win-arm64.zip",
@@ -73,7 +73,7 @@ const LOCKED_NODE_ASSETS: Record<string, LockedNodeAsset> = {
     "nodeSha256": "dff59da18b6ffe1bf1ca99e1d2af4906080c481740619f5b5098c0fca28bd9b7",
     "nodeByteLength": 81881416,
     "npmCliSha256": "8e5f6f3429f8cdbe693cdc29904e9d5a7b127a494bd15c804bd54c7403bfcbe7",
-    "runtimeTreeSha256": "952590d10c208c785e2979895e9425ca0da57291ad8544087007605c78a3693a"
+    "runtimeTreeSha256": "0b226e6cd5bf22204fba16b28b33629e2149a8f29327330c3d7d2c6f42c5d7b6"
   },
   "darwin:arm64": {
     "archiveName": "node-v24.21.0-darwin-arm64.tar.gz",
@@ -81,7 +81,7 @@ const LOCKED_NODE_ASSETS: Record<string, LockedNodeAsset> = {
     "nodeSha256": "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b",
     "nodeByteLength": 122129232,
     "npmCliSha256": "8e5f6f3429f8cdbe693cdc29904e9d5a7b127a494bd15c804bd54c7403bfcbe7",
-    "runtimeTreeSha256": "189ce36f33edb8bf6926ff74bea3268b7c65a2549355257fcf9ffe0cd792147c"
+    "runtimeTreeSha256": "13479d6ef9d5cf52089a62f11badd9aeec8d30c23ccc4ddeda1073f0007550aa"
   },
   "darwin:x64": {
     "archiveName": "node-v24.21.0-darwin-x64.tar.gz",
@@ -89,7 +89,7 @@ const LOCKED_NODE_ASSETS: Record<string, LockedNodeAsset> = {
     "nodeSha256": "7abcf39bd37ab251015337ff75304d7555f0d8e88c6e0fbf04bce8ce34636f49",
     "nodeByteLength": 125270960,
     "npmCliSha256": "8e5f6f3429f8cdbe693cdc29904e9d5a7b127a494bd15c804bd54c7403bfcbe7",
-    "runtimeTreeSha256": "22a556b02222ccbff3cc2682e64e74783bd8af08fe8223c6d3557dfb5a5a2929"
+    "runtimeTreeSha256": "4dd3495859cbb79b034b15516726cfb81e99fee463006831b946c3941d780b99"
   },
   "linux:x64": {
     "archiveName": "node-v24.21.0-linux-x64.tar.gz",
@@ -97,7 +97,7 @@ const LOCKED_NODE_ASSETS: Record<string, LockedNodeAsset> = {
     "nodeSha256": "7fde7b8afa198da66257f42ee2001d874c7355631e6d1579a5fb5ef1f246df4c",
     "nodeByteLength": 126595440,
     "npmCliSha256": "8e5f6f3429f8cdbe693cdc29904e9d5a7b127a494bd15c804bd54c7403bfcbe7",
-    "runtimeTreeSha256": "4836378a21b2136b32ac3274b59d5bb1be7e27bfdc7dfd5dc5bcce9cd7e50fe0"
+    "runtimeTreeSha256": "cc9a49791bc75f4648692e5f69c918830b9d640eda320eb23a082627c9c32481"
   }
 };
 

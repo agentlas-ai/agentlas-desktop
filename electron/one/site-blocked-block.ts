@@ -23,7 +23,7 @@ export function turnPromptOfTs(text: string, parts: { serverWatch?: boolean; sit
   return text + (parts.serverWatch === true ? SERVER_WATCH_MESSAGE_LINE : "") + (parts.siteBlocked === true ? SITE_BLOCKED_LINE : "");
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function startsWithSiteBlocked(...args: Parameters<startsWithSiteBlockedTsSig>): ReturnType<startsWithSiteBlockedTsSig> {

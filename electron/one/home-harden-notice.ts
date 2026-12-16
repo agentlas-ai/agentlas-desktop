@@ -61,7 +61,7 @@ export function installOneHomeHardenNotice(host: HardenNoticeHost, electron: () 
   });
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function hardenAtMs(...args: Parameters<typeof hardenAtMsTs>): ReturnType<typeof hardenAtMsTs> {

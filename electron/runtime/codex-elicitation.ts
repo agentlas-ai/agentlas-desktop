@@ -359,7 +359,7 @@ export async function answerCodexMcpElicitation(
   return finish(context, form.serverName, "accept", "answered", Object.keys(content).length, content);
 }
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime elicit.rs). The TypeScript original above keeps the *Ts name. ----
+// ---- Rust runtime group (crates/desktop-runtime elicit.rs). The TypeScript original above keeps the *Ts name. ----
 export function codexMcpToolApprovalFrom(...args: Parameters<codexMcpToolApprovalFromTsSig>): ReturnType<codexMcpToolApprovalFromTsSig> {
   return settleOutcome(rustRequired("runtime", "runtime.elicit.mcp_tool", (core) => runtimeOutcome(core, "elicit.mcp_tool", args)));
 }

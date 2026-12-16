@@ -122,7 +122,7 @@ type codexExecFallbackStatusTsSig = (fallback: CodexExecFallback) => string;
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type codexExecFallbackLedgerValueTsSig = (fallback: CodexExecFallback) => string;
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
 export function codexErrorInfoCode(...args: Parameters<codexErrorInfoCodeTsSig>): ReturnType<codexErrorInfoCodeTsSig> {
   return rustRequired("runtime", "runtime.codex.error_code", (core) => runtimeRust(core, "codex.error_code", args));
 }

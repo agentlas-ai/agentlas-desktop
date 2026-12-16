@@ -84,7 +84,7 @@ export function ownerGroundedEvents(
   return { replyText: parsed.cleanedText, events, dropped: all.length - events.length };
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function restatesRoomContent(...args: Parameters<restatesRoomContentTsSig>): ReturnType<restatesRoomContentTsSig> {

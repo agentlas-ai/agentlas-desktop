@@ -788,7 +788,7 @@ function hangulBeyondModel(text: string): boolean {
 const RUST_RANK_MAX_NUMBERS = 120_000;
 
 /** Calibrated late fusion: lexical and local-vector evidence remain independently auditable.
- * Rust twin: agentlas-core memory-recall `desktop::rank_hybrid_local`, behind AGENTLAS_RUST_RECALL (off | shadow | on; shadow by default).
+ * Rust twin: agentlas-core memory-recall `desktop::rank_hybrid_local`, answering in the app (gate.ts: no switch).
  * The query vector and the model identity still come from this file; Rust ranks. */
 export function rankHybridLocal<T extends HybridRankable>(
   query: string,

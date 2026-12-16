@@ -23,7 +23,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 import nodePolicy from "../build-resources/node-runtime-policy.cjs";
-const { NODE_VERSION, OVERLAYS, ASSETS: LOCKED_ASSETS, pruneNonruntimeFiles, verifyRuntimeVersions } = nodePolicy;
+const { NODE_VERSION, OVERLAYS, ASSETS: LOCKED_ASSETS, pruneNonruntimeFiles, verifyRuntimeVersions, npmBuiltinConfig } = nodePolicy;
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = path.join(repoRoot, "build-resources", "node-runtime");
 
@@ -223,6 +223,11 @@ try {
     cpSync(path.join(overlayExtract, "package"), destination, { recursive: true, force: true, verbatimSymlinks: true });
   }
   verifyRuntimeVersions(outDir, targetPlatform);
+  // npm's built-in config (read only by THIS npm): a global install (`npm i -g`) run by the bundled npm goes to the same folder
+  // install-cli.ts uses (AGENTLAS_NPM_PREFIX = <home>/.agentlas/npm), never into the app. Without it npm's global prefix is the
+  // runtime folder itself: once a failed `npm i -g @xai-official/grok` left bin/grok inside the installed macOS app,
+  // the signature seal broke and the updater refused every update (source-designated-requirement) until a manual reinstall.
+  writeFileSync(path.join(npmRoot, "npmrc"), npmBuiltinConfig(targetPlatform), { encoding: "utf8", mode: 0o644 });
   const removed = pruneNonruntimeFiles(outDir);
   console.log(`[fetch-node] excluded ${removed.length} nonruntime paths; npm ${OVERLAYS[0].version}`);
   const nodeRelativePath = layout.node;

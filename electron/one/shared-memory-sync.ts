@@ -548,7 +548,7 @@ export function createSharedMemorySync(ports: SharedMemoryPorts) {
 }
 export type SharedMemorySync = ReturnType<typeof createSharedMemorySync>;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function sharedKindOf(...args: Parameters<typeof sharedKindOfTs>): ReturnType<typeof sharedKindOfTs> {

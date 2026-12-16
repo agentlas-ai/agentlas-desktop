@@ -115,7 +115,7 @@ export function oneTextTs(locale: OneCopyLocale, key: OneCopyKey, vars?: Args): 
   return interpolate(template, vars);
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function oneText(...args: Parameters<typeof oneTextTs>): ReturnType<typeof oneTextTs> {

@@ -35,7 +35,7 @@ type goalPassBudgetStepTsSig = (input: {
   budgetMs?: number;
 }) => GoalPassBudgetStep;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
 export function goalPassBudgetStep(...args: Parameters<goalPassBudgetStepTsSig>): ReturnType<goalPassBudgetStepTsSig> {

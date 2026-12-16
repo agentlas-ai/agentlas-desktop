@@ -693,7 +693,7 @@ export interface GoalHold {
 
 export type LeadRouter = ReturnType<typeof createLeadRouter>;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function blankCode(...args: Parameters<blankCodeTsSig>): ReturnType<blankCodeTsSig> {

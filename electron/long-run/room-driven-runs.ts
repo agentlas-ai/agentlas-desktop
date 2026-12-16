@@ -7,7 +7,7 @@ export const ROOM_GOAL_META_PREFIX = "room-goal:";
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
 type roomDrivenRunSqlTsSig = (rootChatColumn?: string) => string;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
 export function roomDrivenRunSql(...args: Parameters<roomDrivenRunSqlTsSig>): ReturnType<roomDrivenRunSqlTsSig> {

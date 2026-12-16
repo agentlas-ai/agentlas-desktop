@@ -128,8 +128,8 @@ export function mobileBridgeDecisionTextCurrent(value: string): boolean {
  *  384 units on the calling thread and a longer one on its big-stack worker (bridge.rs SYNC_UNITS). */
 const RUST_SANITIZE_MAX_UNITS = 65_536;
 
-/** Rust twin: agentlas-core desktop-bridge `sanitize::sanitize_text`, behind AGENTLAS_RUST_BRIDGE (off | shadow | on; shadow by default,
- * compared on the first 256 calls and then one in 16). Text crosses as UTF-16, so a lone surrogate arrives as the TypeScript path sees it. */
+/** Rust twin: agentlas-core desktop-bridge `sanitize::sanitize_text`, answering in the app (gate.ts: no switch; a test harness in shadow
+ * compares the first 256 calls and then one in 16). Text crosses as UTF-16, so a lone surrogate arrives as the TypeScript path sees it. */
 export function sanitizeMobileBridgeText(value: string, maxBytes: number): string {
   return rustCall("bridge", "sanitizeMobileBridgeText", () => sanitizeMobileBridgeTextTs(value, maxBytes), (core) => core.bridgeSanitizeText(value, maxBytes), {
     eligible: typeof value === "string" && value.length <= RUST_SANITIZE_MAX_UNITS && typeof maxBytes === "number",

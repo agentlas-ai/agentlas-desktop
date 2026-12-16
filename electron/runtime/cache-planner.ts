@@ -227,7 +227,7 @@ export function planRequestFields(plan: CachePlan): Record<string, string> {
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type cacheLedgerFieldsTsSig = (plan: CachePlan | null | undefined, observedCachedInput: unknown) => Record<string, unknown>;
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime ledger.rs). The TypeScript original above keeps the *Ts name. ----
+// ---- Rust runtime group (crates/desktop-runtime ledger.rs). The TypeScript original above keeps the *Ts name. ----
 export function cacheLedgerFields(...args: Parameters<cacheLedgerFieldsTsSig>): ReturnType<cacheLedgerFieldsTsSig> {
   return rustRequired("runtime", "runtime.ledger.cache_fields", (core) => runtimeRust(core, "cache.fields", args.map((a) => (a === undefined ? { $u: 1 } : a))));
 }

@@ -194,7 +194,7 @@ export function effectiveWaitCheckAtTs(wait:{nextCheckAt:string|null;intervalMs?
   return new Date(rolled).toISOString();
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function waitObservationReady(...args: Parameters<waitObservationReadyTsSig>): ReturnType<waitObservationReadyTsSig> {

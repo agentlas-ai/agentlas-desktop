@@ -93,7 +93,7 @@ deadline: ISO or null. An explicit user Stop cancels the wait.` }]);
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type goalDeadlineWaitClauseTsSig = (deadlineAt: string) => string;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function stripGoalWaitDisplayText(...args: Parameters<typeof stripGoalWaitDisplayTextTs>): ReturnType<typeof stripGoalWaitDisplayTextTs> {

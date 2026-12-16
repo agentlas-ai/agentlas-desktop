@@ -144,7 +144,7 @@ export function nativeCompactionLimit(kind: string, model: string | null | undef
  */
 export const LOCAL_RUNTIME_UNKNOWN_WINDOW = 16_000;
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime session.rs). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime session.rs). The TypeScript originals above keep the *Ts names. ----
 export function decideGeneration(...args: Parameters<decideGenerationTsSig>): ReturnType<decideGenerationTsSig> {
   return settleOutcome(rustRequired("runtime", "runtime.session.decide", (core) => runtimeOutcome(core, "session.decide", args)));
 }

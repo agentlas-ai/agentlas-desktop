@@ -957,7 +957,7 @@ export function createHomeMirror(ports: HomeMirrorPorts) {
 }
 export type HomeMirror = ReturnType<typeof createHomeMirror>;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function factFingerprint(...args: Parameters<typeof factFingerprintTs>): ReturnType<typeof factFingerprintTs> {

@@ -1,26 +1,28 @@
-// The switch in front of every Rust call.
+// The Rust core call layer (plan: agentlas-core/docs/DESKTOP-SERVER-PREP.md section 6).
 //
-//   AGENTLAS_RUST_<GROUP> = off | shadow | on        groups: CONTEXT, RECALL, EMBED, BRIDGE, RUNTIME, ONE, MEMORY
+// The installed app has no switch: in every process of a packaged app (Main, daemon; code loaded from app.asar or app.asar.unpacked) every group
+// runs Rust (`on`) and nothing reads a variable to change it.
+// A Rust failure on a call that still has its TypeScript original answers from TypeScript for that call (counted as a fallback in the diagnostics
+// line); a function whose original is deleted goes through `rustRequired` and fails loudly instead.
+//
+// Test harness only (code run from the source tree, e.g. tsx under Node or ELECTRON_RUN_AS_NODE): the twin tests drive each group through
+//   AGENTLAS_RUST_<GROUP> = off | shadow | on        groups: CONTEXT, RECALL, BRIDGE, RUNTIME, ONE, MEMORY
 //   AGENTLAS_RUST_CORE    = off | shadow | on        master default for every group that has no variable of its own
-//
-//   off     the TypeScript path only; the addon is not even loaded.
-//   shadow  the TypeScript answer is returned; the Rust answer is computed too and compared. A difference is counted and written to
-//           the log once per kind (function name, two short hashes, two lengths: never the text, never a path).
-//   on      the Rust answer is returned; any Rust failure (no addon, an error, a panic) falls back to the TypeScript path for that call.
-//
-// one: on (crates/desktop-one, crates/desktop-longrun; scripts/rust-core-one-test.ts identical through off / shadow / on in UTC, Asia/Seoul, Asia/Kolkata; a call that parses a zone-less date-time stays on TypeScript when the zone is not a fixed-offset one, see one-call.ts localZoneIsFixed).
-// runtime: on (crates/desktop-runtime; scripts/rust-core-runtime-test.ts identical through off / shadow / on, the extra cost is 1-20 microseconds per call, a per-turn total far below a millisecond; the Rust answer is the TypeScript answer except where the original throws, then TypeScript throws it).
-// Defaults: on for context and recall (harness green, shadow test identical through off / shadow / on, a Rust failure falls back per
-// call); bridge on at service granularity (one native call per page, push plan, list or frame; FUNCTION_CAPS holds sanitizeMobileBridgeText at shadow);
-// off for embed (no call site yet); memory on, except where PLATFORM_CAPS says otherwise (win32). A missing addon is `off` for every group, silently,
-// with the reason in `rustCoreStatus()`. A call that WRITES a store goes through `rustCallExclusive`: Rust or TypeScript per call, never both (shadow = TypeScript).
+//   off     the TypeScript original only.
+//   shadow  the TypeScript answer is returned; the Rust answer is computed too and compared (a difference is counted and logged once per kind:
+//           function name, two short hashes, two lengths, never the text, never a path).
+//   on      the Rust answer, as in the app.
+// A call that WRITES a store goes through `rustCallExclusive`: Rust or TypeScript per call, never both (shadow = TypeScript).
 import { createHash } from "node:crypto";
 import { loadRustCore, rustCoreStatus, rustCoreStatusIfLoaded, type RustCore } from "./loader";
 
-export type RustGroup = "context" | "recall" | "embed" | "bridge" | "runtime" | "one" | "memory";
+export type RustGroup = "context" | "recall" | "bridge" | "runtime" | "one" | "memory";
 export type RustMode = "off" | "shadow" | "on";
 
-const DEFAULTS: Record<RustGroup, RustMode> = { context: "on", recall: "on", embed: "off", bridge: "on", runtime: "on", one: "on", memory: "on" };
+const DEFAULTS: Record<RustGroup, RustMode> = { context: "on", recall: "on", bridge: "on", runtime: "on", one: "on", memory: "on" };
+/** Only code run from the source tree (a test harness) may read the mode variables; a packaged app (its code is in app.asar or app.asar.unpacked,
+ *  whatever the process: Main or daemon) never does. */
+const testHarness = (): boolean => !__filename.includes("app.asar");
 /**
  * A mode a platform cannot leave, whatever the variables say (data, not scattered ifs). memory on win32: the crate compiles for Windows (cfg branches,
  * checked with `cargo check --target x86_64-pc-windows-msvc`) but its harness has never run on Windows and its path helpers are the POSIX flavour of
@@ -34,7 +36,10 @@ function parseMode(value: string | undefined): RustMode | null {
 }
 
 export function rustMode(group: RustGroup, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): RustMode {
-  return PLATFORM_CAPS[group]?.[platform] ?? parseMode(env[`AGENTLAS_RUST_${group.toUpperCase()}`]) ?? parseMode(env.AGENTLAS_RUST_CORE) ?? DEFAULTS[group];
+  const cap = PLATFORM_CAPS[group]?.[platform];
+  if (cap) return cap;
+  if (!testHarness()) return DEFAULTS[group];
+  return parseMode(env[`AGENTLAS_RUST_${group.toUpperCase()}`]) ?? parseMode(env.AGENTLAS_RUST_CORE) ?? DEFAULTS[group];
 }
 
 export interface RustCounters { calls: number; compared: number; mismatches: number; rustErrors: number; fallbacks: number }
@@ -91,28 +96,11 @@ const defaultDigest = (value: unknown): string => { try { return JSON.stringify(
  * One guarded call. `ts` is the original path, `rust` the addon path (it may throw). Returns the TypeScript answer in `off` and
  * `shadow`, the Rust answer in `on` (the TypeScript answer when Rust is unavailable or throws).
  */
-/** Functions held below their group's mode until an open difference is explained (data, not scattered ifs). on > shadow > off: the lower wins.
- *  Empty now: the one runtime.codex.resolve difference was a V8 JSON.parse bug in the harness input (escaped non-ASCII key),
- *  not in codex.ts or Rust; the harness now writes non-ASCII literally and 20,000 cases × 10 seeds are identical. */
-let FUNCTION_CAPS: Readonly<Record<string, RustMode>> = {
-  // one (electron/one, electron/long-run; scripts/rust-core-one-test.ts, 83 functions identical through off / shadow / on in UTC, Asia/Seoul and Asia/Kolkata): every wired function adds 1-70 us per call
-  //   on the harness cases (JSON in, native call, canonical answer out), except this one, held below the group:
-  // one.home-mirror.waitingItemsOf: +76 to +159 us on the harness's large lists (100+ items), over the 100 us bar, and only home-mirror itself calls it per mirror pass: shadow until a list-level call exists.
-  "one.home-mirror.waitingItemsOf": "shadow",
-  // runtime.hosted selection (runtime/selection.ts): answers equal (scripts/rust-core-hosted-test.ts), but each call re-sends the whole runtime state list and costs
-  //   +122 us (role_priority), +187 us (next_runnable) and +206 us (select_targets) per call under load (five quiet runs, spread under 5%), over the
-  //   100 us bar: shadow until one native call takes the state list once per selection pass.
-  "runtime.hosted.role_priority": "shadow",
-  "runtime.hosted.next_runnable": "shadow",
-  "runtime.hosted.select_targets": "shadow",
-  // bridge, service granularity: the group is on; this one stays shadow.
-  // sanitizeMobileBridgeText: the regex engine is no longer the cost (a history page sanitizes in 118 us against 587 us in V8); the native call itself is
-  //   (+7 us at 80 units, +20 us at 340, against 1.3 and 3.6 us in V8), and projector.ts makes ~41 such calls per history page, so it stays shadow until a page-level service takes the page's texts in one call.
-  // connectorsList is no longer capped: 1.5x TypeScript quiet, median 0.9-1.6x under load (+60-90 us per list, scripts/rust-core-bridge-test.ts), within the 2x budget.
-  sanitizeMobileBridgeText: "shadow",
-  // authorityRequest (mobile-bridge/authority-rust.ts) is no longer capped: the real authority, real store and real services were driven TS vs Rust on
-  //   identical scratch state: 22 method cases, no difference in value or error text, 6286 Rust answers with 0 fallbacks, +0.04-0.4 ms per request (runtime.detect +5 ms).
-};
+/** Functions held below their group's mode (on > shadow > off: the lower wins). Empty: every wired function answers from Rust. The last
+ *  five held at shadow only for cost (one.home-mirror.waitingItemsOf +76-159 us, runtime.hosted.{role_priority,next_runnable,select_targets} +122-206 us
+ *  per call, sanitizeMobileBridgeText +7-20 us x ~41 per history page): answers were identical in their twin tests, and those costs are well under a
+ *  millisecond per turn or page, so they are on like the rest. The bridge test may still set caps to time a function. */
+let FUNCTION_CAPS: Readonly<Record<string, RustMode>> = {};
 /** Tests only: replaces the caps (the bridge test times the Rust answers of the capped functions). */
 export function setFunctionCapsForTests(caps: Readonly<Record<string, RustMode>>): void { FUNCTION_CAPS = caps; }
 const MODE_RANK: Record<RustMode, number> = { off: 0, shadow: 1, on: 2 };

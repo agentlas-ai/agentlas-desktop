@@ -49,7 +49,7 @@ export function ongoingCycleWakeAtTs(input: {
   return wake;
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustCall } from "../rust-core/gate";
 import { longrunRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function ongoingCycleWakeAt(...args: Parameters<typeof ongoingCycleWakeAtTs>): ReturnType<typeof ongoingCycleWakeAtTs> {

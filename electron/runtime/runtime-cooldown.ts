@@ -312,7 +312,7 @@ export function resetRuntimeCooldownsForTest(): void {
   cooldowns.clear();
 }
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
 /** The Rust date reader takes one local offset: exact only where the zone has no daylight-saving change this year (else the TypeScript path answers). */
 function fixedLocalOffset(): boolean {
   const year = new Date().getFullYear();

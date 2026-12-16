@@ -1156,7 +1156,7 @@ export function selectAgentAppRuntimeForTargets(
   };
 }
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
 /** The fields the identity tests read (what crosses to Rust; `undefined` stays undefined). */
 const idFields = (r: any): unknown => (r == null ? r : { kind: r.kind, backend: r.backend, source: r.source, acpAgentId: r.acpAgentId });
 const sameFields = (r: any): unknown => (r == null ? r : { kind: r.kind, backend: r.backend, source: r.source, acpAgentId: r.acpAgentId, model: r.model });

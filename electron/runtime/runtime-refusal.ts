@@ -46,7 +46,7 @@ type detectApprovalRequiredTsSig = (toolResultText: string) => { message: string
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type detectRuntimeRefusalTsSig = (text: string, scope?: RefusalTextScope) => { kind: RunnerFailureKind; message: string } | null;
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
 export function detectApprovalRequired(...args: Parameters<detectApprovalRequiredTsSig>): ReturnType<detectApprovalRequiredTsSig> {
   return rustRequired("runtime", "runtime.refusal.approval", (core) => runtimeRust(core, "refusal.approval", args));
 }

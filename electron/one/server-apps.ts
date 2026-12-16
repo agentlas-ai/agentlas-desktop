@@ -438,7 +438,7 @@ export type ServerApps = ReturnType<typeof createServerApps>;
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.37). */
 type listDigestTsSig = (value: unknown) => string;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function bridgeNameFits(...args: Parameters<bridgeNameFitsTsSig>): ReturnType<bridgeNameFitsTsSig> {

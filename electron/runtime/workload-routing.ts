@@ -789,7 +789,7 @@ export function workloadAllocationInventoryPrompt(
   return workloadAllocationInventoryPromptParts(runtimes).map(part => part.text).join("\n");
 }
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime select.rs). The TypeScript originals above keep the *Ts names. ----
 export function normalizeWorkloadTier(...args: Parameters<normalizeWorkloadTierTsSig>): ReturnType<normalizeWorkloadTierTsSig> {
   return rustRequired("runtime", "runtime.workload.tier", (core) => runtimeRust(core, "workload.tier", args));
 }

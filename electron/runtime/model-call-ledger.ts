@@ -755,7 +755,7 @@ function emit(collector: Collector, input: {
   });
 }
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime ledger.rs). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime ledger.rs). The TypeScript originals above keep the *Ts names. ----
 // The Rust builders also return the originals `digestsOf` keeps; only the call that answers from Rust (mode "on") keeps them, so a shadow run
 // (which answers from the TypeScript call that already kept them) never keeps one twice.
 interface RustLedger { ledger: PayloadLedger; retain: Array<[string, string]> }

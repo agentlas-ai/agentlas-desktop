@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.38 — 2026-12-16
+
+- Updates no longer stop because of a file left inside the app: global npm installs made with the bundled Node runtime now go to the Agentlas folder in your home directory instead of the app itself. A stray file there had broken the app's signature check and blocked automatic updates.
+- The Rust core is the only path in the installed app: no switch changes it, and the last features that still compared answers now run on Rust.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d; public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update; verify the Releases page and installed version separately.
+
 ## 2.0.37 — 2026-12-15
 
 - More desktop features now run on the Rust core alone: model runner failure handling, model and effort selection, MCP tool approvals, long-running goal schedules and waits, and the personal agent's rooms, shared memory and home.

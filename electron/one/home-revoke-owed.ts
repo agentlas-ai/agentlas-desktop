@@ -86,7 +86,7 @@ export function owedStepTs(i: { owed: OwedRevoke; lines: readonly Line[]; reconn
   return "call";
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { oneRust, localZoneIsFixed, localOffsetMinutesAt } from "../rust-core/one-call";
 export function readOwed(...args: Parameters<typeof readOwedTs>): ReturnType<typeof readOwedTs> {

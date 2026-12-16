@@ -38,7 +38,7 @@ type readLeftoverListItemsTsSig = (raw: unknown, maxBytes: number) => Array<Reco
 /** Signature of the deleted TypeScript original (answered by the Rust core alone since 2.0.36). */
 type readPointerTsSig = (value: unknown) => PointerView | null;
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-one). The TypeScript originals above keep the *Ts names. ----
 import { rustRequired } from "../rust-core/gate";
 import { oneRust } from "../rust-core/one-call";
 export function cleanLabel(...args: Parameters<cleanLabelTsSig>): ReturnType<cleanLabelTsSig> {

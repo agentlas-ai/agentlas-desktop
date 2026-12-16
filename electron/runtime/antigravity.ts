@@ -3669,7 +3669,7 @@ export const runAntigravity: Runner = async (
   }
 });
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
 export function normalizeAntigravityFailureCode(...args: Parameters<normalizeAntigravityFailureCodeTsSig>): ReturnType<normalizeAntigravityFailureCodeTsSig> {
   return rustRequired("runtime", "runtime.agy.code", (core) => runtimeRust(core, "agy.code", args));
 }

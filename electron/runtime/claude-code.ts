@@ -3444,7 +3444,7 @@ export const runClaudeCode: Runner = (req: RunnerRequest, events: RunnerEvents):
   return runClaudeTurn(req, events, true, observeNativeFile);
 };
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime claude.rs). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime claude.rs). The TypeScript originals above keep the *Ts names. ----
 export function claudeArtifactPathsFromToolUse(...args: Parameters<claudeArtifactPathsFromToolUseTsSig>): ReturnType<claudeArtifactPathsFromToolUseTsSig> {
   return rustRequired("runtime", "runtime.claude.paths_use", (core) => runtimeRust(core, "claude.paths_use", args));
 }

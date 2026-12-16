@@ -4020,7 +4020,7 @@ export function codexInlineCapturePaths(toolName: string, output: unknown): stri
   return paths;
 }
 
-// ---- Rust runtime group (AGENTLAS_RUST_RUNTIME; crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust runtime group (crates/desktop-runtime). The TypeScript originals above keep the *Ts names. ----
 export function deltaFromBaseline(...args: Parameters<deltaFromBaselineTsSig>): ReturnType<deltaFromBaselineTsSig> {
   return rustRequired("runtime", "runtime.codex.delta", (core) => runtimeRust(core, "codex.delta", args));
 }

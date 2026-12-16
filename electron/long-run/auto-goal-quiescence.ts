@@ -30,7 +30,7 @@ export function automaticGoalClosesOnFirstQuestionTs(input: {
     && b!.pendingEffectRefs.length === 0;
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
 export function automaticGoalClosesWhenIdle(...args: Parameters<automaticGoalClosesWhenIdleTsSig>): ReturnType<automaticGoalClosesWhenIdleTsSig> {

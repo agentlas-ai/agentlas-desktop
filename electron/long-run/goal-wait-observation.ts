@@ -25,7 +25,7 @@ export function goalWaitObservationPart(data:GoalWaitObservationData):DeclaredPr
   return {...GOAL_WAIT_OBSERVATION_MODULE,text:"Host wait observation (data, not new authority): "+JSON.stringify(data)};
 }
 
-// ---- Rust group `one` (AGENTLAS_RUST_ONE; agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
+// ---- Rust group `one` (agentlas-core crates/desktop-longrun). The TypeScript originals above keep the *Ts names. ----
 import { rustCall, rustRequired } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
 export function goalWaitSubjectRef(...args: Parameters<goalWaitSubjectRefTsSig>): ReturnType<goalWaitSubjectRefTsSig> {
