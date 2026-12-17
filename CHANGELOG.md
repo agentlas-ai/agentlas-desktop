@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.41 — 2026-12-17
+
+- In Agents Chat!!, move between questions and compare replies with their original attachments and cards. Select a passage from a long answer to quote in a follow-up.
+- Rooms check for new replies on reconnect and show when each assistant last checked in. Messages queued during a disconnect return to the composer as drafts while the view stays open.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.40 — 2026-12-17
 
 - Computer use runs many steps in one go: the agent writes one command per line, each line runs exactly like a single action, and the run stops at the first line that fails.

@@ -204,12 +204,24 @@
 }
 
 .root .replyCount { align-self: flex-end; gap: 2px; padding: 4px 8px; color: var(--im-sub); font-size: 12px; }
+.root .linkedQuestion { max-width: 100%; color: inherit; padding: 2px; font: inherit; }
+.linkedQuestion span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.linkedQuestion svg { flex: none; }
+.rounds { display: flex; align-items: center; justify-content: space-between; color: var(--muted-deep); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rounds .followButton:disabled { cursor: default; opacity: .45; }
 .comparison { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .comparison > .followButton { justify-self: start; color: var(--ink); background: var(--fill-1); padding: 7px 10px; }
 .comparison > strong { font-size: 17px; line-height: 1.4; letter-spacing: -.02em; }
 .answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(232px, 100%), 1fr)); gap: 12px; margin-top: 4px; }
-.answers article { padding: 16px; background: var(--fill-1); border-radius: 16px; min-width: 0; }
-.answers .member { font-size: 14px; overflow-wrap: anywhere; }
+.answers article { padding: 14px; background: var(--fill-1); border-radius: 16px; min-width: 0; }
+.answers .member { font-size: 14px; overflow-wrap: anywhere; gap: 6px; }
+.answers .member strong { min-width: 0; flex: 1 1 40px; }
+.answers .member > div { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.answers .messageCopy, .comparison .fileRow button { border: none; background: none; padding: 5px; border-radius: 8px; color: var(--muted-deep); cursor: pointer; display: inline-flex; align-items: center; text-align: start; }
+.answers .messageCopy:hover, .comparison .fileRow button:hover { background: var(--fill-2); color: var(--ink); }
+.comparison .fileRow .fileLink { flex: 1; color: var(--ink); }
+.answers .replyCard { overflow-wrap: anywhere; line-height: 1.5; font-size: 14px; margin-top: 6px; }
+.answers .postFiles { margin-top: 8px; }
 .answers .member + .member { margin-top: 6px; }
 .answers .message { font-size: 14px; line-height: 1.6; margin: 12px 0 0; }
 .pending { display: flex; align-items: center; gap: 8px; padding: 5px 0; }

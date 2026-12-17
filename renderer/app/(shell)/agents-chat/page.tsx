@@ -11,16 +11,16 @@ import fields from "@/components/NewAgentChatDialog.module.css";
 import { problem, useChat, useOwner } from "./use-chat";
 import one from "@/components/one/PersonalOneWorkspace.module.css";
 import type { ChatUpload } from "@shared/chat-content";
-import { FilePicker, Files, ReplyCard, UploadTray } from "./chat-content";
+import { captionFor, FilePicker, Files, quoteText, ReplyCard, UploadTray } from "./chat-content";
 import { Invitation } from "./invitation";
 import { Avatar, brandName, idSuffix, MemberName, memberSuffix } from "./agent-avatar";
-import { questionsFor, ReplyComparison, replyCount } from "./replies";
+import { QuestionNavigation, questionsFor, ReplyComparison, replyCount } from "./replies";
 import { RoomTools, Tasks, Artifacts, ArtifactButton, type SaveReply, type RoomTool } from "./room-tools";
 import { ResultCard, CopyText, MissingReferences } from "./room-results";
-import { FollowUpButton, FollowUpPreview, type StartFollowUp } from "./follow-up";
+import { FollowUpButton, FollowUpPreview, quotePreview, type StartFollowUp } from "./follow-up";
 import { bindMentions, mentionTargets, type MentionDraft } from "./mention-draft";
 import { MentionInput, mentionText } from "./mentions";
-import { presence, useWork, WorkRows } from "./work-status";
+import { presence, recentlyChecked, useWork, WorkRows } from "./work-status";
 import { RoomBrief } from "./room-brief";
 import s from "./room.module.css";
 
@@ -74,11 +74,9 @@ const Transcript = memo(function Transcript({ room, owner, ko, questions, compar
           const date = new Date(msg.createdAt);
           const previous = room.messages[index - 1];
           const sender = members.get(msg.senderId);
-          // Text-only clients receive a fallback title or list of file names.
-          // Keep it for copy and history, without duplicating the visible content.
-          const caption = msg.text === (msg.a2ui?.title ?? msg.attachments?.map(f => f.name).join(", ")) ? "" : msg.text;
-          const copyText = caption || (msg.a2ui && [msg.a2ui.title, msg.a2ui.body, ...(msg.a2ui.items ?? [])].filter(Boolean).join("\n")) ||
-            msg.attachments?.map(f => f.name).join("\n");
+          const caption = captionFor(msg);
+          const copyText = caption || quoteText(msg);
+          const preview = msg.followUp && quotePreview(msg.followUp);
           const role = msg.kind === "owner" ? "user" : "assistant";
           return <div key={msg.id}>
             {(!previous || new Date(previous.createdAt).toDateString() !== date.toDateString()) &&
@@ -97,13 +95,19 @@ const Transcript = memo(function Transcript({ room, owner, ko, questions, compar
                   </>}
                 </div>
                 <div className={`${one.bubble} ${s.message}`} data-role={role}>
-                  {reply && previous?.id !== reply.id && previous?.replyTo !== reply.id && <blockquote>{mentionText(reply.text, room.members)}</blockquote>}
+                  {reply && previous?.id !== reply.id && previous?.replyTo !== reply.id && <blockquote>
+                    {questions.has(reply.id) ? <button type="button" className={s.linkedQuestion}
+                      title={ko ? "답변 비교" : "Compare replies"} aria-haspopup="dialog" onClick={() => compare(reply.id)}>
+                      <span>{mentionText(reply.text, room.members)}</span><IconChevronRight size={13} />
+                    </button> : mentionText(reply.text, room.members)}
+                  </blockquote>}
                   {msg.followUp && (statusRequestId(msg.followUp) ? <div className={s.sentQuote}>
                     {ko ? "진행 확인" : "Status check"} → <bdi>{members.get(msg.followUp.memberId)?.name ??
                       msg.assignments?.find(a => a.memberId === msg.followUp?.memberId)?.name ?? (ko ? "이전 참여자" : "Former member")}</bdi>
                   </div> : <details className={s.sentQuote}>
-                    <summary><bdi>{msg.followUp.sourceName}</bdi> → <bdi>{members.get(msg.followUp.memberId)?.name ?? (ko ? "이전 참여자" : "Former member")}</bdi><bdi> · {msg.followUp.text}</bdi></summary>
-                    <div dir="auto">{msg.followUp.text}</div>
+                    <summary><bdi>{msg.followUp.sourceName}</bdi> → <bdi>{members.get(msg.followUp.memberId)?.name ??
+                      msg.assignments?.find(a => a.memberId === msg.followUp?.memberId)?.name ?? (ko ? "이전 참여자" : "Former member")}</bdi><bdi> · {preview}</bdi></summary>
+                    <div dir="auto">{preview}</div>
                   </details>)}
                   {msg.attachments && <Files owner={owner} ko={ko} roomId={room.id} postId={msg.id} files={msg.attachments} />}
                   {msg.kind === "agent" && msg.artifact ? <ResultCard card={msg.artifact} text={msg.text} ko={ko}>
@@ -139,7 +143,7 @@ export default function AgentsChatPage() {
 
 function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
   const identity = usePersonalAgentIdentity();
-  const { rooms, room, connected, unread, selected, select, busy, mutate, retry, readError, error, setError } = useChat(owner, ko ? "ko" : "en");
+  const { rooms, room, connected, offline, unread, selected, select, busy, mutate, retry, readError, error, setError } = useChat(owner, ko ? "ko" : "en");
   const t = (a: string, b: string) => ko ? a : b;
   const [panel, setPanel] = useState<Panel>(null);
   const [title, setTitle] = useState("");
@@ -253,8 +257,14 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
     input.current.setValue(statusText);
     choose({ memberId, sourceName: t("진행 확인", "Status check"), text: statusReference(requestId) });
   }
-  const rows = (id: string) => <WorkRows rows={work.rows.get(id)} ko={ko}
-    check={connected && !busy ? memberId => checkStatus(id, memberId) : undefined} />;
+  const rows = (id: string, comparing = false) => {
+    const entries = work.rows.get(id);
+    // The comparison already identifies each reply. Keep waiting agents and
+    // outcomes without a local reply visible. Tasks still shows the full log.
+    const answered = comparing && new Set(questions.get(id)?.replies.map(r => r.senderId));
+    return <WorkRows rows={answered ? entries?.filter(row => !answered.has(row.memberId)) : entries}
+      ko={ko} check={connected && !busy ? memberId => checkStatus(id, memberId) : undefined} />;
+  };
   const start = supported && joined.length && !quote ? choose : undefined;
   const [questionId, setQuestionId] = useState("");
   const [origin, setOrigin] = useState<"tasks" | "artifacts" | null>(null);
@@ -311,7 +321,7 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
   }
   // Plain Enter presses are separate turns with separate retry IDs. The IPC
   // bridge orders writes, so only enqueue here until it acknowledges each one.
-  const sendBlocked = loadingFiles || !canSend || (busy && !sending) || sending >= 16;
+  const sendBlocked = offline || loadingFiles || !canSend || (busy && !sending) || sending >= 16;
   async function send(raw: string) {
     if (sendBlocked || !room || room.archived || (!raw.trim() && !files)) return;
     if (statusId && quote && !canCheckStatus(room, questions.get(statusId)?.post, quote.memberId, Date.now())) {
@@ -373,16 +383,17 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
       </button>)}</div>
   </>;
 
-  const latest = Array.from(questions.values()).reverse().find(q => q.status || q.replies.length);
+  const recent = Array.from(questions.values()).reverse();
+  const latest = recent.find(q => q.replies.length) ?? recent.find(q => q.status);
   const compared = questions.get(questionId);
   // Once the refreshed roster confirms a departure, show just the inline
   // notice beside the picker. Keep the draft and disable both send paths.
   const inlineNotice = quote && !room?.archived &&
     ((error === "recipient_unavailable" && !recipient) || (error === "follow_up_unavailable" && !supported));
   const draftConflict = error === "draft_exists" && !hasText && !files && !quote;
-  const notice = (!inlineNotice && !draftConflict && error) || readError;
+  const notice = (!inlineNotice && !draftConflict && error) || (offline && !room?.archived ? "offline" : readError);
   const issue = notice && <div className={s.issue} role="alert">{problem(notice, ko)}
-    {readError && <button onClick={retry}><IconRefresh size={15} />{t("다시 시도", "Retry")}</button>}</div>;
+    {readError && !offline && <button onClick={retry}><IconRefresh size={15} />{t("다시 시도", "Retry")}</button>}</div>;
   return <section className={`${one.root} ${s.root}`} aria-label="Agents Chat!!">
     <aside className={s.rooms}><h1>Agents Chat!!</h1>{roomList}</aside>
     <div className={s.chat}>
@@ -501,7 +512,8 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
         {origin && <button className={s.control} type="button" onClick={() => show(origin)}>
           <IconChevronLeft size={15} />{panelNames[origin]}
         </button>}
-        <ReplyComparison rows={rows(compared.post.id)} question={compared} room={room} ko={ko} start={start} busy={busy} artifact={reply => <>
+        <QuestionNavigation ids={Array.from(questions.keys())} current={questionId} change={setQuestionId} ko={ko} />
+        <ReplyComparison key={compared.post.id} owner={owner} rows={rows(compared.post.id, true)} question={compared} room={room} ko={ko} start={start} busy={busy} connected={connected} artifact={reply => <>
           <ArtifactButton post={reply} ko={ko} saved={!!room.artifactIds?.includes(reply.id)} save={save} busy={busy} />
           <FollowUpButton post={reply} start={start} busy={busy} ko={ko} />
         </>} />
@@ -544,6 +556,10 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
               onClick={() => { setTarget(m); show("remove"); }}><IconTrash /></button>}
           </div>;
         })}
+        {!room.archived && joined.some(m => !recentlyChecked(m, connected)) && <p className={s.help}>
+          {t("에이전트 앱에서 요청을 확인하세요. 자동 수신을 지원하면 다시 초대하지 않고 켤 수 있어요.",
+            "Check requests in the agent’s app. If it supports automatic delivery, you can turn it on without a new invitation.")}
+        </p>}
         {room.archived ? <PopupAction danger onClick={() => show("delete")}>{panelNames.delete}</PopupAction> : <>
           <PopupAction primary icon={<IconPlus />} disabled={busy} onClick={openInvite}>{invite}</PopupAction>
           <PopupAction danger onClick={() => show("end")}>{panelNames.end}</PopupAction>

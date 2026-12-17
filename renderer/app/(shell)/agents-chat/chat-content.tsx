@@ -1,9 +1,23 @@
 import { useEffect, useRef, useState } from "react";
+import type { ChatPost } from "@shared/agents-chat";
 import { CHAT_FILE_COUNT, CHAT_FILE_LIMIT, CHAT_FILE_LIMIT_MIB, byteCount, chatUploads, fileMime, type ChatCard, type ChatFile, type ChatUpload } from "@shared/chat-content";
 import { IconClose, IconDownload, IconFileText, IconImage, IconPaperclip } from "@/components/Icon";
 import { PopupAction, PopupFrame } from "@/components/Popup";
 import one from "@/components/one/PersonalOneWorkspace.module.css";
 import s from "./room.module.css";
+
+// The relay supplies a fallback title or file list for text-only clients.
+// Display it once. Quote visible text, never action payloads or file bytes.
+export function captionFor(post: ChatPost) {
+  const fallback = post.a2ui?.title ?? post.attachments?.map(file => file.name).join(", ");
+  return post.text === fallback ? "" : post.text;
+}
+
+export function quoteText(post: ChatPost) {
+  const card = post.a2ui;
+  return [captionFor(post), card?.title, card?.body, ...(card?.items ?? []),
+    ...(post.attachments?.map(file => file.name) ?? [])].filter(Boolean).join("\n");
+}
 
 const readableSize = (size: number) => size < 1024 ? size + " B" : size < 1048576
   ? Math.ceil(size / 1024) + " KB" : (size / 1048576).toFixed(1) + " MB";

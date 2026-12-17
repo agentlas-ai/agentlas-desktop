@@ -1,10 +1,12 @@
 import { readFollowUp, type ChatPost, type ChatQuestionStatus, type ChatRoom } from "@shared/agents-chat";
 import type { ReactNode } from "react";
-import { IconReply } from "@/components/Icon";
+import { IconChevronLeft, IconChevronRight, IconReply } from "@/components/Icon";
 import type { StartFollowUp } from "./follow-up";
 import { PopupDetails } from "@/components/Popup";
-import { ResultBody, MissingReferences } from "./room-results";
+import { CopyText, ResultBody, MissingReferences } from "./room-results";
+import { captionFor, Files, quoteText, ReplyCard } from "./chat-content";
 import { Avatar } from "./agent-avatar";
+import { recentlyChecked } from "./work-status";
 import s from "./room.module.css";
 
 export type Question = { post: ChatPost; replies: ChatPost[]; status?: ChatQuestionStatus };
@@ -40,24 +42,23 @@ export function replyCount(question: Question, ko: boolean) {
 }
 
 type ComparisonProps = {
-  question: Question; room: ChatRoom; ko: boolean; start?: StartFollowUp; busy: boolean;
+  question: Question; room: ChatRoom; ko: boolean; start?: StartFollowUp; busy: boolean; connected: boolean;
 };
 
 // Only build the attachment for an open comparison. The user still chooses
 // the recipient and writes the question in the normal follow-up composer.
-function SynthesisAction({ question, room, ko, start, busy }: ComparisonProps) {
+function SynthesisAction({ question, room, ko, start, busy, connected }: ComparisonProps) {
   const { post, status, replies } = question;
   if (!start || room.archived || room.followUpVersion !== 1 || status?.pending.length ||
       (!room.requests && room.waitingFor.length) || replies.length < 2) return null;
   const authors = new Set(replies.map(reply => reply.senderId));
-  if (authors.size < 2 || new Set(replies.map(reply => reply.text.trim()).filter(Boolean)).size < 2) return null;
+  const answers = replies.map(reply => ({ name: reply.senderName, text: quoteText(reply) }));
+  if (authors.size < 2 || new Set(answers.map(answer => answer.text.trim()).filter(Boolean)).size < 2) return null;
   const joined = room.members.filter(m => m.status === "joined");
-  const target = joined.find(m => m.online && authors.has(m.id)) ?? joined.find(m => authors.has(m.id)) ?? joined[0];
+  const target = joined.find(m => authors.has(m.id) && recentlyChecked(m, connected)) ??
+    joined.find(m => authors.has(m.id)) ?? joined[0];
   if (!target) return null;
-  const text = JSON.stringify({
-    question: post.text,
-    answers: replies.map(reply => ({ name: reply.senderName, text: reply.text })),
-  });
+  const text = JSON.stringify({ question: quoteText(post), answers });
   if (text.length > 4000) return <p className={s.help}>
     {ko ? "한 번에 인용하기엔 너무 길어요. 필요한 답변에서 ‘이어서 질문’을 선택하세요."
       : "These replies are too long to quote together. Choose Follow up on an individual reply."}
@@ -69,7 +70,24 @@ function SynthesisAction({ question, room, ko, start, busy }: ComparisonProps) {
   </button>;
 }
 
-export function ReplyComparison({ question, room, ko, start, busy, artifact, rows }: ComparisonProps & {
+export function QuestionNavigation({ ids, current, change, ko }: {
+  ids: string[]; current: string; change: (id: string) => void; ko: boolean;
+}) {
+  const index = ids.indexOf(current);
+  if (ids.length < 2 || index < 0) return null;
+  return <nav className={s.rounds} aria-label={ko ? "질문 이동" : "Browse questions"}>
+    <button type="button" className={s.followButton} disabled={!index} onClick={() => change(ids[index - 1])}>
+      <IconChevronLeft size={14} />{ko ? "이전 질문" : "Previous question"}
+    </button>
+    <span>{index + 1} / {ids.length}</span>
+    <button type="button" className={s.followButton} disabled={index === ids.length - 1} onClick={() => change(ids[index + 1])}>
+      {ko ? "다음 질문" : "Next question"}<IconChevronRight size={14} />
+    </button>
+  </nav>;
+}
+
+export function ReplyComparison({ question, room, owner, ko, start, busy, connected, artifact, rows }: ComparisonProps & {
+  owner: string;
   rows: ReactNode;
   artifact: (reply: ChatPost) => ReactNode;
 }) {
@@ -77,28 +95,39 @@ export function ReplyComparison({ question, room, ko, start, busy, artifact, row
   const members = new Map(room.members.map(m => [m.id, m]));
   const groups = new Map<string, ChatPost[]>();
   for (const reply of replies) {
-    const key = JSON.stringify([reply.text, reply.artifact?.title, reply.artifact?.format, reply.missingReferences]);
+    // A file name does not identify its contents. A card title is only a
+    // fallback for older clients. Keep rich replies tied to their own post.
+    const key = reply.attachments?.length || reply.a2ui ? reply.id :
+      JSON.stringify([reply.text, reply.artifact?.title, reply.artifact?.format, reply.missingReferences]);
     const group = groups.get(key);
     if (group) group.push(reply);
     else groups.set(key, [reply]);
   }
   return <div className={s.comparison}>
-    <strong className={s.message}>{post.text}</strong>
+    {captionFor(post) && <strong className={s.message}>{post.text}</strong>}
+    {post.attachments && <Files owner={owner} ko={ko} roomId={room.id} postId={post.id} files={post.attachments} />}
     <p className={s.help} role="status">{replyCount(question, ko)} · {ko ? "이 기기에서 받은 답변" : "Received on this device"}</p>
     {rows}
-    <SynthesisAction question={question} room={room} ko={ko} start={start} busy={busy} />
+    <SynthesisAction question={question} room={room} ko={ko} start={start} busy={busy} connected={connected} />
     {groups.size > 0 && <div className={s.answers}>
       {Array.from(groups.values(), authors => {
-        const { text, artifact: card } = authors[0];
-        return <article key={authors[0].id}>
-        {authors.map(reply => <b key={reply.id} className={s.member}>
-          <Avatar name={reply.senderName} provider={reply.provider ?? members.get(reply.senderId)?.provider} />
-          {reply.senderName}{artifact(reply)}
-        </b>)}
-        {card ? <ResultBody card={card} text={text} ko={ko} preview /> : <p className={s.message}>{text.length <= 240 ? text : Array.from(text).slice(0, 240).join("") + "…"}</p>}
-        <MissingReferences codes={authors[0].missingReferences} ko={ko} />
-        {(text.length > 240 || card) && <PopupDetails label={ko ? "전체 답변" : "Full reply"}><div className={s.message}>{text}</div></PopupDetails>}
-      </article>;
+        const first = authors[0];
+        const { text, artifact: card, attachments, a2ui } = first;
+        return <article key={first.id}>
+          {authors.map(reply => <header key={reply.id} className={s.member}>
+            <Avatar name={reply.senderName} provider={reply.provider ?? members.get(reply.senderId)?.provider} />
+            <strong dir="auto">{reply.senderName}</strong>
+            <div><CopyText compact text={quoteText(reply)} ko={ko} />{artifact(reply)}</div>
+          </header>)}
+          {card ? <ResultBody card={card} text={text} ko={ko} preview /> : captionFor(first) &&
+            <p className={s.message} dir="auto">{text.length <= 240 ? text : Array.from(text).slice(0, 240).join("") + "…"}</p>}
+          {a2ui && <ReplyCard card={a2ui} ko={ko} busy={busy} />}
+          {attachments && <Files owner={owner} ko={ko} roomId={room.id} postId={first.id} files={attachments} />}
+          <MissingReferences codes={first.missingReferences} ko={ko} />
+          {((text.length > 240 && captionFor(first)) || card) && <PopupDetails label={ko ? "전체 답변" : "Full reply"}>
+            <div className={s.message} dir="auto">{text}</div>
+          </PopupDetails>}
+        </article>;
       })}
     </div>}
   </div>;

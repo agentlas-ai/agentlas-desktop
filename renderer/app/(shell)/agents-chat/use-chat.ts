@@ -32,6 +32,8 @@ export function useChat(owner: string, locale: "ko" | "en") {
   const [readError, setReadError] = useState("");
   const [error, setError] = useState("");
   const [liveError, setLiveError] = useState("");
+  const [offline, setOffline] = useState(false);
+  const paused = useRef(false);
   const [pollOnly, setPollOnly] = useState("");
   const watch = useRef<{ pause: () => void; resume: () => void } | null>(null);
   const [operation, setOperation] = useState<ChatRequest["action"] | null>(null);
@@ -45,6 +47,17 @@ export function useChat(owner: string, locale: "ko" | "en") {
   const lastChecked = useRef(new Map<string, number>());
   const pending = useRef(new Set<string>());
   useEffect(() => () => { ++generation.current; }, []);
+  useEffect(() => {
+    const lost = () => { paused.current = true; setOffline(true); setConfirmed(""); watch.current?.pause(); };
+    const restored = () => { paused.current = false; setOffline(false); };
+    if (!navigator.onLine) lost();
+    window.addEventListener("offline", lost);
+    window.addEventListener("online", restored);
+    return () => {
+      window.removeEventListener("offline", lost);
+      window.removeEventListener("online", restored);
+    };
+  }, []);
 
   const request = useCallback(async (input: ChatRequest): Promise<ChatResult> => {
     try {
@@ -74,12 +87,12 @@ export function useChat(owner: string, locale: "ko" | "en") {
 
   // The visible room has its own cancellable read. A slow list refresh or an
   // inactive room must never hold up delivery, and writes never await a read.
-  const liveId = room?.id === selected && room.liveVersion === 1 && !room.archived && pollOnly !== selected
+  const liveId = !offline && room?.id === selected && room.liveVersion === 1 && !room.archived && pollOnly !== selected
     ? selected : "";
   useEffect(() => {
     setLiveError("");
     if (!liveId) return;
-    let disposed = false, pendingId = "", failures = 0;
+    let disposed = false, pendingId = "", failures = 0, verify = true;
     let timer: ReturnType<typeof setTimeout>;
     const visible = () => !disposed && !document.hidden && !writing.current && current.current?.id === liveId &&
       current.current.liveVersion === 1 && !current.current.archived;
@@ -93,7 +106,10 @@ export function useChat(owner: string, locale: "ko" | "en") {
       const readId = crypto.randomUUID();
       pendingId = readId;
       const started = performance.now();
-      const result = await request({ action: "get", roomId: liveId, revision, readId, waitMs: CHAT_LIVE_WAIT_MS });
+      // Check the journal cursor immediately on first open and reconnect.
+      // A short cancellable read confirms even an idle room without a 10s wait.
+      const probe = verify;
+      const result = await request({ action: "get", roomId: liveId, revision, readId, waitMs: probe ? 1 : CHAT_LIVE_WAIT_MS });
       if (disposed || pendingId !== readId) return;
       pendingId = "";
       if (!visible()) return;
@@ -101,15 +117,17 @@ export function useChat(owner: string, locale: "ko" | "en") {
       if (!result.ok) {
         if (result.code === "invalid_request") { setPollOnly(liveId); return; }
         if (result.code === "room_not_found") { select(""); return; }
-        setLiveError(result.code);
+        verify = true;
+        setConfirmed(""); setLiveError(result.code);
         schedule(Math.min(60_000, 1500 * 2 ** failures++));
         return;
       }
+      verify = false;
       failures = 0; setLiveError(""); setConfirmed(liveId);
       if (result.room) apply(result.room);
       // Servers which ignore waitMs may immediately echo an unchanged frame.
       // Use the existing adaptive polling path instead of sending a hot loop.
-      if ((!result.room || result.room.revision <= revision) && elapsed < CHAT_LIVE_WAIT_MS / 2) {
+      if (!probe && (!result.room || result.room.revision <= revision) && elapsed < CHAT_LIVE_WAIT_MS / 2) {
         setPollOnly(liveId);
         return;
       }
@@ -127,16 +145,19 @@ export function useChat(owner: string, locale: "ko" | "en") {
       failures = 0;
       schedule(0);
     }
+    function reconnect() {
+      verify = true;
+      setConfirmed("");
+      resume();
+    }
     watch.current = { pause, resume };
-    document.addEventListener("visibilitychange", resume);
-    window.addEventListener("online", resume);
-    window.addEventListener("offline", pause);
+    document.addEventListener("visibilitychange", reconnect);
+    window.addEventListener("online", reconnect);
     schedule(0);
     return () => {
       disposed = true; watch.current = null; pause();
-      document.removeEventListener("visibilitychange", resume);
-      window.removeEventListener("online", resume);
-      window.removeEventListener("offline", pause);
+      document.removeEventListener("visibilitychange", reconnect);
+      window.removeEventListener("online", reconnect);
     };
   }, [liveId, request, apply, select, refresh]);
 
@@ -163,6 +184,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
             return;
           }
         }
+        if (offline) return;
         if (!selected || Date.now() >= nextList) {
           const list = await request({ action: "list" });
           if (stale()) return;
@@ -216,7 +238,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
     const schedule = async () => {
       const before = current.current?.revision;
       await sync();
-      if (disposed) return;
+      if (disposed || offline) return;
       const active = current.current;
       const awaiting = active && !active.archived && (active.waitingFor.length ||
         active.members.some(m => m.status === "invited"));
@@ -242,10 +264,12 @@ export function useChat(owner: string, locale: "ko" | "en") {
     window.addEventListener("online", resume);
     void schedule();
     return () => { disposed = true; wake.current = null; clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); };
-  }, [selected, request, apply, select, refresh, pollOnly]);
+  }, [selected, request, apply, select, refresh, pollOnly, offline]);
 
   const mutate = useCallback(async (input: ChatRequest) => {
-    if (writing.current) return;
+    // An earlier Enter can complete after disconnect, while later turns
+    // are still queued in its original render. Hand those back as drafts.
+    if (writing.current || (paused.current && input.action === "send")) return;
     const stamp = ++generation.current;
     watch.current?.pause();
     writing.current = input.action;
@@ -277,7 +301,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
       }
     }
   }, [request, retry, apply]);
-  return { rooms, room, connected: confirmed === selected && !!selected && !liveError && !readError, unread, select, busy: !!operation, operation, mutate, retry, error, setError, readError: liveError || readError, selected };
+  return { rooms, room, offline, connected: !offline && confirmed === selected && !!selected && !liveError && !readError, unread, select, busy: !!operation, operation, mutate, retry, error, setError, readError: liveError || readError, selected };
 }
 
 export function problem(code: string, ko: boolean) {
@@ -310,6 +334,7 @@ export function problem(code: string, ko: boolean) {
     brief_conflict: ["메모나 참여자가 바뀌었어요. 공유 전에 다시 확인하세요.", "The brief or members changed. Review both before sharing."],
     unavailable: ["지금은 Agents Chat!!에 연결할 수 없어요.", "Agents Chat!! is currently unavailable."],
     network: ["서버 응답이 없어요. 연결을 확인해 주세요.", "No response. Check your connection."],
+    offline: ["오프라인이에요. 연결이 돌아오면 새 답변을 가져와요.", "Offline. New replies will sync when you reconnect."],
   };
   return (errors[code] ?? errors.unavailable)[ko ? 0 : 1];
 }

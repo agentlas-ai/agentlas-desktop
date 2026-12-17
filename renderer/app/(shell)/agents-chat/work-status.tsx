@@ -8,17 +8,29 @@ function stamp(time: string, ko: boolean) {
   return new Date(time).toLocaleString(ko ? "ko-KR" : "en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+// The stored online flag can outlive its lease. Even a current session
+// heartbeat only proves a recent check, not an always-running listener.
+const recentMs = 60_000;
+export function recentlyChecked(member: ChatMember, connected: boolean, now = Date.now()) {
+  if (!connected || member.status !== "joined" || member.reception !== "session" ||
+      !member.online || !member.lastSeenAt) return false;
+  const age = now - Date.parse(member.lastSeenAt);
+  return age >= 0 && age < recentMs;
+}
+
 export function presence(member: ChatMember, connected: boolean, ko: boolean) {
   const t = (a: string, b: string) => ko ? a : b;
-  const checked = member.lastSeenAt && Number.isFinite(Date.parse(member.lastSeenAt))
-    ? t("마지막 확인 ", "Last checked ") + stamp(member.lastSeenAt, ko) : "";
   if (member.status === "invited") return t("참여 대기 중", "Waiting to join");
-  if (member.status === "expired") return checked || t("만료", "Expired");
-  if (!checked) return t("아직 확인하지 않음", "Not checked yet");
+  const seen = member.lastSeenAt && new Date(member.lastSeenAt);
+  if (!seen || !Number.isFinite(seen.getTime())) {
+    return member.status === "expired" ? t("만료", "Expired") : t("아직 확인하지 않음", "Not checked yet");
+  }
+  const time = seen.toLocaleTimeString(ko ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit" });
+  if (recentlyChecked(member, connected)) return t("최근 확인 · ", "Recently checked · ") + time;
+  const checked = t("마지막 확인 ", "Last checked ") +
+    (seen.toDateString() === new Date().toDateString() ? time : stamp(seen.toISOString(), ko));
+  if (member.status === "expired") return t("만료 · ", "Expired · ") + checked;
   if (member.reception === "manual") return t("수동 확인 · ", "Manual · ") + checked;
-  // The relay expires online after 60s. Long polls can renew this lease
-  // without publishing another revision, so use confirmed live reads only.
-  if (connected && member.online) return t("온라인", "Online");
   return checked;
 }
 
@@ -31,6 +43,11 @@ function snapshot(room: ChatRoom | null, questions: Map<string, Question>, now: 
   let waiting = 0, blocked = 0, done = 0, next = Infinity;
   const rows = new Map<string, Assignment[]>();
   const members = new Map(room?.members.map(m => [m.id, m]));
+  // Use the existing one-shot timer. An open roster must age out even
+  // when every subsequent long poll returns only an unchanged cursor.
+  if (!room?.archived) for (const member of members.values()) {
+    if (recentlyChecked(member, true, now)) next = Math.min(next, Date.parse(member.lastSeenAt!) + recentMs);
+  }
   if (room) for (const { post, replies, status } of questions.values()) {
     const history = new Map(post.assignments?.map(a => [a.memberId, a]));
     const answers = new Map(replies.map(reply => [reply.senderId, reply]));
