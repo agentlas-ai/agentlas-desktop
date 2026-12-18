@@ -162,6 +162,7 @@ import {
 import { listModelRoleMembers, pickModelRoleFromPool, setModelRoleMembers } from "../store/model-roles";
 import { getOneFrontView, oneFrontRuntimeSelection, setOneFront } from "../one/front";
 import type { OneFrontView } from "../../shared/one-front";
+import type { CloudSignInPort } from "../../shared/cloud-sign-in";
 import { listRuntimeCommands } from "../runtime/commands";
 import { workRuntimeCommands } from "../runtime/work-runtime-commands";
 import { releaseIdleAgentResidencyForChat } from "../runtime/agent-residency";
@@ -412,6 +413,8 @@ export interface MobileNativeToolApprovalPort {
 export interface AgentlasDesktopMobileBridgeAuthorityOptions {
   /** This bridge runs in the managed cloud computer (never supplied by a request): the owner's own phone's explicit Build request needs no approval window there (it has no screen); see build.start. */
   managedHost?: true;
+  /** The cloud sign-in view (shared/cloud-sign-in.ts). Supplied by the managed cloud computer only; without it every cloudSignIn.* request is answered "unavailable". */
+  cloudSignIn?: CloudSignInPort;
   nativeToolApprovals?: MobileNativeToolApprovalPort;
   domainAccountAdmission?: (deviceId: string) => Promise<{ assertCurrent(): void }>;
   /** Original paired-device account binding, never supplied by a request. */
@@ -2993,6 +2996,18 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           if ((error as { code?: unknown })?.code === "one_profile_version_conflict") return { ok: false, code: "one_profile_version_conflict" };
           throw error;
         }
+      }
+      // Sign in to an assistant site inside the cloud computer's browser (shared/cloud-sign-in.ts). Three conditions, all from this host and none from
+      // the request: this bridge runs in the managed cloud computer, the host supplied the view, and the phone was paired under the account this
+      // computer belongs to. The request and its answer (pictures of a sign-in page, the person's keys) only pass through here: nothing of them is
+      // logged, stored, emitted as an event or handed to any other service.
+      case "cloudSignIn.start": case "cloudSignIn.frame": case "cloudSignIn.input": case "cloudSignIn.stop": {
+        const port = this.options.managedHost === true && !context.devBootstrap ? this.options.cloudSignIn : undefined;
+        if (!port) return { ok: false, code: "cloud_sign_in_unavailable" };
+        let verdict: string;
+        try { verdict = this.options.mailAccountGuard?.(context.deviceId) ?? "unknown"; } catch { verdict = "mismatch"; }
+        if (verdict !== "ok") return { ok: false, code: "not_owner" };
+        return asJsonValue(await port.request(request.method, request.params, context.deviceId), request.method);
       }
       case "one.front.get": {
         guardedParams(request, MOBILE_ONE_FRONT_PARAM_KEYS["one.front.get"]);

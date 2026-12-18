@@ -594,6 +594,8 @@ export interface LiveGoalPlan {
   mutationIdentity?: string;
   /** Durable observed ledger record; bookkeeping may advance without meaningful world change. */
   observationCursor?: string;
+  /** Advisory choice from the most recent accepted completion on this exact plan. */
+  predictedTacticId?: string;
   shape: GoalShapeKind;
   problem_nature: ProblemNature;
   rationale: string;
@@ -675,10 +677,32 @@ export function selectActiveTactics(plan: LiveGoalPlan, input: { nowMs: number; 
   const readiness = projectGoalPlanReadiness(plan, input);
   const byId = new Map(readiness.branches.map(branch => [branch.nodeId, branch]));
   const ordered = [...plan.tactics].filter(tactic => byId.get(tactic.id)?.inspectable).sort((a, b) => a.ord - b.ord);
+  // For independent mission branches only. A model may rank existing work,
+  // never create an instruction, advance a dependency or override a hold.
+  // Without a prediction prefer the branch unblocking more immediate work.
+  const priority = new Map<string, number>();
+  if (plan.shape === "mission_tree") {
+    const done = new Set(plan.tactics.filter(t => t.status === "done" && t.evidence).map(t => t.id));
+    for (const child of ordered) {
+      const branch = byId.get(child.id)!;
+      if (branch.reasonCodes.some(reason => reason !== "dependency_unmet")) continue;
+      const pending = child.depends_on?.filter(id => !done.has(id));
+      if (pending?.length !== 1) continue;
+      const id = pending[0]!;
+      priority.set(id, (priority.get(id) ?? 0) + 1);
+    }
+  }
+  const forecast = (tactic: LiveTactic) => {
+    const branch = byId.get(tactic.id)!;
+    if (plan.shape !== "mission_tree" || tactic.guidance || branch.workClasses.length !== 4 ||
+        (branch.prerequisiteState !== "met" && branch.prerequisiteSource !== "legacy_unknown")) return 0;
+    return tactic.id === plan.predictedTacticId ? ordered.length + 1 : priority.get(tactic.id) ?? 0;
+  };
   // Inspection is not permission for every work class. Prefer executable independent work.
   const rank = (candidates: LiveTactic[]) => [...candidates].sort((a, b) =>
     (byId.get(b.id)?.workClasses.length ?? 0) - (byId.get(a.id)?.workClasses.length ?? 0)
-    || Number(byId.get(b.id)?.prerequisiteState === "met") - Number(byId.get(a.id)?.prerequisiteState === "met") || a.ord - b.ord);
+    || Number(byId.get(b.id)?.prerequisiteState === "met") - Number(byId.get(a.id)?.prerequisiteState === "met")
+    || forecast(b) - forecast(a) || a.ord - b.ord);
   if (plan.shape === "single_tactic") return rank(ordered).slice(0, 1);
   if (plan.shape === "tactic_list") return rank(ordered).slice(0, 1);
   const picks: LiveTactic[] = [];
@@ -799,7 +823,7 @@ export const PLAN_OP_MARKER = "<<agentlas-plan-op>>";
 export const TACTIC_BLOCK_CAUSES = ["tool_missing", "tool_refused", "resource_busy", "effect_uncertain", "self_hold", "unknown", "boundary"] as const;
 export type TacticBlockCause = (typeof TACTIC_BLOCK_CAUSES)[number];
 
-export interface TacticMarker { id: string; status: "done" | "blocked"; evidence: string; cause: TacticBlockCause; boundary: string | null }
+export interface TacticMarker { id: string; nextTacticId?: string; status: "done" | "blocked"; evidence: string; cause: TacticBlockCause; boundary: string | null }
 export type PlanOp =
   | { op: "replace_tactic"; id: string; with: Array<Pick<GoalTactic, "description" | "done_when" | "kind" | "depends_on" | "prerequisites">> }
   | { op: "add_tactic"; strategy_id: string | null; description: string; done_when: string; kind: GoalTactic["kind"]; depends_on?: string[]; prerequisites?: GoalPrerequisite[] }
@@ -880,7 +904,9 @@ export function extractGoalPlanMarkers(text: string): { text: string; tactics: T
       const status = tacticStatusOf(raw.status);
       if (!id || !status) { malformed += 1; continue; }
       const cause = TACTIC_BLOCK_CAUSES.includes(raw.cause as TacticBlockCause) ? raw.cause as TacticBlockCause : "unknown";
-      tactics.push({ id, status, evidence: evidenceOf(raw.evidence), cause, boundary: str(raw.boundary, 40) || null });
+      const next = raw.next_tactic_id;
+      const hint = status === "done" && typeof next === "string" && next && next !== id && idOf(next) === next;
+      tactics.push({ id, status, ...(hint && { nextTacticId: next }), evidence: evidenceOf(raw.evidence), cause, boundary: str(raw.boundary, 40) || null });
     } else {
       const op = planOpOf(raw);
       if (op) ops.push(op); else malformed += 1;

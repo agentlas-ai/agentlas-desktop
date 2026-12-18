@@ -1,9 +1,10 @@
+import { readDiscussion } from "../../shared/chat-discussion";
 import { chatCard, chatUploads } from "../../shared/chat-content";
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { userDataPath } from "../runtime-paths";
-import { chatSummary, readFollowUp, type ChatArtifact, type ChatAssignment, type ChatPost, type ChatProgress, type ChatRoom, type ChatSummary } from "../../shared/agents-chat";
+import { chatSummary, isContactId, readFollowUp, type ChatArtifact, type ChatAssignment, type ChatMember, type ChatPost, type ChatProgress, type ChatRoom, type ChatSummary } from "../../shared/agents-chat";
 
 function singleLine(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length <= max && !!value.trim() &&
@@ -29,6 +30,15 @@ function referenceCodes(value: unknown): string[] | undefined {
 
 function timestamp(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+// Only bounded non-negative integers from the relay reach the renderer.
+export function wakeStats(value: unknown): ChatMember["wake"] {
+  if (!value || typeof value !== "object") return undefined;
+  const { count, missed, lastMs, avgMs } = value as Record<string, unknown>;
+  const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if (!whole(count) || !whole(missed) || !whole(lastMs) || (count === 0 && missed === 0)) return undefined;
+  return { count, missed, lastMs, ...(count > 0 && whole(avgMs) && { avgMs }) };
 }
 
 function progressReports(items: ChatProgress[] | undefined, pending: string[]) {
@@ -224,6 +234,12 @@ function history(db: Database.Database) {
     const lastPost = latest && JSON.parse(latest.content);
     const preview = lastPost?.artifact?.title || lastPost?.a2ui?.title || lastPost?.text.slice(0, 120) || lastPost?.attachments?.[0]?.name || "";
     const { brief } = room;
+    const discussion = room.discussionVersion === 1 && room.discussion === null ? null
+      : room.discussionVersion === 1 ? readDiscussion(room.discussion) : undefined;
+    // The relay may recover the same discussion without retaining any excerpts.
+    // Keep them local to this account, room and discussion, never a new round.
+    if (discussion && !discussion.highlights.length && previous?.discussion?.id === discussion.id)
+      discussion.highlights = previous.discussion.highlights;
     const next: Info = previous && (previous.archived || previous.revision > revision)
       ? { ...previous, preview }
       : { id, title, updatedAt, revision, memberCount, moderatorName, waitingFor, preview,
@@ -235,13 +251,18 @@ function history(db: Database.Database) {
           residentVersion: room.residentVersion === 1 ? 1 : undefined,
           requests: questionStatus(room, previous?.requests),
           liveVersion: room.liveVersion === 1 ? 1 : undefined,
+          goalTreeVersion: discussion !== undefined && room.goalTreeVersion === 1 ? 1 : undefined,
+          discussionVersion: discussion !== undefined ? 1 : undefined,
+          discussion: discussion === undefined ? previous?.discussion : discussion,
           batchVersion: room.batchVersion === 1 ? 1 : undefined,
           mentionVersion: room.mentionVersion === 1 ? 1 : undefined,
           followUpVersion: room.followUpVersion === 1 ? 1 : undefined,
           brief: brief && typeof brief.text === "string" && brief.text.length <= 1200 &&
               Number.isSafeInteger(brief.version) && brief.version >= 0 && Number.isSafeInteger(brief.audience) && brief.audience >= 0
             ? { text: brief.text, version: brief.version, audience: brief.audience, roster: brief.roster } : undefined,
-          members: members.map(({ id, name, status, provider, mode, lastSeenAt, state, online, expiresAt, reception }) => ({
+          members: members.map(({ id, name, status, provider, mode, lastSeenAt, state, online, expiresAt, reception, wake, connectionId }) => ({
+            wake: wakeStats(wake),
+            connectionId: isContactId(connectionId) ? connectionId : undefined,
             reception: reception === "manual" || reception === "session" ? reception : undefined,
             expiresAt: status === "invited" && typeof expiresAt === "string" && Number.isFinite(Date.parse(expiresAt)) ? expiresAt : undefined,
             id, name, status, provider, mode, lastSeenAt, state, online: typeof online === "boolean" ? online : undefined,

@@ -13,6 +13,7 @@ import { goalPlanOf } from "@/components/goal/GoalPlanSummary";
 import { useWorkStartHandoff, useWorkStartRecovery, type WorkStartRecoveryTarget } from "@/lib/work-start-intent";
 import { browserAnnotationDraftText } from "@shared/browser-annotation";
 import { chatBelongsToOne } from "@shared/chat-surface";
+import { GOAL_TURN_PREDICTION_NOTICE_CODE } from "@shared/turn-prediction";
 import { parseWebSources } from "@shared/web-search/web-sources";
 import { selectionForRuntime } from "@shared/runtime-selection";
 import { chipRuntimeFor, observedRunDiffersFromRequest, type ObservedComposerRun } from "@/lib/one-runtime-chip";
@@ -3807,7 +3808,11 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
       } else if (ev.kind === "notice" && ev.notice) {
         // ★호스트 고지는 답변 본문에 섞지 않는다. 자기 행으로 붙는다.
         // Owner text layer: plumbing notices (runtime selection, diagnostics) are not rows.
-        const notice = { ...ev.notice, message: ownerStatus(ev.notice.message, locale, ev.agentName) };
+        const { draft, ...shown } = ev.notice;
+        const notice = { ...shown, message: ownerStatus(ev.notice.message, locale, ev.agentName) };
+        // The prediction composer's offered next turn: an editable draft in this chat's composer (ChatInput fills it only while the box
+        // is empty, so it never replaces what the owner is typing). The host never sends it.
+        if (notice.code === GOAL_TURN_PREDICTION_NOTICE_CODE && typeof draft === "string" && draft.trim() && isCurrentChat()) setComposerPrefill(draft);
         if (notice.code === "runtime-fallback" && ev.runtimeSelection) {
           // A fallback is scoped to the running invocation. Work may attach to
           // or replay a One-origin run, but that event must not replace the

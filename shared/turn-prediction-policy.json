@@ -1,0 +1,88 @@
+{
+  "schema": "agentlas.turn-prediction-policy.v1",
+  "source": "Data of the prediction composer (turn_prediction.rs). Every turn the host predicts the next turn and runs it, so long work goes on by itself on desktop, phone and server. Numbers and words live here, never in code.",
+  "default_locale": "en",
+  "no_progress": {
+    "max_streak": 2,
+    "source": "Two auto turns in a row that left the same progress fingerprint stop the auto run (a stopped goal woke 28 times and said only that it was stopped)."
+  },
+  "auto_turns": {
+    "max": 40,
+    "source": "Default auto turns one goal may take before the person decides to go on (a usage cap per goal is set before starting). A host may pass a smaller or larger cap per goal (budget.auto_turns_max)."
+  },
+  "retry": {
+    "ladder_ms": [30000, 120000, 600000, 1800000, 3600000],
+    "source": "On an error, retry up to 5 times. The n-th failed turn in a row waits ladder_ms[n-1]; after the last step the auto run stops and the draft is offered."
+  },
+  "open_listed": {
+    "max": 5,
+    "source": "At most this many open steps are named in the progress line; the rest are counted."
+  },
+  "suggested": {
+    "max_utf16": 160,
+    "source": "An agent-proposed next question crosses into the composer only when it is short and single-line, with no mention, address or control character (the earlier Agents Chat rule)."
+  },
+  "fingerprint": {
+    "hex_chars": 16,
+    "source": "sha256 of the canonical progress items (id, state, cursor), first hex chars. Attempt counts are not part of it: a retry on the same screen is no progress."
+  },
+  "modules": [
+    {"id": "prediction.rule", "stability": "fixed-policy", "changeTriggers": ["release", "locale"], "order": 0},
+    {"id": "prediction.goal", "stability": "task-context", "changeTriggers": ["goal-revision"], "order": 0},
+    {"id": "prediction.progress", "stability": "turn-context", "changeTriggers": ["checkpoint"], "order": 0},
+    {"id": "prediction.step", "stability": "turn-context", "changeTriggers": ["checkpoint"], "order": 1},
+    {"id": "prediction.reason", "stability": "turn-context", "changeTriggers": ["checkpoint"], "order": 2}
+  ],
+  "templates": {
+    "ko": {
+      "rule": "규칙: 아래 다음 단계 하나만 진행해. 끝나면 결과물과 근거(화면·파일·기록)를 보여 주고, 못 하면 막힌 원인을 한 줄로 말해.",
+      "goal": "목표: {goal}",
+      "done_when": "끝 기준: {done_when}",
+      "progress": "진행: {closed}/{total} 단계 확인됨",
+      "open": "남은 단계: {open}",
+      "open_more": "외 {more}개",
+      "step": "다음 단계: {label} ({phase}, {attempt}번째 시도)",
+      "phase": {"work": "실행", "verify": "직전 결과부터 읽고, 사람만 할 수 있는 일이 보이면 그 사람에게 요청", "observe": "보낸 요청의 결과 확인"},
+      "reason": {
+        "final_report": "모든 단계가 근거로 확인됐어. 최종 결과물과 근거를 정리해서 보여 줘.",
+        "no_progress": "직전 {streak}턴 동안 상태가 그대로야. 같은 방법을 되풀이하지 말고 막힌 원인부터 찾아 줘.",
+        "retries_spent": "직전 {retries}턴이 오류로 끝났어. 원인을 확인하고 이어 가 줘.",
+        "nothing_open": "지금 바로 실행할 수 있는 단계가 없어. 계획을 다시 점검해 줘."
+      },
+      "notice": {
+        "no_progress": "같은 상태가 {streak}턴 이어져 자동 진행을 멈췄어요.",
+        "budget_spent": "이 목표의 자동 진행 {auto_turns}턴을 다 썼어요.",
+        "retries_spent": "오류가 {retries}번 이어져 자동 진행을 멈췄어요.",
+        "person_needed": "이 단계는 직접 해 주셔야 이어 갈 수 있어요.",
+        "owner_hold": "보류 중이라 자동 진행을 멈췄어요.",
+        "last_turn_failed": "오류가 나서 잠시 뒤 다시 시도해요."
+      },
+      "plain_default": "다음 단계를 정리해 줘"
+    },
+    "en": {
+      "rule": "rule: do only the next step below. When it is done, show the result and its evidence (screen, file, record); if it cannot be done, say the cause in one line.",
+      "goal": "goal: {goal}",
+      "done_when": "done when: {done_when}",
+      "progress": "progress: {closed}/{total} steps verified",
+      "open": "open steps: {open}",
+      "open_more": "and {more} more",
+      "step": "next step: {label} ({phase}, attempt {attempt})",
+      "phase": {"work": "do", "verify": "read the last result first; if it shows something only the person can do, ask them", "observe": "check the result of the sent request"},
+      "reason": {
+        "final_report": "Every step is verified with evidence. Put together the final result and its evidence.",
+        "no_progress": "Nothing changed in the last {streak} turns. Do not repeat the same method; find the cause first.",
+        "retries_spent": "The last {retries} turns ended in errors. Check the cause and go on.",
+        "nothing_open": "No step can run right now. Check the plan again."
+      },
+      "notice": {
+        "no_progress": "Auto run stopped: nothing changed for {streak} turns.",
+        "budget_spent": "This goal used its {auto_turns} auto turns.",
+        "retries_spent": "Auto run stopped after {retries} errors in a row.",
+        "person_needed": "This step needs you before the work can go on.",
+        "owner_hold": "Auto run is paused while the goal is on hold.",
+        "last_turn_failed": "An error occurred; trying again shortly."
+      },
+      "plain_default": "Outline the next steps"
+    }
+  }
+}

@@ -58,6 +58,8 @@ export interface MobileBridgeRuntimeOptions {
     goalControl: false;
     /** This process is the paid cloud computer (managed-one host): its only paired phones are its owner's own, and it has no screen for an approval window (authority.ts build.start). */
     managedHost?: true;
+    /** The cloud sign-in view the managed host supplies (shared/cloud-sign-in.ts CloudSignInPort). Read only together with `managedHost`. */
+    cloudSignIn?: import("../../shared/cloud-sign-in").CloudSignInPort;
     /** The paid cloud computer reads and answers its hand-off rows with its managed bearer (managed-one/places.ts); absent = the host has no place of its own. */
     places?: Readonly<{ origin(): string; userId(): string | null; request: PlacesLinkDeps["request"] }>;
   }>;
@@ -381,6 +383,7 @@ async function startBridgeInternal(
     goalControl: options.hostAuthority?.goalControl === false ? undefined : desktopGoalControlServices(),
     ...(options.hostAuthority?.managedHost === true ? {
       managedHost: true as const,
+      ...(options.hostAuthority.cloudSignIn ? { cloudSignIn: options.hostAuthority.cloudSignIn } : {}),
       // the cloud computer's Build workspaces are made under its own data dir, never in a Documents folder it does not have
       buildActions: createDesktopMobileBridgeBuildActions({ workspaceParent: () => path.join(options.userDataPath, "mobile-builds") }),
     } : {}),

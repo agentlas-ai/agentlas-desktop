@@ -41,6 +41,10 @@ ENV PATH="/usr/local/bin:/usr/bin:/bin"
 # Chromium sits at one fixed path while it is installed and while the app looks for it
 # (electron/browser/runtime.ts resolves Playwright's Chromium through this variable).
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# The first browser start after this computer comes up is slow: on a real MicroVM (image 4.0) it missed the launcher's
+# 20 s three times in a row, then opened with nothing else changed (user namespaces were fine: the sandbox was not the cause).
+# The launcher waits this long here instead (electron/mcp-tools/browser-cdp-launcher.ts browserCdpLaunchWaitMs; 20 s everywhere else).
+ENV AGENTLAS_CDP_LAUNCH_WAIT_MS=120000
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates python3 python3-pip libsecret-1-0 fonts-noto-cjk \
     && pip3 install --no-cache-dir --break-system-packages pandas openpyxl python-docx python-pptx matplotlib pillow reportlab \

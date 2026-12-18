@@ -73,6 +73,24 @@ export function decideTurnOutcome(facts: TurnOutcomeFacts): TurnOutcomeDecision 
 }
 
 /**
+ * The codes of a turn the AI itself did not finish (no completion receipt, silence past its bound, an answer the host could not read). By the time the
+ * line is written the host has already continued that turn in its session and sent the message once more (unsettled-continuation.ts,
+ * supervisor-service.ts resendUnconfirmedReply), so the same AI failed it at least twice.
+ */
+export const AI_DID_NOT_FINISH_CODES: ReadonlySet<string> = new Set(["runtime_turn_unsettled", "runtime_silent_timeout", "runtime_protocol_unrecognized"]);
+
+/**
+ * The buttons of the line. A code with its own remedy keeps it. A failed turn the AI did not finish has none in any table, so the person's only move
+ * was to send the same message to the same AI again: one user did that five times in six hours (2.0.41, every reply
+ * runtime_turn_unsettled). It gets "try another AI" (the conversation's model picker; the person chooses, nothing is sent by itself). Pure.
+ */
+export function turnOutcomeActions(decision: TurnOutcomeDecision, cause: ExternalFailureCause | null): ReturnType<typeof remedyActionsOf> {
+  const actions = remedyActionsOf(decision.code, cause);
+  if (!actions.length && decision.cause === "failed" && decision.code && AI_DID_NOT_FINISH_CODES.has(decision.code)) actions.push("resend_other_ai");
+  return actions;
+}
+
+/**
  * Writes the run's one `turn-outcome` receipt (idempotent: the id derives from the run, so a second call for the same run is the same row). Returns null when
  * the run needs no line. Call it in the same step that writes the run's end state.
  */
@@ -81,7 +99,7 @@ export function writeTurnOutcome(facts: TurnOutcomeFacts): RecordReceiptResult |
   if (!decision) return null;
   const counts = receiptCountsOfRun(facts.chatId, facts.runId);
   const cause = decision.code ? (externalFailureEntry(decision.code)?.cause ?? null) : null;
-  const actions = remedyActionsOf(decision.code, cause);
+  const actions = turnOutcomeActions(decision, cause);
   return recordReceipt({
     kind: "turn-outcome", outcome: decision.cause === "stopped" ? "cancelled" : decision.cause === "not_started" ? "refused" : "failed",
     ref: { runId: facts.runId }, chatId: facts.chatId, runId: facts.runId, effectId: `${facts.runId}|turn-outcome`,

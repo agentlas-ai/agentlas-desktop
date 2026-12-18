@@ -17,6 +17,45 @@ import { redactOperationalSecrets } from "../invocation/event-secret-redaction";
 import { DEFECT_REPORT_CATEGORIES, type DefectReportCategory, type DefectReportDraftInput, type DefectReportPayload,
   type DefectReportPreview, type DefectReportRow } from "../../shared/defect-report";
 
+/** A closed machine word (a runtime kind, a typed code, a state): anything else is left out of a report, never cut or rewritten. */
+const DIAGNOSIS_WORD = /^[a-z0-9][a-z0-9_.:\/@+-]{0,79}$/i;
+const word = (value: unknown): string | null => typeof value === "string" && DIAGNOSIS_WORD.test(value) ? value : null;
+type RunEventRow = { kind: string; payload_json: string };
+
+/**
+ * The closed facts of one run a defect report carries beside its failure code (at most 6 lines): the runtime that ran it, the typed provider cause
+ * behind the terminal code, the error class, the last model-program state, the host notices it raised, and how many tools ran. Each value is a
+ * closed word (DIAGNOSIS_WORD) read from the run's own ledger; free text (messages, tool arguments, results) is never read. Never throws.
+ */
+export function runDiagnosisSteps(db: Pick<Database.Database, "prepare">, runId: string): string[] {
+  try {
+    const rows = db.prepare("SELECT kind, payload_json FROM run_events WHERE run_id = ? ORDER BY seq LIMIT 4000").all(runId) as RunEventRow[];
+    const parsed = rows.map((row) => { try { return { kind: row.kind, p: JSON.parse(row.payload_json) as Record<string, unknown> }; } catch { return { kind: row.kind, p: {} }; } });
+    const out: string[] = [];
+    const runtime = parsed.find((row) => word(row.p.runtimeKind))?.p;
+    if (runtime) {
+      const parts = [word(runtime.runtimeKind), word(runtime.runtimeBackend), word(runtime.runtimeSource), word(runtime.runtimeModel)].filter(Boolean);
+      out.push(`runtime: ${parts.join(" ")}`);
+    }
+    const terminal = [...parsed].reverse().find((row) => row.kind === "invoke_failed" || row.kind === "invoke_threw" || row.kind === "invoke_interrupted" || row.kind === "mcp_error")?.p;
+    if (terminal) {
+      const cause = [["kind", terminal.runtimeFailureKind], ["source", terminal.runtimeFailureSource], ["code", terminal.runtimeFailureProviderCode]]
+        .map(([key, value]) => (word(value) ? `${key}=${value}` : null)).filter(Boolean);
+      out.push(`provider cause: ${cause.length ? cause.join(" ") : "none"}`);
+      const causeClass = word(terminal.causeClass);
+      if (causeClass) out.push(`cause class: ${causeClass}`);
+    }
+    const proc = [...parsed].reverse().find((row) => word(row.p.agentProcessState))?.p;
+    if (proc) out.push(`process: ${[word(proc.agentProcessState), word(proc.agentProcessReason), word(proc.agentProcessRuntime)].filter(Boolean).join(" ")}`);
+    const notices = [...new Set(parsed.map((row) => word(row.p.noticeCode)).filter((code): code is string => code !== null))].slice(0, 8);
+    if (notices.length) out.push(`notices: ${notices.join(",")}`);
+    const tools = parsed.filter((row) => row.p.toolCompleted === true).length;
+    const toolErrors = parsed.filter((row) => row.p.toolIsError === true).length;
+    out.push(`events: ${rows.length}, tools completed: ${tools}, tool errors: ${toolErrors}`);
+    return out.slice(0, 6);
+  } catch { return []; }
+}
+
 export const DEFECT_REPORT_LIMITS = {
   signedIn: { summary: 4_000, log: 32 * 1024 },
   anonymous: { summary: 1_500, log: 4 * 1024 },
@@ -169,6 +208,9 @@ export class DefectReports {
       const failed = this.deps.db.prepare("SELECT json_extract(payload_json, '$.errorCode') AS code FROM run_events WHERE run_id = ? AND kind = 'invoke_failed' ORDER BY rowid DESC LIMIT 1")
         .get(input.runId) as { code?: unknown } | undefined;
       if (typeof failed?.code === "string" && /^[a-z][a-z0-9_.:-]{0,79}$/i.test(failed.code)) steps.push(`run failure code: ${failed.code}`);
+      // The bare code alone still could not tell five Windows reports apart (2.0.41: all runtime_turn_unsettled, no cause). The run's
+      // own closed facts go along too: which runtime ran it, the typed provider cause, the process end, the host's notices. Words only, no text.
+      for (const line of runDiagnosisSteps(this.deps.db, input.runId)) if (steps.length < DEFECT_REPORT_LIMITS.steps) steps.push(line);
     }
     if (steps.length) payload.steps = steps;
     const nowMs = this.deps.now();

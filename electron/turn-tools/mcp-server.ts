@@ -152,6 +152,7 @@ export const AGENTLAS_TURN_TOOLS = ([
       properties: {
         id: idString,
         status: { type: "string", enum: ["done", "blocked"] },
+        next_tactic_id: { type: "string", maxLength: 40, pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,39}$" },
         evidence: { type: "string", maxLength: 2000 },
         cause: { type: "string", enum: [...TACTIC_BLOCK_CAUSE_VALUES] },
         boundary: { type: "string", enum: [...TACTIC_BOUNDARY_VALUES] },

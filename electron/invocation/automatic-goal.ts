@@ -69,12 +69,14 @@ export type AutomaticGoalPreparation =
     };
 
 /**
- * Agentlas 2.0 whether a conversation can hold a Goal at all, so the intake judgment (a model call whose answer would have no reader
- * otherwise) is worth asking. A session with no project cannot (the composer's Goal row is off there and says why); the personal agent's own
- * conversation keeps the intake (its recurring briefs become Goals there), and a chat that already holds a Goal is handled before this question.
+ * Whether an owner conversation's message goes to the automatic Goal intake. Every root conversation does: a project chat, the personal
+ * agent's chat, and a session with no project (it works in its own folder, agent-cwd/<chat id>, which is the Goal's working folder too).
+ * Earlier, no-project sessions were kept out, so a multi-step request typed into a plain new chat never became a Goal and its
+ * turn ends never reached the prediction composer (long-run/turn-prediction.ts): the long task stopped after one turn.
+ * Team rooms (division), app/agent-app turns, plan mode and host turns are excluded by the caller.
  */
-export function chatCanHoldAutomaticGoal(chat: { projectId?: string | null; goalId?: string | null; agentId?: string | null }, personalAgentId: string): boolean {
-  return Boolean(chat.projectId) || Boolean(chat.goalId) || chat.agentId === personalAgentId;
+export function chatCanHoldAutomaticGoal(chat: { kind?: string | null; projectId?: string | null; goalId?: string | null; agentId?: string | null }): boolean {
+  return chat.kind !== "division";
 }
 
 /** The decision prepareInvocationAutomaticGoal turns into a Goal: an execute-now request that is not a one-reply turn. */

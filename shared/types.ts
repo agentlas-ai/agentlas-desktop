@@ -5343,6 +5343,11 @@ export interface McpInvocationEvent {
      * (컨텍스트 압축이 첫 소비자). 없으면 보통 고지 행.
      */
     display?: "row" | "divider";
+    /**
+     * code `goal-turn-prediction` with decision `offer` only: the prediction composer's next turn, put in this chat's composer as an
+     * editable draft (never sent by the host). Desktop only: the phone projection reads message / level / code / i18n and ignores it.
+     */
+    draft?: string;
   };
   /** Agent OS surface manifest, emitted when an agent produces a safe interactive surface. */
   surfaceId?: string;

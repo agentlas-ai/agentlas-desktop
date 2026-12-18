@@ -1,9 +1,11 @@
+import { validDiscussionRequest } from "../shared/chat-discussion";
 import { chatUploads } from "../shared/chat-content";
+import { connectInviteFields, guideFirst, isContactId, validConnection, validDiagnosis, validRepair, type ChatContact } from "../shared/agents-chat";
 import { CHAT_LIVE_WAIT_MS, batchIssue, canCheckStatus, statusReference, statusRequestId, chatSummary, chatScope, isRosterStamp, readFollowUp, type AgentsChatBridge, type ChatInvite, type ChatRequest, type ChatResult } from "../shared/agents-chat";
 import { fetchWithHubSession, getAuthSession, getSessionCookieHeader, webBaseUrl } from "./auth";
-import { chatHistory } from "./store/agents-chat";
+import { chatHistory, wakeStats } from "./store/agents-chat";
 
-const actions = new Set(["local", "file", "artifact", "cancel_read", "list", "get", "create", "invite", "revoke", "send", "send_batch", "brief", "stop", "end", "close"]);
+const actions = new Set(["local", "file", "artifact", "cancel_read", "list", "get", "create", "contacts", "connect_invite", "disconnect", "repair", "summon", "invite", "revoke", "send", "send_batch", "discussion", "brief", "stop", "end", "close"]);
 type Live = Exclude<ChatRequest, { action: "local" | "file" | "artifact" | "cancel_read" }>;
 // Per-read IDs stay local. Different windows can watch the same account and room.
 const reads = new Map<string, AbortController>();
@@ -25,17 +27,46 @@ function validSetupInvite(ticket: ChatInvite & { code?: unknown }, locale: "ko" 
   return format.exec(lines[0])?.[1] === ticket.code;
 }
 
+// Only fields the friends list shows. Nothing here is a credential.
+function readContacts(value: unknown): ChatContact[] | undefined {
+  if (!Array.isArray(value) || value.length > 60) return;
+  const out: ChatContact[] = [];
+  for (const c of value as Record<string, unknown>[]) {
+    if (!c || !isContactId(c.id) || typeof c.name !== "string" || typeof c.provider !== "string" ||
+        (c.status !== "connected" && c.status !== "pending") || !Array.isArray(c.rooms)) return;
+    out.push({
+      id: c.id, name: c.name.slice(0, 80), provider: c.provider.slice(0, 40), status: c.status,
+      lastSeenAt: typeof c.lastSeenAt === "string" && Number.isFinite(Date.parse(c.lastSeenAt)) ? c.lastSeenAt : null,
+      ...(c.overdue === true && { overdue: true as const }),
+      rooms: (c.rooms as Record<string, unknown>[]).filter(r => typeof r?.id === "string" && typeof r.title === "string")
+        .slice(0, 40).map(r => ({ id: r.id as string, title: r.title as string })),
+      wake: wakeStats(c.wake),
+    });
+  }
+  return out;
+}
+
 // Explicit wire projection: no persisted history, local metadata or invite
 // credentials can hitch a ride on a refresh or a new room.
-function payload(input: Live) {
+function payload(input: Live, guide = false) {
   switch (input.action) {
     case "list": return {};
-    case "create": return { title: input.title, moderatorName: input.moderatorName };
+    case "create": return { title: input.title, moderatorName: input.moderatorName, ...(input.connectionIds?.length && { connectionIds: input.connectionIds }) };
+    case "contacts": return {};
+    case "connect_invite": return connectInviteFields(guide);
+    case "disconnect": case "repair": return { connectionId: input.connectionId };
+    case "summon": return { roomId: input.roomId, connectionId: input.connectionId };
     case "get": return { roomId: input.roomId, revision: input.revision, waitMs: input.waitMs };
     case "send_batch": return { roomId: input.roomId, questions: input.questions, clientId: input.clientId };
     case "send": return {
       roomId: input.roomId, text: input.text, clientId: input.clientId, priority: input.priority,
       followUp: readFollowUp(input.followUp), attachments: input.attachments, expectedMentionIds: input.expectedMentionIds,
+    };
+    case "discussion": return {
+      roomId: input.roomId, clientId: input.clientId, expectedVersion: input.expectedVersion, decision: input.decision,
+      ...("goal" in input && input.goal !== undefined && { goal: input.goal }),
+      ...("turnLimit" in input && input.turnLimit !== undefined && { turnLimit: input.turnLimit }),
+      ...(input.decision === "start" && input.attachments && { attachments: input.attachments }),
     };
     case "brief": return {
       roomId: input.roomId, text: input.text, expectedVersion: input.expectedVersion,
@@ -73,14 +104,14 @@ async function readSnapshot(response: Response): Promise<(ChatResult & { relayVe
   } finally { reader.releaseLock(); }
 }
 
-async function relay(cookie: string, input: Live & { locale: "ko" | "en" }, cancel?: AbortSignal) {
+async function relay(cookie: string, input: Live & { locale: "ko" | "en" }, cancel?: AbortSignal, guide = false) {
   const origin = webBaseUrl();
-  const timeout = input.action === "get" || (input.action === "send" && input.attachments)
+  const timeout = input.action === "get" || ("attachments" in input && input.attachments)
     ? 120_000 + (cancel ? CHAT_LIVE_WAIT_MS : 0) : input.action === "send" ? 45_000 : 12_000;
   return fetchWithHubSession(cookie, origin + "/api/agents-chat/live", {
     method: "POST", redirect: "error", cache: "no-store",
     headers: { Accept: "application/json", "Content-Type": "application/json", Origin: origin },
-    body: JSON.stringify({ action: input.action === "end" ? "close" : input.action, locale: input.locale, relayVersion: 2, ...payload(input) }),
+    body: JSON.stringify({ action: input.action === "end" ? "close" : input.action, locale: input.locale, relayVersion: 2, ...payload(input, guide) }),
   }, timeout, cancel);
 }
 
@@ -155,6 +186,12 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
     } catch { /* retried at next list */ }
     return removed;
   }
+  if ((input.action === "disconnect" || input.action === "summon" || input.action === "repair") && !isContactId(input.connectionId))
+    return { ok: false, code: "invalid_request" };
+  if (input.action === "summon" && typeof input.roomId !== "string") return { ok: false, code: "invalid_request" };
+  if (input.action === "create" && input.connectionIds !== undefined && (!Array.isArray(input.connectionIds) ||
+      input.connectionIds.length > 12 || new Set(input.connectionIds).size !== input.connectionIds.length ||
+      !input.connectionIds.every(isContactId))) return { ok: false, code: "invalid_request" };
   if (input.action === "invite") {
     if (typeof input.roomId !== "string" || input.multiUse !== true) return { ok: false, code: "invalid_request" };
     const check = local(db => {
@@ -176,13 +213,29 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
     });
     if (!check.ok) return check;
   }
-  if (input.action === "send" && input.attachments !== undefined) {
+  if ((input.action === "send" || (input.action === "discussion" && input.decision === "start")) && input.attachments !== undefined) {
     const files = chatUploads(input.attachments);
-    if (!files || typeof input.text !== "string") return { ok: false, code: "invalid_attachment" };
+    if (!files || (input.action === "send" && typeof input.text !== "string")) return { ok: false, code: "invalid_attachment" };
     const info = local(db => db.committed(input.roomId)?.attachmentsVersion === 1
       ? { ok: true } : { ok: false, code: "attachments_unavailable" });
     if (!info.ok) return info;
     input.attachments = files;
+  }
+  if (input.action === "discussion") {
+    if (!validDiscussionRequest(input)) return { ok: false, code: "invalid_request" };
+    const check = local(db => {
+      const info = db.committed(input.roomId);
+      if (!info || info.archived || info.discussionVersion !== 1) return { ok: false, code: "discussion_unavailable" };
+      if (input.decision === "start" && input.attachments && info.goalTreeVersion !== 1)
+        return { ok: false, code: "attachments_unavailable" };
+      const current = info.discussion;
+      const running = current?.status === "running", paused = current?.status === "paused";
+      const allowed = input.decision === "start" ? !running && !paused : input.decision === "continue" ? paused
+        : input.decision === "pause" ? running : running || paused;
+      return allowed && (current?.version ?? 0) === input.expectedVersion
+        ? { ok: true } : { ok: false, code: "conflict" };
+    });
+    if (!check.ok) return check;
   }
   if (input.action === "send_batch") {
     if (batchIssue(input.questions) || typeof input.clientId !== "string" || !input.clientId.trim() || input.clientId.length > 128 ||
@@ -234,11 +287,14 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
     const cookie = getSessionCookieHeader();
     if (!cookie) return { ok: false, code: "sign_in_required" };
     if (watch) reads.set(watch.key, watch.controller);
-    const response = await relay(cookie, input, watch?.controller.signal);
+    const send = async (guide: boolean) => {
+      const response = await relay(cookie, input, watch?.controller.signal, guide);
+      return { response, value: [401, 413, 429].includes(response.status) ? null : await readSnapshot(response) };
+    };
+    const { response, value } = input.action === "connect_invite" ? await guideFirst(send) : await send(false);
     if (response.status === 401) return { ok: false, code: "sign_in_required" };
     if (response.status === 413) return { ok: false, code: "invalid_attachment" };
     if (response.status === 429) return { ok: false, code: "rate_limited" };
-    const value = await readSnapshot(response);
     // If cancellation raced with body decoding, discard the frame before
     // touching the journal or marking a closed room as archived.
     if (watch?.controller.signal.aborted) return { ok: false, code: "cancelled" };
@@ -265,7 +321,19 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
       return { ok: false, code: value.code };
     }
     if (response.ok && value?.ok === true && value.relayVersion === 2) {
-      if (input.action === "list") {
+      if (input.action === "contacts" || input.action === "connect_invite" || input.action === "disconnect" || input.action === "repair") {
+        const contacts = readContacts((value as { contacts?: unknown }).contacts);
+        if (!contacts) return { ok: false, code: "unavailable" };
+        if (input.action === "repair") {
+          const message = (value as { message?: unknown }).message;
+          const repair = validRepair(message);
+          const diagnosis = validDiagnosis((value as { diagnosis?: unknown }).diagnosis);
+          return message !== undefined && !repair ? { ok: false, code: "unavailable" } : { ok: true, contacts, ...(repair && { repair }), ...(diagnosis && { diagnosis }) };
+        }
+        if (input.action !== "connect_invite") return { ok: true, contacts };
+        const connection = validConnection(value.invitation);
+        return connection ? { ok: true, contacts, connection } : { ok: false, code: "invite_unavailable" };
+      } else if (input.action === "list") {
         if (Array.isArray(value.rooms)) return local(db => {
           const rooms = db.list(value.rooms);
           const visible = new Set(rooms.map(room => room.id));
@@ -284,7 +352,13 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
           const background = input.action === "get" && input.summaryOnly;
           const room = db.merge(value.room!, background);
           if (!room) return { ok: false, code: "room_not_found" };
+          if (input.action === "discussion" && (room.archived || room.discussionVersion !== 1 || !room.discussion))
+            return { ok: false, code: "discussion_unavailable" };
           if (background) return { ok: true, summary: chatSummary(room) };
+          // Bind the transient suggestion to this exact snapshot after persistence.
+          if (room.revision === value.room!.revision && !room.archived &&
+              room.messages.at(-1)?.id === value.room!.messages.at(-1)?.id)
+            room.nextQuestion = value.room!.nextQuestion;
           if (input.action !== "invite") return { ok: true, room };
           const ticket = value.invitation;
           if (!ticket || room.residentVersion !== 1 || !validSetupInvite(ticket, input.locale) ||

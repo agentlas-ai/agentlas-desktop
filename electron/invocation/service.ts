@@ -120,7 +120,10 @@ import {
   longRunOwnerHold, goalOwnerAnswerHold, holdGoalForOwnerAnswer, scheduleBlockedGoalRetry, pendingBlockedGoalRetry, consecutiveGoalTurnFollowUps, goalTurnFollowUpPlan } from "../store/long-runs";
 import { closeGoal } from "../store/goal-close";
 import { armChatGoalContract, defineChatGoalContract, getChatGoalRevision, getLegacyGoalLifecycleSnapshot, migrateLegacyGoalLifecycle } from "../store/chat-goals";
-import { automaticGoalReplayBlockerCode, chatCanHoldAutomaticGoal, prepareInvocationAutomaticGoal } from "./automatic-goal";
+import { automaticGoalReplayBlockerCode, chatCanHoldAutomaticGoal, prepareInvocationAutomaticGoal, unansweredOwnerMessage } from "./automatic-goal";
+import { composeGoalFollowUp, predictGoalTurnEnd } from "../long-run/turn-prediction";
+import { currentTurnEffectOutcomeTokens } from "../long-run/goal-progress";
+import { GOAL_TURN_PREDICTION_NOTICE_CODE } from "../../shared/turn-prediction";
 import { classifyAndHandGoalIntakeToMain } from "./goal-intake-forward";
 import { followDaemonTurnGoalOfChat, goalAdmittedForServiceRun } from "../long-run/daemon-turn-goal";
 import { holdFiniteGoalForPendingAmendment, reviewOwnerGoalMessage } from "../long-run/goal-owner-amendment";
@@ -501,6 +504,8 @@ interface RunRecord {
   settlementPublished: boolean;
   longRunProjection?: DesktopLongRunInvocationProjection;
   automaticGoalId?: string;
+  /** Why the host started this turn (goal-continuation: a host follow-up, whose composer counters carry on). */
+  hostNoticePurpose?: ChatHostNotice["purpose"];
   /** Canonical Main admission captured before dispatch; retained for Stop even
    * if the durable store becomes unreadable or mutable Goal fields change. */
   goalStopOwner?: NativeGoalStopOwner;
@@ -4067,6 +4072,7 @@ export class InvocationService {
       goal: invocationRequest.userPrompt.slice(0, 4_000),
       pendingQuestion: false,
       hasTransientAttachments,
+      ...(hostNoticePurpose ? { hostNoticePurpose } : {}),
       ...(questionContinuation
         ? {
             questionContinuationSourceMessageId: questionContinuation.sourceMessageId,
@@ -6119,9 +6125,21 @@ export class InvocationService {
         }
         // Only ordinary local, user-authored root-chat work enters automatic
         // Goal. Remote/automation authority keeps its own adapters.
+        // The personal agent's reply turn is system-origin by design yet answers the owner's own sealed message (one/supervisor-service.ts marks it
+        // with the owner-spoke marker and no host notice): that message is the owner's request and goes to the intake with its stored text. Until
+        // recently the system origin kept every One chat message out, so a multi-step request to One never became a Goal.
+        const oneReplyAnswersOwner = runReq.promptOrigin === "system" && !hostNoticePurpose
+          && ownerSpokeOfTurn(runReq, { hostRecovery: hostRecoveryOf(runReq) !== null, hostNoticePurpose });
         if (projectionGoalId || ownerCardStoppedGoalId || runReq.agentAppMode || runWorkspaceBinding || executionContext ||
             // The host's own recovery turn answers a message whose intake the failed attempt already ran: no second Goal judgment or admission.
-            runReq.promptOrigin === "system" || runReq.planMode || chat.kind === "division" || controller.signal.aborted || hostRecoveryOf(runReq) !== null) return;
+            (runReq.promptOrigin === "system" && !oneReplyAnswersOwner) || runReq.planMode || chat.kind === "division" || controller.signal.aborted
+            || hostRecoveryOf(runReq) !== null) return;
+        // The owner's words as stored (the reply turn's prompt may carry host turn context after them); prepareInvocationAutomaticGoal checks them
+        // against the same row.
+        const intakeText = oneReplyAnswersOwner
+          ? (getDb().prepare("SELECT text FROM chat_messages WHERE id = ? AND chat_id = ? AND role = 'user'").get(sourceMessageId, chat.id) as { text: string } | undefined)?.text
+          : ownerVisiblePrompt(runReq);
+        if (typeof intakeText !== "string") return;
         // Goal custody is Desktop-only: this process cannot admit a Goal controller (producerAdmission stays
         // null), so a Goal admitted mid-turn would have its first dispatch refused with goal_episode_admission_missing.
         // The turn stays ordinary and finishes here, but its intake must not be dropped: production 10:08Z (run
@@ -6129,19 +6147,19 @@ export class InvocationService {
         // "every day... upload" brief here, so no One chat could ever become a continuous Goal. Classify off the critical path
         // with Desktop's own resolver; a Goal-bound message goes to Main (which owns Goal custody), or leaves a durable marker
         // when Main is away. Once the chat holds a live Goal, ownerTurnStartsOnDesktop routes its next turn to Desktop.
-        // Agentlas 2.0 a session with no project cannot hold a Goal (the composer's Goal row is off there and says why), so its
-        // messages are not sent to the intake judgment at all: that call's answer would have no reader. The personal agent's own conversation
-        // keeps the intake (its recurring briefs become Goals there), and a chat that already holds a Goal is handled above.
-        if (!chatCanHoldAutomaticGoal(chat, BUILTIN_ONE_AGENT_ID)) return;
+        // Every owner conversation goes to the intake, a session with no project included (automatic-goal.ts chatCanHoldAutomaticGoal): a
+        // multi-step request in a plain chat becomes a Goal, so its turn ends reach the prediction composer. A chat that already holds a Goal
+        // is handled above.
+        if (!chatCanHoldAutomaticGoal(chat)) return;
         if (record.ownerLease?.ownerKind === "daemon") {
-          void classifyAndHandGoalIntakeToMain({ runId, chatId: chat.id, sourceMessageId, userPrompt: ownerVisiblePrompt(runReq),
+          void classifyAndHandGoalIntakeToMain({ runId, chatId: chat.id, sourceMessageId, userPrompt: intakeText,
             permission: runReq.permissions ?? "read", signal: controller.signal,
             attachmentOnly: attachmentDescriptors.length > 0 && !promptWithoutValidChatFileMarkers }).catch(() => undefined);
           return;
         }
         try {
           const prepared = await prepareInvocationAutomaticGoal({ runId, chatId: chat.id, sourceMessageId,
-            userPrompt: ownerVisiblePrompt(runReq), permission: runReq.permissions ?? "read", signal: controller.signal,
+            userPrompt: intakeText, permission: runReq.permissions ?? "read", signal: controller.signal,
             attachmentOnly: attachmentDescriptors.length > 0 && !promptWithoutValidChatFileMarkers });
           if (controller.signal.aborted) {
             if (prepared.kind === "admitted") {
@@ -6700,6 +6718,26 @@ export class InvocationService {
                 console.warn("[long-run] automatic Goal first-question close unavailable:", error instanceof Error ? error.message : String(error));
               }
             }
+            // The prediction composer (long-run/turn-prediction.ts) reads this turn end where the host would wake the Goal: run keeps
+            // the wake below (its resume carries the composed turn), wait sets its time, offer / person / owner rest the Goal for the
+            // owner, end leaves it to the terminal verification. No facts (no plan, a plan behind the revision) = the path as before.
+            const turnPrediction = !quietFirstQuestionClose && !record.pendingQuestion && !result.goalEpisodeYield
+              && result.goalHostWakeRequested?.goalId === turnGoalId
+              ? predictGoalTurnEnd({ goalId: turnGoalId, chatId: chat.id, runId, nowMs: Date.now(), locale: pickLocale(runReq),
+                  auto: result.goalHostWakeRequested.auto !== false, progressed: result.goalHostWakeRequested.progressed === true,
+                  hostStarted: runReq.promptOrigin === "system" && hostNoticePurpose === "goal-continuation",
+                  // A typed pass failure is parked above by the persistence policy (goalPassStop) and never reaches this point.
+                  failed: Boolean(result.goalPassStop), ownerHold: longRunOwnerHold(current.id),
+                  ownerUnanswered: unansweredOwnerMessage(chat.id) !== null })
+              : null;
+            if (turnPrediction) {
+              const { prediction, noticeI18n } = turnPrediction;
+              // The owner reads why the auto run stopped or waits; an offer's text goes to the composer as an editable draft (desktop only).
+              const draft = prediction.decision === "offer" && prediction.text ? prediction.text : null;
+              if (prediction.notice || draft) this.publishRunEvent(record, { runId, chatId: chat.id, event: { kind: "notice", notice: {
+                code: GOAL_TURN_PREDICTION_NOTICE_CODE, level: "info", message: prediction.notice ?? "",
+                ...(noticeI18n ? { i18n: noticeI18n } : {}), ...(draft ? { draft } : {}) } } });
+            }
             if (quietFirstQuestionClose) {
               // closed above: nothing to hold or schedule
             } else if (record.pendingQuestion) {
@@ -6715,13 +6753,27 @@ export class InvocationService {
                 appendLongRunEvent({ runId: current.id, kind: "run.owner_answer_pending", actorKind: "host", payload: { reason: "goal_owner_answer_required", held: false } });
                 this.scheduleGoalContinuation(current.goalId, record, "goal_owner_answer_required");
               }
-            } else if (!result.goalEpisodeYield && result.goalHostWakeRequested?.goalId === turnGoalId) {
+            } else if (!result.goalEpisodeYield && result.goalHostWakeRequested?.goalId === turnGoalId && turnPrediction?.act.kind === "hold") {
+              // The composer stopped the auto run (offer: no progress, budget spent, nothing runnable) or waits on the person / the
+              // owner: the Goal rests for the owner exactly as after a question. Nothing wakes it; the owner's message (the offered
+              // draft or anything else) or Resume reopens it. A hold that cannot be written keeps the spaced follow-up as before.
+              try {
+                holdGoalForOwnerAnswer({ runId: current.id, invocationRunId: runId, appInstanceId: desktopAppInstanceId() });
+              } catch (error) {
+                console.warn("[turn-prediction] owner hold unavailable; scheduling the spaced follow-up instead:", error instanceof Error ? error.message : String(error));
+                transitionLongRun({ runId: current.id, to: "waiting_tool", actorKind: "host", reason: GOAL_CONTINUATION_HOST_WAKE });
+                this.scheduleGoalContinuation(current.goalId, record, GOAL_CONTINUATION_HOST_WAKE);
+              }
+            } else if (!result.goalEpisodeYield && result.goalHostWakeRequested?.goalId === turnGoalId && turnPrediction?.act.kind !== "end") {
               // The turn ended with safe work left on this finite Goal: the host wakes the next episode itself (spaced
               // follow-up → blocked-goal sweep). No automation owns it any more (the product rule: a Goal continuation is
               // not a graph). An enabled "Goal continuation" row used to own this step; 4 of the 5 on the owner's store
               // had next_run_at NULL and woke nobody (production 1.3.11, Yotube: 45 minutes in waiting_tool).
+              // A composer `wait` with a time asks for it (the follow-up honours it, never earlier than its own spacing).
+              const notBeforeMs = turnPrediction?.act.kind === "continue" ? turnPrediction.act.notBeforeMs : null;
               transitionLongRun({ runId: current.id, to: "waiting_tool", actorKind: "host", reason: GOAL_CONTINUATION_HOST_WAKE });
-              this.scheduleGoalContinuation(current.goalId, record, GOAL_CONTINUATION_HOST_WAKE);
+              this.scheduleGoalContinuation(current.goalId, record, GOAL_CONTINUATION_HOST_WAKE,
+                notBeforeMs !== null ? { requestedNotBefore: new Date(notBeforeMs).toISOString() } : {});
             } else {
               completionClaim = { claimed: true, goalId: turnGoalId,
                 evidence: "Goal turn ended without a completion claim: verify the durable terminal result against all criteria." };
@@ -7491,6 +7543,19 @@ export class InvocationService {
       if (automaticGoalReplayBlockerCode(run.id)) return;
       const wait = latestGoalWaitSubscription(goalId);
       if (wait && ["pending", "claimed"].includes(wait.state)) return;
+      // The prediction composer chooses this follow-up's move too (long-run/turn-prediction.ts composeGoalFollowUp): hold rests the
+      // Goal for the owner, a wait time is the follow-up's requested time. A Goal still verifying is asked when the verifier answers.
+      const composed = run.status === "verifying" ? null : this.composeFollowUp(goalId, record, reason);
+      if (composed?.act.kind === "hold") {
+        try {
+          holdGoalForOwnerAnswer({ runId: run.id, invocationRunId: record.request?.runId ?? null, appInstanceId: desktopAppInstanceId() });
+          console.info("[turn-prediction] follow-up held", JSON.stringify({ runId: run.id, reason, decision: composed.prediction.decision,
+            why: composed.prediction.reason, reused: composed.reused }));
+          return;
+        } catch (error) {
+          console.warn("[turn-prediction] follow-up hold unavailable; the follow-up is written as before:", error instanceof Error ? error.message : String(error));
+        }
+      }
       if (pendingBlockedGoalRetry(run.id)) return;
       // Every follow-up of the same reason doubles its spacing (30 s, 1 min, 2 min … 6 h) until the owner speaks or
       // uses a Goal control; a time the turn asked for is honoured. A turn that asked to wait and could not register
@@ -7517,7 +7582,9 @@ export class InvocationService {
         .get(record.chatId) as { at: string | null } | undefined)?.at ?? null;
       const repeats = consecutiveGoalTurnFollowUps(run.id, followUpReason, ownerSince, Date.now(),
         { sinceCompletedTurn: !nothingStarted && !idleYield && !ownerQuestion });
-      const plan = goalTurnFollowUpPlan({ repeats, requestedNotBefore: options.requestedNotBefore });
+      const composedNotBefore = composed?.act.kind === "continue" && composed.act.notBeforeMs !== null
+        ? new Date(composed.act.notBeforeMs).toISOString() : null;
+      const plan = goalTurnFollowUpPlan({ repeats, requestedNotBefore: options.requestedNotBefore ?? composedNotBefore });
       // The same move already failed for one machine cause (wake-arbiter.ts, the product rule): the follow-up shows the time
       // the sweep will really start it and carries that cause, instead of a 30 s step the arbiter would only defer again.
       const sameCause = sameCauseWakeHold(run.id, record.chatId);
@@ -7538,6 +7605,26 @@ export class InvocationService {
       // Nothing else retries a next step that failed to write: the Goal is looked at again in a minute (a Goal that says running with no schedule).
       armGoalLook(record.chatId, 60_000);
     }
+  }
+
+  /** composeGoalFollowUp for this turn's follow-up; a new record's notice (and an offer's draft) reaches the owner like a turn end's. */
+  private composeFollowUp(goalId: string, record: RunRecord, reason: string): ReturnType<typeof composeGoalFollowUp> {
+    const runId = record.request?.runId;
+    if (!runId) return null;
+    const composed = composeGoalFollowUp({ reason, goalId, chatId: record.chatId, runId, nowMs: Date.now(), locale: pickLocale(record.request),
+      auto: true, progressed: currentTurnEffectOutcomeTokens(runId).length > 0,
+      hostStarted: record.request.promptOrigin === "system" && record.hostNoticePurpose === "goal-continuation",
+      failed: false, ownerHold: false, ownerUnanswered: unansweredOwnerMessage(record.chatId) !== null });
+    if (composed && !composed.reused) {
+      const { prediction, noticeI18n } = composed;
+      const draft = prediction.decision === "offer" && prediction.text ? prediction.text : null;
+      try {
+        if (prediction.notice || draft) this.publishRunEvent(record, { runId, chatId: record.chatId, event: { kind: "notice", notice: {
+          code: GOAL_TURN_PREDICTION_NOTICE_CODE, level: "info", message: prediction.notice ?? "",
+          ...(noticeI18n ? { i18n: noticeI18n } : {}), ...(draft ? { draft } : {}) } } });
+      } catch (error) { console.warn("[turn-prediction] follow-up notice not published:", error instanceof Error ? error.message : String(error)); }
+    }
+    return composed;
   }
 
   private continueGoalCheckpoint(input: {

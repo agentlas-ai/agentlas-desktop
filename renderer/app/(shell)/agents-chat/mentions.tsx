@@ -1,11 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { IconAtSign, IconReply } from "@/components/Icon";
 import { OneComposerInput, type OneComposerInputHandle, type OneComposerInputProps } from "@/components/one/OneComposerInput";
 import type { ChatMember } from "@shared/agents-chat";
 import one from "@/components/one/PersonalOneWorkspace.module.css";
 import { Avatar, brandName, MemberName } from "./agent-avatar";
 import { fold, before, mentionsIn } from "./mention-draft";
-import { presence } from "./work-status";
+import { lastChecked } from "./work-status";
 import s from "./room.module.css";
 
 function atCaret(field: HTMLTextAreaElement, members: ChatMember[]) {
@@ -40,17 +40,21 @@ type Props = OneComposerInputProps & {
   input: RefObject<OneComposerInputHandle>;
   joined: ChatMember[];
   connected: boolean;
+  prediction?: { id: string; until: number; text: string };
   picked: (text: string, at: number, member: ChatMember) => void;
   ko: boolean;
   quoted: boolean;
   cancelQuote: () => void;
 };
 
-export function MentionInput({ input, joined, connected, picked, ko, quoted, cancelQuote, onValueChange, onSubmit, ...props }: Props) {
+export function MentionInput({ input, joined, connected, prediction, picked, ko, quoted, cancelQuote, onValueChange, onSubmit, ...props }: Props) {
   const list = useId();
   const [draft, setDraft] = useState("");
   const [cursor, setCursor] = useState<ReturnType<typeof atCaret>>(null);
   const [highlight, setHighlight] = useState("");
+  const [dismissed, setDismissed] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [atEnd, setAtEnd] = useState(true);
   const mirror = useRef<HTMLDivElement>(null);
   const items = !cursor || quoted ? [] : joined.filter(m => fold(m.name).startsWith(cursor.query))
     .sort((a, b) => Number(fold(b.name) === cursor.query) - Number(fold(a.name) === cursor.query));
@@ -58,6 +62,15 @@ export function MentionInput({ input, joined, connected, picked, ko, quoted, can
   const active = items[selected];
   const painted = quoted ? draft : mentionText(draft, joined, true);
   const showMirror = painted !== draft;
+  const suggestion = !cursor && !quoted && !composing && atEnd && prediction &&
+    dismissed !== prediction.id && draft.length < prediction.text.length && prediction.text.startsWith(draft)
+    ? prediction : undefined;
+  const postId = prediction?.id, until = prediction?.until;
+  useEffect(() => {
+    if (!postId || !until) return;
+    const timer = setTimeout(() => setDismissed(postId), Math.max(0, until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [postId, until]);
   const sync = () => {
     const el = input.current?.element;
     if (!el || !mirror.current) return;
@@ -80,6 +93,7 @@ export function MentionInput({ input, joined, connected, picked, ko, quoted, can
   }, [active, list, selected, highlight]);
 
   function track(el: HTMLTextAreaElement) {
+    setAtEnd(el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
     if (quoted || el !== document.activeElement) return;
     const next = atCaret(el, joined);
     if (next?.start !== cursor?.start || next?.end !== cursor?.end || next?.query !== cursor?.query) {
@@ -101,6 +115,12 @@ export function MentionInput({ input, joined, connected, picked, ko, quoted, can
     setCursor(atCaret(el, joined));
     return value;
   }
+  function accept() {
+    const el = input.current?.element;
+    if (!suggestion || !el || el.value !== draft || el.selectionStart !== draft.length ||
+        el.selectionEnd !== draft.length || Date.now() >= suggestion.until) return;
+    if (replace(0, draft.length, suggestion.text)) setDismissed(suggestion.id);
+  }
   function choose(member: ChatMember) {
     if (!cursor) return;
     const existing = mentionsIn(draft, joined).find(m => m.at === cursor.start);
@@ -118,7 +138,7 @@ export function MentionInput({ input, joined, connected, picked, ko, quoted, can
         <Avatar name={m.name} provider={m.provider} />
         <span className={s.mentionProfile}>
           <MemberName member={m} members={joined} />
-          <small>{brandName(m.provider, ko)} · {presence(m, connected, ko)}</small>
+          <small>{brandName(m.provider, ko)} · {lastChecked(m, connected, ko)}</small>
         </span>
       </button>)}
     </div>}
@@ -138,7 +158,17 @@ export function MentionInput({ input, joined, connected, picked, ko, quoted, can
           }}><IconAtSign size={16} /></button>}
     </div>
     {showMirror && <div ref={mirror} aria-hidden="true" className={s.mirror}>{painted}{"\u200b"}</div>}
-    <OneComposerInput {...props} ref={input} aria-autocomplete="list"
+    {suggestion && <div className={s.prediction}>
+      <span aria-hidden="true">{draft}</span>{suggestion.text.slice(draft.length)}
+      <button type="button" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={accept}
+        title={ko ? "Tab으로 입력 · Esc로 숨기기" : "Tab to insert · Esc to dismiss"}
+        aria-label={(ko ? "제안 입력 " : "Insert suggestion ") + suggestion.text}>Tab</button>
+    </div>}
+    <OneComposerInput {...props} ref={input} aria-autocomplete={suggestion ? "inline" : "list"}
+      placeholder={suggestion ? "" : props.placeholder}
+      aria-description={suggestion && (ko ? "Tab으로 입력 · Esc로 숨기기 " : "Tab to insert · Esc to dismiss ") + suggestion.text}
+      onCompositionStartCapture={() => setComposing(true)} onCompositionEndCapture={() => setComposing(false)}
+      onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) setComposing(false); }}
       aria-controls={items.length ? list : undefined} aria-activedescendant={active ? list + selected : undefined}
       onValueChange={(text, scope) => {
         setDraft(text);
@@ -148,10 +178,14 @@ export function MentionInput({ input, joined, connected, picked, ko, quoted, can
         onValueChange?.(text, scope);
       }}
       onSelect={e => track(e.currentTarget)} onClick={e => track(e.currentTarget)}
-      onScroll={sync} onBlur={() => setCursor(null)}
+      onScroll={sync} onBlur={() => { setCursor(null); setComposing(false); }}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing || e.keyCode === 229 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
-        if (e.key === "Escape" && (items.length || quoted)) {
+        if (suggestion && (e.key === "Escape" || e.key === "Tab")) {
+          e.preventDefault(); e.stopPropagation();
+          if (e.key === "Escape") setDismissed(suggestion.id);
+          else if (!e.repeat) accept();
+        } else if (e.key === "Escape" && (items.length || quoted)) {
           e.preventDefault(); e.stopPropagation(); setCursor(null);
           if (quoted) cancelQuote();
         } else if (items.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {

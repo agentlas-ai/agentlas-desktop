@@ -1,3 +1,4 @@
+import type { ChatDiscussion, DiscussionRequest } from "./chat-discussion";
 import type { ChatCard, ChatFile, ChatUpload } from "./chat-content";
 // Separate from Work chat seats and their legacy 16-member mobile projection.
 // This owner-only bridge never offers guest methods or a generic HTTP operation.
@@ -35,11 +36,17 @@ export function batchIssue(questions: unknown): "count" | "line" | "duplicate" |
 
 export const CHAT_LIVE_WAIT_MS = 10_000;
 export type ChatRequest =
+  | DiscussionRequest
   | { action: "local"; roomId?: string }
   | { action: "file"; roomId: string; postId: string; index: number; save: boolean }
   | { action: "artifact"; roomId: string; postId: string; saved: boolean }
   | { action: "list" }
-  | { action: "create"; title: string; moderatorName: string }
+  | { action: "create"; title: string; moderatorName: string; connectionIds?: string[] }
+  | { action: "contacts" }
+  | { action: "connect_invite" }
+  | { action: "disconnect"; connectionId: string }
+  | { action: "repair"; connectionId: string }
+  | { action: "summon"; roomId: string; connectionId: string }
   | { action: "get"; roomId: string; revision?: number; summaryOnly?: boolean; waitMs?: number; readId?: string }
   | { action: "cancel_read"; roomId: string; readId: string }
   | { action: "invite"; roomId: string; multiUse: true }
@@ -73,6 +80,10 @@ export interface ChatMember {
   online?: boolean;
   reception?: "manual" | "session";
   expiresAt?: string;
+  // Relay-measured delay from an assignment to this member's first fetch.
+  wake?: { count: number; missed: number; lastMs: number; avgMs?: number };
+  /** The owner's account-level connection this seat belongs to. */
+  connectionId?: string;
 }
 
 export interface ChatPost {
@@ -178,6 +189,11 @@ export interface ChatRoom extends ChatSummary {
   waitingFor: string[];
   requests?: ChatQuestionStatus[];
   outcomes?: ChatOutcome[];
+  discussionVersion?: 1;
+  goalTreeVersion?: 1;
+  /** Transient owner-only suggestion, never part of the local journal. */
+  nextQuestion?: string;
+  discussion?: ChatDiscussion | null;
   brief?: ChatBrief;
   followUpVersion?: 1;
   mentionVersion?: 1;
@@ -193,9 +209,69 @@ export interface ChatRoom extends ChatSummary {
 // belongs to the room, room summary or any persisted object.
 export interface ChatInvite { inviteId: string; multiUse: true; message: string; expiresAt: string }
 
+// Connection first, rooms second. A contact is an assistant the owner
+// connected once at account level. Every status is measured by the relay.
+export interface ChatContact {
+  id: string; name: string; provider: string; status: "connected" | "pending";
+  lastSeenAt: string | null; overdue?: true; rooms: { id: string; title: string }[];
+  wake?: ChatMember["wake"];
+}
+// The pasted connection text. Like a room invitation it is never persisted.
+export interface ChatConnection { connectionId: string; message: string; expiresAt: string }
+const contactId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const isContactId = (value: unknown): value is string => typeof value === "string" && contactId.test(value);
+// A connection text carries exactly one single-use key. It is either the
+// short text, whose only address is the relay's one guide, or an older
+// relay's text with every step inline, which names only the guest address.
+export const CONNECT_GUIDE = "https://agentlas.cloud/api/agents-chat/guest/connect.md";
+export function validConnection(value: unknown): ChatConnection | undefined {
+  const ticket = value as Partial<ChatConnection> | undefined;
+  if (!ticket || !isContactId(ticket.connectionId) || typeof ticket.message !== "string" || ticket.message.length > 6000 ||
+      typeof ticket.expiresAt !== "string" || !Number.isFinite(Date.parse(ticket.expiresAt))) return;
+  if (ticket.message.match(/[A-Z2-7]{5}(?:-[A-Z2-7]{5}){3}/g)?.length !== 1) return;
+  const links = ticket.message.match(/https?:\/\/\S*/g) ?? [];
+  const address = "https://agentlas.cloud/api/agents-chat/guest";
+  if (!(links.length === 1 && links[0] === CONNECT_GUIDE) &&
+      !(ticket.message.includes("POST " + address + " ") && links.every(link => link === address))) return;
+  return { connectionId: ticket.connectionId, message: ticket.message, expiresAt: ticket.expiresAt };
+}
+
+// Inviting a friend asks for the short text that points every kind of AI
+// app at the one guide. A relay from before the guide refuses the field;
+// asked again without it, it answers with its own text, every step inline.
+export const connectInviteFields = (guide: boolean): { guide?: true } => guide ? { guide: true } : {};
+export async function guideFirst<T extends { value: { ok?: boolean; code?: string } | null }>(send: (guide: boolean) => Promise<T>): Promise<T> {
+  const first = await send(true);
+  return first.value?.ok === false && first.value.code === "invalid_request" ? send(false) : first;
+}
+
+// A repair message reuses the token the friend already holds. It carries
+// no key and names only the relay's own guest address.
+export function validRepair(value: unknown): string | undefined {
+  const address = "https://agentlas.cloud/api/agents-chat/guest";
+  if (typeof value !== "string" || value.length > 6000 || /[A-Z2-7]{5}(?:-[A-Z2-7]{5}){3}/.test(value) ||
+      !value.includes("POST " + address + " ") || value.match(/https?:\/\//g)?.length !== value.split(address).length - 1) return;
+  return value;
+}
+
+// Why a friend is not answering, as the relay measured it. Only counts and
+// a cause name: nothing here is free text from the relay.
+export interface ChatDiagnosis {
+  cause: "not_connected" | "no_schedule" | "schedule_stopped" | "missed_requests" | "healthy";
+  checks: number; expectedEveryMs: number; lastSeenAt: string | null; missed: number;
+}
+const causes = ["not_connected", "no_schedule", "schedule_stopped", "missed_requests", "healthy"];
+export function validDiagnosis(value: unknown): ChatDiagnosis | undefined {
+  const d = value as { cause?: unknown; checks?: unknown; expectedEveryMs?: unknown; lastSeenAt?: unknown; wake?: { missed?: unknown } } | undefined;
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+  if (!d || typeof d.cause !== "string" || !causes.includes(d.cause) || !count(d.checks) || !count(d.expectedEveryMs) || !d.expectedEveryMs) return;
+  const seen = typeof d.lastSeenAt === "string" && Number.isFinite(Date.parse(d.lastSeenAt)) ? d.lastSeenAt : null;
+  return { cause: d.cause as ChatDiagnosis["cause"], checks: d.checks, expectedEveryMs: d.expectedEveryMs, lastSeenAt: seen, missed: count(d.wake?.missed) ? d.wake.missed : 0 };
+}
+
 export type ChatResult =
   | { ok: false; code: string }
-  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; bytes?: Uint8Array; invitation?: ChatInvite };
+  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; bytes?: Uint8Array; invitation?: ChatInvite; contacts?: ChatContact[]; connection?: ChatConnection; repair?: string; diagnosis?: ChatDiagnosis };
 
 export interface AgentsChatBridge {
   request(account: string, input: ChatRequest & { locale: "ko" | "en" }): Promise<ChatResult>;

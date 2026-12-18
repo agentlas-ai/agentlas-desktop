@@ -18,7 +18,31 @@ export function recentlyChecked(member: ChatMember, connected: boolean, now = Da
   return age >= 0 && age < recentMs;
 }
 
+// Measured by the relay from assignment to first fetch. A missed assignment
+// expired before any fetch. Neither is a claim made by the assistant.
+export function wakeNote(member: ChatMember, ko: boolean) {
+  const wake = member.wake;
+  if (!wake || member.status !== "joined") return "";
+  const parts: string[] = [];
+  if (wake.avgMs !== undefined) {
+    const s = wake.avgMs / 1000;
+    const span = s < 1 ? (ko ? "1초 안에" : "under 1s")
+      : s < 60 ? Math.round(s) + (ko ? "초 뒤" : "s")
+      : s < 3600 ? Math.round(s / 60) + (ko ? "분 뒤" : " min")
+      : Math.round(s / 3600) + (ko ? "시간 뒤" : " h");
+    parts.push(ko ? "평균 " + span + " 확인" : "checks in " + span + " avg");
+  }
+  if (wake.missed > 0) parts.push(ko ? "놓침 " + wake.missed : wake.missed + " missed");
+  return parts.join(" · ");
+}
+
 export function presence(member: ChatMember, connected: boolean, ko: boolean) {
+  const note = wakeNote(member, ko);
+  const base = lastChecked(member, connected, ko);
+  return note ? base + " · " + note : base;
+}
+
+export function lastChecked(member: ChatMember, connected: boolean, ko: boolean) {
   const t = (a: string, b: string) => ko ? a : b;
   if (member.status === "invited") return t("참여 대기 중", "Waiting to join");
   const seen = member.lastSeenAt && new Date(member.lastSeenAt);

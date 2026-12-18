@@ -99,6 +99,20 @@ export const BROWSER_CDP_LEASE_DIRNAME = ".agentlas-cdp-leases";
 export const BROWSER_CDP_SHUTDOWN_LOCK_BASENAME = ".agentlas-cdp-shutdown-lock";
 export const BROWSER_CDP_LAUNCH_LOCK_BASENAME = ".agentlas-cdp-launch-lock";
 export const BROWSER_CDP_BACKOFF_BASENAME = ".agentlas-cdp-backoff.json";
+/**
+ * Linux only: the flags for a computer whose /dev/shm is small (a container or a cloud computer: 64 MB is common). The browser keeps
+ * shared memory there and exits with a fatal "No space left on device" when it fills, taking every tab with it. Measured in the managed
+ * image: chatgpt.com's human-check page ended the whole browser 2 s after it loaded; with --disable-dev-shm-usage (shared
+ * memory in the temp folder instead) it was still running after 60 s. A desktop Linux has half its memory there and gets no flag.
+ * Self-contained (no outer names): the materialized launcher embeds this function's source.
+ */
+export function browserCdpSmallShmFlags(platform: string, shmBytes: () => number): string[] {
+  if (platform !== "linux") return [];
+  let bytes: number;
+  try { bytes = shmBytes(); } catch { return []; }
+  return Number.isFinite(bytes) && bytes >= 0 && bytes < 1024 * 1024 * 1024 ? ["--disable-dev-shm-usage"] : [];
+}
+
 export const BROWSER_CDP_RESOURCE_LIMITS = Object.freeze({
   activeTasks: 8,
   pages: 24,
@@ -1481,6 +1495,25 @@ export interface BrowserCdpHostEnsureResult {
 }
 
 const BROWSER_CDP_HOST_ENSURE_TIMEOUT_MS = 20_000;
+/**
+ * How long the launcher waits for a browser it started to open its port. 20 s everywhere unless AGENTLAS_CDP_LAUNCH_WAIT_MS says more
+ * (20 s to 180 s; a lower or unreadable value is 20 s). The cloud computer sets it (Dockerfile.managed-one): measured on a real MicroVM
+ * (image 4.0), the first browser start after the computer comes up took longer than 20 s three times in a row and the fourth
+ * start, with nothing else changed, opened; on the same computer a minute later it opened at once. The launcher file reads the same
+ * variable (LAUNCH_WAIT_MS below), and this process waits that long plus 10 s for the launcher itself.
+ */
+export const BROWSER_CDP_LAUNCH_WAIT_ENV = "AGENTLAS_CDP_LAUNCH_WAIT_MS";
+export const BROWSER_CDP_LAUNCH_WAIT_LIMITS = Object.freeze({ defaultMs: 20_000, maxMs: 180_000 });
+export function browserCdpLaunchWaitMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const value = Number(env[BROWSER_CDP_LAUNCH_WAIT_ENV]);
+  if (!Number.isFinite(value)) return BROWSER_CDP_LAUNCH_WAIT_LIMITS.defaultMs;
+  return Math.max(BROWSER_CDP_LAUNCH_WAIT_LIMITS.defaultMs, Math.min(BROWSER_CDP_LAUNCH_WAIT_LIMITS.maxMs, Math.trunc(value)));
+}
+/** How long this process waits for one answer of the bootstrap launcher: 20 s by default, the longer launch wait plus 10 s when one is set. */
+export function browserCdpHostEnsureTimeoutMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const wait = browserCdpLaunchWaitMs(env);
+  return wait > BROWSER_CDP_LAUNCH_WAIT_LIMITS.defaultMs ? wait + 10_000 : BROWSER_CDP_HOST_ENSURE_TIMEOUT_MS;
+}
 const BROWSER_CDP_BOOTSTRAP_STDERR_LIMIT = 16 * 1024;
 export interface BrowserCdpHostEnsureOptions {
   headed?: boolean;
@@ -1616,7 +1649,7 @@ async function invokeBrowserTabsListThroughLauncher(launcher: string, options: {
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(failure(stage, "launcher-timeout"));
-    }, BROWSER_CDP_HOST_ENSURE_TIMEOUT_MS);
+    }, browserCdpHostEnsureTimeoutMs());
     pending.set(id, {
       resolve: (message) => { clearTimeout(timer); resolve(message); },
       reject: (error) => { clearTimeout(timer); reject(error); },
@@ -3135,6 +3168,7 @@ import { createHash } from 'node:crypto';
 
 const INSTALL_BROWSER_BOUNDARY = ${JSON.stringify(installBoundary)};
 ${assertInstallBrowserPath.toString()}
+${browserCdpSmallShmFlags.toString()}
 if (INSTALL_BROWSER_BOUNDARY) {
   const bound = INSTALL_BROWSER_BOUNDARY;
   for (const target of [bound.profile, bound.launcher, process.argv[1]]) assertInstallBrowserPath(bound.root, target, { fs, path, canonicalRoot: bound.canonicalRoot });
@@ -3211,6 +3245,8 @@ const MAX_PAGES = boundedLimit('AGENTLAS_CDP_MAX_PAGES', DEFAULT_LIMITS.pages, 4
 const MAX_RENDERERS = boundedLimit('AGENTLAS_CDP_MAX_RENDERERS', DEFAULT_LIMITS.renderers, 4, 128);
 const MAX_RSS_BYTES = boundedLimit('AGENTLAS_CDP_MAX_RSS_MB', DEFAULT_LIMITS.rssBytes / 1024 / 1024, 512, 16384) * 1024 * 1024;
 const BACKOFF_MS = boundedLimit('AGENTLAS_CDP_BACKOFF_MS', DEFAULT_LIMITS.backoffMs, 1000, 300000);
+// How long a browser this launcher started may take to open its port (browserCdpLaunchWaitMs in the host: same variable, same bounds).
+const LAUNCH_WAIT_MS = boundedLimit(${JSON.stringify(BROWSER_CDP_LAUNCH_WAIT_ENV)}, ${BROWSER_CDP_LAUNCH_WAIT_LIMITS.defaultMs}, ${BROWSER_CDP_LAUNCH_WAIT_LIMITS.defaultMs}, ${BROWSER_CDP_LAUNCH_WAIT_LIMITS.maxMs});
 // How long one browser action (click, fill, wait_for text...) waits for its element to be visible, enabled and stable. @playwright/mcp
 // stops after 5 s unless told otherwise: 45 of the 127 browser tool failures in 7 days were "Timeout 5000ms exceeded" (37 browser_wait_for
 // text, 8 browser_click) on a page that was still loading or animating (YouTube Studio, X's composer). browser_wait_for {text} waits no
@@ -3355,6 +3391,8 @@ async function ensureChromeUnlocked() {
     '--disable-background-timer-throttling',
   ];
   if (HEADLESS) args.push('--headless=new');
+  // A small /dev/shm (a container, the cloud computer) ends the whole browser when it fills: see browserCdpSmallShmFlags.
+  args.push(...browserCdpSmallShmFlags(process.platform, () => { const shm = fs.statfsSync('/dev/shm'); return shm.bsize * shm.blocks; }));
   // A CDP browser does not need a starter tab. Keeping the startup window
   // absent avoids both a visible about:blank window and a page target that
   // survives until the idle reaper. Playwright creates the first real page
@@ -3366,7 +3404,7 @@ async function ensureChromeUnlocked() {
   let launchError = null;
   child.once('error', (error) => { launchError = error; });
   child.unref();
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < Math.ceil(LAUNCH_WAIT_MS / 500); i++) {
     if (launchError) break;
     if (await portReady(PORT)) {
       const ownership = await reconcileOwnerWithRetry(2, 50);

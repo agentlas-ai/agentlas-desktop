@@ -41,7 +41,7 @@ export function FilePicker({ files, ko, busy, change, loading, error }: {
   const picker = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; loading(false); }; }, [loading]);
-  const label = ko ? "사진 또는 파일 첨부" : "Attach photos or files";
+  const label = ko ? "사진, 동영상 또는 파일 첨부" : "Attach photos, videos or files";
   async function attach(picked: File[]) {
     if (!picked.length || busy) return;
     setOpen(false);
@@ -59,7 +59,7 @@ export function FilePicker({ files, ko, busy, change, loading, error }: {
   }
   function pick(photos: boolean) {
     if (!picker.current) return;
-    picker.current.accept = photos ? "image/jpeg,image/png,image/webp,image/gif,image/heic" : "";
+    picker.current.accept = photos ? "image/jpeg,image/png,image/webp,image/gif,image/heic,video/*" : "";
     picker.current.click();
   }
   return <div className={one.voice}>
@@ -71,7 +71,7 @@ export function FilePicker({ files, ko, busy, change, loading, error }: {
     <button type="button" aria-label={label} title={label} disabled={busy || files?.length === CHAT_FILE_COUNT}
       aria-haspopup="dialog" onClick={() => setOpen(true)}><IconPaperclip size={16} /></button>
     {open && <PopupFrame title={label} closeLabel={ko ? "닫기" : "Close"} onClose={() => setOpen(false)}>
-      <PopupAction icon={<IconImage />} onClick={() => pick(true)}>{ko ? "사진 선택" : "Choose photos"}</PopupAction>
+      <PopupAction icon={<IconImage />} onClick={() => pick(true)}>{ko ? "사진 및 동영상 선택" : "Choose photos and videos"}</PopupAction>
       <PopupAction icon={<IconFileText />} onClick={() => pick(false)}>{ko ? "파일 선택" : "Choose files"}</PopupAction>
       <small className={s.help}>{ko ? `최대 ${CHAT_FILE_COUNT}개 · 합계 ${CHAT_FILE_LIMIT_MIB} MB` : `Up to ${CHAT_FILE_COUNT} files · ${CHAT_FILE_LIMIT_MIB} MB total`}</small>
     </PopupFrame>}

@@ -36,6 +36,7 @@ import {
 // the dependency-free contract below stays dependency-free at runtime.
 import { RUNTIME_KINDS } from "./runtime-kinds";
 import { RUNTIME_BACKENDS } from "./runtime-backends";
+import { MOBILE_CLOUD_SIGN_IN_METHODS, validateCloudSignInParams } from "./cloud-sign-in";
 
 /**
  * Agentlas Desktop Mobile Bridge wire contract.
@@ -257,6 +258,9 @@ export const MOBILE_BRIDGE_METHODS = [
   // Params live in MOBILE_ONE_FRONT_PARAM_KEYS; advertised as `oneFrontV1` in bridge.ready.
   "one.front.get",
   "one.front.set",
+  // Sign in to an assistant site inside the cloud computer's browser (shared/cloud-sign-in.ts). Answered by the managed host only.
+  // None of them is a WRITE method on purpose: a write is fingerprinted into the replay ledger, and what the person types is never kept.
+  ...MOBILE_CLOUD_SIGN_IN_METHODS,
 ] as const;
 
 export type MobileBridgeMethod = (typeof MOBILE_BRIDGE_METHODS)[number];
@@ -2920,6 +2924,8 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         && typeof params.dataUrl === "string" && params.dataUrl.length <= 2796230
         && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(params.dataUrl)
         ? null : "one.avatar.set has invalid parameters";
+    case "cloudSignIn.start": case "cloudSignIn.frame": case "cloudSignIn.input": case "cloudSignIn.stop":
+      return validateCloudSignInParams(method, params);
     case "one.front.get":
       return hasOnlyKeys(params, MOBILE_ONE_FRONT_PARAM_KEYS[method]) ? null : `${method} does not accept parameters`;
     case "one.front.set":

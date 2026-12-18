@@ -115,7 +115,8 @@ import {
 } from "./goal-ledger";
 import { getAgentById, listInstalledAgents } from "./registry";
 import { isAgentArchived, restoreAgentForUse } from "../archive/auto-archive";
-import { applyGoalPlanMarkers, bindGoalPlanDispatch, buildGoalPlanTurnContext, ensureGoalShapeBeforeTurn, goalPlanContinuationNote, goalPlanFinished, recordGoalPlanPassStop } from "../long-run/goal-shaping";
+import { applyGoalPlanMarkers, bindGoalPlanDispatch, buildGoalPlanTurnContext, ensureGoalShapeBeforeTurn, goalPlanContinuationNote, predictedGoalPlanPrompt, goalPlanFinished, recordGoalPlanPassStop } from "../long-run/goal-shaping";
+import { goalContinuationPredictionText } from "../long-run/turn-prediction";
 import { readGoalPlan } from "../store/goal-plans";
 import { goalPassStopCause } from "../long-run/goal-pass-stop";
 import { goalPassBudgetStep, GOAL_PASS_WALL_CLOCK_BUDGET_MS } from "../long-run/goal-pass-budget";
@@ -246,7 +247,8 @@ import { isRoomMemberCwd } from "../runtime/room-member-cwd";
 import { buildMemoryContext, ownerProfilePiece } from "../memory/context";
 import { ownerSpokeOfTurn, ownerWordsOfTurn } from "../invocation/owner-spoke";
 import { decideUiPresentationOnce, hasUiPresentationDecider, presentationSurfaceFor, presentationTurnKey, renderUiPresentation } from "../ui-presentation";
-import { orderPromptParts, registerDeclaredPromptModule, type DeclaredPromptPart, type PromptChangeTrigger, type PromptOrderingMetadata, type PromptStability } from "../runtime/prompt-order";
+import { unansweredOwnerMessage } from "../invocation/automatic-goal";
+import { composeDeclaredPrompt, orderPromptParts, registerDeclaredPromptModule, type DeclaredPromptPart, type PromptChangeTrigger, type PromptOrderingMetadata, type PromptStability } from "../runtime/prompt-order";
 import { bindAssignedTargetMemoryRequest } from "../memory/surface-recall";
 import { bindAppMemoryRequest, appRunMemory, appMemoryRunGuard } from "../memory/agent-app-memory";
 import { invocationMemoryScope, captureAssignedTargetMemoryBoundary } from "../memory/invocation-scope";
@@ -1909,8 +1911,12 @@ export interface McpInvocationResult {
   goalWaitRequest?: ParsedGoalWait;
   /** Main must settle this episode before deciding the next Goal turn. */
   goalEpisodeYield?: NativeGoalEpisodeBinding;
-  /** A finite Goal turn ended with safe work left: Main wakes the Goal's next episode (no automation is created). */
-  goalHostWakeRequested?: { goalId: string };
+  /**
+   * A finite Goal turn ended with safe work left: Main wakes the Goal's next episode (no automation is created). `auto` and `progressed`
+   * are facts for the prediction composer at Main's turn end (electron/long-run/turn-prediction.ts): the Goal runs on its own, and the
+   * turn left a host receipt (an effect).
+   */
+  goalHostWakeRequested?: { goalId: string; auto?: boolean; progressed?: boolean };
   /**
    * The host drove this Goal again and its passes did nothing (goal_idle_pass_yield: twice, once when the plan is done), on a turn
    * someone can answer.
@@ -6428,7 +6434,9 @@ async function runMcpInvocationInContext(
     let activeGoalId: string | null = null;
     let activeGoal: GoalLedgerSnapshot | null = null;
     let activeGoalRevision: number | null = null;
-    let goalPlanContextSlot: { index: number; goalId: string; revision: number; reservedDecisionIds: Set<string> | null } | null = null;
+    let goalPlanContextSlot: { index: number; goalId: string; revision: number; reservedDecisionIds: Set<string> | null; prediction?: string | null;
+      /** A goal-continuation wake's composed next turn (the prediction composer's `run` text recorded at the previous turn end). */
+      composed?: string | null } | null = null;
     if (!req.agentAppMode && chat.kind !== "division" && !effectObservationRun) {
       activeGoalId = getChatGoalId(chat.id);
       if (!activeGoalId && req.goalMode && canWrite) {
@@ -6811,10 +6819,20 @@ async function runMcpInvocationInContext(
         if (!currentPlan || currentPlan.goalId !== goalPlanContextSlot.goalId || currentPlan.revision !== goalPlanContextSlot.revision) {
           throw Object.assign(new Error("goal_plan_dispatch_context_missing"), { code: "goal_plan_dispatch_context_missing" });
         }
+        const dispatchTime = Date.now();
         dispatchTurnContextParts[goalPlanContextSlot.index] = buildGoalPlanTurnContext(currentPlan,
-          { runId: req.runId ?? null, locale, record: false, typedTools: goalTypedToolsReplaceText,
+          { nowMs: dispatchTime, runId: req.runId ?? null, locale, record: false, typedTools: goalTypedToolsReplaceText,
             reservedDecisionIds: goalPlanContextSlot.reservedDecisionIds ?? undefined });
         bindGoalPlanDispatch(currentPlan, req.runId ?? null);
+        // Recompute only from the revision and owner epoch admitted for this
+        // dispatch. Never persist an invented user message or wake a second loop.
+        const predictionAllowed = !checkpointAdvisory && !roomMemberTurn && !planReadOnly && !projectReadOnlyBoundary
+          && (!executionContext || usesMobileDurableDecision(executionContext));
+        goalPlanContextSlot.prediction = predictionAllowed ? predictedGoalPlanPrompt(currentPlan, dispatchTime, goalTypedToolsReplaceText) : null;
+        // A scheduled wake carries the next turn the prediction composer chose at the previous turn end, while the plan is still the
+        // one it was composed from (goalContinuationPredictionText). Prompt text only: the request's tools and permission are unchanged.
+        goalPlanContextSlot.composed = predictionAllowed && promptIsSystemAuthored && hostNoticePurpose === "goal-continuation"
+          ? goalContinuationPredictionText(currentPlan) : null;
       }
       // Same declared order at dispatch: the refreshed plan keeps its slot's declaration; the checkpoint rule/packet, owner
       // directives and recovery packet are task context after the collector's task blocks; the progress advisory is per turn.
@@ -7990,6 +8008,20 @@ async function runMcpInvocationInContext(
       }, request);
     };
     let activeRunnerReq = runnerRequestForRuntime(active, picked);
+    // A scheduled wake is a new invocation. Keep the same choice as the
+    // refreshed plan, without changing the original request or its authority.
+    const resumePrediction = goalPlanContextSlot?.composed ?? goalPlanContextSlot?.prediction ?? null;
+    if (promptIsSystemAuthored && hostNoticePurpose === "goal-continuation" && resumePrediction
+      && !unansweredOwnerMessage(chat.id)) {
+      // goal.plan.prediction r2: the prediction composer's text (prediction.rule → goal → progress → step → reason, ledger
+      // desktop.main.user.turn-prediction) when the previous turn end recorded a `run`; else the plan's next-tactic note as before.
+      const resume = composeDeclaredPrompt([
+        { id: "goal.resume.request", revision: 1, stability: "task-context", changeTriggers: ["goal-revision"], order: 0, text: runtimeUserPrompt },
+        { id: "goal.plan.prediction", revision: 2, stability: "turn-context", changeTriggers: ["goal-revision", "checkpoint"], order: 0,
+          text: resumePrediction },
+      ]);
+      activeRunnerReq = replaceRunnerUserPrompt(activeRunnerReq, resume, { images: undefined });
+    }
     modelTurnStarted = true;
     const nativeGoalEpisode = activeGoalId && req.runId && !executionContext && continuousMode
       ? captureNativeGoalEpisode(activeGoalId, chat.id, req.runId) : null;
@@ -8288,7 +8320,8 @@ async function runMcpInvocationInContext(
         : buildStormbreakerContinuationPrompt(passCarriesContext ? null : result.text, pass);
       // Composition order (ledger desktop.main.user.goal-continuation): continuation request, the plan note (task), then
       // this pass's recovery note (turn).
-      const planNote = !goalPlanContextSlot && activeGoalId ? goalPlanContinuationNote(activeGoalId, Date.now(), goalTypedToolsReplaceText) : null;
+      const planNote = goalPlanContextSlot ? goalPlanContextSlot.prediction
+        : activeGoalId ? goalPlanContinuationNote(activeGoalId, Date.now(), goalTypedToolsReplaceText) : null;
       const continuationPrompt = [baseContinuationPrompt, planNote, passRecoveryNote].filter(Boolean).join("\n\n");
       // Remote Hub text remains user authority; rebase the exact current host context without string stripping.
       activeRunnerReq = replaceRunnerUserPrompt(nextRunnerReq, explicitBorrowUserPreamble
@@ -8618,7 +8651,7 @@ async function runMcpInvocationInContext(
     // typed request and Main's turn end schedules the Goal's own spaced follow-up (InvocationService
     // .scheduleGoalContinuation → blocked-goal sweep → the Goal's resume turn in its own chat). Legacy rows are retired
     // at boot (store/goal-continuation-rows.ts). An ongoing Goal keeps its own wait cycle (registerOngoingGoalCycle).
-    let goalHostWakeRequested: { goalId: string } | null = null;
+    let goalHostWakeRequested: { goalId: string; auto?: boolean; progressed?: boolean } | null = null;
     // A turn reported as an idle yield (goalIdleYield) asks Main for the terminal verification, not for another wake: its
     // passes did nothing, so a blind wake only repeats them. A Work project's chat has no `record.automaticGoalId`, so this
     // request was its idle path (verified live 2026-10-20: the wake pre-empted the verification and the card).
@@ -8633,7 +8666,7 @@ async function runMcpInvocationInContext(
             throw Object.assign(new Error("goal_continuation_revision_unbound"), { code: "goal_continuation_revision_unbound" });
           }
           assertFiniteGoalLifecycleCurrent({ goalId: activeGoalId, rootChatId: chat.id, expectedRevision: activeGoalRevision });
-          goalHostWakeRequested = { goalId: activeGoalId };
+          goalHostWakeRequested = { goalId: activeGoalId, auto: continuousMode, progressed: runEffectTotal() > 0 };
           sink({
             kind: "tool-use",
             tool: {

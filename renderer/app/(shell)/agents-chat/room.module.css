@@ -73,7 +73,7 @@
    so cursor, selection, clipboard and IME positions stay native. */
 :root .root { --chat-mention: #1664cc; }
 :root[data-theme="dark"] .root { --chat-mention: #73b5ff; }
-.mirror {
+.mirror, .prediction {
   grid-area: text;
   position: absolute;
   inset: 0;
@@ -87,6 +87,27 @@
   line-height: 22px;
   padding: 10px 4px 10px 22px;
 }
+.prediction {
+  position: relative;
+  align-self: start;
+  color: var(--im-sub);
+  z-index: 1;
+}
+.prediction span { visibility: hidden; }
+.root .prediction + textarea { align-self: start; }
+.root .prediction button {
+  pointer-events: auto;
+  margin-inline-start: 6px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+  vertical-align: middle;
+  color: var(--im-sub);
+  border: 1px solid var(--im-hair);
+  border-radius: 4px;
+}
+.preference { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
+.preference input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
 .root .mirror + textarea {
   -webkit-text-fill-color: transparent;
   caret-color: var(--im-ink);
@@ -241,10 +262,11 @@
 .root .roomTools button:hover { color: var(--ink); background: var(--fill-1); }
 @container (max-width: 560px) {
   .roomTools { display: grid; grid-template-columns: 1fr .85fr 1.45fr 1fr; gap: 0; }
+  .roomTools[data-discussion] { grid-template-columns: 1fr 1fr .85fr 1.45fr 1fr; }
   .root .roomTools button { flex-direction: column; padding: 6px 0; gap: 4px; font-size: 11px; }
 }
 @container (max-width: 340px) {
-  .root .roomTools button { white-space: normal; text-align: center; font-size: 10px; }
+  .root .roomTools button { overflow-wrap: anywhere; white-space: normal; text-align: center; font-size: 10px; }
 }
 .saveReply, .root .saveReply { display: inline-flex; justify-content: center; align-items: center; padding: 5px; color: var(--muted-deep); background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
 .saveReply[aria-pressed="true"], .root .saveReply[aria-pressed="true"], .saveReply:hover, .root .saveReply:hover { color: var(--ink); background: var(--fill-1); }
@@ -366,3 +388,65 @@
 .replyCard > div { display: flex; gap: 6px; flex-wrap: wrap; }
 .root .replyCard button { color: inherit; border: 1px solid var(--paper-edge); background: var(--paper); padding: 8px 12px; font-size: 13px; overflow-wrap: anywhere; }
 .root .replyCard button:hover { background: var(--fill-1); }
+
+.root .discussionStatus {
+  max-width: 100%; justify-content: flex-start; gap: 6px; font-size: 12px;
+  color: var(--ink); padding: 6px 7px; min-height: 32px;
+}
+.discussionStatus strong, .discussionStatus svg { flex: none; }
+.discussionStatus span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.discussionStatus b { flex: none; font-weight: 400; color: var(--quiet); }
+.discussion { display: grid; gap: 12px; font-size: 13px; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.discussion p { margin: 0; }
+.discussion small { font-size: 12px; color: var(--muted-deep); }
+.discussionHeading { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.discussionHeading strong { font-size: 16px; }
+.discussionGoal, .excerpts { display: grid; gap: 6px; min-width: 0; overflow: auto; max-height: min(23vh, 180px); }
+.excerpts { padding: 10px 12px; border-radius: 12px; background: var(--fill-1); }
+.goalTree { margin: 0; padding: 0; max-height: 25vh; overflow: auto; }
+.goalTree li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.goalTree li + li { border-top: 1px solid var(--paper-edge); }
+.goalTree li[aria-current] { font-weight: 600; }
+.goalTree small { flex: none; }
+.discussion .resultActions { margin: 0; }
+.field { display: grid; gap: 5px; }
+.field textarea {
+  border: 1px solid var(--paper-edge); border-radius: 10px; padding: 8px 10px;
+  background: var(--paper); color: var(--ink); font: inherit; min-width: 0;
+}
+.field textarea { resize: vertical; width: 100%; }
+.decisions { display: flex; flex-wrap: wrap; gap: 6px; }
+.decisions button { border-radius: 20px; min-height: 38px; padding: 7px 14px; }
+@container (max-width: 420px) {
+  .root .discussionStatus { flex-wrap: wrap; }
+  .discussionStatus span { flex: 1; }
+  .discussionStatus b { order: 1; width: 100%; font-size: 11px; text-align: left; }
+}
+/* Friends first, rooms second. */
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; margin: 0 0 14px; border-radius: 10px; background: var(--fill-1); }
+.root .tabs button { padding: 7px; font-size: 13px; font-weight: 650; border-radius: 8px; color: color-mix(in srgb, var(--ink) 55%, var(--muted-deep)); }
+.root .tabs button[aria-selected="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent); }
+.me { display: flex; align-items: center; gap: 10px; padding: 4px 9px 14px; font-size: 14px; min-width: 0; }
+.me > span { display: grid; gap: 3px; min-width: 0; }
+.me small, .count { color: color-mix(in srgb, var(--ink) 36%, var(--muted-deep)); font-size: 12px; }
+.count { padding: 0 9px 6px; }
+.rooms > .help { padding: 0 9px 10px; }
+.pick { display: grid; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; max-height: 34vh; overflow: auto; }
+.pick legend { padding: 0 0 6px; font-size: 12px; color: color-mix(in srgb, var(--ink) 36%, var(--muted-deep)); }
+.pick label { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-radius: 8px; font-size: 13px; min-width: 0; cursor: pointer; }
+.pick label:hover { background: var(--fill-1); }
+.pick label > span:last-child { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.pick b, .pick small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pick small { color: color-mix(in srgb, var(--ink) 36%, var(--muted-deep)); font-size: 12px; }
+.pick input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.summon { display: grid; gap: 4px; }
+.summon .member { padding: 4px 0; }
+.only { font-size: 13px; }
+.only summary { cursor: pointer; padding: 6px 0; color: color-mix(in srgb, var(--ink) 55%, var(--muted-deep)); }
+.only[open] > :not(summary) { margin-top: 10px; }
+.me > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friendRow { align-items: center; }
+.friendRow > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 14px; }
+.friendRow > small { flex: none; font-size: 12px; color: color-mix(in srgb, var(--ink) 36%, var(--muted-deep)); }
+.invite, .root .invite { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: auto; padding: 14px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 14px; font-weight: 650; }
+.invite:disabled { opacity: .5; }

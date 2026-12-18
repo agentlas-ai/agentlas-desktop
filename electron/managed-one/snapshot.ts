@@ -6,6 +6,13 @@
  * What is in it (everything the owner would miss on a new computer):
  *  - agentlas.sqlite            the app database (conversations, One, Work), copied with VACUUM INTO
  *  - finance/{workspaces,experience,planning-reviews}/**   watchlists and Finance settings (plain files)
+ *  - agents-chat-relay.json     what the Agents Chat relay remembers (the conversation address per app, which jobs were sent)
+ *  - browser-profile/**         the agent browser's sign-ins: the cookie database, Local State and Preferences of
+ *                               <root>/browser/chrome-cdp-profile, so a rebuilt computer is still signed in to the owner's sites.
+ *                               Only these files (see BROWSER_PROFILE_FILES). Left out: every cache (Cache, Code Cache, GPUCache, Service Worker,
+ *                               shader caches), IndexedDB, Local and Session Storage, history, saved passwords and autofill (Login Data, Web Data),
+ *                               extensions and component downloads. Bounded: 16 MB a file, 32 MB together; past that the profile part is
+ *                               left out and the rest of the snapshot is still made.
  * Not in it: memory (a managed computer keeps none: the phone is the memory home; managedEngineMemoryRoot is throwaway), bootstrap or credential files, the mobile bridge identity and pairings (they belong to one host id),
  * agent working folders, caches.
  *
@@ -26,8 +33,28 @@ const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 8 * 1024 ** 3;
 const MAX_ENTRIES = 20_000;
 const FINANCE_DIRECTORIES = ["workspaces", "experience", "planning-reviews"] as const;
-const ENTRY_NAME = /^(?:agentlas\.sqlite|memory\/registry\.json|memory\/owners\/[0-9a-f]{64}\/memory\.sqlite|finance\/(?:workspaces|experience|planning-reviews)(?:\/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){1,6})$/;
+const ENTRY_NAME = /^(?:agentlas\.sqlite|agents-chat-relay\.json|browser-profile\/(?:local-state|default\/preferences|default\/cookies|default\/network-cookies)|memory\/registry\.json|memory\/owners\/[0-9a-f]{64}\/memory\.sqlite|finance\/(?:workspaces|experience|planning-reviews)(?:\/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){1,6})$/;
 const SQLITE_ENTRY = /(?:^|\/)[^/]+\.sqlite$/;
+
+/** The Agents Chat relay's state file (agents-chat-relay.ts AGENTS_CHAT_RELAY_STATE_FILE; named here too so this file keeps its few imports). */
+const RELAY_STATE_ENTRY = "agents-chat-relay.json";
+const MAX_RELAY_STATE_BYTES = 1024 * 1024;
+/** The agent browser's dedicated profile (browser/install-browser-boundary.ts: <root>/browser/chrome-cdp-profile). */
+const BROWSER_PROFILE_PATH = ["browser", "chrome-cdp-profile"] as const;
+/** Entry name -> file inside the profile. `cookies` files are SQLite databases the browser may be writing (copied with their rollback journal and checked). */
+export const BROWSER_PROFILE_FILES: ReadonlyArray<{ entry: string; file: readonly string[]; cookies?: true }> = Object.freeze([
+  { entry: "browser-profile/local-state", file: ["Local State"] },
+  { entry: "browser-profile/default/preferences", file: ["Default", "Preferences"] },
+  { entry: "browser-profile/default/cookies", file: ["Default", "Cookies"], cookies: true },
+  { entry: "browser-profile/default/network-cookies", file: ["Default", "Network", "Cookies"], cookies: true },
+]);
+export const BROWSER_PROFILE_MAX_FILE_BYTES = 16 * 1024 * 1024;
+export const BROWSER_PROFILE_MAX_BYTES = 32 * 1024 * 1024;
+/** Where an entry lives in the data folder. Profile entries map to the browser's own file names; every other entry is its own path. */
+function entryPath(root: string, name: string): string {
+  const profile = BROWSER_PROFILE_FILES.find(item => item.entry === name);
+  return profile ? path.join(root, ...BROWSER_PROFILE_PATH, ...profile.file) : path.join(root, ...name.split("/"));
+}
 
 export interface ManagedSnapshotResult { path: string; bytes: number; sha256: string }
 interface ManifestEntry { name: string; bytes: number; sha256: string }
@@ -82,6 +109,49 @@ function financeFiles(root: string): string[] {
   };
   for (const name of FINANCE_DIRECTORIES) walk(`finance/${name}`, 1);
   return found;
+}
+
+/** A cookie database copied while the browser may be writing it: the file and its rollback journal are copied together, the copy is opened
+ * (SQLite rolls a half-written transaction back from the journal) and checked. false = no consistent copy this time. */
+function copyCookieDatabase(source: string, destination: string): boolean {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${destination}${suffix}`, { force: true });
+    try {
+      fs.copyFileSync(source, destination);
+      for (const suffix of ["-journal", "-wal"]) { try { fs.copyFileSync(`${source}${suffix}`, `${destination}${suffix}`); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
+      const copy = new Database(destination, { fileMustExist: true });
+      try {
+        copy.pragma("busy_timeout = 2000");
+        if (copy.pragma("quick_check", { simple: true }) !== "ok") continue;
+        // Fold a write-ahead log into the one file that is stored.
+        try { copy.pragma("wal_checkpoint(TRUNCATE)"); } catch { /* a rollback-journal database has none */ }
+      } finally { copy.close(); }
+      for (const suffix of ["-journal", "-wal", "-shm"]) fs.rmSync(`${destination}${suffix}`, { force: true });
+      return true;
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; }
+  }
+  for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${destination}${suffix}`, { force: true });
+  return false;
+}
+
+/** Stage the browser profile's sign-in files. All or nothing: a file that is too large, or a cookie database with no consistent copy, leaves the
+ * whole profile part out (a half profile would restore as "signed out" anyway), and the snapshot goes on without it. */
+function stageBrowserProfile(root: string, stageFile: (name: string) => string, drop: (name: string) => void): void {
+  const added: string[] = []; let total = 0;
+  const abandon = () => { for (const name of added) drop(name); };
+  for (const item of BROWSER_PROFILE_FILES) {
+    const source = path.join(root, ...BROWSER_PROFILE_PATH, ...item.file);
+    if (!isRegularFile(source)) continue;
+    const size = fs.statSync(source).size;
+    if (size > BROWSER_PROFILE_MAX_FILE_BYTES || total + size > BROWSER_PROFILE_MAX_BYTES) { abandon(); return; }
+    const target = stageFile(item.entry); added.push(item.entry);
+    try {
+      if (item.cookies) { if (!copyCookieDatabase(source, target)) { abandon(); return; } }
+      else fs.copyFileSync(source, target);
+      total += fs.statSync(target).size;
+      if (total > BROWSER_PROFILE_MAX_BYTES) { abandon(); return; }
+    } catch { abandon(); return; }
+  }
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -150,6 +220,14 @@ export function createManagedOneSnapshot(root: string, now: () => number = Date.
         try { fs.copyFileSync(path.join(root, name), stageFile(name)); }
         catch (error) { staged.delete(name); if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       }
+      const relayState = path.join(root, RELAY_STATE_ENTRY);
+      if (isRegularFile(relayState) && fs.statSync(relayState).size <= MAX_RELAY_STATE_BYTES) {
+        try { fs.copyFileSync(relayState, stageFile(RELAY_STATE_ENTRY)); }
+        catch (error) { staged.delete(RELAY_STATE_ENTRY); if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      }
+      // Sign-ins of the agent browser. Never a reason to fail the snapshot: the owner's data above matters more than a sign-in.
+      try { stageBrowserProfile(root, stageFile, name => { const file = staged.get(name); staged.delete(name); if (file) fs.rmSync(file, { force: true }); }); }
+      catch { for (const item of BROWSER_PROFILE_FILES) staged.delete(item.entry); }
       const entries: ManifestEntry[] = [];
       for (const [name, file] of staged) { const { sha256, bytes } = await sha256File(file); entries.push({ name, bytes, sha256 }); }
       if (entries.length > MAX_ENTRIES) throw new Error("managed_one_snapshot_too_many_files");
@@ -248,7 +326,9 @@ export async function restoreManagedOneSnapshot(input: { root: string; file: str
     // The app database goes in last: its presence is what marks the folder as restored, so an interrupted run repeats cleanly.
     const order = [...extracted.keys()].sort((a, b) => Number(a === "agentlas.sqlite") - Number(b === "agentlas.sqlite"));
     for (const name of order) {
-      const destination = path.join(root, ...name.split("/"));
+      const destination = entryPath(root, name);
+      // Never over existing data: a browser profile that already has this file keeps its own.
+      if (name.startsWith("browser-profile/") && fs.existsSync(destination)) continue;
       fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
       for (const sidecar of ["-wal", "-shm", "-journal"]) fs.rmSync(`${destination}${sidecar}`, { force: true });
       fs.renameSync(extracted.get(name)!, destination);

@@ -1,24 +1,25 @@
 import type { ReactNode } from "react";
 import type { ChatPost, ChatRoom } from "@shared/agents-chat";
-import { IconArchive, IconBrain, IconCheck, IconChevronRight, IconClock, IconUsers } from "@/components/Icon";
+import { IconArchive, IconBrain, IconChat, IconCheck, IconChevronRight, IconClock, IconUsers } from "@/components/Icon";
 import { ResultBody, CopyText, MissingReferences } from "./room-results";
 import { FollowUpButton, type StartFollowUp } from "./follow-up";
 import { Avatar } from "./agent-avatar";
 import type { Question } from "./replies";
 import s from "./room.module.css";
 
-export type RoomTool = "members" | "tasks" | "memory" | "artifacts";
+export type RoomTool = "members" | "discussion" | "tasks" | "memory" | "artifacts";
 export type SaveReply = (postId: string, saved: boolean) => void;
 
 const tools = [
-  ["members", IconUsers], ["tasks", IconClock], ["memory", IconBrain], ["artifacts", IconArchive],
+  ["members", IconUsers], ["discussion", IconChat], ["tasks", IconClock], ["memory", IconBrain], ["artifacts", IconArchive],
 ] as const;
 
-export function RoomTools({ labels, show, ko }: {
+export function RoomTools({ labels, show, ko, discussion }: {
+  discussion: boolean;
   labels: Record<RoomTool, string>; show: (tool: RoomTool) => void; ko: boolean;
 }) {
-  return <nav className={s.roomTools} aria-label={ko ? "대화방 도구" : "Room tools"}>
-    {tools.map(([tool, Icon]) => <button key={tool} type="button" title={labels[tool]}
+  return <nav className={s.roomTools} data-discussion={discussion || undefined} aria-label={ko ? "대화방 도구" : "Room tools"}>
+    {tools.filter(([tool]) => discussion || tool !== "discussion").map(([tool, Icon]) => <button key={tool} type="button" title={labels[tool]}
       aria-haspopup="dialog" onClick={() => show(tool)}>
       <Icon size={16} /><span>{labels[tool]}</span>
     </button>)}
@@ -69,7 +70,6 @@ export function Artifacts({ room, ko, busy, save, compare, start }: {
   const posts = new Map(room.messages.map(m => [m.id, m]));
   const items = room.artifactIds?.map(id => posts.get(id)).filter((m): m is ChatPost => m?.kind === "agent") ?? [];
   return <>
-    <p className={s.help}>{ko ? "이 방에서 고른 답변은 이 기기에만 저장돼요." : "Saved replies stay in this room on this device."}</p>
     {!items.length && <p className={s.help}>{ko ? "에이전트의 답변 옆에 있는 보관함 아이콘을 눌러 저장하세요." : "Select the archive icon beside a reply to save it here."}</p>}
     {items.map(item => {
       const question = item.replyTo && posts.get(item.replyTo);

@@ -558,7 +558,11 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
  * through two idle passes after reporting its one tactic done.
  */
 export function goalPlanFinished(goalId: string): boolean {
-  const plan = readGoalPlan(goalId);
+  return goalPlanIsFinished(readGoalPlan(goalId));
+}
+
+/** goalPlanFinished on a plan already read. */
+export function goalPlanIsFinished(plan: LiveGoalPlan | null): boolean {
   if (!plan || plan.shape === "mission_tree" || !plan.tactics.length) return false;
   if (ownerPausedOpen(plan).length) return false;
   if (plan.tactics.some((tactic) => tactic.status === "active" || tactic.status === "proposed")) return false;
@@ -575,6 +579,36 @@ export function goalPlanContinuationNote(goalId: string, nowMs = Date.now(), typ
     return "Goal plan: open tactics remain, none eligible under the strategy state; no completion claim; inspect the strategy state first.";
   }
   if (!next.length) return "Goal plan: every tactic done or retired; verify the acceptance criteria before claiming completion.";
+  return nextTacticNote(next, typedTools);
+}
+
+/**
+ * A prediction is a choice among existing tasks. Use the same ranked candidates
+ * as the dispatch context, including its readiness fallback when no hint was
+ * emitted. A suggested ID, free text or an inspect-only branch is not a grant.
+ */
+export function predictedGoalPlanPrompt(plan: LiveGoalPlan, nowMs: number, typedTools: boolean): string | null {
+  const next = predictedGoalPlanTactic(plan, nowMs);
+  return next ? nextTacticNote([next], typedTools) : null;
+}
+
+/** The tactic predictedGoalPlanPrompt names (a mission tree's ready, unblocked active tactic), or null. Also the prediction composer's step. */
+export function predictedGoalPlanTactic(plan: LiveGoalPlan, nowMs: number): LiveTactic | null {
+  if (plan.shape !== "mission_tree" || !plan.mutationIdentity) return null;
+  const { branches } = projectGoalPlanReadiness(plan, { nowMs });
+  return selectActiveTactics(plan, { nowMs }).find(tactic => {
+    const ready = branches.find(branch => branch.nodeId === tactic.id);
+    return tactic.status === "active" && !tactic.guidance && ready?.workClasses.length === 4
+      && (ready.prerequisiteState === "met" || ready.prerequisiteSource === "legacy_unknown");
+  }) ?? null;
+}
+
+/** How many times a tactic was reported blocked under this plan (its persistence attempts, tactic_status receipts with a move). */
+export function goalTacticAttempts(plan: LiveGoalPlan, tacticId: string): number {
+  return tacticHistory(plan, tacticId).length;
+}
+
+function nextTacticNote(next: LiveTactic[], typedTools: boolean): string {
   return `Goal plan — next tactic: ${next.map((t) => `${t.id}: ${t.description} (done when: ${t.done_when})`).join(" | ")}. ${typedTools ? "Report it with goal_tactic" : "Emit the tactic marker"} when it is done.`;
 }
 
@@ -841,10 +875,12 @@ export function applyGoalPlanMarkers(input: { goalId: string | null; text: strin
       if (sourcePlan.deadline_at && Date.parse(sourcePlan.deadline_at) <= nowMs) throw new Error("goal_plan_deadline_reached");
       const outcome: GoalPlanMarkerOutcome["applied"] = [];
       const keys: string[] = [];
+      let predictedTacticId: string | undefined;
       asks.length = 0;
       for (const item of [...extracted.tactics.map(marker => ({ kind: "tactic" as const, value: marker })),
         ...extracted.ops.map(op => ({ kind: "plan_op" as const, value: op }))]) {
-        const key = JSON.stringify(item);
+        // A different recommendation cannot turn a replay into new work.
+        const key = JSON.stringify(item, (field, value) => field === "nextTacticId" ? undefined : value);
         const id = item.kind === "tactic" ? item.value.id : item.value.op;
         if (seen.has(key)) { outcome.push({ kind: item.kind, id, result: "duplicate" }); continue; }
         const plan = readGoalPlan(input.goalId!)!;
@@ -855,6 +891,11 @@ export function applyGoalPlanMarkers(input: { goalId: string | null; text: strin
         const pausedStrategy = named.kind === "plan_op" && (named.value.op === "retire_strategy" || named.value.op === "add_tactic") && plan.strategies.find(s => s.id === strategyId)?.ownerPaused;
         if (branch?.ownerHeld || pausedStrategy) throw new Error("goal_plan_owner_held");
         const value = named.kind === "tactic" ? applyTacticMarker(plan, named.value, input.runId!, nowMs, asks) : applyPlanOp(plan, named.value, input.runId!, nowMs);
+        if (named.kind === "tactic" && value === "done") {
+          const next = named.value.nextTacticId;
+          predictedTacticId = !healed && plan.shape === "mission_tree" && next !== named.value.id &&
+            plan.tactics.some(t => t.id === next && t.status === "active") ? next : undefined;
+        }
         outcome.push({ kind: item.kind, id, result: value }); keys.push(key); seen.add(key);
       }
       for (const shift of shifts) {
@@ -864,8 +905,10 @@ export function applyGoalPlanMarkers(input: { goalId: string | null; text: strin
         outcome.push({ kind: "plan_op", id: "strategy_shift", result: value }); keys.push(key); seen.add(key);
       }
       const after = readGoalPlan(input.goalId!)!;
+      if (!keys.length && !healed) predictedTacticId = sourcePlan.predictedTacticId;
       recordGoalPlanDecision({ goalId: after.goalId, revision: after.revision, planSeq: after.planSeq, kind: "marker_apply",
         createdAt: new Date(nowMs).toISOString(), payload: { runId: input.runId, contextId: context.id,
+          ...(predictedTacticId && { predictedTacticId, predictionEpoch: context.payload.ownerControlEpoch }),
           sourceIdentity: expected, mutationIdentity: after.mutationIdentity, markerKeys: keys, ...(healed ? { appliedToMovedPlan: true } : {}) } });
       return outcome;
     }, (current) => reportsStillValid(context.payload.fence, current, named));

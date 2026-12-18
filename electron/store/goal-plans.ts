@@ -86,7 +86,13 @@ export type GoalPlanDecisionKind =
   /** Agent Strategy (electron/long-run/agent-strategy.ts): a KPI state transition receipt, and the outcome of a strategy shift. */
   | "kpi_state" | "strategy_shift"
   /** A repeatedly failing Agentlas capability was handed to the runtime's own tools for a while (harness/native-harness-note.ts). */
-  | "native_harness";
+  | "native_harness"
+  /**
+   * The prediction composer's record of a Goal turn end (electron/long-run/turn-prediction.ts): the `agentlas.turn-prediction.v1` the
+   * next turn end reads back as its `history`. Written on plan_seq 0, which no shape decision uses, so it never moves a plan's
+   * observation cursor.
+   */
+  | "turn_prediction";
 
 export interface GoalPlanDecisionRow {
   id: string;
@@ -209,6 +215,18 @@ export function readGoalPlan(goalId: string, revision?: number, db: Db = getDb()
     const cursor = db.prepare("SELECT id FROM goal_plan_decisions WHERE goal_id=? AND revision=? AND plan_seq=? ORDER BY rowid DESC LIMIT 1")
       .get(goalId, rev, decision.plan_seq) as { id: string } | undefined;
     plan.observationCursor = cursor?.id ?? "";
+    // A plan edit, pause/resume or new tactic result invalidates an earlier hint.
+    // Read just the last accepted marker batch, never search past newer reports.
+    if (plan.shape === "mission_tree") {
+      const latest = db.prepare(`SELECT payload_json FROM goal_plan_decisions
+        WHERE goal_id=? AND revision=? AND plan_seq=? AND kind='marker_apply'
+        ORDER BY rowid DESC LIMIT 1`)
+        .get(goalId, rev, decision.plan_seq) as { payload_json: string } | undefined;
+      const hint = latest && safeJson(latest.payload_json);
+      if (hint && hint.mutationIdentity === plan.mutationIdentity && typeof hint.predictedTacticId === "string" &&
+          hint.predictionEpoch === goalPlanOwnerControlEpoch(goalId, db))
+        plan.predictedTacticId = hint.predictedTacticId;
+    }
   }
   return plan;
 }
@@ -287,8 +305,7 @@ export function goalPlanInvocationReceipts(goalId: string, runId: string): Array
 }
 
 /** Typed owner-control custody across pause/resume, separate from plan node mutation and observation bookkeeping. */
-export function goalPlanOwnerControlEpoch(goalId: string): string {
-  const db = getDb();
+export function goalPlanOwnerControlEpoch(goalId: string, db: Db = getDb()): string {
   const count = db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('long_runs','long_run_events')").get() as { n: number };
   if (count.n !== 2) return "[]";
   return JSON.stringify(db.prepare(`SELECT e.run_id,MAX(e.seq) seq FROM long_run_events e

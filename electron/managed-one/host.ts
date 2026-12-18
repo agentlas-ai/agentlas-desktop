@@ -132,6 +132,18 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   let hubLink: import("./hub-link").ManagedHubLink | null = null;
   try { const hub = await import("./hub-link"); hubLink = await hub.startManagedHubLink(hub.managedHubRelayDeps({ ...(options.fetch ? { fetch: options.fetch } : {}) })); }
   catch { console.warn("[managed-one] hub link not started"); }
+  // Cloud sign-in view (cloud-sign-in.ts): the owner signs in to an assistant site in this computer's browser from the phone, so the relay below
+  // finds a signed-in conversation. Only a host with the browser feature has it; a load failure leaves the rest working (the phone is told "unavailable").
+  let signInViews: import("./cloud-sign-in").CloudSignInViews | null = null;
+  if (managedOneFeatures().browser) {
+    try {
+      const [view, viewBrowser] = await Promise.all([import("./cloud-sign-in"), import("./cloud-sign-in-browser")]);
+      signInViews = view.createCloudSignInViews({
+        browser: viewBrowser.createCdpSignInViewBrowser(), now: Date.now, sleep: ms => new Promise(resolve => { setTimeout(resolve, ms).unref(); }),
+        onSignedIn: view.createManagedSignedInReporter({ ...(options.fetch ? { fetch: options.fetch } : {}) }), log: line => console.info(line),
+      });
+    } catch { signInViews = null; console.warn("[managed-one] cloud sign-in view not started"); }
+  }
   await bridge.startAgentlasMobileBridge({ userDataPath: root, appVersion, displayName: "Agentlas One Cloud",
     hostAuthority:Object.freeze({
       places:managedPlaces,
@@ -139,6 +151,7 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
       workspaceId:()=>managedOneAuthentication()?.workspaceId ?? null,
       goalControl:false as const,
       managedHost:true as const,
+      ...(signInViews ? { cloudSignIn: signInViews.port } : {}),
       relayEndpoint:config.relayUrl,
       relayAuthentication:Object.freeze({current(){
         const epoch=managedOneAuthenticationEpoch("relay"),headers=managedOneHeaders("relay");
@@ -156,6 +169,22 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   let scheduler: typeof import("../automation-scheduler") | null = null;
   try { scheduler = await import("../automation-scheduler"); scheduler.startAutomationScheduler(); }
   catch { scheduler = null; console.warn("[managed-one] automation scheduler not started"); }
+  // Agents Chat relay (agents-chat-relay.ts): this computer opens a "check your room" turn in the owner's signed-in assistant conversation when the
+  // server has a job for it. Only a host with the browser feature runs it (the paid cloud computer); a load failure leaves the rest working.
+  let relay: import("./agents-chat-relay").AgentsChatRelayRunner | null = null;
+  let relayTimer: ReturnType<typeof setInterval> | undefined, relayFirst: ReturnType<typeof setTimeout> | undefined;
+  if (managedOneFeatures().browser) {
+    try {
+      const [runner, browser] = await Promise.all([import("./agents-chat-relay"), import("./agents-chat-relay-browser")]);
+      relay = runner.createAgentsChatRelayRunner({
+        api: runner.createManagedRelayApi({ ...(options.fetch ? { fetch: options.fetch } : {}) }), browser: browser.createCdpRelayBrowser(), state: runner.createRelayStateFile(root),
+        webOrigin: () => managedOneAuthentication()?.webBaseUrl ?? "", now: Date.now, sleep: ms => new Promise(resolve => { setTimeout(resolve, ms).unref(); }), log: line => console.info(line),
+      });
+      const tick = () => { if (accepting && managedOneAuthentication()) void relay?.runOnce().catch(() => undefined); };
+      relayFirst = setTimeout(tick, 3_000); relayFirst.unref();
+      relayTimer = setInterval(tick, 15_000); relayTimer.unref();
+    } catch { relay = null; console.warn("[managed-one] agents chat relay not started"); }
+  }
   // The server refused to extend this computer (session limit) while a run was still live: it will pause, so ask to be woken at once.
   let sessionLimited = false;
   // A Build turn (a phone's "만들기", build-turn-tracked's registry) is live work too: without it the computer paused mid-build and the engine died.
@@ -163,7 +192,8 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
   // What the server needs to let an idle computer pause: a live run, an automation, or a scheduled review, or a recent phone request.
   const activity = createManagedOneActivityMonitor({
     now: Date.now, phoneActivityAt: mobileBridgePhoneActivityAt,
-    liveWork: () => liveRuns() + (scheduler?.automationWorkInFlight() ?? 0),
+    // A relay job in the browser is live work too: the computer must not pause between typing a message and seeing it sent.
+    liveWork: () => liveRuns() + (scheduler?.automationWorkInFlight() ?? 0) + (relay?.inFlight() ?? 0) + (signInViews?.active() ?? 0),
     scheduledWork: lookaheadMs => managedScheduledWork(store.getDb(), Date.now(), lookaheadMs),
     nextWakeAt: () => managedOneNextWakeAt(store.getDb(), Date.now()),
     workRemainsOverLimit: () => sessionLimited && liveRuns() + (scheduler?.automationWorkInFlight() ?? 0) > 0,
@@ -177,6 +207,12 @@ export async function startManagedOneHost(raw: unknown, options: ManagedOneHostO
     supervisor.closeOneSupervisorHostAdmission();
     // No new automation starts; one already running gets the same bounded time as a model run to finish and record its outcome.
     scheduler?.closeAutomationDispatchForShutdown();
+    // No new relay job is claimed. One in the browser gets a short time to finish; one that does not is settled by the server's own rule
+    // (a send that was started and never reported is `unconfirmed` and is not sent again).
+    // An open sign-in view ends (its tab is closed); the phone reads the end on its next picture request.
+    await signInViews?.stopAll("host_stopping").catch(() => undefined);
+    relay?.stop(); clearInterval(relayTimer); clearTimeout(relayFirst);
+    for (const until = Date.now() + 10_000; relay && relay.inFlight() > 0 && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 100));
     clearInterval(renewTimer);
     await bridge.stopAgentlasMobileBridge();
     const settled = drainInvocationService(invocationService);

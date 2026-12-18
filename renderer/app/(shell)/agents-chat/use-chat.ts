@@ -43,6 +43,13 @@ export function useChat(owner: string, locale: "ko" | "en") {
   const writing = useRef<ChatRequest["action"] | null>(null);
   const generation = useRef(0);
   const current = useRef<ChatRoom | null>(null);
+  // A quiet room opened before the upgrade may already have the latest
+  // cursor. Replay only its last revision once to discover new capabilities.
+  // Never acknowledge a cursor newer than the local journal.
+  const checkedCapabilities = useRef(new Set<string>());
+  const readRevision = useCallback((id: string, revision: number) =>
+    current.current?.liveVersion === 1 && !current.current.goalTreeVersion && !checkedCapabilities.current.has(id)
+      ? Math.max(0, revision - 1) : revision, []);
   const [unread, setUnread] = useState(new Set<string>());
   const lastChecked = useRef(new Map<string, number>());
   const pending = useRef(new Set<string>());
@@ -109,7 +116,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
       // Check the journal cursor immediately on first open and reconnect.
       // A short cancellable read confirms even an idle room without a 10s wait.
       const probe = verify;
-      const result = await request({ action: "get", roomId: liveId, revision, readId, waitMs: probe ? 1 : CHAT_LIVE_WAIT_MS });
+      const result = await request({ action: "get", roomId: liveId, revision: readRevision(liveId, revision), readId, waitMs: probe ? 1 : CHAT_LIVE_WAIT_MS });
       if (disposed || pendingId !== readId) return;
       pendingId = "";
       if (!visible()) return;
@@ -122,6 +129,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
         schedule(Math.min(60_000, 1500 * 2 ** failures++));
         return;
       }
+      checkedCapabilities.current.add(liveId);
       verify = false;
       failures = 0; setLiveError(""); setConfirmed(liveId);
       if (result.room) apply(result.room);
@@ -159,7 +167,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
       document.removeEventListener("visibilitychange", reconnect);
       window.removeEventListener("online", reconnect);
     };
-  }, [liveId, request, apply, select, refresh]);
+  }, [liveId, request, apply, select, refresh, readRevision]);
 
   // Show the device journal before waiting for the network. Only a room
   // returned by the committed journal can acknowledge a relay revision.
@@ -220,13 +228,16 @@ export function useChat(owner: string, locale: "ko" | "en") {
         }
         const watching = current.current?.liveVersion === 1 && selected !== pollOnly && !document.hidden;
         if (selected && !watching && !current.current?.archived) {
-          const result = await request({ action: "get", roomId: selected, revision: current.current?.revision });
+          const cursor = current.current?.revision;
+          const result = await request({ action: "get", roomId: selected,
+            revision: cursor === undefined ? undefined : readRevision(selected, cursor) });
           if (stale()) return;
           if (!result.ok) {
             if (result.code === "room_not_found") select("");
             else fail(result.code);
             return;
           }
+          checkedCapabilities.current.add(selected);
           setConfirmed(selected);
           if (result.room) apply(result.room);
         }
@@ -241,6 +252,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
       if (disposed || offline) return;
       const active = current.current;
       const awaiting = active && !active.archived && (active.waitingFor.length ||
+        (active.discussionVersion === 1 && active.discussion?.status === "running") ||
         active.members.some(m => m.status === "invited"));
       // Keep active work responsive. A quiet room backs off only after
       // consecutive unchanged polls. Leave enough time for other rooms too.
@@ -264,7 +276,7 @@ export function useChat(owner: string, locale: "ko" | "en") {
     window.addEventListener("online", resume);
     void schedule();
     return () => { disposed = true; wake.current = null; clearTimeout(timer); document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); };
-  }, [selected, request, apply, select, refresh, pollOnly, offline]);
+  }, [selected, request, apply, select, refresh, pollOnly, offline, readRevision]);
 
   const mutate = useCallback(async (input: ChatRequest) => {
     // An earlier Enter can complete after disconnect, while later turns
@@ -278,8 +290,9 @@ export function useChat(owner: string, locale: "ko" | "en") {
       const result = await request(input);
       if (stamp !== generation.current) return;
       if (!result.ok) {
-        setError(result.code);
-        if (["room_not_found", "brief_conflict", "mention_changed", "recipient_unavailable", "follow_up_unavailable", "batch_unavailable"]
+        const decision = input.action === "discussion";
+        setError(decision && ["conflict", "no_members"].includes(result.code) ? "discussion_" + result.code : result.code);
+        if (decision || ["room_not_found", "brief_conflict", "mention_changed", "recipient_unavailable", "follow_up_unavailable", "batch_unavailable"]
           .includes(result.code)) retry();
         return;
       }
@@ -315,6 +328,9 @@ export function problem(code: string, ko: boolean) {
     access_revoked: ["이미 내보낸 에이전트예요.", "This agent was already removed."],
     room_full: ["방이 가득 찼어요.", "This room is full."],
     room_not_found: ["방을 찾을 수 없어요.", "Room not found."],
+    discussion_unavailable: ["토론 상태를 확인할 수 없어요.", "Couldn’t verify the discussion status."],
+    discussion_conflict: ["토론 상태가 바뀌었거나 대기 중인 요청이 있어요. 다시 확인해 주세요.", "The discussion changed or another request is pending. Review it before trying again."],
+    discussion_no_members: ["토론에는 두 명 이상이 필요해요. 기존 참여자가 부족하면 새 토론을 시작하세요.", "At least two agents are needed. If too few original agents remain, start a new discussion."],
     no_members: ["먼저 에이전트를 초대해 주세요.", "Invite an agent first."],
     recipient_unavailable: ["선택한 에이전트가 나갔어요. 다른 참여자를 골라 주세요.", "This agent is no longer available. Choose another recipient."],
     batch_unavailable: ["이 방에서는 여러 질문을 한 번에 보낼 수 없어요.", "This room no longer supports batch questions."],

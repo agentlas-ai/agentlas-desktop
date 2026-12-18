@@ -5,6 +5,7 @@
 import type { RustCore } from "../rust-core/loader";
 import { rustCall } from "../rust-core/gate";
 import { parseMobileBridgeRequest } from "../../shared/mobile-bridge";
+import { isMobileCloudSignInMethod } from "../../shared/cloud-sign-in";
 
 type ServiceName = "bridgeHistoryPage" | "bridgePushPlan" | "bridgeGoalPush" | "bridgeLongOps" | "bridgeConnectors" | "bridgeServerFrame";
 
@@ -47,7 +48,8 @@ const RUST_FRAME_MAX_BYTES = 2000;
 export function parseRequestFrame(decoded: unknown, bytes: Buffer): ReturnType<typeof parseMobileBridgeRequest> {
   return rustCall<ReturnType<typeof parseMobileBridgeRequest>>("bridge", "serverFrameParse", () => parseMobileBridgeRequest(decoded),
     (core) => serviceValue<ReturnType<typeof parseMobileBridgeRequest>>(core, "bridgeServerFrame", { op: "parseText", text: bytes.toString("utf8") }),
-    { eligible: bytes.byteLength <= RUST_FRAME_MAX_BYTES, sample: { always: 512, every: 8 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+    // cloudSignIn.* is parsed here only: the Rust wire table does not list those methods (they exist on the managed host alone), and its frames carry what a person types.
+    { eligible: bytes.byteLength <= RUST_FRAME_MAX_BYTES && !isMobileCloudSignInMethod((decoded as { method?: unknown } | null)?.method), sample: { always: 512, every: 8 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
 }
 
 /** True when this machine's local time has no daylight-saving change in the year of `at` (one fixed offset), so a zone-less date text reads the same whatever its date. */
