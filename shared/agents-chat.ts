@@ -43,6 +43,9 @@ export type ChatRequest =
   | { action: "list" }
   | { action: "create"; title: string; moderatorName: string; connectionIds?: string[] }
   | { action: "contacts" }
+  // A friend that runs on this computer: pick its model, or make it a friend the relay knows.
+  | { action: "local_model"; brand: string; model: string }
+  | { action: "local_connect"; brand: string }
   | { action: "connect_invite" }
   | { action: "disconnect"; connectionId: string }
   | { action: "repair"; connectionId: string }
@@ -215,6 +218,11 @@ export interface ChatContact {
   id: string; name: string; provider: string; status: "connected" | "pending";
   lastSeenAt: string | null; overdue?: true; rooms: { id: string; title: string }[];
   wake?: ChatMember["wake"];
+  /** A model the owner added with an API key (on the phone). The key itself never reaches this app. */
+  kind?: "model";
+  model?: { label: string; model: string };
+  /** Present only on a friend that runs on this computer (shared/agents-chat-local.ts). */
+  local?: import("./agents-chat-local").LocalFriend & { logo: string | null };
 }
 // The pasted connection text. Like a room invitation it is never persisted.
 export interface ChatConnection { connectionId: string; message: string; expiresAt: string }
@@ -271,7 +279,7 @@ export function validDiagnosis(value: unknown): ChatDiagnosis | undefined {
 
 export type ChatResult =
   | { ok: false; code: string }
-  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; bytes?: Uint8Array; invitation?: ChatInvite; contacts?: ChatContact[]; connection?: ChatConnection; repair?: string; diagnosis?: ChatDiagnosis };
+  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; bytes?: Uint8Array; invitation?: ChatInvite; contacts?: ChatContact[]; connection?: ChatConnection; repair?: string; diagnosis?: ChatDiagnosis; connectionId?: string };
 
 export interface AgentsChatBridge {
   request(account: string, input: ChatRequest & { locale: "ko" | "en" }): Promise<ChatResult>;

@@ -450,3 +450,12 @@
 .friendRow > small { flex: none; font-size: 12px; color: color-mix(in srgb, var(--ink) 36%, var(--muted-deep)); }
 .invite, .root .invite { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: auto; padding: 14px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 14px; font-weight: 650; }
 .invite:disabled { opacity: .5; }
+/* A friend row: the face and name open the friend. A brand that runs here carries its model pick under the name,
+   the way a messenger shows a line under a friend's name. Both sit in one grid cell, so the row stays one target. */
+.friend { display: grid; min-width: 0; }
+.friend > * { grid-area: 1 / 1; min-width: 0; }
+.friend[data-off] > .roomRow { opacity: .42; }
+.friend[data-pick] .friendRow > b { padding-bottom: 19px; }
+.root .friend .model { align-self: end; justify-self: start; z-index: 1; max-width: calc(100% - 62px); margin: 0 0 9px 49px; padding: 2px 4px; gap: 3px; border: 0; border-radius: 6px; background: transparent; justify-content: flex-start; font-size: 12px; color: color-mix(in srgb, var(--ink) 46%, var(--muted-deep)); }
+.root .friend span.model { pointer-events: none; padding-left: 0; margin-left: 53px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.root .tabs button { white-space: nowrap; }

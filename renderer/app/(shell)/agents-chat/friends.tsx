@@ -4,8 +4,11 @@
 // invited once.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatConnection, ChatContact, ChatDiagnosis, ChatRequest, ChatResult } from "@shared/agents-chat";
+import { localBrandIdOf } from "@shared/agents-chat-local";
 import { IconCheck, IconCopy, IconPlus } from "@/components/Icon";
 import { PopupAction } from "@/components/Popup";
+import { Select } from "@/components/Select";
+import { llmLogoSrc } from "@/lib/llm-logo";
 import { Avatar } from "./agent-avatar";
 import s from "./room.module.css";
 
@@ -36,26 +39,56 @@ export function useFriends(owner: string, locale: "ko" | "en", waiting: boolean)
 
 export const friendName = (friend: ChatContact, ko: boolean) => friend.name || (ko ? "새 친구" : "New friend");
 
-// True when the relay's measurements say this friend stopped answering.
-export const needsHelp = (friend: ChatContact) => friend.status === "connected" && (friend.overdue === true || (friend.wake?.missed ?? 0) > 0);
+// True when the relay's measurements say this friend stopped answering. A friend that runs on this computer answers
+// only while the app is open, so the relay's schedule does not apply to it.
+export const needsHelp = (friend: ChatContact) => !friend.local && friend.status === "connected" && (friend.overdue === true || (friend.wake?.missed ?? 0) > 0);
 
-// A friend row is a face and a name. Words appear only when the friend
-// is not usable yet or stopped answering.
+// A friend row is a face and a name. Words appear only when a friend the owner invited is not usable yet or stopped
+// answering. A friend that runs here never has words: one that cannot run now is drawn faded.
 export const friendStatus = (friend: ChatContact, ko: boolean) =>
-  friend.status !== "connected" ? (ko ? "대기 중" : "Pending") : needsHelp(friend) ? (ko ? "응답 없음" : "Not responding") : "";
+  friend.local ? "" : friend.status !== "connected" ? (ko ? "대기 중" : "Pending") : needsHelp(friend) ? (ko ? "응답 없음" : "Not responding") : "";
 
-export function FriendList({ me, friends, busy, ko, add, open }: {
+// The face of a friend: a brand this computer runs and a model added with a key show their model logo.
+export function FriendFace({ friend, ko }: { friend: ChatContact; ko: boolean }) {
+  const name = friendName(friend, ko);
+  if (friend.local) return <Avatar name={name} provider={friend.local.brand} src={friend.local.logo ? `/brand/${friend.local.logo}` : undefined} />;
+  if (friend.kind === "model") return <Avatar name={name} src={llmLogoSrc({ model: friend.model?.model, backend: friend.model?.label })} />;
+  return <Avatar name={name} provider={friend.status === "connected" ? friend.provider : undefined} />;
+}
+
+// A brand that runs here names the model that answers, unless the only name known is the brand's own.
+const shownModel = (friend: ChatContact) => !!friend.local?.available && friend.local.models.length > 0
+  && (friend.local.models.length > 1 || friend.local.models[0].label !== friend.name);
+
+// One friend per brand; which of its models answers is the person's pick.
+export function ModelPick({ friend, ko, busy, pick }: { friend: ChatContact; ko: boolean; busy: boolean; pick: (model: string) => void }) {
+  const local = friend.local;
+  if (!local || !shownModel(friend)) return null;
+  // One model: its name, nothing to pick. The name shown is the model that answers (the host sends `model` for both).
+  if (local.models.length < 2) return <span className={s.model}>{local.models[0].label}</span>;
+  return <Select className={s.model} aria-label={ko ? "모델" : "Model"} disabled={busy} value={local.model}
+    onChange={event => pick(event.target.value)}>
+    {local.models.map(model => <option key={model.key} value={model.key}>{model.label}</option>)}
+  </Select>;
+}
+
+export function FriendList({ me, friends, busy, ko, add, open, pick }: {
   me: string; friends: ChatContact[]; busy: boolean; ko: boolean; add: () => void; open: (friend: ChatContact) => void;
+  pick: (friend: ChatContact, model: string) => void;
 }) {
   const t = (a: string, b: string) => ko ? a : b;
   return <>
     <div className={s.me}><Avatar name={me} /><b>{me}</b></div>
     {friends.length > 0 && <small className={s.count}>{t(`친구 ${friends.length}`, friends.length === 1 ? "1 friend" : `${friends.length} friends`)}</small>}
     <div className={s.roomList}>{friends.map(f =>
-      <button key={f.id} className={`${s.roomRow} ${s.friendRow}`} disabled={busy} onClick={() => open(f)}>
-        <Avatar name={friendName(f, ko)} provider={f.status === "connected" ? f.provider : undefined} />
-        <b>{friendName(f, ko)}</b>{friendStatus(f, ko) && <small>{friendStatus(f, ko)}</small>}
-      </button>)}</div>
+      <div key={f.id} className={s.friend} data-off={f.local && !f.local.available ? "" : undefined}
+        data-pick={shownModel(f) ? "" : undefined}>
+        <button className={`${s.roomRow} ${s.friendRow}`} disabled={busy} onClick={() => open(f)}>
+          <FriendFace friend={f} ko={ko} />
+          <b>{friendName(f, ko)}</b>{friendStatus(f, ko) && <small>{friendStatus(f, ko)}</small>}
+        </button>
+        <ModelPick friend={f} ko={ko} busy={busy} pick={model => pick(f, model)} />
+      </div>)}</div>
     <button className={s.invite} disabled={busy} onClick={add}><IconPlus />{t("친구 초대하기", "Invite a friend")}</button>
   </>;
 }
@@ -116,8 +149,16 @@ export function FriendPanel({ friend, ko, busy, group, renew, remove, repair, as
   const [diagnosis, setDiagnosis] = useState<ChatDiagnosis>();
   const connected = friend.status === "connected";
   const name = friendName(friend, ko);
+  // A friend that runs here has no invitation to renew, and nothing to remove until it has joined a chat.
+  if (friend.local) return <>
+    <div className={s.member}><FriendFace friend={friend} ko={ko} /><span><b>{name}</b></span></div>
+    {confirming ? <PopupAction danger disabled={busy} onClick={remove}>{t("삭제", "Remove")}</PopupAction> : <>
+      <PopupAction primary disabled={busy || !connected} onClick={group}>{t("그룹 채팅 만들기", "New group chat")}</PopupAction>
+      {!localBrandIdOf(friend.id) && <PopupAction danger disabled={busy} onClick={() => setConfirming(true)}>{t("채팅에서 빼기", "Remove from chats")}</PopupAction>}
+    </>}
+  </>;
   return <>
-    <div className={s.member}><Avatar name={name} provider={connected ? friend.provider : undefined} />
+    <div className={s.member}><FriendFace friend={friend} ko={ko} />
       <span><b>{name}</b>{friendStatus(friend, ko) && <small>{friendStatus(friend, ko)}</small>}</span></div>
     {confirming ? <PopupAction danger disabled={busy} onClick={remove}>{t("삭제", "Remove")}</PopupAction> : <>
       <PopupAction primary disabled={busy} onClick={connected ? group : renew}>
@@ -146,7 +187,7 @@ export function FriendPicker({ friends, picked, toggle, ko, label }: {
   return <fieldset className={s.pick}><legend>{label}</legend>
     {friends.map(f => <label key={f.id}>
       <input type="checkbox" checked={picked.includes(f.id)} onChange={() => toggle(f.id)} />
-      <Avatar name={f.name} provider={f.provider} /><span><b>{f.name}</b>{friendStatus(f, ko) && <small>{friendStatus(f, ko)}</small>}</span>
+      <FriendFace friend={f} ko={ko} /><span><b>{f.name}</b>{friendStatus(f, ko) && <small>{friendStatus(f, ko)}</small>}</span>
     </label>)}
   </fieldset>;
 }

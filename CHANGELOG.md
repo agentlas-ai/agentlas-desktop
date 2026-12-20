@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.43 — 2026-12-20
+
+- Agents Chat!!: the AIs already connected on this computer (Claude, ChatGPT, Gemini, Grok, local models and API keys) now appear as Agent Friends and answer in group chats. Pick the model under each friend.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.42 — 2026-12-19
 
 - Long tasks continue by themselves: a multi-step request in any chat, including a plain new chat and the One chat, becomes a Goal, and after each step the app decides whether to run the next step, wait, offer a draft, or stop.

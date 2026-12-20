@@ -4,9 +4,13 @@ import { connectInviteFields, guideFirst, isContactId, validConnection, validDia
 import { CHAT_LIVE_WAIT_MS, batchIssue, canCheckStatus, statusReference, statusRequestId, chatSummary, chatScope, isRosterStamp, readFollowUp, type AgentsChatBridge, type ChatInvite, type ChatRequest, type ChatResult } from "../shared/agents-chat";
 import { fetchWithHubSession, getAuthSession, getSessionCookieHeader, webBaseUrl } from "./auth";
 import { chatHistory, wakeStats } from "./store/agents-chat";
+import { isLocalBrandId, mergeLocalFriends } from "../shared/agents-chat-local";
+import { invitationKey } from "./agents-chat-local/answerer";
+import { loadFriendHost } from "./agents-chat-local/load";
+import type { FriendHost } from "./agents-chat-local/host";
 
-const actions = new Set(["local", "file", "artifact", "cancel_read", "list", "get", "create", "contacts", "connect_invite", "disconnect", "repair", "summon", "invite", "revoke", "send", "send_batch", "discussion", "brief", "stop", "end", "close"]);
-type Live = Exclude<ChatRequest, { action: "local" | "file" | "artifact" | "cancel_read" }>;
+const actions = new Set(["local", "file", "artifact", "cancel_read", "list", "get", "create", "contacts", "local_model", "local_connect", "connect_invite", "disconnect", "repair", "summon", "invite", "revoke", "send", "send_batch", "discussion", "brief", "stop", "end", "close"]);
+type Live = Exclude<ChatRequest, { action: "local" | "file" | "artifact" | "cancel_read" | "local_model" | "local_connect" }>;
 // Per-read IDs stay local. Different windows can watch the same account and room.
 const reads = new Map<string, AbortController>();
 function readKey(account: string, roomId: string, readId: string) {
@@ -27,6 +31,12 @@ function validSetupInvite(ticket: ChatInvite & { code?: unknown }, locale: "ko" 
   return format.exec(lines[0])?.[1] === ticket.code;
 }
 
+function modelFriend(value: unknown): Pick<ChatContact, "kind" | "model"> {
+  const { providerLabel, model } = (value ?? {}) as Record<string, unknown>;
+  return { kind: "model", ...(typeof providerLabel === "string" && typeof model === "string" &&
+    { model: { label: providerLabel.slice(0, 40), model: model.slice(0, 120) } }) };
+}
+
 // Only fields the friends list shows. Nothing here is a credential.
 function readContacts(value: unknown): ChatContact[] | undefined {
   if (!Array.isArray(value) || value.length > 60) return;
@@ -41,6 +51,9 @@ function readContacts(value: unknown): ChatContact[] | undefined {
       rooms: (c.rooms as Record<string, unknown>[]).filter(r => typeof r?.id === "string" && typeof r.title === "string")
         .slice(0, 40).map(r => ({ id: r.id as string, title: r.title as string })),
       wake: wakeStats(c.wake),
+      // A model friend (added with an API key on the phone): its provider's name and model id. The relay sends the key's
+      // last characters too; they are not read here.
+      ...(c.kind === "model" && modelFriend(c.model)),
     });
   }
   return out;
@@ -115,8 +128,65 @@ async function relay(cookie: string, input: Live & { locale: "ko" | "en" }, canc
   }, timeout, cancel);
 }
 
+// The friends that run on this computer (agents-chat-local/). They belong to the signed-in account and reach the relay through
+// its guest address, the way any friend does. The host is loaded on first use (load.ts says why).
+let friendHost: Promise<FriendHost> | undefined;
+const friends = (): Promise<FriendHost> => friendHost ??= loadFriendHost()
+  .then(({ createFriendHost }) => createFriendHost({ scope: () => chatScope(getAuthSession()), origin: webBaseUrl }));
+let friendsTimer: ReturnType<typeof setInterval> | undefined;
+/** Called once at startup: answer in the background from now on, and follow sign-in changes. */
+export function startAgentFriends(): void {
+  if (friendsTimer) return;
+  const sync = () => { void friends().then(host => host.sync()).catch(() => undefined); };
+  sync();
+  friendsTimer = setInterval(sync, 30_000);
+  friendsTimer.unref?.();
+}
+
 export const agentsChatRequest: AgentsChatBridge["request"] = async (account, input) => {
   if (!input || !actions.has(input.action)) return { ok: false, code: "invalid_request" };
+  if (input.action === "local_model" || input.action === "local_connect") {
+    if (!account || chatScope(getAuthSession()) !== account) return { ok: false, code: "sign_in_required" };
+    if (!isLocalBrandId(input.brand)) return { ok: false, code: "invalid_request" };
+    let host: FriendHost;
+    try { host = await friends(); } catch { return { ok: false, code: "unavailable" }; }
+    const list = (): Promise<ChatResult> => agentsChatRequest(account, { action: "contacts", locale: input.locale });
+    if (input.action === "local_model") {
+      if (typeof input.model !== "string" || !(await host.setModel(input.brand, input.model))) return { ok: false, code: "invalid_request" };
+      return list();
+    }
+    // Make this brand a friend the relay knows: the owner's own invitation, used here and never shown.
+    const before = await list();
+    if (!before.ok) return before;
+    const known = host.connectionOf(input.brand);
+    if (known && before.contacts?.some(contact => contact.id === known)) return { ...before, connectionId: known };
+    if (known) host.forgetBrand(input.brand);
+    const invited = await relayRequest(account, { action: "connect_invite", locale: input.locale });
+    const key = invited.ok ? invitationKey(invited.connection?.message) : undefined;
+    if (!invited.ok || !invited.connection || !key) return { ok: false, code: invited.ok ? "invite_unavailable" : invited.code };
+    const joined = await host.join(input.brand, key);
+    if (!joined.ok) {
+      // The invitation nobody used would stay in the friends list as a pending row.
+      void relayRequest(account, { action: "disconnect", connectionId: invited.connection.connectionId, locale: input.locale }).catch(() => undefined);
+      return joined;
+    }
+    const after = await list();
+    return after.ok ? { ...after, connectionId: joined.connectionId } : after;
+  }
+  const result = await relayRequest(account, input);
+  if (!result.ok || (!result.contacts && input.action !== "disconnect")) return result;
+  // Without the local host the relay's own list still shows: every existing flow keeps working.
+  try {
+    const host = await friends();
+    if (input.action === "disconnect") host.forget(input.connectionId);
+    if (!result.contacts) return result;
+    host.sync();
+    return { ...result, contacts: mergeLocalFriends(result.contacts, await host.rows()) };
+  } catch { return result; }
+};
+
+const relayRequest: AgentsChatBridge["request"] = async (account, input) => {
+  if (!input || !actions.has(input.action) || input.action === "local_model" || input.action === "local_connect") return { ok: false, code: "invalid_request" };
   if (input.action === "brief" && (typeof input.text !== "string" || input.text.length > 1200 ||
       !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 ||
       (input.expectedRoster !== undefined && !isRosterStamp(input.expectedRoster)))) {

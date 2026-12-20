@@ -118,6 +118,7 @@ import { createInvocationOwnerClient } from "./daemon/invocation-owner-client";
 import { configureInvocationOwnerTransport, handleInvocationOwnerControl } from "./runtime/invocation-owner-control";
 import { invocationProcessOwner } from "./store/invocation-run-owners";
 import { startAgentMailSync } from "./agent-mail/sync";
+import { startAgentFriends } from "./agents-chat";
 import {
   armQaUpdaterSeamIfRequested,
   disposeAutoUpdater,
@@ -3239,6 +3240,7 @@ app.whenReady().then(async () => {
   }, 3_000);
   startOneBriefingScheduler();
   startAgentMailSync();
+  startAgentFriends();
   // One→teammate dispatch rows left "running" by the previous process get settled
   // (or their listener back) at startup, not only on the next one_team tool call —
   // otherwise the owner saw "working" forever and One never reported (EDGE-CASES X5).

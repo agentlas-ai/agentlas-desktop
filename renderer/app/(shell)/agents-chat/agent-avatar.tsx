@@ -1,4 +1,5 @@
 import type { ChatMember } from "@shared/agents-chat";
+import { localBrandLogo } from "@shared/agents-chat-local";
 import { IconUsers } from "@/components/Icon";
 import s from "./room.module.css";
 
@@ -33,10 +34,14 @@ export function brandName(provider: string, ko: boolean) {
   return providers.get(provider) ?? (ko ? "에이전트" : "Agent");
 }
 
-export function Avatar({ provider, name }: { provider?: string; name: string }) {
-  if (provider && providers.has(provider)) {
+// `src` is a logo this app already ships. Without one, a service this screen has artwork for shows it, then a brand
+// the desktop runs shows its model logo; anything else is the first letter of the name.
+export function Avatar({ provider, name, src }: { provider?: string; name: string; src?: string | null }) {
+  const logo = provider ? localBrandLogo(provider) : null;
+  const image = src ?? (provider && providers.has(provider) ? `/brand/agents-chat/${provider}.png` : logo ? `/brand/${logo}` : null);
+  if (image) {
     return <span aria-hidden="true" className={s.avatar}>
-      <img draggable={false} src={`/brand/agents-chat/${provider}.png`} alt="" />
+      <img draggable={false} src={image} alt="" />
     </span>;
   }
   return <span aria-hidden="true" className={s.avatar}>{name ? Array.from(name)[0].toUpperCase() : <IconUsers size={15} />}</span>;
