@@ -1,5 +1,5 @@
 import type { OneActivityItem, OneActivityState } from "./one-activity";
-import { normalizeToolCall, mcpServerName, stripCwdPrefix, type ToolCallDetail } from "@shared/tool-call-detail";
+import { diffStatFromUnifiedDiff, normalizeToolCall, mcpServerName, stripCwdPrefix, type ToolCallDetail } from "@shared/tool-call-detail";
 import { mergeConsecutiveThoughts } from "@shared/turn-activity-rows";
 import { parseShellCommand, stripShellWrapper } from "@shared/exploratory-shell";
 import { toolFailureCopy, type ToolFailureCode } from "@shared/tool-failure";
@@ -90,7 +90,7 @@ export type OneWorkCell =
   | (CellBase & { kind: "thought"; headline?: string; body?: string; durationMs?: number })
   | (CellBase & { kind: "explore"; entries: OneWorkExploreEntry[] })
   | (CellBase & { kind: "run"; command: string; output?: string; exitCode?: number | null; summary?: string; failureCode?: ToolFailureCode })
-  | (CellBase & { kind: "edit"; files: OneWorkEditFile[]; diff?: string })
+  | (CellBase & { kind: "edit"; files: OneWorkEditFile[]; diff?: string; diffSource?: "request" | "result" })
   | (CellBase & { kind: "web_search"; query: string })
   | (CellBase & { kind: "fetch"; url: string; statusCode?: number })
   | (CellBase & { kind: "call"; label: string; detail?: string; args?: string; result?: string; failureCode?: ToolFailureCode })
@@ -190,7 +190,7 @@ function basename(path: string): string {
 type Classified =
   | { cell: "explore"; entries: OneWorkExploreEntry[] }
   | { cell: "run"; command: string; output?: string; exitCode?: number | null; summary?: string }
-  | { cell: "edit"; file: OneWorkEditFile; diff?: string }
+  | { cell: "edit"; file: OneWorkEditFile; diff?: string; diffSource?: "request" | "result" }
   | { cell: "web_search"; query: string }
   | { cell: "fetch"; url: string; statusCode?: number }
   | { cell: "call"; label: string; detail?: string; connected?: boolean };
@@ -249,6 +249,35 @@ function exploreEntriesFromShell(command: string, cwd: string | null): OneWorkEx
   return entries;
 }
 
+/** Presentation only. A return value cannot declare a new file or change the call's status. */
+function returnedEditDiff(raw: string | undefined, path: string, cwd: string | null): string | undefined {
+  if (!path || !raw || raw.length > 64_000) return;
+  let value: unknown = raw;
+  if (raw.trimStart().startsWith("{")) {
+    const parsed = parseJsonRecord(raw);
+    const data = parsed.structuredContent ?? parsed;
+    if (!data || typeof data !== "object" || !("diff" in data) || parsed.isError === true) return;
+    value = data.diff;
+  }
+  if (typeof value !== "string") return;
+  const diff = value.replace(/\r\n/g, "\n");
+  const lines = diff.split("\n");
+  if (lines.length > 2000) return;
+  let i = 0;
+  if (lines[i]?.startsWith("diff --git ")) i++;
+  if (lines[i]?.startsWith("index ")) i++;
+  const from = lines[i++], to = lines[i++];
+  if (!from?.startsWith("--- ") || !to?.startsWith("+++ ") || !lines[i]?.startsWith("@@ ")) return;
+  const oldPath = from.slice(4).split("\t")[0], newPath = to.slice(4).split("\t")[0];
+  const gitPaths = oldPath.startsWith("a/") && newPath.startsWith("b/");
+  const matches = (name: string) => stripCwdPrefix(gitPaths ? name.slice(2) : name, cwd ?? undefined) === path;
+  if (!matches(oldPath) || !matches(newPath)) return;
+  for (; i < lines.length; i++) {
+    if (lines[i].startsWith("diff --git ") || (lines[i].startsWith("--- ") && lines[i+1]?.startsWith("+++ "))) return;
+  }
+  return redactSecrets(diff);
+}
+
 function classifyTool(item: OneActivityItem, workspacePath: string | null): Classified {
   const tool = item.tool!;
   const detail: ToolCallDetail = normalizeToolCall({
@@ -282,16 +311,21 @@ function classifyTool(item: OneActivityItem, workspacePath: string | null): Clas
         ...(summary ? { summary: summary.replace(/\s+/g, " ").slice(0, 240) } : {}),
       };
     }
-    case "edit":
+    case "edit": {
+      const returned = item.status === "completed" && !tool.isError
+        ? returnedEditDiff(tool.result, detail.filePath, workspacePath) : undefined;
+      const diff = returned ?? (detail.unifiedDiff && redactSecrets(detail.unifiedDiff));
+      const stat = returned ? diffStatFromUnifiedDiff(returned) : detail.diffStat;
       return {
         cell: "edit",
         file: {
           path: detail.filePath,
           op: "edit",
-          ...(detail.diffStat ? { added: detail.diffStat.added, removed: detail.diffStat.removed } : {}),
+          ...(stat ? { added: stat.added, removed: stat.removed } : {}),
         },
-        ...(detail.unifiedDiff ? { diff: detail.unifiedDiff } : {}),
+        ...(diff ? { diff, diffSource: returned ? "result" as const : "request" as const } : {}),
       };
+    }
     case "write":
       return { cell: "edit", file: { path: detail.filePath, op: "write" } };
     case "fetch":
@@ -476,7 +510,7 @@ function pushExplore(cells: OneWorkCell[], item: OneActivityItem, entries: OneWo
   });
 }
 
-function pushEdit(cells: OneWorkCell[], item: OneActivityItem, file: OneWorkEditFile, diff?: string) {
+function pushEdit(cells: OneWorkCell[], item: OneActivityItem, file: OneWorkEditFile, diff?: string, diffSource?: "request" | "result") {
   const status = itemStatus(item);
   // A same-file follow-up may be a different provider call or even a
   // different executable source. Keep each observed edit as its own compact
@@ -487,7 +521,7 @@ function pushEdit(cells: OneWorkCell[], item: OneActivityItem, file: OneWorkEdit
     status,
     startedAt: item.observedAt,
     files: [{ ...file }],
-    ...(diff ? { diff } : {}),
+    ...(diff ? { diff, diffSource } : {}),
     ...(item.tool?.name ? { toolName: item.tool.name } : {}),
     ...(item.tool?.origin ? { origin: item.tool.origin } : {}),
     ...(item.tool?.id ? { callId: item.tool.id } : {}),
@@ -616,7 +650,7 @@ export function buildOneWorkPresentation(
             pushExplore(cells, item, classified.entries);
             break;
           case "edit":
-            pushEdit(cells, item, classified.file, classified.diff);
+            pushEdit(cells, item, classified.file, classified.diff, classified.diffSource);
             break;
           case "run":
             cells.push({
@@ -746,6 +780,7 @@ export function cellVerb(cell: OneWorkCell, locale: "ko" | "en"): string {
     case "run":
       return running ? (ko ? "실행하는 중" : "Running") : (ko ? "실행함" : "Ran");
     case "edit": {
+      if (cell.status === "failed" || cell.status === "cancelled") return ko ? "파일 수정" : "File edit";
       const allWrites = cell.files.every((file) => file.op === "write");
       if (allWrites) return running ? (ko ? "작성하는 중" : "Writing") : (ko ? "작성함" : "Wrote");
       return running ? (ko ? "편집하는 중" : "Editing") : (ko ? "편집함" : "Edited");
@@ -897,7 +932,7 @@ export function commandWorkLabel(cells: readonly OneWorkCell[], locale: "ko" | "
 }
 
 /**
- * The folded line of one work group: what the group did, in counts of typed cells ("실행됨 명령 5개, 수정됨 파일 2개").
+ * The folded line of one work group: what the group did, in counts of typed cells ("실행됨 명령 5개, 파일 2개 수정").
  * Null when the group only thought (the caller says how long it worked instead).
  */
 export function workSummaryLabel(cells: readonly OneWorkCell[], locale: "ko" | "en"): string | null {
@@ -905,8 +940,23 @@ export function workSummaryLabel(cells: readonly OneWorkCell[], locale: "ko" | "
   const parts: string[] = [];
   const commands = commandWorkLabel(cells, locale);
   if (commands) parts.push(commands);
-  const edited = cells.reduce((count, cell) => count + (cell.kind === "edit" ? Math.max(1, cell.files.length) : 0), 0);
-  if (edited > 0) parts.push(ko ? `수정됨 파일 ${edited}개` : `Edited ${edited} file${edited === 1 ? "" : "s"}`);
+  let files: Set<string> | undefined;
+  let unnamed = 0, failed = 0, cancelled = 0, running = 0;
+  for (const cell of cells) {
+    if (cell.kind !== "edit") continue;
+    if (cell.status === "failed") failed++;
+    else if (cell.status === "cancelled") cancelled++;
+    else if (cell.status === "running") running++;
+    else for (const file of cell.files) {
+      if (file.path) (files ??= new Set<string>()).add(file.path);
+      else unnamed++;
+    }
+  }
+  const edited = (files?.size ?? 0) + unnamed;
+  if (edited) parts.push(ko ? `파일 ${edited}개 수정` : `Edited ${edited} file${edited === 1 ? "" : "s"}`);
+  if (failed) parts.push(ko ? `파일 수정 실패 ${failed}건` : `${failed} failed edit${failed === 1 ? "" : "s"}`);
+  if (cancelled) parts.push(ko ? `취소 ${cancelled}건` : `${cancelled} cancelled edit${cancelled === 1 ? "" : "s"}`);
+  if (running) parts.push(ko ? `수정 중 ${running}건` : `${running} edit${running === 1 ? "" : "s"} in progress`);
   const explored = cells.reduce((count, cell) => count + (cell.kind === "explore" ? Math.max(1, cell.entries.length) : 0), 0);
   if (explored > 0) parts.push(ko ? `탐색됨 항목 ${explored}개` : `Explored ${explored} item${explored === 1 ? "" : "s"}`);
   const web = cells.filter((cell) => cell.kind === "web_search" || cell.kind === "fetch").length;

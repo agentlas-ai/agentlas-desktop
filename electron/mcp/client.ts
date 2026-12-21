@@ -6832,7 +6832,7 @@ async function runMcpInvocationInContext(
         // A scheduled wake carries the next turn the prediction composer chose at the previous turn end, while the plan is still the
         // one it was composed from (goalContinuationPredictionText). Prompt text only: the request's tools and permission are unchanged.
         goalPlanContextSlot.composed = predictionAllowed && promptIsSystemAuthored && hostNoticePurpose === "goal-continuation"
-          ? goalContinuationPredictionText(currentPlan) : null;
+          ? goalContinuationPredictionText(currentPlan, dispatchTime) : null;
       }
       // Same declared order at dispatch: the refreshed plan keeps its slot's declaration; the checkpoint rule/packet, owner
       // directives and recovery packet are task context after the collector's task blocks; the progress advisory is per turn.

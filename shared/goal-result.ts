@@ -33,3 +33,26 @@ export function mergeGoalResults(a?: GoalResultPresentation, b?: GoalResultPrese
   const rank = { legacy: 0, pending: 1, unverified: 2, verified: 3 };
   return rank[b.status] >= rank[a.status] ? b : a;
 }
+
+export function sameGoalResult(a: GoalResultPresentation, b: GoalResultPresentation): boolean {
+  return a.goalId === b.goalId && a.runId === b.runId && a.status === b.status
+    && a.verificationScope === b.verificationScope && a.verificationState === b.verificationState;
+}
+
+/** A store refresh with no changed verdicts must leave the transcript and each row intact. */
+export function reconcileGoalResults<T extends { id: string; durableMessageId?: string; goalResult?: GoalResultPresentation }>(
+  rows: T[], states: ReadonlyMap<string, GoalResultPresentation | undefined>,
+): T[] {
+  if (!states.size) return rows;
+  let next = rows;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const incoming = states.get(row.durableMessageId ?? row.id);
+    if (!incoming) continue;
+    const result = mergeGoalResults(row.goalResult, incoming);
+    if (!result || (row.goalResult && sameGoalResult(row.goalResult, result))) continue;
+    if (next === rows) next = rows.slice();
+    next[i] = { ...row, goalResult: result };
+  }
+  return next;
+}

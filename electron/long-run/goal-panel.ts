@@ -156,9 +156,40 @@ function applyPlanEdit(plan: LiveGoalPlan, edit: Exclude<GoalPanelEdit, { op: "a
       if (tactic) {
         if (edit.kpi !== undefined) refuse("goal_panel_edit_invalid");
         const before = { description: tactic.description, done_when: tactic.done_when };
-        updateGoalPlanNode(key, tactic.id, { payload: { ...(edit.intent ? { description: edit.intent } : {}), ...(edit.doneWhen ? { done_when: edit.doneWhen } : {}),
-          editedBy: "owner", editedAt: at } });
-        return { nodeId: tactic.id, before, after: { description: edit.intent ?? before.description, done_when: edit.doneWhen ?? before.done_when } };
+        const after = { description: edit.intent ?? before.description, done_when: edit.doneWhen ?? before.done_when };
+        if (before.description === after.description && before.done_when === after.done_when) {
+          return { nodeId: tactic.id, before, after };
+        }
+        // A receipt for the old requirement no longer proves its consumers either.
+        // Visit each live edge once, including paths through still-open reviews.
+        const consumers = new Map<string, string[]>();
+        const retired = new Set(plan.strategies.filter(s => s.status === "retired").map(s => s.id));
+        for (const t of plan.tactics) {
+          if (t.status === "retired" || (t.strategy_id && retired.has(t.strategy_id))) continue;
+          for (const id of t.depends_on ?? []) {
+            if (!consumers.has(id)) consumers.set(id, []);
+            consumers.get(id)!.push(t.id);
+          }
+        }
+        const affected = new Set([tactic.id]);
+        for (const id of affected) for (const child of consumers.get(id) ?? []) affected.add(child);
+        for (const t of plan.tactics) {
+          if (!affected.has(t.id)) continue;
+          const revised = t.id === tactic.id;
+          const recheck = t.status === "done" || !!t.evidence;
+          if (!revised && !recheck) continue;
+          // Retain receipt history, run counts, pauses and existing restrictions.
+          // Check the prior result before considering any repeat external action.
+          updateGoalPlanNode(key, t.id, {
+            ...(t.status === "done" && { status: "active" }),
+            payload: {
+              ...(revised && { ...after, editedBy: "owner", editedAt: at }),
+              ...(recheck && { evidence: null, doneBy: null, doneAt: null,
+                guidance: t.guidance ?? { move: "observe", cause: "requirement_changed", at: null, boundary: null } }),
+            },
+          });
+        }
+        return { nodeId: tactic.id, before, after, affected: [...affected] };
       }
       const s = node() as LiveGoalPlan["strategies"][number];
       if (edit.doneWhen !== undefined) refuse("goal_panel_edit_invalid");

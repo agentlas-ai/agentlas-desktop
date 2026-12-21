@@ -29,7 +29,7 @@ import {
   type StrategyShiftContext,
   type StrategyShiftMarker,
 } from "../../shared/agent-strategy";
-import type { LiveGoalPlan } from "../../shared/goal-shape";
+import { wouldOrphanTactic, type LiveGoalPlan } from "../../shared/goal-shape";
 import { krDirection, type MetricSample } from "../../shared/mission-pace";
 import {
   goalPlanTacticPayload,
@@ -278,7 +278,10 @@ export function applyStrategyShift(plan: LiveGoalPlan, shift: StrategyShiftMarke
     const row = readKpiState(plan.goalId, kpiId);
     if (row) writeKpiState(plan.goalId, kpiId, { ...row, triggerId: null, triggerCreatedAt: null });
   };
-  const checked = validateStrategyShift(shift, ctx);
+  let checked = validateStrategyShift(shift, ctx);
+  if (checked.ok && shift.retire.length && wouldOrphanTactic(plan, new Set(shift.retire.map(item => item.id)))) {
+    checked = { ok: false, reason: "strategy_dependency_required" };
+  }
   if (!checked.ok) {
     record({ result: `rejected:${checked.reason}` });
     // 같은 트리거 재제출은 2회까지 — 넘으면 hold 로 종결한다.

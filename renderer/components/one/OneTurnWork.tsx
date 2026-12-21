@@ -127,17 +127,19 @@ function CodeBlock({ text, prefix = "", locale, kind }: { text: string; prefix?:
 }
 
 function ExpandableRow({
+  initiallyOpen = false,
   cell,
   head,
   children,
   locale,
 }: {
+  initiallyOpen?: boolean;
   cell: OneWorkCell;
   head: ReactNode;
   children?: ReactNode;
   locale: "ko" | "en";
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const expandable = Boolean(children);
   const running = cell.status === "running";
   return (
@@ -298,7 +300,33 @@ function ShellResultFooter({ cell, locale }: {
   return <span className={styles.muted} data-shell-outcome="response">{locale === "ko" ? "실행 응답" : "Command response"}</span>;
 }
 
-function WorkRow({ cell, locale }: { cell: OneWorkCell; locale: "ko" | "en" }) {
+// Split only after disclosure. Keep very large request patches as a single text node.
+function EditPreview({text, returned, ko}: {text: string; returned: boolean; ko: boolean}) {
+  const label = returned ? (ko ? "도구가 보고한 변경 내역" : "Tool-reported changes")
+    : (ko ? "요청한 변경 내용" : "Requested changes");
+  const lines = useMemo(() => text.length <= 64_000 ? text.split("\n") : null, [text]);
+  // Only observed, single-file diffs have already passed the matching path check.
+  const [full, setFull] = useState(false);
+  const firstHunk = returned && lines ? lines.findIndex(line => line.startsWith("@@ ")) : -1;
+  const compact = firstHunk > 0 && !full;
+  const visible = compact ? lines?.slice(firstHunk) : lines;
+  return <section className={styles.review} aria-label={label}>
+    <div className={styles.reviewTitle}>
+      <strong>{label}</strong>
+      {firstHunk > 0 && <button type="button" aria-expanded={full} onClick={() => setFull(value => !value)}>
+        {ko ? (full ? "간략히" : "원문") : (full ? "Compact" : "Full diff")}
+      </button>}
+    </div>
+    <pre tabIndex={0}>{full ? text : visible && visible.length <= 2000 ? visible.map((line, index) =>
+      <span key={index} data-line={line.startsWith("@@ ") ? "hunk"
+        : !compact && (line.startsWith("+++ ") || line.startsWith("--- ")) ? "header"
+        : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : undefined}>
+        {line}{index < visible.length - 1 ? "\n" : ""}
+      </span>) : text}</pre>
+  </section>;
+}
+
+function WorkRow({ cell, locale, showEdit = false }: { cell: OneWorkCell; locale: "ko" | "en"; showEdit?: boolean }) {
   const ko = locale === "ko";
   const verb = cellVerb(cell, locale);
   switch (cell.kind) {
@@ -389,6 +417,7 @@ function WorkRow({ cell, locale }: { cell: OneWorkCell; locale: "ko" | "en" }) {
     case "edit":
       return (
         <ExpandableRow
+          initiallyOpen={showEdit && !!cell.diff}
           cell={cell}
           locale={locale}
           head={(
@@ -412,7 +441,7 @@ function WorkRow({ cell, locale }: { cell: OneWorkCell; locale: "ko" | "en" }) {
             </>
           )}
         >
-          {cell.diff ? <pre className={styles.output}>{cell.diff}</pre> : undefined}
+          {cell.diff ? <EditPreview text={cell.diff} returned={cell.diffSource === "result"} ko={ko} /> : undefined}
         </ExpandableRow>
       );
     case "web_search":
@@ -857,6 +886,9 @@ export function OneTurnWork({
   // Only the line of a run that is still working carries a clock; a settled line is just what was done.
   const summaryElapsed = active ? formatWorkElapsed(liveElapsedMs, locale) : null;
   const expandable = hasRows;
+  // The outer disclosure is enough for a single completed change. Never auto-open a live or failed step.
+  const directEdit = !active && !failed && !progressNotes && !hostNotes?.length && visibleCells.length === 1
+    && visibleCells[0].kind === "edit" && visibleCells[0].status === "completed" && !!visibleCells[0].diff;
   const terminalState = loginWaiting ? "waiting_input" : steeringInterrupted ? "steered" : recovered ? "recovered" : terminal ?? "completed";
   const summaryContent = (
     <>
@@ -868,6 +900,7 @@ export function OneTurnWork({
             : <IconAlertTriangle size={13} strokeWidth={1.7} />}
         </span>
       )}
+      {directEdit && <IconCode size={16} />}
       <span className={active ? styles.liveText : styles.summaryText}
         {...(active ? { role: "status", "aria-live": "polite" as const } : {})}>
         {active ? headline : loginWaiting ? (ko ? "로그인 대기" : "Waiting for sign-in") : workedFor}
@@ -910,10 +943,12 @@ export function OneTurnWork({
         <button
           type="button"
           className={styles.summary}
+          data-review={directEdit || undefined}
           onClick={() => setExpanded((current) => !current)}
           aria-expanded={expanded}
           aria-label={active
             ? `${headline} · ${ko ? (expanded ? "과정 접기" : "과정 펼치기") : (expanded ? "Hide steps" : "Show steps")}`
+            : directEdit ? (ko ? (expanded ? "변경 내역 접기" : "변경 내역 펼치기") : (expanded ? "Hide changes" : "Show changes"))
             : (ko ? "과정 접기/펼치기" : "Toggle steps")}
           data-terminal={active ? undefined : terminalState}
         >
@@ -943,7 +978,7 @@ export function OneTurnWork({
         <div className={styles.rows} data-nested="true" data-one-work-rows="true">
           {inlineCells.map((cell) => (isQuietHostNote(cell)
             ? cell.id === firstQuietNote ? <HostNotesRow key="host-notes" cells={quietNotes} notes={hostNotes} locale={locale} /> : null
-            : <WorkRow key={cell.id} cell={cell} locale={locale} />))}
+            : <WorkRow key={cell.id} cell={cell} locale={locale} showEdit={directEdit} />))}
           {!firstQuietNote && (hostNotes?.length ?? 0) > 0 && <HostNotesRow key="host-notes" cells={[]} notes={hostNotes} locale={locale} />}
           {/* 표시=실행 (C-D-1): the model this turn really ran with stays on the record, as the last quiet line of the opened rows. */}
           {!active && presentation.model && <div className={styles.rowsModel} data-run-model="true">{presentation.model}</div>}

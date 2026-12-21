@@ -1,0 +1,98 @@
+/* Only Work consumes these roles. The delete dialog lives in a body portal. */
+:root {
+  --wk-label: 12px;
+  --wk-body: 13px;
+  --wk-title: 15px;
+  --wk-unit: 4px;
+  --wk-gap: 8px;
+  --wk-inset: 12px;
+  --wk-radius: 14px;
+  --wk-control: 32px;
+  --wk-secondary: #505c63;
+  --wk-live: #006b5c;
+  --wk-hold: #874b08;
+  --wk-negative: #ad3028;
+  --wk-focus: #0369be;
+  --wk-tint: #e1f4ef;
+  --wk-surface: #f6f8f9;
+  --wk-edge: #dce2e5;
+  --wk-add: #dff5e9;
+  --wk-remove: #fee9e7;
+  --wk-rise: 0 3px 12px rgb(11 33 43 / 6%);
+}
+:root[data-work-theme="dark"] :is(.task-cockpit-main, [data-work-dialog]) {
+  --wk-secondary: #bac6cd;
+  --wk-live: #77e1c6;
+  --wk-hold: #ffd08a;
+  --wk-negative: #ffa199;
+  --wk-focus: #87c7ff;
+  --wk-tint: #153b37;
+  --wk-surface: #1d222a;
+  --wk-edge: #38424e;
+  --wk-add: #163b31;
+  --wk-remove: #49252b;
+  --wk-rise: 0 3px 12px rgb(0 0 0 / 20%);
+  --popup-card-bg: var(--wk-surface);
+  --fill-1: #ffffff12;
+  --hairline: 1px solid var(--wk-edge);
+  --green-deep: var(--wk-live);
+  --red-deep: var(--wk-negative);
+  --amber-deep: var(--wk-hold);
+  --accent: var(--wk-live);
+  --accent-soft: var(--wk-tint);
+  --accent-strong: var(--wk-live);
+  --paper-raised: var(--wk-surface);
+  color: var(--ink);
+}
+.task-cockpit-main {
+  --muted-deep: var(--wk-secondary);
+  --muted: var(--wk-secondary);
+}
+.task-cockpit-main .chat-input-shell:not([data-pane-composer]) {
+  background: var(--wk-surface) !important;
+  border: 1px solid var(--wk-edge) !important;
+  border-radius: 18px !important;
+  box-shadow: var(--wk-rise) !important;
+}
+.task-cockpit-main .chat-input-shell:has(textarea[data-chat-input]:focus-visible),
+.task-cockpit-main :is(button, summary, pre[tabindex]):focus-visible,
+[data-work-dialog] button:focus-visible,
+.work-appearance label:has(:focus-visible) {
+  outline: 2px solid var(--wk-focus) !important;
+  outline-offset: -2px !important;
+}
+.task-cockpit-main textarea[data-chat-input]::placeholder { color: var(--wk-secondary); opacity: 1; }
+.task-cockpit-main .chat-input-chip-dock { --muted-deep: var(--wk-secondary); }
+.task-cockpit-main .composer-mode-track[data-on="true"] { background: var(--wk-live); }
+.task-cockpit-main .composer-mode-track::after { background: var(--paper); }
+.task-cockpit-main .tool-approval-chip {
+  color: var(--ink);
+  background: var(--wk-surface);
+  border: 1px solid var(--wk-edge);
+  border-radius: var(--wk-radius);
+}
+.task-cockpit-main .tool-approval-chip-codebox { background: var(--paper); }
+.task-cockpit-main .tool-approval-chip .tool-approval-chip-action:is([data-sel="true"], :hover, :focus-visible):not(:disabled) {
+  color: var(--wk-live);
+  background: var(--wk-tint);
+}
+.work-appearance {
+  border: none; padding: 0; margin: 24px 0;
+  display: flex; gap: var(--wk-gap); flex-wrap: wrap; min-width: 0;
+}
+.work-appearance legend { font-size: var(--wk-title); font-weight: 650; margin-bottom: var(--wk-gap); }
+.work-appearance label {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  font-size: var(--wk-body); font-weight: 550; gap: var(--wk-gap);
+  height: 38px; min-width: 96px; flex: 1;
+  border-radius: 10px; border: 1px solid var(--wk-edge); cursor: pointer;
+  background: var(--paper); color: var(--wk-secondary);
+}
+.work-appearance label:has(:checked) { background: var(--wk-tint); border-color: var(--wk-live); color: var(--wk-live); }
+.work-appearance input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+
+.task-cockpit-main [data-decision-cap]:has(.tool-approval-chip) { margin-bottom: var(--wk-gap); }
+.task-cockpit-main .tool-approval-chip-meta,
+.task-cockpit-main .tool-approval-chip-action-note { color: var(--wk-secondary); }
+.task-cockpit-main .tool-approval-chip .tool-approval-chip-action { font-size: var(--wk-body); }
+.task-cockpit-main .tool-approval-chip .tool-approval-chip-action-title { color: inherit; }

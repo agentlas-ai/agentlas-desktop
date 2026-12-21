@@ -84,6 +84,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     apply(r);
   }, []);
 
+  // Sync the scoped Work preference between windows, without changing the shell theme.
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === "agentlas.work.theme" || event.key === null) {
+        document.documentElement.dataset.workTheme = event.newValue === "dark" ? "dark" : "light";
+      }
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+
   // system 모드일 때만 OS 변경을 추적
   useEffect(() => {
     // 다크가 꺼져 있으면 OS 가 어두워져도 따라가지 않는다. 이 줄이 없으면 앱이 켜져 있는

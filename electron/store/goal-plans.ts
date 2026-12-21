@@ -223,9 +223,12 @@ export function readGoalPlan(goalId: string, revision?: number, db: Db = getDb()
         ORDER BY rowid DESC LIMIT 1`)
         .get(goalId, rev, decision.plan_seq) as { payload_json: string } | undefined;
       const hint = latest && safeJson(latest.payload_json);
-      if (hint && hint.mutationIdentity === plan.mutationIdentity && typeof hint.predictedTacticId === "string" &&
-          hint.predictionEpoch === goalPlanOwnerControlEpoch(goalId, db))
-        plan.predictedTacticId = hint.predictedTacticId;
+      if (hint && hint.mutationIdentity === plan.mutationIdentity &&
+          (typeof hint.predictedTacticId === "string" || typeof hint.retryPreferenceId === "string") &&
+          hint.predictionEpoch === goalPlanOwnerControlEpoch(goalId, db)) {
+        if (typeof hint.predictedTacticId === "string") plan.predictedTacticId = hint.predictedTacticId;
+        else if (typeof hint.retryPreferenceId === "string") plan.retryPreferenceId = hint.retryPreferenceId;
+      }
     }
   }
   return plan;
@@ -302,6 +305,38 @@ export function goalPlanInvocationReceipts(goalId: string, runId: string): Array
   return (getDb().prepare(`SELECT id,kind,payload_json FROM goal_plan_decisions WHERE goal_id=?
     AND kind IN ('marker_context','marker_apply') AND json_extract(payload_json,'$.runId')=? ORDER BY rowid`)
     .all(goalId, runId) as Array<{ id: string; kind: string; payload_json: string }>).map(row => ({ id: row.id, kind: row.kind, payload: safeJson(row.payload_json) }));
+}
+
+/** A pause/resume, reverted edit or competing report may leave a node looking open.
+ * The panel records before/after with the same ordered fields. Ignore identical
+ * saves, but count each actual change even if a later edit restores the text. Check
+ * append order inside withCurrentGoalPlan, independent of producer clocks.
+ * Seek directly to the dispatch rowid instead of scanning a long goal's entire
+ * status history through the index ordered by kind and wall time. */
+export function goalPlanInterruptionsSince(plan: LiveGoalPlan, contextId: string, runId: string): Set<string> {
+  const rows = getDb().prepare(`SELECT DISTINCT
+      CASE kind WHEN 'owner_edit' THEN json_extract(payload_json,'$.nodeId')
+                ELSE json_extract(payload_json,'$.tacticId') END AS nodeId,
+      CASE WHEN kind='owner_edit' AND json_type(payload_json,'$.affected')='array'
+        THEN json_extract(payload_json,'$.affected') END AS affected
+    FROM goal_plan_decisions NOT INDEXED
+    WHERE rowid > (SELECT rowid FROM goal_plan_decisions WHERE id=? AND kind='marker_context')
+      AND goal_id=? AND revision=? AND plan_seq=?
+      AND ((kind='owner_edit' AND (
+            json_extract(payload_json,'$.op') IN ('pause_node','resume_node')
+            OR (json_extract(payload_json,'$.op')='edit_node' AND (
+              json_type(payload_json,'$.before') IS NOT 'object'
+              OR json_extract(payload_json,'$.before') IS NOT json_extract(payload_json,'$.after')))))
+        OR (kind='tactic_status' AND json_extract(payload_json,'$.status') IN ('blocked','ran','done')
+            AND json_extract(payload_json,'$.runId') IS NOT ?))`)
+    .all(contextId, plan.goalId, plan.revision, plan.planSeq, runId) as Array<{ nodeId: string; affected: string | null }>;
+  // A downstream review may still have the same text after an upstream edit.
+  // Its in-flight report belongs to the old inputs, even after they pass again.
+  const interrupted = new Set(rows.map(row => row.nodeId));
+  for (const row of rows) {
+    if (row.affected) for (const id of JSON.parse(row.affected)) if (typeof id === "string") interrupted.add(id);
+  }
+  return interrupted;
 }
 
 /** Typed owner-control custody across pause/resume, separate from plan node mutation and observation bookkeeping. */

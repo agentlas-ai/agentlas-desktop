@@ -31,6 +31,7 @@ function svg(d: string, { size = 16, color = "currentColor", style, strokeWidth 
 
 // ── 기본 ────────────────────────────────────────────────
 export const IconPlus = (p: Props) => svg("M12 5v14M5 12h14", p);
+export const IconPause = (p: Props) => svg("M8 5v14M16 5v14", { strokeWidth: 3, ...p });
 export const IconCheck = (p: Props) => svg("M4 12l5 5L20 6", p);
 export const IconChevronRight = (p: Props) => svg("M9 6l6 6-6 6", p);
 export const IconChevronDown = (p: Props) => svg("M6 9l6 6 6-6", p);

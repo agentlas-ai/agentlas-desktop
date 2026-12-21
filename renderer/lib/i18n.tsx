@@ -4964,7 +4964,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const api = ipc();
     const off = api?.sdk?.settings?.onLanguageChanged?.((event) => {
-      void setPref(event.pref).then(() => api?.sdk?.settings?.ackLanguageApplied?.(event.revision));
+      void setPref(event.pref).then(async () => {
+        // The window can still render locally when the host cannot receive a receipt.
+        // Never report the revision as acknowledged on a failed delivery.
+        try { await api?.sdk?.settings?.ackLanguageApplied?.(event.revision); }
+        catch { console.warn("Language acknowledgement unavailable"); }
+      });
     });
     return () => { off?.(); };
   }, [setPref]);

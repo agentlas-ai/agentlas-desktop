@@ -1,10 +1,11 @@
+import { allowedRefsPrompt, snapshotSemanticRefs } from "./verification-refs";
 import { fixedPurposePrompt, purposePrompt } from "../runtime/purpose-prompts";
 import { durableEvidenceUnavailableSentence } from "./verification-wording";
 import { composeDeclaredPrompt, type DeclaredPromptPart } from "../runtime/prompt-order";
 import { currentBrowserDownloadProofs } from "./download-proof";
 import { currentBuiltinFileProofs } from "./file-proof";
 import { collectCurrentExecutionProofs } from "./execution-proof";
-import { ensureCriterionProofContracts, ensureNodeProofContracts, admissibleCriterionProofRefs, criterionProofRuntimeSelection, GOAL_VERIFICATION_MODEL_TIMEOUT_MS,
+import { ensureCriterionProofContracts, ensureNodeProofContracts, admissibleCriterionProofRefs, successfulToolEventRefs, criterionProofRuntimeSelection, GOAL_VERIFICATION_MODEL_TIMEOUT_MS,
   type CriterionProofContract, type NodeProofContract } from "./criterion-proof";
 import { readGoalPlan } from "../store/goal-plans";
 import { hostFileObservationStillHolds, namedFiles, recordHostFileObservations } from "./host-file-observation";
@@ -1365,15 +1366,15 @@ export async function verifyGoalCompletionClaim(input: {
       const named = new Set(namedFiles([text]));
       return hostFileObservations.filter(observation => named.has(observation.namedAs)).map(observation => observation.ref);
     };
+    const semanticRefs = snapshotSemanticRefs(() => successfulToolEventRefs(durableEvidence.refs));
     const refsFor = (contract: CriterionProofContract | undefined, text = ""): string[] => {
       if (!contract) return [];
-      const admissible = admissibleCriterionProofRefs(contract,durableEvidence.refs,fileProofs,downloadProofs,fileProofInput??undefined,executionProofs);
+      const admissible = contract.requiredProofKind === "semantic" ? semanticRefs() : admissibleCriterionProofRefs(contract,durableEvidence.refs,fileProofs,downloadProofs,fileProofInput??undefined,executionProofs);
       if (contract.requiredProofKind !== "unknown") return [...new Set(admissible)].slice(-32);
       const named = hostRefsNamedBy(text);
       // An unknown-kind criterion that names no file has no producer of a typed proof: judge it on the semantic set (successful tool-use
       // event refs only; an assistant answer ref never proves an effect), instead of an empty set that never reaches the judge.
-      const semantic = named.length ? [] : admissibleCriterionProofRefs({ ...contract, requiredProofKind: "semantic" },
-        durableEvidence.refs,fileProofs,downloadProofs,fileProofInput??undefined,executionProofs);
+      const semantic = named.length ? [] : semanticRefs();
       return [...new Set([...admissible, ...named, ...semantic])].slice(-32);
     };
     const judgeItems: Array<{ id: string; criterion: string; contract: CriterionProofContract | undefined }> = [
@@ -1384,7 +1385,7 @@ export async function verifyGoalCompletionClaim(input: {
     const evidenceRefsByItem = Object.fromEntries(judgeItems.map(item => [item.id, refsFor(item.contract, item.criterion)]));
     // Per-run closed set of citable refs: a turn-context part of the input (ahead of the pinned final boundary), not of the system prompt.
     // The input ceiling grows by exactly its size, so the packet the judge reads is the same size as when the list rode in system.
-    const allowedRefsText = `ALLOWED REFS PER ITEM (host-issued closed set; data): ${JSON.stringify(evidenceRefsByItem)}\n\n`;
+    const allowedRefsText = allowedRefsPrompt(evidenceRefsByItem);
     const hasAdmissibleProof = Object.values(evidenceRefsByItem).some(refs=>refs.length>0);
     // All criteria share this host-owned revision and evidence snapshot. One
     // batch avoids repeating the packet and competing for local inference slots.
@@ -1418,7 +1419,7 @@ export async function verifyGoalCompletionClaim(input: {
           { id: "goal.verifier.user.host-read-files", revision: 1, stability: "task-context", changeTriggers: ["task", "goal-revision", "checkpoint"], order: 30,
             text: `FILES THE HOST READ ITSELF (named by the goal's conditions; inRunWindow = changed during this goal's run, so it counts as this goal's write/edit; preview = the file's leading text for content checks; cite the ref): ${JSON.stringify(hostFileObservations.map(({ ref, relativePath, bytes, sha256, mtime, inRunWindow, preview }) => ({ ref, relativePath, bytes, sha256, mtime, inRunWindow, preview })))}\n` },
           ...observationParts,
-          { id: "goal.verifier.user.allowed-refs", revision: 1, stability: "turn-context", changeTriggers: ["checkpoint"], order: -10, text: allowedRefsText },
+          { id: "goal.verifier.user.allowed-refs", revision: 2, stability: "turn-context", changeTriggers: ["checkpoint"], order: -10, text: allowedRefsText },
           { id: "goal.verifier.user.pinned-contracts", revision: 1, stability: "final-boundary", changeTriggers: ["release", "task", "goal-revision", "permission", "checkpoint"], order: 0,
             text: `\nPINNED PROOF CONTRACTS BY ITEM (cannot be lowered): ${JSON.stringify(judgeItems.map(({id,contract})=>({item:id,requiredProofKind:contract?.requiredProofKind,requiredFileAction:contract?.requiredFileAction,notApplicableReason:contract?.notApplicableReason})))}` },
         ], ""),

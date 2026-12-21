@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties , useMemo}
 import { ipc, ipcEvents, updaterEvents } from "@/lib/ipc";
 import { detailForUser, failureMessage, humanFailure, looksLikeMachineText } from "@/lib/invocation-failure";
 import { useT, type LocalePref } from "@/lib/i18n";
+import { WorkAppearance } from "@/components/WorkAppearance";
 import { DARK_THEME_ENABLED, useTheme, type ThemePref } from "@/lib/theme";
 import type {
   MultimodalModality,
@@ -685,6 +686,7 @@ export default function SettingsPage() {
           </button>
         </div>
 
+        <WorkAppearance ko={locale === "ko"} />
         {/* 화면 테마 (라이트/다크/시스템) */}
         {/*
           다크가 꺼져 있으면 이 선택지 자체를 감춘다(오너 지시 2026-08-24).

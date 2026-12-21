@@ -1,10 +1,10 @@
-.root { min-width: 0; max-width: 100%; margin: 0 0 6px; font-size: 11px; line-height: 1.5; }
+.root { min-width: 0; max-width: 100%; margin: 0 0 6px; font-size: var(--wk-label); line-height: 1.5; }
 .line { display: block; min-width: 0; margin: 0; overflow-wrap: anywhere; word-break: break-word; }
 .shape { font-weight: 600; }
-.sep { color: var(--muted-deep); }
+.sep { color: var(--wk-secondary); }
 .current { color: var(--ink); }
 .tree { margin-top: 4px; min-width: 0; }
-.tree > summary { cursor: pointer; color: var(--muted-deep); font-size: 10px; list-style: none; }
+.tree > summary { cursor: pointer; color: var(--wk-secondary); font-size: var(--wk-label); list-style: none; }
 .tree > summary::-webkit-details-marker { display: none; }
 .tree > summary::after { content: " ⌄"; }
 .mission { margin: 4px 0 2px; overflow-wrap: anywhere; }
@@ -12,8 +12,8 @@
 /* Strategies and tactics carry their own status mark (✓ – • ○); a list bullet would double it. */
 .strategies, .tactics { list-style: none; padding-left: 10px; }
 .krs li, .strategies li, .tactics li { overflow-wrap: anywhere; word-break: break-word; }
-.krs { color: var(--muted-deep); }
-.tactics { color: var(--muted-deep); }
+.krs { color: var(--wk-secondary); }
+.tactics { color: var(--wk-secondary); }
 .strategies li[data-status="retired"], .tactics li[data-status="retired"] { text-decoration: line-through; opacity: 0.7; }
 /* Work composer: the plan continues the goal tab above the composer instead of floating between tab and composer. */
 .composerTab {
@@ -25,8 +25,47 @@
   border-top: 0;
   border-bottom-color: color-mix(in srgb, var(--paper-edge) 58%, transparent);
   background: color-mix(in srgb, var(--paper-2) 72%, var(--paper));
-  color: var(--muted-deep);
-  font-size: 10.5px;
+  color: var(--wk-secondary);
+  font-size: var(--wk-label);
 }
 /* An opened tree must not push the conversation off screen: it scrolls within a bounded height. */
 .composerTab .tree[open] { max-height: min(38vh, 320px); overflow-y: auto; }
+
+.steps { color: var(--goal-text, var(--ink)); font-size: var(--wk-body); }
+.steps ol { margin: 0; padding: 0; list-style: none; }
+.steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px var(--wk-gap);
+  overflow-wrap: anywhere;
+}
+.steps li > span { flex: none; min-width: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.steps svg { vertical-align: -2px; color: var(--wk-live); }
+.steps li[aria-current] {
+  scroll-margin-block: 8px;
+  font-weight: 600;
+  color: var(--ink);
+  border-radius: 6px;
+  background: var(--wk-tint);
+}
+.steps small { display: block; font-size: var(--wk-label); font-weight: 400; color: var(--goal-text); }
+
+.completed > summary {
+  display: flex; align-items: center; gap: var(--wk-gap); min-height: 32px;
+  padding: 0 var(--wk-gap); border-radius: 6px; cursor: pointer;
+  color: var(--wk-secondary); font-weight: 550; list-style: none;
+}
+.completed > summary::-webkit-details-marker { display: none; }
+.completed > summary:hover { background: var(--wk-surface); }
+.completed > summary svg { color: currentColor; }
+.completed[open] > summary svg { transform: rotate(90deg); }
+
+.jump {
+  display: inline-flex; align-items: center; gap: var(--wk-gap); min-height: var(--wk-control);
+  padding: 0 var(--wk-gap); border-radius: 6px; color: var(--wk-live); background: var(--wk-surface);
+  border: none; cursor: pointer; font: inherit; font-weight: 600;
+}
+.jump:hover { background: var(--wk-tint); }
+.jump svg { transform: rotate(180deg); }
+.jump:focus-visible, .steps li[tabindex]:focus-visible { outline: 2px solid var(--wk-focus); outline-offset: -2px; }

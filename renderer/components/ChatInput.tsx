@@ -7,8 +7,10 @@
 //
 // 모드 토글은 V0 UI만 (실제 동작은 V1): plan/goal/permission이 invocation payload로 전달.
 "use client";
+import { DeleteGoalButton } from "./goal/DeleteGoalButton";
 import { GoalPlanSummary } from "@/components/goal/GoalPlanSummary";
 import { goalNextWakeLabel, type GoalNextWake } from "@shared/goal-wake";
+import { WorkStatus, WorkProgress } from "./WorkProgress";
 import goalBarStyles from "./ComposerGoalBar.module.css";
 import type { GoalPlanView } from "../../shared/goal-shape";
 import { requestGoalPanelOpen } from "./goal/GoalPanel";
@@ -17,7 +19,7 @@ import { PopupSteps } from "./Popup";
 import { OneVoiceInputHelp } from "./one/OneVoiceInputHelp";
 import { runtimeProviderLabel } from "@/lib/runtime-provider-label";
 import { ContextBreakdown } from "./ContextBreakdown";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useId, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { positionComposerMenu } from "./composer/position-menu";
 import { useSlashPicker } from "./composer/SlashPicker";
@@ -138,6 +140,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClose,
+  IconPause,
   IconEdit,
   IconTrash,
   IconFileUp,
@@ -2508,7 +2511,7 @@ function ChatInputComponent({
                 ? locale === "ko"
                   ? "중지 요청됨"
                   : "Stopping"
-                : t("chat.stop");
+                : effectiveGoalMode ? (locale === "ko" ? "현재 실행 중지" : "Stop current run") : t("chat.stop");
               return (
                 <>
                   {showStop && (
@@ -2669,7 +2672,8 @@ export function ComposerGoalBar({
   const observed = !goalStatusStale;
   // runtime_unavailable, agent_paused) continues on its own and reads like running; only an explicit stop or an
   // owner-needed stop (approval, budget) shows the stopped copy.
-  const paused = observed && runStatus === "paused" && goalDisplayState({ status: runStatus, pauseReason, blockedReason }) !== "running";
+  const displayState = goalDisplayState({ status: runStatus, pauseReason, blockedReason });
+  const paused = observed && runStatus === "paused" && displayState !== "running";
   const pausing = observed && runStatus === "pausing";
   const blocked = observed && (runStatus === "blocked" || runStatus === "failed");
   const ownerReview = observed && runStatus === "blocked" && GOAL_OWNER_REVIEW_REASONS.has(blockedReason ?? "");
@@ -2738,6 +2742,9 @@ export function ComposerGoalBar({
     : goalObjectiveDisplay(label ?? "") || (locale === "ko"
       ? "다음 요청으로 목표와 성공 기준을 확정합니다"
       : "Your next request will define the goal and its acceptance criteria");
+  // These are plan steps, never a count of verified acceptance criteria.
+  const steps = observed && !plan?.fallback ? plan?.tactics?.filter(step => step.status !== "retired") : null;
+  const progress = steps && steps.length > 1 ? { done: steps.filter(step => step.status === "done").length, total: steps.length } : null;
   const criteriaTitle = (criteria ?? []).join("\n");
   const editable = observed && Boolean(onEdit && label && ["paused", "blocked", "queued", "waiting_user", "draft"].includes(runStatus ?? ""));
   /*
@@ -2748,42 +2755,51 @@ export function ComposerGoalBar({
    */
   const objective = goalObjectiveDisplay(label ?? "");
   const tone = pausing ? "pausing" : blocked ? "blocked" : paused ? "paused" : runStatus === "verifying" ? "verifying"
-    : runStatus === "running" || runStatus === "queued" ? "running" : "idle";
+    : displayState === "needs_owner" ? "owner" : displayState === "running" ? "running" : "idle";
   const toneLabel: Record<string, [string, string]> = {
-    running: ["진행 중", "Running"], verifying: ["확인 중", "Checking"], paused: ["일시정지", "Paused"],
+    owner: ["응답 대기", "Needs input"], running: ["진행 중", "Running"], verifying: ["확인 중", "Checking"], paused: ["일시정지", "Paused"],
     pausing: ["멈추는 중", "Stopping"], blocked: ["멈춤", "Stopped"], idle: ["대기", "Waiting"],
   };
-  const notice = (paused || blocked || pausing || runStatus === "verifying") ? title : null;
-  const hasMore = Boolean((criteria?.length ?? 0) > 0 || plan || nextWake || details || objective.length > 60);
+  const notice = (paused || blocked || pausing || (observed && runStatus === "verifying")) ? title : null;
+  const hasMore = Boolean((criteria?.length ?? 0) > 0 || plan || nextWake || details || objective);
+  const detailsId = useId();
+  const disclosure = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   return (
     <div className={`chat-composer-goal-stack ${goalBarStyles.top}`}
       data-chat-goal-bar="true" data-goal-bar-placement={placement} data-goal-expanded={expanded ? "true" : "false"}>
     <div className={`chat-composer-progress chat-composer-goal ${goalBarStyles.card}`} role="status" aria-live="polite">
-      <button type="button" className={goalBarStyles.summary} data-hover="own" disabled={!hasMore}
+      <button ref={disclosure} type="button" className={goalBarStyles.summary}
+        aria-controls={expanded && hasMore ? detailsId : undefined}
+        onKeyDown={event => {
+          if (expanded && event.key === "Escape") { event.stopPropagation(); setExpanded(false); }
+        }} data-hover="own" disabled={!hasMore}
         aria-expanded={hasMore ? expanded : undefined} onClick={() => setExpanded((open) => !open)}
         title={hasMore ? (expanded ? (locale === "ko" ? "접기" : "Collapse") : (locale === "ko" ? "목표 자세히 보기" : "Show goal details")) : objective}>
-        <span className={goalBarStyles.icon} aria-hidden><IconTarget size={13} /></span>
-        <span className={goalBarStyles.kicker}>{locale === "ko" ? "목표" : "Goal"}</span>
+        <span className={goalBarStyles.icon} aria-hidden><IconTarget size={16} /></span>
+        {!expanded && <span className={goalBarStyles.kicker}>{locale === "ko" ? "목표" : "Goal"}</span>}
         <span className={`chat-composer-progress-label ${goalBarStyles.objective}`}>
-          {objective || (locale === "ko" ? "다음 요청으로 목표와 성공 기준을 확정합니다" : "Your next request will define the goal and its acceptance criteria")}
+          {expanded ? (locale === "ko" ? "목표 상세" : "Goal details") :
+            objective || (locale === "ko" ? "다음 요청으로 목표와 성공 기준을 확정합니다" : "Your next request will define the goal and its acceptance criteria")}
         </span>
-        {hasMore && <svg className={goalBarStyles.chevron} width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>}
+        {observed && objective && (
+          <WorkStatus tone={tone} label={toneLabel[tone][locale === "ko" ? 0 : 1]} />
+        )}
+        {progress ? (
+          <WorkProgress {...progress} ko={locale === "ko"} />
+        ) : Boolean(criteria?.length) && (
+          <span className={`chat-composer-goal-criteria ${goalBarStyles.criteria}`} title={criteriaTitle}>
+            {locale === "ko" ? `완료 조건 ${criteria?.length}` : criteria?.length === 1 ? "1 criterion" : `${criteria?.length} criteria`}
+          </span>
+        )}
+        {hasMore && <span aria-hidden className={goalBarStyles.chevron}><IconChevronDown size={14} /></span>}
       </button>
-      {observed && objective && (
-        <span className={goalBarStyles.status} data-tone={tone}><i aria-hidden />{toneLabel[tone][locale === "ko" ? 0 : 1]}</span>
-      )}
-      {(criteria?.length ?? 0) > 0 && (
-        <span className={`chat-composer-goal-criteria ${goalBarStyles.criteria}`} title={criteriaTitle}>
-          {locale === "ko" ? `완료 조건 ${criteria?.length}` : `${criteria?.length} criteria`}
-        </span>
-      )}
       <div className={goalBarStyles.actions}>
       {observed && onPause && runStatus && !["paused", "pausing", "blocked", "failed", "completed", "cancelled", "cancelling"].includes(runStatus) && (
         <button type="button" onClick={onPause} data-chat-goal-pause="true" data-hover="own"
           aria-label={locale === "ko" ? "목표 일시정지" : "Pause goal"}
           title={locale === "ko" ? "실행과 자동 이어가기를 멈추고 목표를 보존합니다" : "Stop execution and automatic continuation; keep the goal"}>
-          <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z" /></svg>
+          <IconPause size={16} />
         </button>
       )}
       {/* A budget pause cannot be resumed (Main refuses long_run_budget_exhausted; before that the
@@ -2806,36 +2822,36 @@ export function ComposerGoalBar({
             : (locale === "ko" ? "재개" : "Resume")}
         </button>
       )}
-      {onEdit && label && (
+      {observed && onEdit && label && (
         <button type="button" data-goal-chip-edit="true" data-hover="own"
           onClick={() => { if (!requestGoalPanelOpen(chatId)) { setDraft(label); setEditing(true); } }}
           aria-label={locale === "ko" ? "목표 편집" : "Edit goal"}
           title={locale === "ko" ? "목표 패널에서 편집" : "Edit in the goal panel"}>
-          <IconEdit size={12} />
+          <IconEdit size={16} />
         </button>
       )}
-      <button
-        type="button"
-        onClick={onEndGoal}
-        data-hover="own"
-        aria-label={locale === "ko" ? "목표 삭제" : "Delete goal"}
-        title={locale === "ko" ? "목표를 삭제합니다. 대화와 작업 파일은 유지됩니다" : "Delete the goal; keep the conversation and files"}
-      >
-        <IconTrash size={12} />
-      </button>
+      <DeleteGoalButton key={chatId} ko={locale === "ko"} disabled={!observed}
+        objective={objective} onDelete={onEndGoal} />
       </div>
     </div>
     {notice && <p className={goalBarStyles.notice} data-tone={tone}
       title={[title, blockedReason ?? pauseReason].filter(Boolean).join("\n")}>{notice}</p>}
     {expanded && hasMore && (
-      <div className={goalBarStyles.more} data-goal-details="true">
-        {objective.length > 60 && <p className={goalBarStyles.fullObjective}>{objective}</p>}
-        {(criteria?.length ?? 0) > 0 && (
+      <div id={detailsId} className={goalBarStyles.more} data-goal-details="true"
+        onKeyDown={event => {
+          if (event.key !== "Escape" || event.defaultPrevented || event.target !== event.currentTarget) return;
+          event.stopPropagation();
+          setExpanded(false);
+          disclosure.current?.focus();
+        }} tabIndex={0} role="region" aria-label={locale === "ko" ? "목표 상세" : "Goal details"}>
+        {objective && <p className={goalBarStyles.fullObjective}>{objective}</p>}
+        {plan && <GoalPlanSummary plan={plan} locale={locale === "ko" ? "ko" : "en"} variant="composer-tab" />}
+        {(criteria?.length ?? 0) > 0 && <div>
+          <div className={goalBarStyles.sectionTitle}>{locale === "ko" ? "완료 조건" : "Acceptance criteria"}</div>
           <ul className={goalBarStyles.criteriaList} aria-label={locale === "ko" ? "완료 조건" : "Acceptance criteria"}>
             {criteria!.map((item, index) => <li key={index}>{item}</li>)}
           </ul>
-        )}
-        {plan && <GoalPlanSummary plan={plan} locale={locale === "ko" ? "ko" : "en"} variant="composer-tab" />}
+        </div>}
         {nextWake && <p className={goalBarStyles.nextWake} data-goal-next-wake={nextWake.requestedBy}>
           {goalNextWakeLabel(nextWake, locale === "ko" ? "ko" : "en")}</p>}
         {details && <div className={goalBarStyles.details}>{details}</div>}

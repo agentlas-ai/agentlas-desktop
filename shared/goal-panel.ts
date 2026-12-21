@@ -16,7 +16,7 @@
 import { goalDisplayState, goalOwnerAttention, type GoalOwnerAttention, type GoalDisplayState } from "./goal-display-state";
 import { goalObjectiveText } from "./auto-goal";
 import { goalStopReasonText } from "./goal-stop-reason-text";
-import { GOAL_SHAPE_LIMITS, selectActiveTactics, type GoalShapeKind, type LiveGoalPlan, type LiveStrategy, type LiveTactic } from "./goal-shape";
+import { GOAL_SHAPE_LIMITS, pausedDependents, pendingRetryAt, retryDependents, resourceRetryDue, projectTacticSelection, type GoalShapeKind, type LiveGoalPlan, type LiveStrategy, type LiveTactic } from "./goal-shape";
 
 export const GOAL_PANEL_SCHEMA = "agentlas.goal-panel.v1" as const;
 
@@ -135,7 +135,7 @@ export function latestOwnerStatement(objective: string): { latest: string; updat
   return { latest: text.slice((last.index ?? 0) + last[0].length).trim(), updates: marks.length };
 }
 
-function tacticMethod(tactic: LiveTactic): GoalPanelText | null {
+function tacticMethod(tactic: LiveTactic, nowMs: number): GoalPanelText | null {
   const g = tactic.guidance;
   const cadence: GoalPanelText | null = tactic.kind === "recurring"
     ? { ko: `반복 · ${tactic.runs}회 했음`, en: `Recurring · done ${tactic.runs}×` } : null;
@@ -145,7 +145,17 @@ function tacticMethod(tactic: LiveTactic): GoalPanelText | null {
     case "switch_tool": return join(g.path ? { ko: `다른 방법으로: ${g.path}`, en: `Another way: ${g.path}` } : { ko: "같은 기능의 다른 도구로", en: "An alternative tool with the same capability" });
     case "replan": return join({ ko: "막혀서 다른 방법을 찾는 중", en: "Blocked — finding a different approach" });
     case "observe": return join({ ko: "먼저 현재 상태를 확인해요", en: "Checking the current state first" });
-    case "retry_backoff": return join({ ko: "다음 실행에서 다시 해요", en: "Retrying on the next run" });
+    case "retry_backoff": {
+      const at = pendingRetryAt(tactic, nowMs);
+      if (at !== null && g.cause === "resource_busy") {
+        const date = new Date(Math.ceil(at / 1000) * 1000);
+        const day = date.toDateString() === new Date(nowMs).toDateString() ? "" : `${date.getMonth() + 1}/${date.getDate()} `;
+        const time = day + date.toTimeString().slice(0, 8);
+        return join({ ko: `${time}부터 재시도 가능`, en: `Retry available from ${time}` });
+      }
+      if (resourceRetryDue(tactic, nowMs)) return join({ ko: "다시 시도할 수 있어요", en: "Ready to retry" });
+      return join({ ko: "다음 실행에서 다시 해요", en: "Retrying on the next run" });
+    }
     case "escalate_boundary": return cadence;
     default: return cadence;
   }
@@ -179,18 +189,52 @@ export function buildGoalPanelView(input: GoalPanelBuildInput): GoalPanelView {
   const { plan, run, revision } = input;
   const state = run ? goalDisplayState({ status: run.status, pauseReason: run.pauseReason, blockedReason: run.blockedReason }) : "none";
   const goalPaused = state === "paused";
-  const current = plan ? selectActiveTactics(plan, { nowMs: input.nowMs })[0]?.id ?? null : null;
+  const { nowMs } = input;
+  const selection = plan && projectTacticSelection(plan, { nowMs });
+  const recheck = goalPaused ? null : selection?.recheck;
+  const next = recheck ?? selection?.tactics[0];
+  const current = next && pendingRetryAt(next, nowMs) === null ? next.id : null;
+  const deferredInputs = plan && retryDependents(plan, nowMs);
   const pausedStrategies = new Set((plan?.strategies ?? []).filter((s) => s.ownerPaused).map((s) => s.id));
 
+  const waiting = plan && pausedDependents(plan);
   const tacticNode = (tactic: LiveTactic): GoalPanelNode => {
     const branchPaused = tactic.ownerPaused === true || (tactic.strategy_id !== null && pausedStrategies.has(tactic.strategy_id));
-    const blocked = tacticBlockedReason(tactic);
-    const nodeState: GoalPanelNodeState = tactic.status === "done" ? "done"
+    const input = waiting?.get(tactic.id);
+    const retry = deferredInputs?.get(tactic.id);
+    const missingProof = tactic.status === "done" && !tactic.evidence?.trim();
+    // A saved result remains on file while its inputs are being checked.
+    // A missing input ID has a map entry with no value.
+    const pendingInput = tactic.status === "done" && selection?.pending.has(tactic.id);
+    const dependency = selection?.pending.get(tactic.id);
+    const checking = recheck?.id === tactic.id;
+    const blocked = checking ? null : missingProof ? {
+      ko: "완료 근거가 필요해요", en: "Completion evidence is missing",
+    } : pendingInput && (dependency?.id === tactic.id || dependency?.status === "retired") ? {
+      ko: "선행 작업 연결을 확인해 주세요", en: "Check the link to the required task",
+    } : pendingInput ? {
+      ko: dependency ? `‘${oneLine(dependency.description, 60)}’ 결과 확인이 필요해요` : "선행 작업을 찾을 수 없어요",
+      en: dependency ? `Waiting for confirmation of “${oneLine(dependency.description, 60)}”` : "A required task is missing",
+    } : tacticBlockedReason(tactic) ?? (input ? {
+      ko: `‘${oneLine(input.description)}’ 작업이 일시정지됐어요`,
+      en: `“${oneLine(input.description)}” is paused`,
+    } : retry ? {
+      ko: `‘${oneLine(retry.description)}’ 재시도를 기다려요`,
+      en: `Waiting for “${oneLine(retry.description)}” to retry`,
+    } : null);
+    const nodeState: GoalPanelNodeState = tactic.status === "done" && !missingProof && !pendingInput ? "done"
       : branchPaused || goalPaused ? "paused"
       : blocked ? "blocked"
       : "running";
+    const prerequisite = nodeState === "running" && selection?.pending.get(tactic.id);
+    const method = checking ? {
+      ko: "다시 실행하지 않고 기존 결과를 확인해요", en: "Checking the saved result without repeating the action",
+    } : prerequisite ? {
+      ko: `‘${oneLine(prerequisite.description, 60)}’ 결과 확인 후 진행해요`,
+      en: `Waiting for the result of “${oneLine(prerequisite.description, 60)}”`,
+    } : tacticMethod(tactic, nowMs);
     return {
-      id: tactic.id, kind: "tactic", intent: oneLine(tactic.description), method: tacticMethod(tactic), doneWhen: oneLine(tactic.done_when),
+      id: tactic.id, kind: "tactic", intent: oneLine(tactic.description), method, doneWhen: oneLine(tactic.done_when),
       state: nodeState, stateReason: nodeState === "blocked" ? blocked : null, current: tactic.id === current,
       progress: null, recurring: tactic.kind === "recurring", runs: tactic.runs, ownerPaused: tactic.ownerPaused === true,
       agi: null, suggestions: [], children: [],
@@ -200,7 +244,7 @@ export function buildGoalPanelView(input: GoalPanelBuildInput): GoalPanelView {
   const strategyNode = (strategy: LiveStrategy): GoalPanelNode => {
     const children = liveTactics.filter((t) => t.strategy_id === strategy.id).map(tacticNode);
     const done = children.filter((child) => child.state === "done").length;
-    const allDone = strategy.status === "done" || (children.length > 0 && done === children.length);
+    const allDone = children.length ? done === children.length : strategy.status === "done";
     const open = children.filter((child) => child.state !== "done");
     const nodeState: GoalPanelNodeState = allDone ? "done"
       : strategy.ownerPaused || goalPaused ? "paused"

@@ -29,7 +29,7 @@ import { outputsOldestToNewest, workRowRecencyMs } from "@/lib/work-latest-outpu
 
 import { AutomationMonitorStrip } from "./AutomationMonitorStrip";
 import { ContinuityStatus } from "./ContinuityStatus";
-import { mergeGoalResults, type GoalResultPresentation } from "../../shared/goal-result";
+import { mergeGoalResults, reconcileGoalResults, type GoalResultPresentation } from "../../shared/goal-result";
 import type { ChatHostNotice, GoalResumeConfirmation, GoalResumeReview } from "../../shared/types";
 import { confirmGoalResumeReview } from "../../shared/goal-resume-review";
 import { normalizeChatHostNotice } from "../../shared/chat-host-notice";
@@ -4415,10 +4415,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
           const appended = !runIdRef.current && !current.some(message => message.busy || message.streaming)
             ? mergeOwnerDecisionRows(withReports, rows) : withReports;
           if (appended !== current) transcriptRevisionRef.current += 1;
-          return appended.map((message) => {
-            const result = states.get(message.durableMessageId ?? message.id);
-            return result ? { ...message, goalResult: mergeGoalResults(message.goalResult, result) } : message;
-          });
+          return reconcileGoalResults(appended, states);
         });
       }).catch(() => undefined);
     };
@@ -8131,9 +8128,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
       {/* One Goal surface (owner 2026-10-04 "골 하나만 해라"): with a Goal, the bar above the conversation holds the
           objective, its controls and next check, and folds the continuity detail; nothing is attached to the composer. */}
       {chat?.goalId
-        ? <ComposerGoalBar placement="top" label={goalContext?.objective} criteria={goalContext?.acceptanceCriteria}
+        ? <ComposerGoalBar key={JSON.stringify([chat.id, chat.goalId])} placement="top" label={goalContext?.objective} criteria={goalContext?.acceptanceCriteria}
             plan={goalPlanOf(goalContext)} runStatus={goalContext?.runStatus} pauseReason={goalContext?.pauseReason}
-            blockedReason={goalContext?.blockedReason} goalStatusStale={goalContextStale}
+            blockedReason={goalContext?.blockedReason} goalStatusStale={goalContextStale || chat.goalId === "pending"}
             onResume={() => handleResumeGoal()} onPause={handlePauseGoal} onEdit={handleEditGoal} chatId={chat.id}
             onEndGoal={handleToggleGoal} nextWake={goalNextWakeOf(goalContext)}
             details={<ContinuityStatus chatId={chatId || null} locale={locale === "ko" ? "ko" : "en"} embedded />} />

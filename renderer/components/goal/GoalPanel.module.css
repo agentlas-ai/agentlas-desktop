@@ -105,8 +105,8 @@
 .mark[data-state="none"] { box-shadow: inset 0 0 0 1.5px var(--paper-edge); }
 
 .progress { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-deep); font-size: 11px; font-variant-numeric: tabular-nums; }
-.progressTrack { width: 28px; height: 3px; border-radius: 2px; background: var(--paper-3, var(--paper-edge)); overflow: hidden; display: inline-block; }
-.progressTrack > span { display: block; height: 100%; background: var(--ink-soft); }
+.progressTrack { width: 42px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 10%, var(--paper)); overflow: hidden; display: inline-block; }
+.progressTrack > span { display: block; height: 100%; background: var(--accent); }
 
 .add { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 4px 0; font: inherit; font-size: 12px; color: var(--muted-deep); cursor: pointer; }
 .add:hover, .add:focus-visible { color: var(--ink); outline: none; text-decoration: underline; }
@@ -140,3 +140,40 @@
 .stuckButton { min-height: 34px; padding: 0 16px; border: 1px solid var(--paper-edge); border-radius: 99px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .stuckButton:disabled { opacity: 0.45; cursor: default; }
 .stuckPrimary { background: var(--ink); border-color: var(--ink); color: var(--paper) !important; }
+
+.jump {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 16px; align-items: center;
+  gap: 9px; margin: 10px 2px 2px; padding: 10px 12px; text-align: left; border: 0; border-radius: 9px;
+  font: inherit; color: var(--ink); background: color-mix(in srgb, var(--accent) 10%, var(--paper));
+  transition: background-color 140ms ease; cursor: pointer;
+}
+.jump > span { font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--accent) 60%, var(--ink)); }
+.jump strong { font-weight: 620; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.jump svg { transform: rotate(180deg); }
+.jump:hover { background: color-mix(in srgb, var(--accent) 16%, var(--paper)); }
+.jump:focus-visible, .node[aria-current]:focus-visible, .actions button:focus-visible, .iconButton:focus-visible {
+  outline: 2px solid var(--ink); outline-offset: 2px;
+}
+.node[aria-current] {
+  background: color-mix(in srgb, var(--accent) 8%, var(--paper)); border-radius: 8px;
+  margin: 3px 0 3px -7px; padding: 7px;
+}
+.node[aria-current] > .nodeRow .intent, .node[aria-current] > .details dd {
+  white-space: normal; overflow-wrap: anywhere;
+}
+.node[aria-current] > .nodeRow .intent { font-weight: 640; }
+.node[aria-current] .mark[data-current="true"] {
+  background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.nodeRow .mark[data-state="running"][data-current="false"] {
+  background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+/* Keep editing controls off the active step's wrapped title. */
+.node[aria-current] > .nodeRow { grid-template-columns: 12px minmax(0, 1fr) auto; }
+.node[aria-current] .actions {
+  grid-column: 2 / -1; position: static; transform: none; background: none;
+  padding: 0; opacity: 1; pointer-events: auto; gap: 4px; flex-wrap: wrap;
+}
+.node[aria-current] .actions button { min-width: 28px; height: 28px; }
+.node[aria-current] .actions button:hover:not(:disabled) { background: var(--paper); }
+@media (prefers-reduced-motion: reduce) { .jump, .actions { transition: none; } }

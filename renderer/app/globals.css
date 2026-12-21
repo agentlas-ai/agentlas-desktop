@@ -443,6 +443,7 @@
 /* ── Dark theme — 동일 토큰을 재정의 (data-theme="dark" on <html>) ──── */
 /* 뉴트럴 다크 팔레트. 컴포넌트는 토큰만 참조하므로 */
 /* 여기 값만 바꾸면 전 화면 다크모드가 일관되게 적용된다. */
+:root[data-work-theme="dark"] :is(.task-cockpit-main, [data-work-dialog]),
 :root[data-theme="dark"] {
   color-scheme: dark;
 
@@ -575,7 +576,8 @@
    the same semantic names.  These are aliases to the app theme, so changing
    light/dark or the brand accent updates reports, maps, code, and media chrome
    without touching the live page being previewed. */
-:root {
+:root,
+.task-cockpit-main {
   --design-token-source: "builtin:design@0.1.0";
   --design-token-contract: "output-surface.v1";
   --design-bg: var(--paper);
@@ -10654,6 +10656,7 @@ button[data-toggle-state="on"] {
 /* 어두운 테마 — 위 값은 밝은 종이 위에 고정한 글자색(#191a1c 등)이라 어두운 카드(--paper #131419) 위에서는 보이지
  * 않았다(2026-10-20 실측: 보기 글자 rgb(25,26,28) 대 카드 rgb(19,20,25)). 같은 이름을 테마 토큰으로 다시 매긴다.
  * 주 단추는 어두운 카드 위에서 어두운 알약이 묻히므로 밝은 알약으로 뒤집는다. */
+:root[data-work-theme="dark"] :is(.task-cockpit-main, [data-work-dialog]),
 :root[data-theme="dark"] {
   --ask-title-ink: var(--ink);
   --ask-option-title-ink: var(--ink);

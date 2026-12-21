@@ -1,0 +1,32 @@
+.dialog {
+  color: var(--ink);
+  background: var(--paper);
+  width: min(388px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 22px;
+  margin: auto;
+  border: 1px solid var(--wk-edge);
+  border-radius: 16px;
+  box-shadow: 0 14px 55px rgb(0 0 0 / 15%);
+  text-align: start;
+}
+.dialog::backdrop { background: rgb(10 18 23 / 24%); }
+.dialog h2 { margin: 0; font-size: 17px; line-height: 1.4; }
+.dialog p { margin: 12px 0 0; font-size: var(--wk-body); line-height: 1.6; overflow-wrap: anywhere; }
+.dialog .objective {
+  padding: 9px 12px;
+  background: var(--paper-2);
+  border-radius: 8px;
+  max-height: 26vh;
+  overflow: auto;
+  font-weight: 550;
+}
+.dialog > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+.dialog button {
+  font-size: var(--wk-body); font-weight: 550; padding: 0 14px; min-height: 34px; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--wk-edge); border-radius: 9px;
+}
+.dialog .remove { background: #ad3028; color: white; border-color: transparent; }
+.dialog button:hover { background: var(--paper-2); }
+.dialog .remove:hover { background: #932720; }
+.dialog button:focus-visible { outline: 2px solid var(--wk-focus); outline-offset: 2px; }

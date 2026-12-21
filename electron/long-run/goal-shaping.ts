@@ -23,15 +23,25 @@ import {
   GOAL_SHAPE_OUTPUT_SCHEMA,
   NATURE_SHAPE,
   checkPlanOp,
-  extractGoalPlanMarkers,
+  extractGoalPlanSequence,
+  type GoalPlanMarker,
   fallbackGoalShape,
   parseGoalShapeDraft,
-  selectActiveTactics,
+  canPredictTactic,
+  canRestoreEvidence,
+  recurringPassOrder,
+  resourceRetryDue,
+  pausedDependents,
+  pendingRetryAt,
+  projectTacticSelection,
   projectGoalPlanReadiness,
   validateGoalShape,
+  validateTacticDependencies,
+  type GoalTactic,
   type GoalShapePlan,
   type LiveGoalPlan,
   type LiveTactic,
+  type PlanBranchReadiness,
   type PlanOp,
   type TacticMarker,
   type GoalPlanView,
@@ -50,13 +60,14 @@ import {
   krStrategyView,
 } from "./agent-strategy";
 import type { RuntimeSelection } from "../../shared/types";
-import { decidePersistenceMove, isPersistenceBoundaryKind, type FailureCause, type PersistenceAttempt, type PersistenceBoundaryKind } from "../../shared/persistence-policy";
+import { MIN_RETRY_DELAY_MS, decidePersistenceMove, isPersistenceBoundaryKind, type FailureCause, type PersistenceAttempt, type PersistenceBoundaryKind } from "../../shared/persistence-policy";
 import { askOwnerOnce } from "../harness/owner-ask";
 import { AGENT_ASK_OPEN } from "../../shared/agent-control-blocks";
 import {
   goalPlanTacticPayload,
   withCurrentGoalPlan,
   goalPlanInvocationReceipts,
+  goalPlanInterruptionsSince,
   goalPlanOwnerControlEpoch,
   insertGoalPlanNode,
   listGoalPlanDecisions,
@@ -346,15 +357,50 @@ function reviewDue(plan: LiveGoalPlan, nowMs: number, reservedDecisionIds?: Read
   return nowMs - since >= plan.review_every_hours * 3_600_000;
 }
 
+const REPLAN_INSTRUCTION = "Try a clearly different approach, or split it with a replace_tactic plan-op.";
+
+// A future reservation is useful for scheduling, but is not an assignment.
+function isReservedRetry(t: LiveTactic, nowMs: number): boolean {
+  return t.guidance?.cause === "resource_busy" && pendingRetryAt(t, nowMs) !== null;
+}
+
+function independentRetry(t: LiveTactic, nowMs: number): boolean {
+  return recurringPassOrder(t) > 0 && t.depends_on?.length === 0 && resourceRetryDue(t, nowMs);
+}
+
+// Consider only the next follow-up interval. A timer must be the sole
+// obstacle, and the selection at wake still needs to check live readiness.
+function upcomingRetry(t: LiveTactic, branch: PlanBranchReadiness | undefined, nowMs: number): number | null {
+  const at = pendingRetryAt(t, nowMs);
+  return at !== null && at - nowMs <= MIN_RETRY_DELAY_MS && t.guidance?.cause === "resource_busy" &&
+    recurringPassOrder(t) > 0 && t.depends_on?.length === 0 &&
+    branch?.reasonCodes.length === 1 && branch.reasonCodes[0] === "deferred" ? at : null;
+}
+
+function splitRetryWaits(candidates: LiveTactic[], nowMs: number) {
+  const current: LiveTactic[] = [];
+  const waiting: LiveTactic[] = [];
+  for (const t of candidates) {
+    if (isReservedRetry(t, nowMs)) waiting.push(t);
+    else current.push(t);
+  }
+  const waitNote = waiting.length
+    ? `Reserved retries: ${waiting.map(t => t.id + " at " + t.deferredUntil).join(", ")}. Do not retry early or claim completion. Recheck readiness at the scheduled time.`
+    : null;
+  return { current, waiting, waitNote };
+}
+
 function guidanceLine(tactic: LiveTactic): string | null {
   const g = tactic.guidance;
   if (!g) return null;
   switch (g.move) {
-    case "replan": return `This tactic was blocked (${g.cause}). Try a clearly different approach, or split it with a replace_tactic plan-op.`;
+    case "replan": return `This tactic was blocked (${g.cause}). ${REPLAN_INSTRUCTION}`;
     // UNCERTAIN_EFFECT_POLICY stays here on purpose: this is a per-tactic block ("observe" = cause unknown, inspect first), with no
     // earlier invocation to read an effect boundary from, so the Goal-resume condition (previous controller turn settled/quiesced)
     // cannot be applied. The sentence is conditional guidance ("check ... if the result is there, use it"), not a claim about one turn.
-    case "observe": return `This tactic was blocked (${g.cause}). First inspect the current state. ${UNCERTAIN_EFFECT_POLICY}`;
+    case "observe": return g.cause === "requirement_changed"
+      ? "A requirement or dependency changed. Recheck the existing output against the current plan. Do not repeat an external action based on this edit."
+      : `This tactic was blocked (${g.cause}). First inspect the current state. ${UNCERTAIN_EFFECT_POLICY}`;
     case "retry_backoff": return `This tactic was blocked (${g.cause}); retry${g.at ? ` after ${g.at}` : ""}; meanwhile work another open tactic.`;
     case "escalate_boundary": return `This tactic waits on the owner for a ${g.boundary ?? "boundary"} decision. Ask once; continue other tactics.`;
     case "switch_tool": return g.path
@@ -422,8 +468,8 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
 } = {}): string {
   const nowMs = input.nowMs ?? Date.now();
   const reservedDecisionIds = input.record === false ? input.reservedDecisionIds : undefined;
-  const tactics = selectActiveTactics(plan, { nowMs });
-  const readiness = projectGoalPlanReadiness(plan, { nowMs });
+  const { tactics: candidates, predicted, readiness, pending, recheck: priority } = projectTacticSelection(plan, { nowMs });
+  const { current: tactics, waiting: reserved, waitNote } = splitRetryWaits(candidates, nowMs);
   const strategyOf = (id: string | null) => plan.strategies.find((s) => s.id === id) ?? null;
   // Two declared parts (docs/PROMPT-COMPOSITION-POLICY.md, ledger desktop.goal.plan.turn-context): `snapshot` is the plan
   // state (plan line, mission, tactics), changed by plan revisions and checkpoints; `lines` are the notices this pass
@@ -462,8 +508,12 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
       .map((s) => `${s.id}: ${s.actions_per_day}/day`);
     if (cadence.length) snapshot.push(`Cadence (advisory; assignments are not done work, check results before repeating an external action): ${cadence.join(" | ")}`);
   }
+  const recheck = evidenceRecheckNote(plan, readiness.branches, pending);
+  if (recheck) snapshot.push(recheck);
+  if (waitNote && !tactics.length) snapshot.push(waitNote);
+  else for (const t of reserved) snapshot.push(`${t.id}: ${guidanceLine(t)}`);
   if (tactics.length) {
-    snapshot.push("Current tactics:");
+    snapshot.push(priority ? "Independent work if the stored result cannot be verified:" : "Current tactics:");
     for (const tactic of tactics) {
       const strategy = strategyOf(tactic.strategy_id);
       snapshot.push(`- ${tactic.id}${strategy ? (activeStrategyIds.has(strategy.id) ? ` [${strategy.id}; KPI: ${strategy.kpi || "—"}]` : ` [strategy ${strategy.id}: ${strategy.hypothesis}; KPI: ${strategy.kpi || "—"}]`) : ""}: ${tactic.description}`);
@@ -472,8 +522,33 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
       // Only a narrowing carries information: an unrestricted branch (incl. "legacy_unknown" prerequisites) is the default.
       const held = (["observe", "prepare", "local_write", "external_effect"] as const).filter((kind) => !branch.workClasses.includes(kind));
       if (held.length) snapshot.push(`  Held: ${held.join(", ")} — ${branch.reasonCodes.filter((code) => code !== "prerequisites_legacy_unknown").join(", ") || branch.prerequisiteState}.`);
-      const guidance = guidanceLine(tactic);
+      if (tactic.depends_on?.length && branch.reasonCodes.some(code => code === "dependency_unmet" || code === "dependency_unknown")) {
+        const waiting = tactic.depends_on.filter(id => !plan.tactics.some(node =>
+          node.id === id && node.status === "done" && node.evidence?.trim()));
+        if (waiting.length) snapshot.push(`  Awaiting completion evidence from: ${waiting.join(", ")}.`);
+      }
+      // Do not tell the model to work elsewhere once this retry is selectable.
+      const guidance = tactic.guidance?.move === "retry_backoff" && canPredictTactic(tactic, branch, nowMs) ? null : guidanceLine(tactic);
       if (guidance) snapshot.push(`  Guidance: ${guidance}`);
+    }
+    if (!priority && predicted && independentRetry(predicted, nowMs) && !hasMissingEvidence(plan)) {
+      // A strategy normally shows only its first task. Name a few eligible
+      // alternatives without issuing another assignment or booking a pass.
+      const peers: string[] = [], upcoming: string[] = [];
+      for (const t of plan.tactics) {
+        if (t.id === predicted.id || t.guidance?.cause !== "resource_busy") continue;
+        const branch = readiness.branches.find(b => b.nodeId === t.id);
+        const label = t.id + " (" + t.description.slice(0, 60) + ")";
+        if (independentRetry(t, nowMs) && canPredictTactic(t, branch, nowMs)) peers.push(label);
+        else if (upcoming.length < 3) {
+          const at = upcomingRetry(t, branch, nowMs);
+          if (at !== null) upcoming.push(label + " after " + Math.ceil((at - nowMs) / 1000) + "s");
+        }
+        if (peers.length === 3) break;
+      }
+      peers.push(...upcoming.slice(0, 3 - peers.length));
+      if (peers.length) snapshot.push("If still resource_busy, suggest a check in next_tactic_id only with observed availability. Respect timers and recheck before acting. Options: " +
+        peers.join(", "));
     }
     // 목록은 순서가 이미 정해진 계획이다 — 남은 전술의 id 를 보여 줘야 같은 턴에 이어서 끝낸 전술도 표식할 수 있다.
     // (실측 2026-09-24 E2E: 한 패스에 t1~t3 을 다 했는데 t1 만 알아서 t1 만 표식했다.) 트리는 활성 전술만(R9).
@@ -486,12 +561,13 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
       if (later.length) snapshot.push(`Then, in order: ${later.map((t) => `${t.id}: ${t.description} (done when: ${t.done_when})${laterHint(t)}`).join(" | ")}`);
     }
   } else if (ownerPausedOpen(plan).length) {
-    // Only the owner's explicit branch pause holds these; they are open leaves, so the goal is not done.
-    snapshot.push(`The remaining sub-goals (${ownerPausedOpen(plan).map((t) => t.id).join(", ")}) owner-paused: skip them, goal not complete; report briefly, end turn.`);
-  } else if (plan.tactics.some((tactic) => tactic.status === "active" || tactic.status === "proposed")) {
-    snapshot.push("Open tactics remain, none eligible now: not complete; inspect strategy state first.");
-  } else {
-    snapshot.push("All tactics done or retired: verify acceptance criteria; work remains: add_tactic plan-op.");
+    const paused = ownerPausedOpen(plan).map(t => t.id).join(", ");
+    if (pausedDependents(plan).size) snapshot.push(`Awaiting completion evidence from: ${paused}.`);
+    snapshot.push(`Sub-goals (${paused}) owner-paused: skip them and their dependents, goal not complete; report briefly, end turn.`);
+  } else if (!recheck && !waitNote) {
+    const open = plan.tactics.some(t => t.status === "active" || t.status === "proposed");
+    snapshot.push(open ? "Open tactics remain, none eligible now: not complete; inspect strategy state first."
+      : "All tactics done or retired: verify acceptance criteria; work remains: add_tactic plan-op.");
   }
   const review = reviewDue(plan, nowMs, reservedDecisionIds);
   const strategyLocale = input.locale ?? (currentUiLocale() === "ko" ? "ko" : "en");
@@ -516,10 +592,12 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
   // Host bookkeeping is not a reply topic: the owner reads outcomes and file paths, never ids, tool names, labels or the host's own re-check.
   reportInstructions.push("owner reply: plain outcomes and where they are; never tactic ids (t1), tool or marker names, Goal/criteria/verify labels, or that the host re-checks");
   if (input.record !== false) {
-    if (tactics.length) {
+    if (priority || tactics.length) {
+      const assigned = priority ? [priority] : tactics;
       const receipt = recordGoalPlanDecision({ goalId: plan.goalId, revision: plan.revision, planSeq: plan.planSeq, kind: "tactic_dispatch", createdAt: new Date(nowMs).toISOString(),
-        payload: { mutationIdentity: plan.mutationIdentity ?? null, readinessDigest: readiness.materialDigest, runId: input.runId ?? null, tacticIds: tactics.map((t) => t.id),
-          strategyIds: [...new Set(tactics.map((t) => t.strategy_id).filter((id): id is string => Boolean(id)))] } });
+        payload: { mutationIdentity: plan.mutationIdentity ?? null, readinessDigest: readiness.materialDigest, runId: input.runId ?? null, tacticIds: assigned.map((t) => t.id),
+          ...(priority && { observationOnly: true }),
+          strategyIds: [...new Set(assigned.map((t) => t.strategy_id).filter((id): id is string => Boolean(id)))] } });
       input.onDecisionRecorded?.(receipt.id);
     }
     if (review) {
@@ -539,7 +617,7 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
     { id: "purpose.goal.plan.heading", revision: 1, stability: "fixed-policy", changeTriggers: ["release"], text: "## Goal plan (agentlas.goal-shape.v1)" },
     { id: "purpose.goal.plan.report-contract", revision: 4, stability: "configuration", changeTriggers: ["release", "tool-grant", "runtime"], text: reportInstructions.join("\n") },
     { id: "purpose.goal.plan.locale", revision: 1, stability: "configuration", changeTriggers: ["locale"], text: `locale: plan-op text = ${strategyLocale === "ko" ? "Korean" : "English"}` },
-    { id: "purpose.goal.plan.snapshot", revision: 2, stability: "task-context", changeTriggers: ["plan-revision", "goal-revision", "checkpoint"], text: snapshot.join("\n") },
+    { id: "purpose.goal.plan.snapshot", revision: 3, stability: "task-context", changeTriggers: ["plan-revision", "goal-revision", "checkpoint"], text: snapshot.join("\n") },
     { id: "purpose.goal.plan.live", revision: 1, stability: "turn-context", changeTriggers: ["checkpoint", "retrieval", "tool-grant"], text: lines.join("\n") },
   ]);
 }
@@ -562,24 +640,66 @@ export function goalPlanFinished(goalId: string): boolean {
 }
 
 /** goalPlanFinished on a plan already read. */
-export function goalPlanIsFinished(plan: LiveGoalPlan | null): boolean {
+export function goalPlanIsFinished(plan: LiveGoalPlan | null, pending?: ReadonlyMap<string, LiveTactic | undefined>): boolean {
   if (!plan || plan.shape === "mission_tree" || !plan.tactics.length) return false;
   if (ownerPausedOpen(plan).length) return false;
-  if (plan.tactics.some((tactic) => tactic.status === "active" || tactic.status === "proposed")) return false;
-  return plan.tactics.some((tactic) => tactic.status === "done");
+  // Match the turn facts: an empty receipt is still an open obligation.
+  const required = plan.tactics.filter(t => t.status !== "retired");
+  if (!required.length || !required.every(t => t.status === "done" && t.evidence?.trim())) return false;
+  if (!required.some(t => t.depends_on?.length)) return true;
+  const inputs = pending ?? projectTacticSelection(plan, { nowMs: Date.now() }).pending;
+  return !required.some(t => inputs.has(t.id));
+}
+
+function evidenceRechecks(plan: LiveGoalPlan, branches: PlanBranchReadiness[]): LiveTactic[] {
+  const byId = new Map(branches.map(branch => [branch.nodeId, branch]));
+  return plan.tactics.filter(t => canRestoreEvidence(t, byId.get(t.id)));
+}
+
+function hasMissingEvidence(plan: LiveGoalPlan): boolean {
+  return plan.tactics.some(t => t.status === "done" && !t.evidence?.trim());
+}
+
+function evidenceRecheckNote(plan: LiveGoalPlan, branches: PlanBranchReadiness[], pending: ReadonlyMap<string, LiveTactic | undefined>): string | null {
+  if (!hasMissingEvidence(plan)) {
+    const unresolved = plan.tactics.filter(t => t.status === "done" && pending.has(t.id));
+    return unresolved.length
+      ? `Saved results with unverified inputs (${unresolved.map(t => t.id).join(", ")}). Check the dependencies without repeating the work. Do not claim completion.`
+      : null;
+  }
+  const targets = evidenceRechecks(plan, branches);
+  if (!targets.length) return "Completion evidence is missing. Respect holds and unmet prerequisites. Do not claim completion.";
+  return recheckInstructions(targets);
+}
+
+function recheckInstructions(targets: LiveTactic[]): string {
+  return targets.map(t => `Completion evidence missing for ${t.id} (${t.description}). Check the original result against: ${t.done_when}.`).join("\n")
+    + "\nDo not repeat the action. Report each confirmed result separately with fresh evidence. Leave anything unconfirmed unresolved.";
 }
 
 /** 같은 턴 안의 다음 패스에 붙일 짧은 안내(방금 완료된 전술 뒤의 다음 전술). */
 export function goalPlanContinuationNote(goalId: string, nowMs = Date.now(), typedTools = false): string | null {
   const plan = readGoalPlan(goalId);
   if (!plan) return null;
-  const next = selectActiveTactics(plan, { nowMs });
-  if (!next.length && ownerPausedOpen(plan).length) return "Goal plan: remaining sub-goals paused by the owner; do not work them or claim completion.";
+  const { tactics: candidates, readiness, pending, recheck: priority } = projectTacticSelection(plan, { nowMs });
+  const { current: next, waitNote } = splitRetryWaits(candidates, nowMs);
+  // With no executable alternative, preserve the full list of eligible
+  // observations so a single pass can check independent results together.
+  if (priority && next.length) return recheckInstructions([priority]);
+  if (!next.length) {
+    const recheck = evidenceRecheckNote(plan, readiness.branches, pending);
+    if (recheck) return recheck;
+    if (waitNote) return waitNote;
+    if (ownerPausedOpen(plan).length) return "Goal plan: remaining sub-goals paused by the owner; do not work them or claim completion.";
+  }
   if (!next.length && plan.tactics.some((tactic) => tactic.status === "active" || tactic.status === "proposed")) {
     return "Goal plan: open tactics remain, none eligible under the strategy state; no completion claim; inspect the strategy state first.";
   }
   if (!next.length) return "Goal plan: every tactic done or retired; verify the acceptance criteria before claiming completion.";
-  return nextTacticNote(next, typedTools);
+  const first = next[0]!;
+  const replan = plan.shape === "mission_tree" && first.guidance?.move === "replan"
+    && canPredictTactic(first, readiness.branches.find(b => b.nodeId === first.id), nowMs);
+  return nextTacticNote(replan ? [first] : next, typedTools, replan);
 }
 
 /**
@@ -588,19 +708,16 @@ export function goalPlanContinuationNote(goalId: string, nowMs = Date.now(), typ
  * emitted. A suggested ID, free text or an inspect-only branch is not a grant.
  */
 export function predictedGoalPlanPrompt(plan: LiveGoalPlan, nowMs: number, typedTools: boolean): string | null {
-  const next = predictedGoalPlanTactic(plan, nowMs);
-  return next ? nextTacticNote([next], typedTools) : null;
+  if (!plan.mutationIdentity || (plan.shape !== "mission_tree" && !hasMissingEvidence(plan))) return null;
+  const { predicted: next, recheck } = projectTacticSelection(plan, { nowMs });
+  if (recheck) return recheckInstructions([recheck]);
+  return next ? nextTacticNote([next], typedTools, next.guidance?.move === "replan") : null;
 }
 
-/** The tactic predictedGoalPlanPrompt names (a mission tree's ready, unblocked active tactic), or null. Also the prediction composer's step. */
+/** The executable prediction only. Observing a saved result does not reopen it. */
 export function predictedGoalPlanTactic(plan: LiveGoalPlan, nowMs: number): LiveTactic | null {
   if (plan.shape !== "mission_tree" || !plan.mutationIdentity) return null;
-  const { branches } = projectGoalPlanReadiness(plan, { nowMs });
-  return selectActiveTactics(plan, { nowMs }).find(tactic => {
-    const ready = branches.find(branch => branch.nodeId === tactic.id);
-    return tactic.status === "active" && !tactic.guidance && ready?.workClasses.length === 4
-      && (ready.prerequisiteState === "met" || ready.prerequisiteSource === "legacy_unknown");
-  }) ?? null;
+  return projectTacticSelection(plan, { nowMs }).predicted;
 }
 
 /** How many times a tactic was reported blocked under this plan (its persistence attempts, tactic_status receipts with a move). */
@@ -608,8 +725,9 @@ export function goalTacticAttempts(plan: LiveGoalPlan, tacticId: string): number
   return tacticHistory(plan, tacticId).length;
 }
 
-function nextTacticNote(next: LiveTactic[], typedTools: boolean): string {
-  return `Goal plan — next tactic: ${next.map((t) => `${t.id}: ${t.description} (done when: ${t.done_when})`).join(" | ")}. ${typedTools ? "Report it with goal_tactic" : "Emit the tactic marker"} when it is done.`;
+function nextTacticNote(next: LiveTactic[], typedTools: boolean, replan: boolean): string {
+  const steps = next.map(t => `${t.id}: ${t.description} (done when: ${t.done_when})`);
+  return `Goal plan — next tactic: ${steps.join(" | ")}. ${replan ? REPLAN_INSTRUCTION + " " : ""}${typedTools ? "Report it with goal_tactic" : "Emit the tactic marker"} when it is done.`;
 }
 
 // ── 표식 적용 ────────────────────────────────────────────────────────────────
@@ -621,12 +739,19 @@ function causeOfMarker(marker: TacticMarker): FailureCause {
   return { kind: marker.cause };
 }
 
-function tacticHistory(plan: LiveGoalPlan, tacticId: string): PersistenceAttempt[] {
-  return listGoalPlanDecisions(plan.goalId, { revision: plan.revision, planSeq: plan.planSeq, kind: "tactic_status", limit: 200 })
-    .filter((row) => row.payload.tacticId === tacticId && typeof row.payload.move === "string")
-    .reverse()
-    .map((row) => ({ cause: row.payload.cause as PersistenceAttempt["cause"], move: row.payload.move as PersistenceAttempt["move"],
-      boundary: (row.payload.moveBoundary ?? null) as PersistenceAttempt["boundary"] }));
+function tacticHistory(plan: LiveGoalPlan, tacticId: string, scope: "plan" | "pass" = "plan"): PersistenceAttempt[] {
+  const rows = listGoalPlanDecisions(plan.goalId, { revision: plan.revision, planSeq: plan.planSeq, kind: "tactic_status", limit: 200 });
+  const attempts: PersistenceAttempt[] = [];
+  // Newest first, including writes at the same timestamp. Only an evidenced
+  // pass of this task ends its recovery sequence. Keep plan-wide counts intact.
+  for (const { payload } of rows) {
+    if (payload.tacticId !== tacticId) continue;
+    if (scope === "pass" && payload.status === "ran" && typeof payload.evidence === "string" && payload.evidence.trim()) break;
+    if (typeof payload.move !== "string") continue;
+    attempts.push({ cause: payload.cause as PersistenceAttempt["cause"], move: payload.move as PersistenceAttempt["move"],
+      boundary: (payload.moveBoundary ?? null) as PersistenceAttempt["boundary"] });
+  }
+  return attempts.reverse();
 }
 
 export interface GoalPlanMarkerOutcome {
@@ -646,9 +771,11 @@ function planNodeId(plan: LiveGoalPlan, id: string | null, kind: "tactic" | "str
   return same.length === 1 ? same[0]! : id;
 }
 
-function withPlanNodeIds(plan: LiveGoalPlan, item: { kind: "tactic"; value: TacticMarker } | { kind: "plan_op"; value: PlanOp }):
-  { kind: "tactic"; value: TacticMarker } | { kind: "plan_op"; value: PlanOp } {
-  if (item.kind === "tactic") return { kind: "tactic", value: { ...item.value, id: planNodeId(plan, item.value.id, "tactic")! } };
+function withPlanNodeIds(plan: LiveGoalPlan, item: GoalPlanMarker): GoalPlanMarker {
+  if (item.kind === "tactic") return { kind: "tactic", value: {
+    ...item.value, id: planNodeId(plan, item.value.id, "tactic")!,
+    ...(item.value.nextTacticId && { nextTacticId: planNodeId(plan, item.value.nextTacticId, "tactic")! }),
+  } };
   const op = item.value;
   if (op.op === "replace_tactic") return { kind: "plan_op", value: { ...op, id: planNodeId(plan, op.id, "tactic")! } };
   if (op.op === "retire_strategy") return { kind: "plan_op", value: { ...op, id: planNodeId(plan, op.id, "strategy")! } };
@@ -656,30 +783,59 @@ function withPlanNodeIds(plan: LiveGoalPlan, item: { kind: "tactic"; value: Tact
   return item;
 }
 
-function applyTacticMarker(plan: LiveGoalPlan, marker: TacticMarker, runId: string | null, nowMs: number, asks: Array<{ tacticId: string; boundary: PersistenceBoundaryKind }>): string {
+function applyTacticMarker(plan: LiveGoalPlan, marker: TacticMarker, runId: string | null, nowMs: number,
+  asks: Array<{ tacticId: string; boundary: PersistenceBoundaryKind }>, recheckBranch: PlanBranchReadiness | undefined): string {
   const tactic = plan.tactics.find((t) => t.id === marker.id);
   if (!tactic) return "tactic_not_found";
-  if (tactic.status === "done" || tactic.status === "retired") return "tactic_not_open";
   const at = new Date(nowMs).toISOString();
+  if (tactic.status === "done" && marker.status === "done" && canRestoreEvidence(tactic, recheckBranch)) {
+    const evidence = marker.evidence.trim().slice(0, 600);
+    if (!evidence) return "evidence_required";
+    // Preserve execution counts, including owner-completed recurring work.
+    updateGoalPlanNode(plan, tactic.id, { payload: { evidence } });
+    recordGoalPlanDecision({ goalId: plan.goalId, revision: plan.revision, planSeq: plan.planSeq, kind: "tactic_status", createdAt: at,
+      payload: { tacticId: tactic.id, status: "done", evidence, evidenceRestored: true, runId } });
+    return "done";
+  }
+  if (tactic.status === "done" || tactic.status === "retired") return "tactic_not_open";
   if (marker.status === "done") {
     if (!marker.evidence) return "evidence_required";
     const recurringInTree = tactic.kind === "recurring" && plan.shape === "mission_tree";
+    // Keep this receipt through ordinary polls and subsequent busy reports.
+    // Only a confirmed result can clear an outstanding resource reservation.
+    const resolvedRetryAtMs = recurringInTree && tactic.deferredUntil &&
+      (isReservedRetry(tactic, nowMs) || resourceRetryDue(tactic, nowMs)) ? Date.parse(tactic.deferredUntil) : null;
     updateGoalPlanNode(plan, tactic.id, { status: recurringInTree ? "active" : "done",
-      payload: { runs: tactic.runs + 1, evidence: marker.evidence.slice(0, 600), guidance: null, deferredUntil: null } });
+      payload: { runs: tactic.runs + 1, evidence: marker.evidence.slice(0, 600), guidance: null, deferredUntil: null,
+        ...(resolvedRetryAtMs !== null && { resolvedRetryAtMs }),
+        // Reports in one transaction may share a timestamp. Each sees the preceding write.
+        ...(recurringInTree && { lastPassOrder: 1 + Math.max(0, ...plan.tactics.map(recurringPassOrder)) }) } });
     recordGoalPlanDecision({ goalId: plan.goalId, revision: plan.revision, planSeq: plan.planSeq, kind: "tactic_status", createdAt: at,
       payload: { tacticId: tactic.id, status: recurringInTree ? "ran" : "done", evidence: marker.evidence.slice(0, 600), runId } });
     return recurringInTree ? "recurring_ran" : "done";
   }
+  // A repeated busy notice during a reserved wait is not another attempt.
+  // Accept new evidence above, and count fresh contention from the due time.
+  if (marker.cause === "resource_busy" && isReservedRetry(tactic, nowMs)) return "duplicate";
   const cause = causeOfMarker(marker);
   // 계획 층은 런타임·도구를 바꾸지 않는다(그건 목표 원장과 도구 선택의 몫, "재시도하는 층은 하나").
-  const decision = decidePersistenceMove({ cause, history: tacticHistory(plan, tactic.id),
+  const history = tacticHistory(plan, tactic.id, tactic.kind === "recurring" && plan.shape === "mission_tree" ? "pass" : "plan");
+  const decision = decidePersistenceMove({ cause, history,
     goal: { status: "active", switchableRuntimes: 0, switchableTools: 0 }, nowMs });
   const move = decision.move;
+  // Another failure cannot confirm an external effect or resolve an owner decision.
+  // Even a repeated boundary can yield a timer. Keep the original task and its
+  // dependencies until evidence arrives above or a new owner decision is needed.
+  if (move.kind !== "escalate_boundary" && (tactic.guidance?.move === "escalate_boundary" ||
+      tactic.guidance?.cause === "effect_uncertain")) return "rejected:tactic_held";
   // The tactic waits on the owner for a boundary: the card goes out once the plan change is committed (see applyGoalPlanMarkers).
   if (move.kind === "escalate_boundary") asks.push({ tacticId: tactic.id, boundary: move.boundary });
   const failures = tactic.failures + 1;
   updateGoalPlanNode(plan, tactic.id, { payload: { failures,
     guidance: { move: move.kind, cause: cause.kind === "boundary" ? `boundary:${cause.boundary}` : cause.kind,
+      // Use the current pass's busy history, not the lifetime failure count.
+      ...(plan.shape === "mission_tree" && tactic.kind === "recurring" && cause.kind === "resource_busy"
+        && move.kind === "retry_backoff" && decision.sameMoveCount > 1 && { repeatedBusy: true }),
       at: move.kind === "retry_backoff" ? move.at : null, boundary: move.kind === "escalate_boundary" ? move.boundary : null },
     deferredUntil: move.kind === "retry_backoff" ? move.at : null } });
   recordGoalPlanDecision({ goalId: plan.goalId, revision: plan.revision, planSeq: plan.planSeq, kind: "tactic_status", createdAt: at,
@@ -705,28 +861,153 @@ function nextId(plan: LiveGoalPlan, prefix: "t" | "s", taken: Set<string>): stri
   return id;
 }
 
-/**
- * A tactic a plan change adds may be ordered after tactics the plan has. A dependency on one it does not have, or (replace_tactic) on the
- * tactic being replaced, can never be met, so it is left out instead of rejecting the change (checkPlanOp still refuses what is left that
- * is unreadable). A draft that names only such dependencies says nothing about order.
- */
-function withReadableDependencies(plan: LiveGoalPlan, op: PlanOp): PlanOp {
-  const known = new Set(plan.tactics.map((tactic) => tactic.id));
-  const clean = <T extends { depends_on?: string[] }>(draft: T, retiring: string | null): T => {
-    if (!draft.depends_on) return draft;
-    const kept = draft.depends_on.filter((dep) => known.has(dep) && dep !== retiring);
-    if (kept.length === draft.depends_on.length) return draft;
-    const { depends_on: _dropped, ...rest } = draft;
-    return (kept.length || draft.depends_on.length === 0 ? { ...rest, depends_on: kept } : rest) as T;
+// Resolve unique spelling variants. Keep missing or ambiguous edges for
+// checkPlanOp to reject atomically instead of silently weakening the plan.
+function mapDraftDependencies(op: PlanOp, resolveId: (id: string) => string | string[]): PlanOp {
+  const resolve = <T extends { depends_on?: string[] }>(draft: T): T => {
+    if (!draft.depends_on?.length) return draft;
+    const ids = draft.depends_on.flatMap(resolveId);
+    return { ...draft, depends_on: [...new Set(ids)] };
   };
-  if (op.op === "replace_tactic") return { ...op, with: op.with.map((draft) => clean(draft, op.id)) };
-  if (op.op === "add_tactic") return clean(op, null);
-  if (op.op === "add_strategy") return { ...op, tactics: op.tactics.map((draft) => clean(draft, null)) };
+  if (op.op === "add_tactic") return resolve(op);
+  if (op.op === "add_strategy") return { ...op, tactics: op.tactics.map(resolve) };
+  if (op.op === "replace_tactic") return { ...op, with: op.with.map(resolve) };
   return op;
 }
 
-function applyPlanOp(plan: LiveGoalPlan, rawOp: PlanOp, runId: string | null, nowMs: number): string {
-  const op = withReadableDependencies(plan, rawOp);
+function resolveMarker(plan: LiveGoalPlan, item: GoalPlanMarker, dispatchPlan = plan): GoalPlanMarker {
+  // An earlier edit can create an exact id (t4) that shadows an alias for
+  // an existing node (T4). Bind edit targets to the dispatched spelling
+  // first. Apply the same rule to the suggested next step only, never
+  // to the completion itself, which must pass the live unseen-node guard.
+  let bound = item;
+  if (dispatchPlan !== plan) {
+    if (item.kind === "plan_op") bound = withPlanNodeIds(dispatchPlan, item);
+    else if (item.value.nextTacticId) {
+      const nextTacticId = planNodeId(dispatchPlan, item.value.nextTacticId, "tactic")!;
+      bound = { ...item, value: { ...item.value, nextTacticId } };
+    }
+  }
+  const named = withPlanNodeIds(plan, bound);
+  return named.kind === "plan_op" ? { ...named, value: mapDraftDependencies(named.value, dep => planNodeId(dispatchPlan, dep, "tactic")!) } : named;
+}
+
+// Dependencies are a set, but the order of a split or of a new strategy's tasks matters.
+// Sort only for the receipt so the plan keeps its authored order and absent edges stay absent.
+function markerKey(item: GoalPlanMarker): string {
+  // Only the task and evidence identify a completion. Optional blocker fields
+  // must not count another pass or clear a subsequent hold on redelivery.
+  if (item.kind === "tactic" && item.value.status === "done") {
+    const { id, status, evidence } = item.value;
+    return JSON.stringify({ kind: "tactic", value: { id, status, evidence, cause: "unknown", boundary: null } });
+  }
+  return JSON.stringify(item, (field, value: unknown) => {
+    if (field === "nextTacticId") return undefined;
+    if (field === "depends_on" && Array.isArray(value)) return [...new Set(value)].sort();
+    return value;
+  });
+}
+
+// Older completion receipts could retain blocker details. Keep the common
+// encoding unchanged and only decode exceptional receipts, without rewriting history.
+function storedMarkerKey(key: string): string {
+  if (typeof key !== "string" || !key.startsWith('{"kind":"tactic",') ||
+      key.endsWith(',"cause":"unknown","boundary":null}}') || !key.includes('"status":"done"')) return key;
+  try {
+    const item = JSON.parse(key) as GoalPlanMarker;
+    if (item.kind === "tactic" && item.value?.status === "done" &&
+        typeof item.value.id === "string" && typeof item.value.evidence === "string") return markerKey(item);
+  } catch { /* An unreadable receipt can only match its original bytes. */ }
+  return key;
+}
+
+// A generated id can take the exact spelling of a previously resolved alias.
+// Remember the original request as well as its resolved key, without storing a
+// second copy of the drafts or evidence. Scope both keys to the same invocation.
+function spellingKey(request: string): string {
+  return "spelling:" + createHash("sha256").update(request).digest("hex");
+}
+
+// Keep exact replay protection for receipts written before normalization.
+function matchesLegacyMarker(seen: ReadonlySet<string>, item: GoalPlanMarker, named: GoalPlanMarker): boolean {
+  if (!seen.size) return false;
+  if (item.kind === "plan_op") return seen.has(JSON.stringify(item));
+  return named.kind === "tactic" && item.value.id !== named.value.id && seen.has(markerKey(item));
+}
+
+function linkSplit(links: Map<string, string[]>, target: string, ids: string[]): void {
+  for (const [parent, parts] of links) {
+    if (parts.includes(target)) links.set(parent, parts.flatMap(id => id === target ? ids : id));
+  }
+  links.set(target, ids);
+}
+
+// Intermediate and final reports commit separately. Follow only the unbroken
+// chain of this invocation's plan mutations, even across refreshed projections.
+// The receipt stores new links only. A truncated list must never waive a part.
+function invocationSplits(receipts: ReturnType<typeof goalPlanInvocationReceipts>, plan: LiveGoalPlan,
+  ownerEpoch: string, additions: string[], dispatch: { id: string; parents: Set<string> }): Map<string, string[]> {
+  const links = new Map<string, string[]>();
+  const batches: Array<[string, string[]][]> = [];
+  let identity = plan.mutationIdentity;
+  for (let i = receipts.length - 1; i >= 0 && identity; i--) {
+    const { kind, payload } = receipts[i];
+    if (payload.mutationIdentity !== identity) break;
+    if (kind === "marker_context") {
+      if (payload.ownerControlEpoch !== ownerEpoch) break;
+      continue;
+    }
+    if (payload.splits !== undefined) {
+      const splits = payload.splits;
+      if (!Array.isArray(splits) || typeof payload.contextId !== "string" ||
+          payload.splitDigest !== nodeMeaningDigest([payload.contextId, ownerEpoch, identity, JSON.stringify(splits)]) ||
+          !splits.every(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" &&
+            Array.isArray(pair[1]) && pair[1].length && pair[1].every(id => typeof id === "string"))) break;
+      // Draft dependencies span refreshed projections. A next-step hint can
+      // refer back only to a split made under this exact dispatch.
+      if (payload.contextId === dispatch.id) for (const [parent] of splits) dispatch.parents.add(parent);
+      batches.push(splits);
+    }
+    if (payload.appliedToMovedPlan || typeof payload.sourceIdentity !== "string") break;
+    // Only successful additions are candidates. Rejected drafts can have
+    // replay keys too, including guesses at ids that did not yet exist.
+    if (Array.isArray(payload.addedIndexes) && Array.isArray(payload.markerKeys)) {
+      for (const index of payload.addedIndexes) {
+        if (Number.isSafeInteger(index) && typeof payload.markerKeys[index] === "string") {
+          additions.push(payload.markerKeys[index]);
+        }
+      }
+    }
+    identity = payload.sourceIdentity;
+  }
+  for (const batch of batches.reverse()) {
+    for (const [parent, parts] of batch) linkSplit(links, parent, parts);
+  }
+  return links;
+}
+
+// Compare both drafts against today's leaves. An already accepted addition
+// may predate the first split or any further subdivision of its parts.
+function repeatsSplitAddition(item: GoalPlanMarker, additions: string[], links: Map<string, string[]>): boolean {
+  if (!links.size || !additions.length || item.kind !== "plan_op" ||
+      (item.value.op !== "add_tactic" && item.value.op !== "add_strategy")) return false;
+  const expanded = (op: PlanOp) => markerKey({ kind: "plan_op",
+    value: mapDraftDependencies(op, id => links.get(id) ?? id) });
+  const key = expanded(item.value);
+  for (const stored of additions) {
+    try {
+      const prior: GoalPlanMarker = JSON.parse(stored);
+      if (prior.kind === "plan_op" && prior.value.op === item.value.op && expanded(prior.value) === key) return true;
+    } catch { /* An unreadable key cannot establish equivalence. */ }
+  }
+  return false;
+}
+
+function applyPlanOp(plan: LiveGoalPlan, requested: PlanOp, runId: string | null, nowMs: number,
+  replacements: Map<string, string[]>): string {
+  // A later draft in this invocation has the same obligations as an existing dependent.
+  // Expand only its edges, after replay detection and before validating the entire edit.
+  const op = replacements.size ? mapDraftDependencies(requested, id => replacements.get(id) ?? id) : requested;
   const checked = checkPlanOp(plan, op, nowMs);
   const at = new Date(nowMs).toISOString();
   const receipt = (result: string, extra: Record<string, unknown> = {}) => recordGoalPlanDecision({ goalId: plan.goalId, revision: plan.revision,
@@ -737,16 +1018,62 @@ function applyPlanOp(plan: LiveGoalPlan, rawOp: PlanOp, runId: string | null, no
   switch (op.op) {
     case "replace_tactic": {
       const target = plan.tactics.find((t) => t.id === op.id)!;
+      const reject = (reason: string) => {
+        receipt("rejected", { reason });
+        return `rejected:${reason}`;
+      };
+      // Never clear a wait, an observation requirement or an owner hold by creating new ids.
+      const branch = projectGoalPlanReadiness(plan, { nowMs }).branches.find(b => b.nodeId === target.id);
+      // An owner edit permits a finite recheck split only if each part inherits the
+      // original restriction. Uncertain effects still require observing the original task.
+      const g = target.guidance;
+      const recheck = g?.move === "observe" && g.cause === "requirement_changed" &&
+        g.at === null && g.boundary === null && op.with.every(part => part.kind === "one_off");
+      if (!branch?.inspectable || branch.reasonCodes.some(reason =>
+        (reason === "effect_observation_required" && !recheck) ||
+        ["deferred", "deferred_invalid", "boundary_hold", "prerequisites_invalid"].includes(reason))) {
+        return reject("tactic_held");
+      }
+      const parts: GoalTactic[] = op.with.map(draft => ({
+        ...draft, id: nextId(plan, "t", taken), strategy_id: target.strategy_id,
+        ...(target.depends_on && { depends_on: [...new Set([...target.depends_on, ...(draft.depends_on ?? [])])] }),
+        ...(target.prerequisites && { prerequisites: [...target.prerequisites, ...(draft.prerequisites ?? [])] }),
+      }));
+      const ids = parts.map(part => part.id);
+      const rewired = new Map<string, string[]>();
+      for (const t of plan.tactics) {
+        if (t.status === "retired" || !t.depends_on?.includes(target.id)) continue;
+        if (t.status === "done" || t.requirementsInvalid) return reject("dependent_not_open");
+        rewired.set(t.id, [...new Set(t.depends_on.flatMap(dep => dep === target.id ? ids : [dep]))]);
+      }
+      // A recurring node stays active after each run and cannot release a finite dependency.
+      if (rewired.size && plan.shape === "mission_tree" && parts.some(p => p.kind === "recurring")) {
+        return reject("recurring_dependency");
+      }
+      const projected = [...plan.tactics.map(t => rewired.has(t.id) ? { ...t, depends_on: rewired.get(t.id) } : t), ...parts];
+      for (const t of projected) {
+        if ((t.depends_on?.length ?? 0) > GOAL_SHAPE_LIMITS.tactics ||
+            (t.prerequisites?.length ?? 0) > GOAL_SHAPE_LIMITS.tactics ||
+            new Set(t.prerequisites?.map(p => p.id)).size !== (t.prerequisites?.length ?? 0)) {
+          return reject("prerequisites_invalid");
+        }
+      }
+      const error = validateTacticDependencies(projected);
+      if (error) return reject(error);
+      // All writes, including the receipt, share withCurrentGoalPlan's immediate transaction.
       updateGoalPlanNode(plan, target.id, { status: "retired", payload: { retiredBy: "replace_tactic" } });
-      // 쪼갠 조각들은 원래 자리에 들어간다(뒤 전술보다 앞).
-      for (const later of plan.tactics.filter((t) => t.ord > target.ord)) updateGoalPlanNode(plan, later.id, { ord: later.ord + op.with.length });
-      const ids = op.with.map((draft, index) => {
-        const id = nextId(plan, "t", taken);
-        insertGoalPlanNode(plan, { nodeId: id, kind: "tactic", parentId: target.strategy_id, status: "active", ord: target.ord + 1 + index,
-          payload: goalPlanTacticPayload({ id, strategy_id: target.strategy_id, ...draft }) });
-        return id;
-      });
-      receipt("applied", { replaced: target.id, added: ids });
+      parts.forEach((part, index) => insertGoalPlanNode(plan, { nodeId: part.id, kind: "tactic",
+        parentId: target.strategy_id, status: "active", ord: target.ord + 1 + index,
+        payload: goalPlanTacticPayload(part, recheck ? { guidance: g } : {}) }));
+      for (const t of plan.tactics) {
+        const deps = rewired.get(t.id);
+        if (t.ord > target.ord || deps) updateGoalPlanNode(plan, t.id, {
+          ...(t.ord > target.ord && { ord: t.ord + parts.length }),
+          ...(deps && { payload: { depends_on: deps } }),
+        });
+      }
+      receipt("applied", { replaced: target.id, added: ids, rewired: [...rewired.keys()] });
+      linkSplit(replacements, target.id, ids);
       return `applied:${ids.join(",")}`;
     }
     case "add_tactic": {
@@ -788,8 +1115,8 @@ function applyPlanOp(plan: LiveGoalPlan, rawOp: PlanOp, runId: string | null, no
 
 /**
  * What a node means to a report about it: the words the model read in its turn context, whether it is still open, and the
- * owner's pause. Position, run counters, evidence and AGI guidance are bookkeeping that moves while a turn runs and do not
- * change what a "done" or a plan change on that node says.
+ * owner's pause. Check intervening owner controls and competing results separately in append order.
+ * This lets a single invocation report recovery after a hold without trusting stale work from another invocation.
  */
 function nodeMeaningDigest(parts: ReadonlyArray<string | number | boolean | null>): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
@@ -798,7 +1125,8 @@ function nodeMeaningDigest(parts: ReadonlyArray<string | number | boolean | null
 function planNodeMeaning(plan: LiveGoalPlan): Record<string, string> {
   const out: Record<string, string> = {};
   for (const s of plan.strategies) out[s.id] = nodeMeaningDigest(["strategy", s.status, s.ownerPaused === true, s.hypothesis, s.kpi]);
-  for (const t of plan.tactics) out[t.id] = nodeMeaningDigest(["tactic", t.strategy_id, t.status, t.ownerPaused === true, t.description, t.done_when]);
+  for (const t of plan.tactics) out[t.id] = nodeMeaningDigest(["tactic", t.strategy_id, t.status, t.ownerPaused === true, t.description, t.done_when,
+    JSON.stringify([t.depends_on, t.prerequisites, t.requirementsInvalid])]);
   return out;
 }
 
@@ -806,22 +1134,88 @@ function planNodeMeaning(plan: LiveGoalPlan): Record<string, string> {
 export function bindGoalPlanDispatch(plan: LiveGoalPlan, runId: string | null): void {
   if (!runId || !plan.mutationIdentity) return;
   withCurrentGoalPlan(plan.goalId, plan.mutationIdentity, current => {
+    // A refused split may be retried only after the dispatch has seen a later successful pass.
+    const passes = current.tactics.filter(t => t.kind === "recurring" && t.status === "active" && t.runs > 0);
     recordGoalPlanDecision({ goalId: current.goalId, revision: current.revision, planSeq: current.planSeq,
       kind: "marker_context", payload: { runId, mutationIdentity: current.mutationIdentity, ownerControlEpoch: goalPlanOwnerControlEpoch(current.goalId),
         // What the model was shown, per node: a report is applied to a plan that moved meanwhile only when the nodes it names still mean the same.
-        fence: { revision: current.revision, planSeq: current.planSeq, nodes: planNodeMeaning(current) } } });
+        fence: { revision: current.revision, planSeq: current.planSeq, nodes: planNodeMeaning(current),
+          ...(passes.length && { passes: Object.fromEntries(passes.map(t => [t.id, t.runs])) }) } } });
   });
 }
 
-/** The nodes a turn's reports name (tactic reports, plan-op targets). A plan-wide op (add_strategy) names none and is checked against the current plan by checkPlanOp. */
-function reportedNodeIds(tactics: readonly TacticMarker[], ops: readonly PlanOp[]): string[] {
+function planOpDrafts(op: PlanOp) {
+  return op.op === "replace_tactic" ? op.with : op.op === "add_tactic" ? [op] : op.op === "add_strategy" ? op.tactics : [];
+}
+
+// Rejecting an edge to a recurring task need not consume the request forever.
+// Only this invocation's own splits can resolve it. A fresh dispatch must
+// have seen all the resulting tasks before normal plan validation resumes.
+function observedFiniteSplit(op: PlanOp, plan: LiveGoalPlan, links: Map<string, string[]>,
+  nodes?: Record<string, unknown>): boolean {
+  if (!links.size || !nodes) return false;
+  let expanded = false;
+  for (const draft of planOpDrafts(op)) {
+    for (const dep of draft.depends_on ?? []) {
+      const parts = links.get(dep);
+      if (parts) expanded = true;
+      for (const id of parts ?? [dep]) {
+        if (!Object.prototype.hasOwnProperty.call(nodes, id) ||
+            !plan.tactics.some(t => t.id === id && t.status !== "retired" && t.kind === "one_off")) return false;
+      }
+    }
+  }
+  return expanded;
+}
+
+/** A draft also names the prerequisites it uses. An unrelated edit is
+ * harmless, but a changed dependency must be read again before linking it. */
+function reportedNodeIds(items: readonly GoalPlanMarker[]): string[] {
   const ids = new Set<string>();
-  for (const marker of tactics) ids.add(marker.id);
-  for (const op of ops) {
+  for (const item of items) {
+    if (item.kind === "tactic") { ids.add(item.value.id); continue; }
+    const op = item.value;
     if (op.op === "replace_tactic" || op.op === "retire_strategy") ids.add(op.id);
     else if (op.op === "add_tactic" && op.strategy_id) ids.add(op.strategy_id);
+    for (const draft of planOpDrafts(op)) for (const dep of draft.depends_on ?? []) ids.add(dep);
   }
   return [...ids];
+}
+
+/** Include writes implied by the operation: splitting rewires dependents and retiring
+ * a strategy closes its children. Pausing a strategy also interrupts its own tactics. */
+function checkInterruptedBranches(plan: LiveGoalPlan, interrupted: Set<string>, items: readonly GoalPlanMarker[], retired: string[], dispatchPlan: LiveGoalPlan): void {
+  if (!interrupted.size) return;
+  const canonical = items.map(item => resolveMarker(plan, item, dispatchPlan));
+  const affected = new Set(reportedNodeIds(canonical));
+  // A completion also relies on its inputs. A later report from another run
+  // can make the branch ready without making an earlier result valid.
+  const proofs = new Set(canonical.flatMap(item =>
+    item.kind === "tactic" && item.value.status === "done" ? [item.value.id] : []));
+  if (proofs.size) {
+    const byId = new Map(plan.tactics.map(t => [t.id, t]));
+    // Set iteration visits newly added dependencies once, including indirect inputs.
+    for (const id of proofs) {
+      for (const dep of byId.get(id)?.depends_on ?? []) {
+        proofs.add(dep);
+        affected.add(dep);
+      }
+    }
+  }
+  const replacements = new Set<string>();
+  const retiring = new Set(retired);
+  for (const item of canonical) {
+    if (item.kind !== "plan_op") continue;
+    if (item.value.op === "replace_tactic") replacements.add(item.value.id);
+    if (item.value.op === "retire_strategy") retiring.add(item.value.id);
+  }
+  for (const id of retiring) affected.add(id);
+  for (const t of plan.tactics) {
+    if (t.status === "retired") continue;
+    if ((t.strategy_id && retiring.has(t.strategy_id)) || t.depends_on?.some(id => replacements.has(id))) affected.add(t.id);
+    if (affected.has(t.id) && t.strategy_id) affected.add(t.strategy_id);
+  }
+  for (const id of interrupted) if (affected.has(id)) throw new Error("goal_plan_stale");
 }
 
 /**
@@ -829,12 +1223,15 @@ function reportedNodeIds(tactics: readonly TacticMarker[], ops: readonly PlanOp[
  * dispatch, and every node a report names means what it meant when the model read it. A receipt written before this fence
  * existed carries no digests and keeps the exact-identity rule.
  */
-function reportsStillValid(fence: unknown, current: LiveGoalPlan, named: readonly string[]): boolean {
+function reportsStillValid(fence: unknown, current: LiveGoalPlan, items: readonly GoalPlanMarker[]): boolean {
   if (!fence || typeof fence !== "object") return false;
   const seen = fence as { revision?: unknown; planSeq?: unknown; nodes?: unknown };
   if (seen.revision !== current.revision || seen.planSeq !== current.planSeq || !seen.nodes || typeof seen.nodes !== "object") return false;
   const before = seen.nodes as Record<string, unknown>;
   const now = planNodeMeaning(current);
+  // Compare exactly the targets used for writes, including strategy and prerequisite
+  // references. A new exact match still needs its own digest from dispatch.
+  const named = reportedNodeIds(items.map(item => resolveMarker(current, item)));
   return named.every((id) => typeof before[id] === "string" && before[id] === now[id]);
 }
 
@@ -849,8 +1246,8 @@ export function applyGoalPlanMarkers(input: { goalId: string | null; text: strin
     applyKpiMarkers({ goalId: input.goalId, markers: strategyMarkers.kpis, runId: input.runId ?? null, nowMs: input.nowMs });
   }
   const shifts = agentStrategyMode() === "on" ? strategyMarkers.shifts : [];
-  const extracted = extractGoalPlanMarkers(strategyMarkers.text);
-  if (!input.goalId || (!extracted.tactics.length && !extracted.ops.length && !shifts.length)) return { text: extracted.text, applied: [] };
+  const extracted = extractGoalPlanSequence(strategyMarkers.text);
+  if (!input.goalId || (!extracted.items.length && !shifts.length)) return { text: extracted.text, applied: [] };
   const applied: GoalPlanMarkerOutcome["applied"] = [];
   const asks: Array<{ tacticId: string; boundary: PersistenceBoundaryKind }> = [];
   const nowMs = input.nowMs ?? Date.now();
@@ -863,55 +1260,283 @@ export function applyGoalPlanMarkers(input: { goalId: string | null; text: strin
     const rebase = [...receipts].reverse().find(row => row.kind === "marker_apply" && row.payload.contextId === context.id);
     const expected = typeof rebase?.payload.mutationIdentity === "string" ? rebase.payload.mutationIdentity : context.payload.mutationIdentity;
     const seen = new Set(receipts.filter(row => row.kind === "marker_apply").flatMap(row => Array.isArray(row.payload.markerKeys) ? row.payload.markerKeys as string[] : []));
-    const named = reportedNodeIds(extracted.tactics, extracted.ops);
+    const heldSplits = new Map<string, number>();
+    let hasSpellings = false;
+    for (const entry of seen) {
+      if (typeof entry !== "string") continue;
+      const normalized = storedMarkerKey(entry);
+      if (normalized !== entry) seen.add(normalized);
+      if (entry.startsWith("spelling:")) hasSpellings = true;
+      if (!entry.startsWith("held-pass:")) continue;
+      const end = entry.indexOf(":", "held-pass:".length);
+      if (end > 0) heldSplits.set(entry.slice(end + 1), Number(entry.slice("held-pass:".length, end)));
+    }
     let healed = false;
     const result = withCurrentGoalPlan(input.goalId, expected, (sourcePlan) => {
       healed = sourcePlan.mutationIdentity !== expected;
       if (input.signal?.aborted) throw new Error("goal_plan_dispatch_cancelled");
-      if (context.payload.ownerControlEpoch !== goalPlanOwnerControlEpoch(input.goalId!)) throw new Error("goal_plan_owner_control_changed");
+      const ownerEpoch = goalPlanOwnerControlEpoch(input.goalId!);
+      if (context.payload.ownerControlEpoch !== ownerEpoch) throw new Error("goal_plan_owner_control_changed");
       const run = getLongRunByGoalId(input.goalId!);
       if (run && (run.status === "pausing" || (run.status === "paused" && (run.pauseReason === "user" || run.pauseReason === "budget")) || longRunOwnerHold(run.id))) throw new Error("goal_plan_owner_held");
       if (run && ["completed", "failed", "cancelled", "cancelling"].includes(run.status)) throw new Error("goal_plan_terminal");
       if (sourcePlan.deadline_at && Date.parse(sourcePlan.deadline_at) <= nowMs) throw new Error("goal_plan_deadline_reached");
+      const fence = context.payload.fence as { nodes?: Record<string, unknown>; passes?: Record<string, number> } | undefined;
+      const editing = extracted.items.some(item => item.kind === "plan_op");
+      const hasNext = extracted.items.some(item => item.kind === "tactic" && item.value.nextTacticId);
+      // Recover original names across streamed edits and suggestions. All eligibility
+      // and owner checks still use the latest state of those same nodes.
+      const visible = (node: { id: string }) => Object.prototype.hasOwnProperty.call(fence?.nodes, node.id);
+      const dispatchPlan = rebase && fence?.nodes && (editing || hasNext)
+        ? { ...sourcePlan, tactics: sourcePlan.tactics.filter(visible), strategies: sourcePlan.strategies.filter(visible) }
+        : sourcePlan;
+      // A previous report for an unrelated branch may already have advanced expected.
+      // Check owner controls and competing reports since the original dispatch, even after a rebase.
+      if (sourcePlan.mutationIdentity !== context.payload.mutationIdentity) {
+        checkInterruptedBranches(sourcePlan, goalPlanInterruptionsSince(sourcePlan, context.id, input.runId!),
+          extracted.items, shifts.flatMap(shift => shift.retire.map(item => item.id)), dispatchPlan);
+      }
       const outcome: GoalPlanMarkerOutcome["applied"] = [];
       const keys: string[] = [];
-      let predictedTacticId: string | undefined;
+      const additions: string[] = [];
+      const addedIndexes: number[] = [];
+      const dispatch = { id: context.id, parents: new Set<string>() };
+      const priorParent = rebase?.payload.nominatedParent;
+      const followsSplit = typeof priorParent === "string" || (rebase && hasNext
+        && sourcePlan.tactics.some(t => t.status === "retired"));
+      const replacements = !healed && (editing || followsSplit)
+        ? invocationSplits(receipts, sourcePlan, ownerEpoch, additions, dispatch) : new Map<string, string[]>();
+      const previousSize = replacements.size;
+      // Keep the requested scope separate from the currently runnable leaf.
+      // Only this dispatch's unbroken split history may restore a waiting parent.
+      const sameDispatch = !healed && sourcePlan.mutationIdentity !== context.payload.mutationIdentity
+        && !rebase?.payload.forwardedPrediction && rebase?.payload.predictedTacticId === sourcePlan.predictedTacticId;
+      // A second reader can reserve its own retry in the same batch or
+      // a later chunk. Carry the choice only along that dispatch's receipts.
+      const busyOnly = !shifts.length && extracted.items.every(item => item.kind === "tactic" &&
+        item.value.status === "blocked" && item.value.cause === "resource_busy" && !item.value.boundary);
+      const ownPreference = sameDispatch && rebase?.payload.retryPreferenceId === sourcePlan.retryPreferenceId;
+      let retryPreferenceId = busyOnly && ownPreference ? sourcePlan.retryPreferenceId : undefined;
+      let nominee = sameDispatch ? sourcePlan.predictedTacticId : undefined;
+      if (sameDispatch && typeof priorParent === "string" && dispatch.parents.has(priorParent)
+          && (!nominee || replacements.get(priorParent)?.includes(nominee))) {
+        nominee = priorParent;
+      }
       asks.length = 0;
-      for (const item of [...extracted.tactics.map(marker => ({ kind: "tactic" as const, value: marker })),
-        ...extracted.ops.map(op => ({ kind: "plan_op" as const, value: op }))]) {
-        // A different recommendation cannot turn a replay into new work.
-        const key = JSON.stringify(item, (field, value) => field === "nextTacticId" ? undefined : value);
+      // Capture eligibility before the first write. Across streamed chunks only
+      // carry unfilled slots from this dispatch's exact preceding transaction.
+      // A competing write or a plan edit requires a fresh observation.
+      let rechecks: Set<string> | undefined;
+      // The immediate transaction keeps the snapshot stable across duplicates
+      // and early refusals. Invalidate both views before any possible write.
+      let currentPlan: LiveGoalPlan | undefined = sourcePlan;
+      let branches: PlanBranchReadiness[] | undefined;
+      if (!healed && hasMissingEvidence(sourcePlan)) {
+        if (sourcePlan.mutationIdentity === context.payload.mutationIdentity) {
+          branches = projectGoalPlanReadiness(sourcePlan, { nowMs }).branches;
+          rechecks = new Set(evidenceRechecks(sourcePlan, branches).map(t => t.id));
+        } else if (Array.isArray(rebase?.payload.remainingRechecks)) {
+          rechecks = new Set(rebase.payload.remainingRechecks.filter((id): id is string => typeof id === "string"));
+        }
+      }
+      for (const item of extracted.items) {
+        currentPlan ??= readGoalPlan(input.goalId!)!;
+        const plan: LiveGoalPlan = currentPlan;
+        const named = resolveMarker(plan, item, dispatchPlan);
         const id = item.kind === "tactic" ? item.value.id : item.value.op;
-        if (seen.has(key)) { outcome.push({ kind: item.kind, id, result: "duplicate" }); continue; }
-        const plan = readGoalPlan(input.goalId!)!;
-        const named = withPlanNodeIds(plan, item);
+        const key = markerKey(named);
+        const request = markerKey(item);
+        // A refused split is a duplicate only for the lifetime of this busy
+        // reservation. At expiry, an explicit retry must pass all live checks.
+        const splitId = named.kind === "plan_op" && named.value.op === "replace_tactic" ? named.value.id : null;
+        const target = splitId && plan.tactics.find(t => t.id === splitId);
+        const waitKey = target && isReservedRetry(target, nowMs) ? `wait:${target.deferredUntil}:${key}` : null;
+        // A refused forward reference may be resubmitted once a dispatch
+        // actually shows all its nodes. A split in this batch or a later
+        // chunk of the same dispatch is not evidence of that observation.
+        // A child may arrive before its strategy. Generated strategy ids are
+        // lowercase. Match a premature alias to that future id without folding
+        // the ids of existing, potentially case-distinct strategies.
+        const parent = named.kind === "plan_op" && named.value.op === "add_tactic" ? named.value.strategy_id : null;
+        const missingParent = parent && plan.shape === "mission_tree" && !plan.strategies.some(s => s.id === parent);
+        const missingKey = named.kind !== "plan_op" ? null :
+          missingParent && named.value.op === "add_tactic" && parent !== parent.toLowerCase()
+            ? `missing:${markerKey({ kind: "plan_op", value: { ...named.value, strategy_id: parent.toLowerCase() } })}`
+            : `missing:${key}`;
+        const stillMissing = missingKey && seen.has(missingKey) && (!fence?.nodes ||
+          reportedNodeIds([named]).some(id => !Object.prototype.hasOwnProperty.call(fence.nodes, id)));
+        const recurringKey = named.kind === "plan_op" ? `recurring:${key}` : null;
+        const stillRecurring = named.kind === "plan_op" && recurringKey && seen.has(recurringKey) &&
+          !observedFiniteSplit(named.value, plan, replacements, fence?.nodes);
+        // A later chunk can confirm the pass but cannot replay an old edit on
+        // its own. A refreshed dispatch must still pass all live split checks.
+        const heldAt = splitId ? heldSplits.get(key) : undefined;
+        const stillHeld = heldAt !== undefined && !(target && target.kind === "recurring" &&
+          target.runs > heldAt && fence?.passes?.[target.id] === target.runs && !target.guidance && !target.deferredUntil);
+        if (seen.has(key) || stillHeld || stillMissing || stillRecurring || (waitKey && seen.has(waitKey)) ||
+            (hasSpellings && seen.has(spellingKey(request))) || matchesLegacyMarker(seen, item, named) ||
+            repeatsSplitAddition(named, additions, replacements)) {
+          outcome.push({ kind: item.kind, id, result: "duplicate" });
+          continue;
+        }
+        // A generated id in an earlier operation was not part of this
+        // dispatch. Neither a guessed id nor replaying it can finish new work.
+        // Leave it unconsumed so a fresh dispatch can supply the actual proof.
+        if (named.kind === "tactic" && (!sourcePlan.tactics.some(t => t.id === named.value.id)
+            || (fence?.nodes && !Object.prototype.hasOwnProperty.call(fence.nodes, named.value.id)))) {
+          outcome.push({ kind: item.kind, id, result: "tactic_not_found" });
+          continue;
+        }
         const branchId = named.kind === "tactic" ? named.value.id : "id" in named.value ? named.value.id : null;
-        const branch = projectGoalPlanReadiness(plan, { nowMs }).branches.find(branch => branch.nodeId === branchId);
+        branches ??= projectGoalPlanReadiness(plan, { nowMs }).branches;
+        const branch = branches.find(branch => branch.nodeId === branchId);
         const strategyId = named.kind === "plan_op" && named.value.op === "add_tactic" ? named.value.strategy_id : branchId;
         const pausedStrategy = named.kind === "plan_op" && (named.value.op === "retire_strategy" || named.value.op === "add_tactic") && plan.strategies.find(s => s.id === strategyId)?.ownerPaused;
         if (branch?.ownerHeld || pausedStrategy) throw new Error("goal_plan_owner_held");
-        const value = named.kind === "tactic" ? applyTacticMarker(plan, named.value, input.runId!, nowMs, asks) : applyPlanOp(plan, named.value, input.runId!, nowMs);
-        if (named.kind === "tactic" && value === "done") {
-          const next = named.value.nextTacticId;
-          predictedTacticId = !healed && plan.shape === "mission_tree" && next !== named.value.id &&
-            plan.tactics.some(t => t.id === next && t.status === "active") ? next : undefined;
+        if (named.kind === "tactic" && named.value.status === "done" &&
+            branch?.reasonCodes.some(reason => ["dependency_unmet", "dependency_unknown", "prerequisites_invalid", "tactic_text_invalid"].includes(reason))) {
+          // No replay key for a refused report. A later check can supply the missing evidence.
+          outcome.push({ kind: item.kind, id, result: "rejected:dependency_not_verified" });
+          continue;
         }
-        outcome.push({ kind: item.kind, id, result: value }); keys.push(key); seen.add(key);
+        // applyPlanOp replaces the split target in every ancestor's leaf list.
+        // Check membership before that write, then select from the updated list.
+        const withinNomination = splitId && nominee && (splitId === nominee || replacements.get(nominee)?.includes(splitId));
+        // Revalidate live holds and dependencies even for an original slot.
+        currentPlan = undefined;
+        branches = undefined;
+        const value = named.kind === "tactic" ? applyTacticMarker(plan, named.value, input.runId!, nowMs, asks,
+          rechecks?.has(named.value.id) ? branch : undefined)
+          : applyPlanOp(plan, named.value, input.runId!, nowMs, replacements);
+        // An upstream repair can unlock a result that was ineligible at dispatch.
+        // Keep the refusal, but don't consume its proof across later dispatches
+        // in this run. The current dispatch still cannot add a recheck slot.
+        if (value === "tactic_not_open" && named.kind === "tactic" && named.value.status === "done"
+            && plan.tactics.some(t => t.id === named.value.id && t.status === "done" && !t.evidence?.trim())) {
+          outcome.push({ kind: item.kind, id, result: value });
+          continue;
+        }
+        if (named.kind === "tactic" && value === "done") rechecks?.delete(named.value.id);
+        if (named.kind === "plan_op" && value.startsWith("applied")) rechecks = undefined;
+        // A completion or retirement can free capacity later in this invocation.
+        // Keep the rejection receipt, but let an explicit retry pass all checks again.
+        if (named.kind === "plan_op" && (value === "rejected:tactic_cap" || value === "rejected:strategy_cap")) {
+          outcome.push({ kind: item.kind, id, result: value });
+          continue;
+        }
+        // A peer completion with no suggestion leaves the dispatch's choice
+        // intact. Completing the target consumes it, even for recurring work.
+        if (named.kind === "tactic" && (value === "done" || value === "recurring_ran")) {
+          const next = named.value.nextTacticId;
+          // Consume the completed choice independently of its replacement.
+          // A stale or self-referential hint from a peer is no new choice.
+          if (nominee === named.value.id) nominee = undefined;
+          if (!healed && plan.shape === "mission_tree" && next && next !== named.value.id
+              && (dispatch.parents.has(next) || plan.tactics.some(t => t.id === next && t.status === "active"))) {
+            nominee = next;
+          }
+        } else if (splitId && value.startsWith("applied:")) {
+          dispatch.parents.add(splitId);
+          if (!withinNomination) nominee = undefined;
+        } else if (value.startsWith("blocked:")) {
+          // A peer reserving a retry does not change the requested next task.
+          // Its timer and all dependency checks still apply at selection time.
+          const waitingPeer = named.kind === "tactic" && named.value.status === "blocked"
+            && named.value.id !== nominee && named.value.cause === "resource_busy" && value === "blocked:retry_backoff";
+          if (!waitingPeer) nominee = undefined;
+          if (!waitingPeer || (named.kind === "tactic" && named.value.id === retryPreferenceId)) retryPreferenceId = undefined;
+          // A busy report can rank a due peer, never release its lock or count
+          // as progress. Check the selection before the new backoff was written.
+          if (!nominee && !healed && fence?.nodes && plan.shape === "mission_tree" &&
+              named.kind === "tactic" && named.value.status === "blocked" && named.value.cause === "resource_busy" &&
+              value === "blocked:retry_backoff" && named.value.nextTacticId && !hasMissingEvidence(plan)) {
+            const marker = named.value;
+            const { predicted: from, readiness, recheck } = projectTacticSelection(plan, { nowMs });
+            const to = plan.tactics.find(t => t.id === marker.nextTacticId);
+            if (!recheck && from && from.id === marker.id && to && to.id !== from.id && visible(to) &&
+                independentRetry(from, nowMs) && canPredictTactic(from, readiness.branches.find(b => b.nodeId === from.id), nowMs)) {
+              const branch = readiness.branches.find(b => b.nodeId === to.id);
+              if (independentRetry(to, nowMs) && canPredictTactic(to, branch, nowMs)) nominee = to.id;
+              else if (busyOnly && !retryPreferenceId && upcomingRetry(to, branch, nowMs) !== null)
+                retryPreferenceId = to.id;
+            }
+          }
+        } else if (value.startsWith("applied:")) {
+          nominee = undefined;
+        }
+        if (request !== key && (value.startsWith("applied:") || value === "done" ||
+            value === "recurring_ran" || value.startsWith("blocked:"))) {
+          const spelling = spellingKey(request);
+          keys.push(spelling);
+          seen.add(spelling);
+          hasSpellings = true;
+        }
+        let receiptKey = key;
+        if (recurringKey && value === "rejected:recurring_dependency") receiptKey = recurringKey;
+        if (value === "rejected:tactic_held") {
+          if (waitKey) receiptKey = waitKey;
+          // Scope the refusal to the same readiness reasons that blocked the split.
+          // Observation can also follow an unknown failure or repeated self-holds.
+          else if (target && target.kind === "recurring" && plan.shape === "mission_tree" &&
+              branch?.reasonCodes.some(reason => reason === "boundary_hold" || reason === "effect_observation_required")) {
+            heldSplits.set(key, target.runs);
+            receiptKey = `held-pass:${target.runs}:${key}`;
+          }
+        }
+        // A nested split can arrive before its parent creates the target.
+        // Reuse the dispatch fence for missing references, including the target itself.
+        if (missingKey && (value === "rejected:tactic_dependency_missing" ||
+            (missingParent && value === "rejected:tactic_must_cite_live_strategy") ||
+            (splitId && value === "rejected:tactic_not_found"))) receiptKey = missingKey;
+        if (named.kind === "plan_op" && value.startsWith("applied:") &&
+            (named.value.op === "add_tactic" || named.value.op === "add_strategy")) {
+          addedIndexes.push(keys.length);
+          additions.push(receiptKey);
+        }
+        outcome.push({ kind: item.kind, id, result: value }); keys.push(receiptKey); seen.add(receiptKey);
       }
       for (const shift of shifts) {
         const key = JSON.stringify({ kind: "strategy_shift", shift });
         if (seen.has(key)) { outcome.push({ kind: "plan_op", id: "strategy_shift", result: "duplicate" }); continue; }
-        const value = applyStrategyShift(readGoalPlan(input.goalId!)!, shift, input.runId!, nowMs);
+        const plan: LiveGoalPlan = currentPlan ?? readGoalPlan(input.goalId!)!;
+        currentPlan = undefined;
+        const value = applyStrategyShift(plan, shift, input.runId!, nowMs);
+        if (value.startsWith("applied:")) nominee = undefined;
         outcome.push({ kind: "plan_op", id: "strategy_shift", result: value }); keys.push(key); seen.add(key);
       }
-      const after = readGoalPlan(input.goalId!)!;
-      if (!keys.length && !healed) predictedTacticId = sourcePlan.predictedTacticId;
+      const after = currentPlan ?? readGoalPlan(input.goalId!)!;
+      const nominatedParent = nominee && dispatch.parents.has(nominee) ? nominee : undefined;
+      let predictedTacticId = nominee;
+      const splits = replacements.size > previousSize ? [...replacements].slice(previousSize) : null;
+      // A late duplicate can arrive after another run picked the next task.
+      // Preserve the live choice if this batch changed nothing. Forwarding
+      // another run's choice does not make it this dispatch's nomination.
+      const unchanged = after.mutationIdentity && after.mutationIdentity === sourcePlan.mutationIdentity;
+      if (unchanged) {
+        predictedTacticId = sourcePlan.predictedTacticId;
+        retryPreferenceId = sourcePlan.retryPreferenceId;
+      } else if (nominatedParent) {
+        // A later peer report may have supplied the last missing input. Resolve
+        // once against the final state. Never expose a waiting parent as runnable.
+        const readiness = projectGoalPlanReadiness(after, { nowMs });
+        predictedTacticId = replacements.get(nominatedParent)?.find(id => {
+          const part = after.tactics.find(t => t.id === id);
+          const branch = readiness.branches.find(b => b.nodeId === id);
+          return part && canPredictTactic(part, branch, nowMs);
+        });
+      }
       recordGoalPlanDecision({ goalId: after.goalId, revision: after.revision, planSeq: after.planSeq, kind: "marker_apply",
         createdAt: new Date(nowMs).toISOString(), payload: { runId: input.runId, contextId: context.id,
+          ...(rechecks?.size && !shifts.length ? { remainingRechecks: [...rechecks] } : {}),
+          ...(!predictedTacticId && retryPreferenceId && { retryPreferenceId, predictionEpoch: context.payload.ownerControlEpoch }),
           ...(predictedTacticId && { predictedTacticId, predictionEpoch: context.payload.ownerControlEpoch }),
+          ...((predictedTacticId && !sameDispatch || retryPreferenceId && !ownPreference) && unchanged && { forwardedPrediction: true }),
+          ...(nominatedParent && { nominatedParent }),
+          ...(splits && { splits, splitDigest: nodeMeaningDigest([context.id, ownerEpoch, after.mutationIdentity!, JSON.stringify(splits)]) }),
+          ...(addedIndexes.length && { addedIndexes }),
           sourceIdentity: expected, mutationIdentity: after.mutationIdentity, markerKeys: keys, ...(healed ? { appliedToMovedPlan: true } : {}) } });
       return outcome;
-    }, (current) => reportsStillValid(context.payload.fence, current, named));
+    }, (current) => reportsStillValid(context.payload.fence, current, extracted.items));
     applied.push(...result);
     // A tactic the model reported blocked on an owner-only boundary: one card that rings (once per goal, tactic and boundary), unless this
     // very answer already asks the owner itself.
@@ -937,10 +1562,12 @@ export function recordGoalPlanPassStop(goalId: string, cause: FailureCause, runI
   try {
     const plan = readGoalPlan(goalId);
     if (!plan) return;
-    const current = selectActiveTactics(plan, { nowMs })[0];
+    const { recheck, tactics } = projectTacticSelection(plan, { nowMs });
+    const current = recheck ?? tactics.find(t => !isReservedRetry(t, nowMs));
     if (!current) return;
     recordGoalPlanDecision({ goalId, revision: plan.revision, planSeq: plan.planSeq, kind: "tactic_status", createdAt: new Date(nowMs).toISOString(),
-      payload: { tacticId: current.id, status: "turn_failed", cause: cause.kind, ownerLayer: "goal_ledger", runId } });
+      payload: { tacticId: current.id, status: "turn_failed", cause: cause.kind, ownerLayer: "goal_ledger", runId,
+        ...(recheck && { observationOnly: true }) } });
   } catch (error) {
     console.warn("[goal-plan] pass-stop receipt failed:", error instanceof Error ? error.message : error);
   }
@@ -950,11 +1577,12 @@ export function goalPlanView(goalId: string, nowMs = Date.now()): GoalPlanView |
   try {
     const plan = readGoalPlan(goalId);
     if (!plan) return null;
-    const current = selectActiveTactics(plan, { nowMs })[0] ?? null;
+    const { recheck, tactics, readiness } = projectTacticSelection(plan, { nowMs });
+    const current = recheck ?? tactics.find(t => !isReservedRetry(t, nowMs)) ?? null;
     const krView = krStrategyView(goalId);
     const short = (t: LiveTactic) => ({ id: t.id, description: t.description.slice(0, GOAL_SHAPE_LIMITS.shortText), status: t.status });
     return {
-      readiness: projectGoalPlanReadiness(plan, { nowMs }),
+      readiness,
       shape: plan.shape, problemNature: plan.problem_nature, fallback: plan.fallback, revision: plan.revision, planSeq: plan.planSeq,
       currentTactic: current ? { id: current.id, description: current.description.slice(0, GOAL_SHAPE_LIMITS.shortText), strategyId: current.strategy_id } : null,
       mission: plan.mission ? { objective: plan.mission.objective, keyResults: missionPaces(plan, nowMs).map(({ krId, metric, target, unit, pace }) => {

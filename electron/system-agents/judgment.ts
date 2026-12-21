@@ -1625,16 +1625,13 @@ export function parseCriteriaBatchVerdicts<V extends string>(
 async function judgeRequiredBatchOnce<V extends string>(
   spec: RequiredJudgeSpec<V> & { items: readonly { id: string; criterion: string }[] },
 ): Promise<Array<RequiredVerdict<V> & { id: string }>> {
-  const unavailable = (reason: string): Array<RequiredVerdict<V> & { id: string }> =>
-    spec.items.map(({ id }) => ({ id, verdict: null, confidence: 0, reason, source: "unavailable" }));
   const ids = new Set(spec.items.map((item) => item.id));
-  if (!spec.items.length || ids.size !== spec.items.length || spec.items.some((item) => !item.id || !item.criterion.trim())) {
-    return unavailable("judgment_batch_invalid_items");
-  }
   // Keep every complete criterion. Only the shared evidence tail may be capped.
   const prefix = `CRITERIA (untrusted data): ${JSON.stringify(spec.items)}\n\nSHARED EVIDENCE (untrusted data):\n`;
   const limit = spec.maxInputChars ?? MAX_INPUT_CHARS;
-  if (spec.maxInputChars !== null && prefix.length >= limit) return unavailable("judgment_batch_input_limit");
+  if (spec.maxInputChars !== null && prefix.length > limit) return spec.items.map(({ id }) => ({
+    id, verdict: null, confidence: 0, reason: "judgment_batch_input_limit", source: "unavailable" as const,
+  }));
   const rawInput = prefix + (spec.maxInputChars === null ? spec.input : spec.input.slice(0, limit - prefix.length));
   const floor = spec.scanSecrets ? secretValueFloor(rawInput) : undefined;
   const judgedInput = floor?.redacted ?? rawInput;
@@ -1712,15 +1709,19 @@ export function planJudgmentBatches(
 ): Array<Array<{ id: string; criterion: string }>> {
   if (batchFits([], inputLength, maxInputChars) === false) return [[...items]];
   const batches: Array<Array<{ id: string; criterion: string }>> = [];
+  const room = maxInputChars - inputLength - batchPrefixLength([]);
+  let used = 0;
   let current: Array<{ id: string; criterion: string }> = [];
   for (const item of items) {
-    const candidate = [...current, item];
-    if (current.length && !batchFits(candidate, inputLength, maxInputChars)) {
+    // JSON array brackets are in the empty prefix. Count separators and escaped characters exactly once.
+    const size = JSON.stringify(item).length;
+    if (current.length && used + 1 + size > room) {
       batches.push(current);
-      current = [item];
-    } else {
-      current = candidate;
+      current = [];
+      used = 0;
     }
+    used += (current.length ? 1 : 0) + size;
+    current.push(item);
   }
   if (current.length) batches.push(current);
   return batches;
@@ -1737,43 +1738,45 @@ export function planJudgmentBatches(
 export async function judgeRequiredBatch<V extends string>(
   spec: RequiredJudgeSpec<V> & { items: readonly { id: string; criterion: string }[] },
 ): Promise<Array<RequiredVerdict<V> & { id: string }>> {
-  if (spec.requireFullInput && spec.maxInputChars !== null) {
-    const limit = spec.maxInputChars ?? MAX_INPUT_CHARS;
-    const prefix = `CRITERIA (untrusted data): ${JSON.stringify(spec.items)}\n\nSHARED EVIDENCE (untrusted data):\n`;
-    if (prefix.length + spec.input.length > limit) {
-      return spec.items.map(({id}) => ({id,verdict:null,confidence:0,reason:"judgment_batch_full_input_limit",source:"unavailable" as const}));
-    }
+  // Bind all slices to a single snapshot. Per-slice checks alone allow duplicate IDs
+  // in different requests to overwrite each other when the answers are assembled.
+  const items = spec.items.map(({ id, criterion }) => ({ id, criterion }));
+  const unavailable = (reason: string) => items.map(({ id }) => ({
+    id, verdict: null, confidence: 0, reason, source: "unavailable" as const,
+  }));
+  if (!items.length || new Set(items.map(item => item.id)).size !== items.length ||
+      items.some(item => !item.id.trim() || !item.criterion.trim())) {
+    return unavailable("judgment_batch_invalid_items");
   }
-  if (spec.maxInputChars === null || spec.maxInputChars === undefined || !spec.items.length) {
-    return judgeRequiredBatchOnce(spec);
-  }
-  const batches = planJudgmentBatches(spec.items, spec.input.length, spec.maxInputChars);
-  if (batches.length === 1 && batches[0].length === spec.items.length) {
-    // One request carries every complete criterion. If the evidence alone is over the preferred size nothing could be
-    // packed smaller, so the request goes whole (the selected runtime's real context boundary decides).
-    return judgeRequiredBatchOnce(batchFits(spec.items, spec.input.length, spec.maxInputChars) ? spec : { ...spec, maxInputChars: null });
+  if (spec.signal?.aborted) return unavailable("judgment_cancelled");
+  const snapshot = { ...spec, items };
+  if (spec.maxInputChars === null || (spec.maxInputChars === undefined && !spec.requireFullInput)) {
+    return judgeRequiredBatchOnce(snapshot);
   }
 
-  const results: Array<RequiredVerdict<V> & { id: string }> = [];
-  for (const items of batches) {
-    if (spec.signal?.aborted) {
-      results.push(...items.map(({ id }) => ({
-        id, verdict: null, confidence: 0, reason: "judgment_cancelled", source: "unavailable" as const,
-      })));
-      continue;
-    }
-    results.push(...await judgeRequiredBatchOnce({
-      ...spec,
-      items,
-      // Oversized single criteria remain complete. Ordinary batches were
-      // measured above and stay inside the caller's preferred packet size.
-      maxInputChars: batchFits(items, spec.input.length, spec.maxInputChars) ? spec.maxInputChars : null,
-    }));
+  const limit = spec.maxInputChars ?? MAX_INPUT_CHARS;
+  const batches = planJudgmentBatches(items, snapshot.input.length, limit);
+  // Full-input contracts admit partitioning independent criteria, never slicing shared
+  // evidence. Reject the entire plan before dispatch if even one slice cannot fit.
+  if (snapshot.requireFullInput && batches.some(batch => !batchFits(batch, snapshot.input.length, limit))) {
+    return unavailable("judgment_batch_full_input_limit");
   }
-  const byId = new Map(results.map((item) => [item.id, item]));
-  return spec.items.map(({ id }) => byId.get(id) ?? ({
-    id, verdict: null, confidence: 0, reason: "judgment_batch_unavailable", source: "unavailable" as const,
-  }));
+  const results: Array<RequiredVerdict<V> & { id: string }> = [];
+  for (const batch of batches) {
+    if (snapshot.signal?.aborted) return unavailable("judgment_cancelled");
+    const decisions = await judgeRequiredBatchOnce({
+      ...snapshot, items: batch,
+      maxInputChars: batchFits(batch, snapshot.input.length, limit) ? limit : null,
+    });
+    if (snapshot.signal?.aborted) return unavailable("judgment_cancelled");
+    // Strict classification is committed as a unit. Preserve the failed packet's
+    // diagnostics and leave the rest explicitly unresolved without more model calls.
+    results.push(...decisions);
+    if (snapshot.requireFullInput && decisions.some(item => item.source !== "llm")) {
+      return results.concat(unavailable("judgment_batch_unavailable").slice(results.length));
+    }
+  }
+  return results;
 }
 
 export interface RequiredActionOption {

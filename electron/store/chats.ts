@@ -16,7 +16,7 @@ import { bindChatFileGroupToMessage } from "./chat-file-message-bindings";
 import { oneDispatchSidebarPredicate, createOneDispatchNoticeProjector } from "../one/dispatch-presentation";
 import { personalAgentRoomIdsAmong } from "../one/personal-agent-rooms";
 import { getChatGoalRevision } from "./chat-goals";
-import { parseGoalResult, type GoalResultPresentation } from "../../shared/goal-result";
+import { parseGoalResult, sameGoalResult, type GoalResultPresentation } from "../../shared/goal-result";
 import { repairAskOpenMarkers } from "../../shared/agent-control-blocks";
 import { emitDesktopStoreChange, emitTaskStoreChange } from "./change-bus";
 import { getFirm } from "./firms";
@@ -1455,8 +1455,9 @@ function storedGoalResults(chatId: string, messageIds: string[]): Map<string, Go
     AND json_extract(payload_json, '$.messageId') IN (${messageIds.map(() => '?').join(',')}) ORDER BY rowid ASC`)
     .all(chatId, ...messageIds) as {payload_json: string}[];
   for (const row of rows) {
-    const parsed = parseGoalResult(row.payload_json);
-    if (parsed) result.set(JSON.parse(row.payload_json).messageId, parsed);
+    const payload = JSON.parse(row.payload_json);
+    const parsed = parseGoalResult(payload);
+    if (parsed) result.set(payload.messageId, parsed);
   }
   return result;
 }
@@ -1534,16 +1535,20 @@ export function bindGoalResultMessage(p: { chatId: string; goalId: string; runId
   // at once with SQLITE_BUSY_SNAPSHOT ("database is locked", which busy_timeout never waits out) and a finished Goal turn
   // ended as a failed run (production and both an answered Goal turn). Same cure as
   // recordRunEvent and saveGoalPlan: take the write lock first and let the other writer wait its turn.
+  let changed = false;
   const id = db.transaction(() => {
     const rows = db.prepare(`SELECT id FROM chat_messages WHERE chat_id = ? AND role = 'assistant' AND text = ? AND created_at >= ? ORDER BY rowid DESC`).all(p.chatId, p.text, p.notBefore) as {id: string}[];
     if (rows.length !== 1) return undefined;
     const existing = storedGoalResults(p.chatId, [rows[0].id]).get(rows[0].id);
     if (existing && (existing.goalId !== p.goalId || (existing.runId && existing.runId !== p.runId))) return undefined;
-    if (existing?.status === "verified") return rows[0].id;
+    // The producer may have bound this row and settled it while a busy-store repair waited.
+    // Re-associating an answer must never start a fresh verification phase.
+    if (existing?.runId === p.runId) return rows[0].id;
+    changed = true;
     persistGoalResult(p.chatId, rows[0].id, { goalId: p.goalId, runId: p.runId, status: "pending" });
     return rows[0].id;
   }).immediate();
-  if (id) emitDesktopStoreChange({ entity: "chat", id: p.chatId });
+  if (changed) emitDesktopStoreChange({ entity: "chat", id: p.chatId });
   return id;
 }
 
@@ -1587,6 +1592,7 @@ function scheduleGoalResultBindRepair(operation: () => unknown, chatId: string, 
 /** Bind a producer-owned durable message directly; copy and time are not identities. */
 export function bindGoalResultMessageId(p: { chatId: string; messageId: string; goalId: string; runId: string }): boolean {
   const db = getDb();
+  let changed = false;
   const bound = db.transaction(() => {
     const chat = db.prepare("SELECT goal_id FROM chats WHERE id = ?").get(p.chatId) as {goal_id: string | null} | undefined;
     if (chat?.goal_id !== p.goalId) return false;
@@ -1596,10 +1602,11 @@ export function bindGoalResultMessageId(p: { chatId: string; messageId: string; 
     const existing = storedGoalResults(p.chatId, [p.messageId]).get(p.messageId);
     if (existing && (existing.goalId !== p.goalId || (existing.runId && existing.runId !== p.runId))) return false;
     if (existing?.runId === p.runId) return true;
+    changed = true;
     persistGoalResult(p.chatId, p.messageId, { goalId: p.goalId, runId: p.runId, status: "pending" });
     return true;
   }).immediate(); // reads before it writes: see bindGoalResultMessage
-  if (bound) emitDesktopStoreChange({ entity: "chat", id: p.chatId });
+  if (changed) emitDesktopStoreChange({ entity: "chat", id: p.chatId });
   return bound;
 }
 
@@ -1725,8 +1732,10 @@ export function settleGoalResultMessages(p: { chatId: string; goalId: string; ru
       if (current.verificationScope === "episode" && p.verified && !hasCurrentVerifiedGoalEpisode(p)) {
         throw new Error("goal_result_verification_phase_unproven");
       }
-      persistGoalResult(p.chatId, id, current.verificationScope === "episode" && p.verified
-        ? { ...phase, verificationScope: "episode", verificationState: "passed" } : phase);
+      const next: GoalResultPresentation = current.verificationScope === "episode" && p.verified
+        ? { ...phase, verificationScope: "episode", verificationState: "passed" } : phase;
+      if (sameGoalResult(current, next)) continue;
+      persistGoalResult(p.chatId, id, next);
       changed = true;
     }
   }).immediate(); // reads before it writes: see bindGoalResultMessage

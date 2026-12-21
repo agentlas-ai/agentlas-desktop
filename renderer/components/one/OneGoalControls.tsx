@@ -4,7 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import type { AgentlasIpc, ChatContinuitySnapshot, ChatGoalContext, GoalResumeConfirmation, GoalResumeReview, GoalRuntimeSelectionReceipt } from "../../../shared/types";
 import { goalObjectiveDisplay, goalObjectiveText } from "../../../shared/auto-goal";
 import { confirmGoalResumeReview } from "../../../shared/goal-resume-review";
-import { IconEdit, IconTarget, IconTrash } from "@/components/Icon";
+import { DeleteGoalButton } from "../goal/DeleteGoalButton";
+import { IconEdit, IconTarget } from "@/components/Icon";
 import { ipc, ipcEvents } from "@/lib/ipc";
 import { failureMessage } from "@/lib/invocation-failure";
 import { navigate } from "@/lib/navigation";
@@ -534,9 +535,10 @@ export function OneGoalControls({ chatId, locale, isCurrent, onDeleted, onStoppe
       <button type="button" disabled={view.pending !== null} aria-label={ko ? "목표 편집" : "Edit goal"} data-goal-chip-edit="true"
         title={ko ? "목표 패널에서 편집" : "Edit in the goal panel"}
         onClick={() => { if (!requestGoalPanelOpen(chatId)) { setDraft(goalObjectiveText(view.context?.objective ?? "")); setEditing(true); } }}><IconEdit size={13} /></button>
-      <button type="button" aria-label={ko ? "목표 삭제" : "Delete goal"}
-        title={ko ? "목표를 삭제합니다. 대화와 작업 파일은 유지됩니다" : "Delete the goal; keep the conversation and files"}
-        onClick={() => { void session.current?.act("delete"); }}><IconTrash size={13} /></button>
+      <DeleteGoalButton key={JSON.stringify([chatId, view.goalId])} ko={ko}
+        disabled={view.pending !== null || view.errorKind === "observation"}
+        objective={goalObjectiveDisplay(view.context?.objective ?? "")}
+        onDelete={() => { void session.current?.act("delete"); }} />
       <button type="button" className={styles.helpButton} aria-label={ko ? "목표 상태 도움말" : "Goal status help"}
         aria-haspopup="dialog" aria-expanded={helpOpen} onClick={() => { setHelpOpen((open) => !open); }}>?</button>
     </div>}

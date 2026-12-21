@@ -132,6 +132,7 @@ function Progress({ progress, locale }: { progress: { done: number; total: numbe
   if (!progress || progress.total === 0) return null;
   const pct = Math.round((progress.done / progress.total) * 100);
   return <span className={styles.progress} data-goal-progress={`${progress.done}/${progress.total}`}
+    role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}
     aria-label={locale === "ko" ? `${progress.total}개 중 ${progress.done}개 완료` : `${progress.done} of ${progress.total} done`}>
     <span className={styles.progressTrack} aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
     {progress.done}/{progress.total}
@@ -179,6 +180,7 @@ export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
   view: GoalPanelView | null; locale: Locale; onView: (view: GoalPanelView | null) => void; nowMs?: number;
 }) {
   const ko = locale === "ko";
+  const currentRow = useRef<HTMLLIElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -254,13 +256,12 @@ export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
   ].filter(Boolean);
   const budget = budgetParts.length ? budgetParts.join(" · ") : (ko ? "예산 한도 없음" : "No budget limit");
 
-  const nodeActions = (node: GoalPanelNode, siblings: GoalPanelNode[]) => {
-    const index = siblings.findIndex((n) => n.id === node.id);
+  const nodeActions = (node: GoalPanelNode, index: number, count: number) => {
     if (planLocked) return null;
     return <span className={styles.actions} data-goal-node-actions={node.id}>
       <button type="button" aria-label={ko ? "편집" : "Edit"} title={ko ? "편집" : "Edit"} onClick={() => { setAdding(null); setEditing(node.id); }}><IconEdit size={12} /></button>
       <button type="button" aria-label={ko ? "위로" : "Move up"} title={ko ? "위로" : "Move up"} disabled={index <= 0 || busy} onClick={() => { void send({ op: "move_node", nodeId: node.id, direction: "up" }); }}><IconArrowUp size={12} /></button>
-      <button type="button" className={styles.down} aria-label={ko ? "아래로" : "Move down"} title={ko ? "아래로" : "Move down"} disabled={index >= siblings.length - 1 || busy} onClick={() => { void send({ op: "move_node", nodeId: node.id, direction: "down" }); }}><IconArrowUp size={12} /></button>
+      <button type="button" className={styles.down} aria-label={ko ? "아래로" : "Move down"} title={ko ? "아래로" : "Move down"} disabled={index >= count - 1 || busy} onClick={() => { void send({ op: "move_node", nodeId: node.id, direction: "down" }); }}><IconArrowUp size={12} /></button>
       {node.state !== "done" && (node.ownerPaused
         ? <button type="button" data-goal-resume={node.id} aria-label={ko ? "재개" : "Resume"} title={ko ? "재개" : "Resume"} disabled={busy} onClick={() => { void send({ op: "resume_node", nodeId: node.id }); }}>▶</button>
         : <button type="button" data-goal-pause={node.id} aria-label={ko ? "일시정지" : "Pause"} title={ko ? "이 가지만 일시정지" : "Pause this branch"} disabled={busy} onClick={() => { void send({ op: "pause_node", nodeId: node.id }); }}>‖</button>)}
@@ -276,18 +277,23 @@ export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
 
   const detail = (label: string, value: ReactNode, key: string) => value ? <div className={styles.detail} data-goal-detail={key}><dt>{label}</dt><dd>{value}</dd></div> : null;
 
-  const renderNode = (node: GoalPanelNode, siblings: GoalPanelNode[]): ReactNode => {
+  const branch = !planLocked && view.state === "running" ? view.nodes.find(n => n.current) : undefined;
+  const step = branch?.kind === "strategy" ? branch.children.find(n => n.current) : branch;
+  const current = step?.state === "running" ? step : undefined;
+  const renderNode = (node: GoalPanelNode, index: number, siblings: GoalPanelNode[]): ReactNode => {
     const isEditing = editing === node.id;
-    return <li key={node.id} className={styles.node} data-goal-node={node.id} data-kind={node.kind} data-state={node.state} data-current={node.current ? "true" : "false"}>
+    return <li key={node.id} className={styles.node}
+      ref={current === node ? currentRow : undefined} tabIndex={current === node ? -1 : undefined}
+      aria-current={current === node ? "step" : undefined} data-goal-node={node.id} data-kind={node.kind} data-state={node.state} data-current={node.current ? "true" : "false"}>
       <div className={styles.nodeRow}>
         <Mark state={node.state} current={node.current} />
         <span className={styles.intent} title={node.intent} data-goal-intent="true">{node.intent}</span>
         <span className={styles.meta}>
           {node.kind === "strategy" ? <Progress progress={node.progress} locale={locale} /> : null}
-          {node.current && node.state === "running" ? <span className={styles.now}>{ko ? "지금" : "Now"}</span> : null}
+          {current === node ? <span className={styles.now}>{ko ? "지금" : "Now"}</span> : null}
           {node.state !== "running" || node.kind === "strategy" ? <span className={styles.stateText} data-goal-node-state={node.state}>{node.kind === "strategy" && node.state === "running" ? "" : nodeStateLabel(node, locale)}</span> : null}
         </span>
-        {nodeActions(node, siblings)}
+        {nodeActions(node, index, siblings.length)}
       </div>
       {isEditing
         ? <Editor locale={locale} busy={busy} onCancel={() => setEditing(null)}
@@ -309,7 +315,7 @@ export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
             </dl>
           : null}
       {node.kind === "strategy" && <ol className={styles.children}>
-        {node.children.map((child) => renderNode(child, node.children))}
+        {node.children.map(renderNode)}
         {!planLocked && (adding === node.id
           ? <li className={styles.addForm}><Editor locale={locale} busy={busy} onCancel={() => setAdding(null)}
               fields={[{ key: "description", label: ko ? "하위목표" : "Sub-goal", value: "", multiline: true }, { key: "doneWhen", label: ko ? "완료 조건" : "Done when", value: "", multiline: true }]}
@@ -330,6 +336,19 @@ export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
         {view.lifecycle === "ongoing" && <span>{ko ? "지속" : "Ongoing"}</span>}
       </span>
     </header>
+
+    {current && <button type="button" className={styles.jump} data-jump-current=""
+      aria-label={ko ? `현재 단계로 이동, ${current.intent}` : `Go to current step, ${current.intent}`}
+      title={current.intent}
+      onClick={() => {
+        const row = currentRow.current;
+        row?.focus({ preventScroll: true });
+        row?.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      }}>
+      <span>{ko ? "현재 단계" : "Current step"}</span>
+      <strong>{current.intent}</strong>
+      <IconArrowUp size={15} />
+    </button>}
 
     {view.state === "blocked" && keptStopped !== stuckKey && <section className={styles.stuck} data-goal-stuck="true" aria-label={ko ? "막힌 목표" : "Stuck goal"}>
       <p className={styles.stuckKicker}>{ko ? "막힘 · 일시정지" : "Stuck · paused"}</p>
@@ -391,7 +410,7 @@ export function GoalRailPanel({ view, locale, onView, nowMs: fixedNow }: {
     {view.nodes.length > 0 && <section className={styles.tree} data-goal-tree="true">
       <p className={styles.label}>{isTree ? (ko ? "전략목표" : "Strategic goals") : (ko ? "하위목표" : "Sub-goals")}</p>
       <ol className={styles.nodes}>
-        {view.nodes.map((node) => renderNode(node, view.nodes))}
+        {view.nodes.map(renderNode)}
         {!planLocked && (adding === "__root"
           ? <li className={styles.addForm}><Editor locale={locale} busy={busy} onCancel={() => setAdding(null)}
               fields={isTree

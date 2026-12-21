@@ -6890,21 +6890,24 @@ export class InvocationService {
                * The goal being verified is named by the claim. That is the identity to act on.
                */
               episodeCheckpointId = verification?.checkpointId ?? null;
+              const criterionFailed = verification?.verdicts.some(item => item.verdict === "failed") ?? false;
               const modelJudgmentClosed = modelDeclaredCompletion && !controller.signal.aborted
                 && getChat(chat.id)?.goalId === completionClaim.goalId
                 && !["completed", "cycle_completed"].includes(verification?.disposition ?? "")
-                && !(verification?.verdicts ?? []).some((criterion) => criterion.verdict === "failed")
+                && !criterionFailed
                 && closeGoalOnModelJudgment(completionClaim.goalId!, verification ? `verification_${verification.disposition}` : "verification_unavailable");
               // A Goal closed on the model's own judgment is closed, not verified: the result keeps the unverified mark.
               const verifierPassed = !controller.signal.aborted && ["completed", "cycle_completed"].includes(verification?.disposition ?? "");
               settleGoalResultMessages({ chatId: chat.id, goalId: completionClaim.goalId!, runId, verified: verifierPassed,
-                ...(modelJudgmentClosed && !verifierPassed ? { verificationScope: "goal" as const, verificationState: "inconclusive" as const } : {}) });
+                ...(!verifierPassed && !controller.signal.aborted && criterionFailed
+                  ? { verificationScope: result.goalEpisodeYield ? "episode" as const : "goal" as const, verificationState: "failed" as const }
+                  : modelJudgmentClosed && !verifierPassed ? { verificationScope: "goal" as const, verificationState: "inconclusive" as const } : {}) });
               if (modelJudgmentClosed) return; // closeGoal already ended the run, the contract, the link, the tasks and the due line
               if (controller.signal.aborted || getChat(chat.id)?.goalId !== completionClaim.goalId) return;
               // An idle automatic Goal closes on the same rule unless a criterion positively failed (the claim here is the host's own, so the rule above
               // never applied to it; the evidence is the idle yield). Closed, not verified: the result keeps the unverified mark.
               if (idleAutomaticGoalClose && !["completed", "cycle_completed"].includes(verification?.disposition ?? "")
-                && !(verification?.verdicts ?? []).some((criterion) => criterion.verdict === "failed")
+                && !criterionFailed
                 && closeGoalOnModelJudgment(completionClaim.goalId!, verification ? `idle_automatic_${verification.disposition}` : "idle_automatic_verification_unavailable")) {
                 settleGoalResultMessages({ chatId: chat.id, goalId: completionClaim.goalId!, runId, verified: false, verificationScope: "goal" as const, verificationState: "inconclusive" as const });
                 return;

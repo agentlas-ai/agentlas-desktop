@@ -8,7 +8,7 @@
  * 알림 한 줄이 전부이며 카드가 되지 않는다.
  *
  * 칩은 네 답(allow_once · allow_session · allow_always · deny)을 번호 붙은 세로 목록으로 보여 준다
- * ("예 / 이 작업 동안 다시 묻지 않기 / 항상 허용 / 아니오").
+ * ("이번만 허용 / 이 작업 동안 다시 묻지 않기 / 항상 허용 / 아니오").
  *
  *
  * components/ApprovalPrompt 한 곳 — 질문 한 줄, 실제 실행될 명령·경로(코드 블록), 번호 선택지, 단축키 힌트,
@@ -168,6 +168,8 @@ export function ToolApprovalCard({
         : (ko ? `“${folderLabel}” 폴더를 읽을까요?` : `Allow reading the “${folderLabel}” folder?`)
     : imageTool
       ? (ko ? "이미지 생성을 허용할까요?" : "Allow image generation?")
+    : ["bash", "shell", "terminal"].includes(request.tool.toLowerCase()) && request.detail?.trim()
+      ? (ko ? "이 명령을 실행할까요?" : "Run this command?")
       : (ko ? `${toolDisplayName(request.tool, ko ? "ko" : "en")} 사용을 허용할까요?` : `Allow ${toolDisplayName(request.tool, ko ? "ko" : "en")}?`);
   /*
    *
@@ -178,7 +180,7 @@ export function ToolApprovalCard({
   const allAskOptions: (AskCardOption & Pick<ApprovalPromptOption, "role" | "showNote">)[] = [
     {
       id: "allow_once",
-      title: ko ? "예" : "Yes",
+      title: escalation ? (ko ? "예" : "Yes") : (ko ? "이번만 허용" : "Allow once"),
       note: escalation
         ? (ko ? "이번 실행에만 전체 액세스를 허용해요." : "Full access for this resumed run only.")
         // No "<runtime> 가": the particle does not fit every name. Folder notes say what happens to the

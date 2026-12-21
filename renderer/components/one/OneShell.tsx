@@ -28,7 +28,7 @@ import { firstSendEchoed, firstSendRowId, firstSendsToDraw, firstSendWaitLine, f
 import { AutomationMonitorStrip } from "../AutomationMonitorStrip";
 import { ContinuityStatus } from "../ContinuityStatus";
 import { ComposerDecisionSlot } from "../ComposerDecisionPortal";
-import { mergeGoalResults, type GoalResultPresentation } from "../../../shared/goal-result";
+import { reconcileGoalResults, type GoalResultPresentation } from "../../../shared/goal-result";
 import { GoalResultReport } from "../GoalResultReport";
 import type { ChatHostNotice, InvocationAdmissionReceipt, InvocationSteerRecovery, McpInvocationRequest } from "../../../shared/types";
 import { agiActionNoticeLine, isHousekeepingHostNotice, normalizeChatHostNotice } from "../../../shared/chat-host-notice";
@@ -5077,22 +5077,20 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
         await readOneShellHistory(api, activeThreadChatId).then((history) => {
           if (disposed || generation !== historyGeneration || activeThreadChatIdRef.current !== activeThreadChatId) return;
           const states = new Map(history.filter((entry) => entry.goalResult).map((entry) => [entry.durableMessageId ?? entry.id, entry.goalResult]));
-          const notices = toUiMessages(history).filter(message => message.hostNotice?.purpose === "automation-report");
+          const rows = toUiMessages(history);
+          const notices = rows.filter(message => message.hostNotice?.purpose === "automation-report");
           setMessages((current) => {
             // React may apply this updater after navigation or a newer read.
             if (disposed || generation !== historyGeneration || activeThreadChatIdRef.current !== activeThreadChatId
               || shownThreadChatIdRef.current !== activeThreadChatId) return current;
             // 단톡방에서는 팀원이 일하며 쓰는 줄(위임 링크·팀원 보고·팀원 메시지)도 방을 다시 열지 않고 붙인다.
             const withReports = mergeAutomationHostNotices(current, notices);
-            const withRoomWork = taskforceRoomRef.current && !runIdRef.current ? mergeRoomWorkRows(withReports, toUiMessages(history)) : withReports;
+            const withRoomWork = taskforceRoomRef.current && !runIdRef.current ? mergeRoomWorkRows(withReports, rows) : withReports;
             // A card Main posted while no turn of this room runs arrives only by this store change (chat-host-notice-refresh.ts).
-            const appended = !runIdRef.current ? mergeOwnerDecisionRows(withRoomWork, toUiMessages(history)) : withRoomWork;
+            const appended = !runIdRef.current ? mergeOwnerDecisionRows(withRoomWork, rows) : withRoomWork;
             // Fence an older in-flight hydration from erasing a new report.
             if (appended !== current) oneTranscriptRevisionRef.current += 1;
-            return appended.map((message) => {
-              const result = states.get(message.durableMessageId ?? message.id);
-              return result ? { ...message, goalResult: mergeGoalResults(message.goalResult, result) } : message;
-            });
+            return reconcileGoalResults(appended, states);
           });
         }).catch(() => undefined);
       }, () => undefined);

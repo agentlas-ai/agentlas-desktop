@@ -1,0 +1,18 @@
+.label {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  color: color-mix(in srgb, var(--ink) 60%, var(--info));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.label svg { flex: none; }
+.label[data-failed="true"] {
+  color: color-mix(in srgb, var(--ink) 34%, var(--amber-deep));
+  background: color-mix(in srgb, var(--amber-deep) 10%, transparent);
+  padding: 2px 7px;
+  border-radius: 6px;
+}

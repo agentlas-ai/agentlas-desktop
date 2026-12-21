@@ -14,13 +14,13 @@
  */
 import { createHash } from "node:crypto";
 import { composeWithPolicy, TURN_FACTS_SCHEMA, type TurnFacts, type TurnPrediction } from "../../shared/turn-prediction";
-import { selectActiveTactics, type LiveGoalPlan, type LiveTactic } from "../../shared/goal-shape";
+import { canPredictTactic, pausedDependents, pendingRetryAt, projectGoalPlanReadiness, projectTacticSelection, recurringPassOrder, resourceRetryDue, retryDependents, type LiveGoalPlan, type LiveTactic } from "../../shared/goal-shape";
 import { rustCall } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
 import { listGoalPlanDecisions, readGoalPlan, recordGoalPlanDecision } from "../store/goal-plans";
 import { getChatGoalRevision } from "../store/chat-goals";
 import { stripStaffGuidance } from "../one/owner-prompt";
-import { goalPlanIsFinished, goalTacticAttempts, ownerPausedOpen, predictedGoalPlanTactic } from "./goal-shaping";
+import { goalPlanIsFinished, goalTacticAttempts, ownerPausedOpen } from "./goal-shaping";
 
 /** `compose(policy, facts)`: the Rust core when the addon carries `turn_predict`, else the TypeScript twin (same shared vectors). */
 export function composeTurnPrediction(facts: TurnFacts): TurnPrediction {
@@ -48,11 +48,17 @@ export function latestGoalTurnPrediction(goalId: string, revision: number): Stor
  * The composed text a goal-continuation wake carries as `goal.plan.prediction`: the newest record said `run`, and the plan is the one
  * it was composed from (same plan_seq and content identity). Anything else answers null and the caller keeps its own plan note.
  */
-export function goalContinuationPredictionText(plan: LiveGoalPlan): string | null {
+export function goalContinuationPredictionText(plan: LiveGoalPlan, nowMs = Date.now()): string | null {
   const last = latestGoalTurnPrediction(plan.goalId, plan.revision);
   if (!last || last.decision !== "run" || typeof last.text !== "string" || !last.text.trim()) return null;
   if (last.planSeq !== plan.planSeq || !plan.mutationIdentity || last.mutationIdentity !== plan.mutationIdentity) return null;
-  return last.text;
+  if (!last.step || (plan.shape !== "mission_tree" && last.step.phase !== "observe")) return last.text;
+  // Pause/resume can revoke a nomination without changing any plan node.
+  // Timers and evidence checks can also change the next step between turns.
+  // Use the same live selection as the panel and the fresh dispatch prompt.
+  const { predicted, recheck } = projectTacticSelection(plan, { nowMs });
+  const next = last.step.phase === "observe" ? recheck : recheck ? null : predicted;
+  return next && next.id === last.step.need ? last.text : null;
 }
 
 const digest = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -82,27 +88,34 @@ export interface GoalTurnFactsInput {
 
 /**
  * `agentlas.turn-facts.v1` from a live plan. Pure.
- * - progress items: every tactic not retired, `closed` when done with evidence, `held` when the owner paused it or its strategy,
+ * - progress items: every tactic not retired, `closed` when done with evidence and verified inputs, `held` when the owner paused it, its strategy or a required input,
  *   else `open`; the cursor is its status, an evidence digest, and this turn's mark on the tactics it was dispatched with (attempt
  *   counts are not progress);
  * - step: the tactic predictedGoalPlanPrompt names (a mission tree), else the plan's next selectable tactic; a tactic deferred by its
  *   retry backoff is a `wait` at that time; attempts are its blocked reports under this plan;
  * - verdict: `done` when goalPlanFinished, else `open`; the final report went out when the previous record ran it;
- * - owner.hold: the whole Goal paused, or every remaining step paused by the owner.
+ * - owner.hold: the whole Goal paused, or all remaining work waits on an owner pause.
  */
 export function goalTurnFacts(input: GoalTurnFactsInput): TurnFacts {
   const { plan, nowMs } = input;
   const pausedStrategies = new Set(plan.strategies.filter((s) => s.ownerPaused && s.status !== "retired").map((s) => s.id));
   const tactics = plan.tactics.filter((t) => t.status !== "retired").sort((a, b) => a.ord - b.ord);
+  const waiting = pausedDependents(plan);
+  const { pending, predicted, recheck, tactics: candidates } = projectTacticSelection(plan, { nowMs });
   const items = tactics.map((t) => {
     const evidence = (t.evidence ?? "").trim();
-    const paused = t.ownerPaused === true || (t.strategy_id !== null && pausedStrategies.has(t.strategy_id));
-    const state: "closed" | "held" | "open" = t.status === "done" && evidence ? "closed" : t.status !== "done" && paused ? "held" : "open";
+    const paused = waiting.has(t.id) || t.ownerPaused === true || (t.strategy_id !== null && pausedStrategies.has(t.strategy_id));
+    const closed = t.status === "done" && evidence && !pending.has(t.id);
+    const state: "closed" | "held" | "open" = closed ? "closed" : paused ? "held" : "open";
     const mark = input.turnMark && input.dispatchedTacticIds.has(t.id) ? `@${input.turnMark}` : "";
-    return { id: t.id, state, cursor: `${t.status}${evidence ? `#${digest(evidence)}` : ""}${mark}` };
+    // Two valid checks can report identical values. Count the cleared reservation
+    // once, never the passage of time, a failed attempt or the next routine poll.
+    const recovery = evidence && t.resolvedRetryAtMs ? `/r${t.resolvedRetryAtMs}` : "";
+    return { id: t.id, state, cursor: `${t.status}${evidence ? `#${digest(evidence)}` : ""}${recovery}${mark}` };
   });
-  const openLabels = tactics.filter((_, i) => items[i]!.state === "open").map(tacticLabel);
-  const pick = predictedGoalPlanTactic(plan, nowMs) ?? selectActiveTactics(plan, { nowMs, limit: 1 })[0] ?? null;
+  // A consumer remains open but is not a suggestion until its inputs have proof.
+  const openLabels = tactics.filter((t, i) => items[i]!.state === "open" && !pending.has(t.id)).map(tacticLabel);
+  const pick = recheck ?? predicted ?? candidates[0] ?? null;
   const deferredMs = pick?.deferredUntil ? Date.parse(pick.deferredUntil) : Number.NaN;
   const deferred = pick?.guidance?.move === "retry_backoff" && Number.isFinite(deferredMs) && deferredMs > nowMs;
   const history = input.history;
@@ -115,17 +128,19 @@ export function goalTurnFacts(input: GoalTurnFactsInput): TurnFacts {
     goal: {
       text: input.objective,
       done_when: criteria.length ? criteria.join("; ") : null,
-      verdict: goalPlanIsFinished(plan) ? "done" : "open",
+      verdict: goalPlanIsFinished(plan, pending) ? "done" : "open",
       final_reported: history?.decision === "run" && history?.reason === "final_report",
     },
     owner: { unanswered: input.ownerUnanswered, hold: input.ownerHold || (!pick && ownerPausedOpen(plan).length > 0) },
     last_turn: { delivered: !input.failed, failed: input.failed },
     step: pick ? {
-      action: deferred ? "wait" : "run",
+      action: recheck ? "observe" : deferred ? "wait" : "run",
       why: deferred ? "backoff" : null,
       at_ms: deferred ? deferredMs : null,
       need: pick.id,
-      label: tacticLabel(pick),
+      label: !recheck ? tacticLabel(pick) : input.locale === "ko"
+        ? `${tacticLabel(pick)} — 재실행 없이 기존 결과 확인. 확인 조건은 ${pick.done_when}`
+        : `${tacticLabel(pick)} — check the stored result without repeating the action. Verify ${pick.done_when}`,
       attempts: input.attemptsOf(pick.id),
       max_attempts: null,
     } : null,
@@ -176,6 +191,64 @@ export interface GoalTurnEndPrediction {
   noticeI18n: { ko: string; en: string } | null;
 }
 
+// After one unchanged poll, let the existing wake carry the earliest reserved
+// retry. A wait conveys no permission. Dispatch rechecks the plan at wake time.
+function nextRetryAfterPoll(plan: LiveGoalPlan, previousId: unknown, pollId: unknown, nowMs: number): { task: LiveTactic; at: number } | null {
+  if (plan.shape !== "mission_tree" || !plan.mutationIdentity || plan.predictedTacticId === pollId) return null;
+  const poll = plan.tactics.find(t => t.id === pollId);
+  const previous = plan.tactics.find(t => t.id === previousId);
+  if (!poll || !previous || !recurringPassOrder(poll) || !recurringPassOrder(previous)) return null;
+  // The writer assigns a new pass above every peer's effective order,
+  // including legacy counts. Only the completed pass needs an explicit stamp.
+  if (previous !== poll && !(previous.lastPassOrder &&
+      previous.lastPassOrder > recurringPassOrder(poll))) return null;
+  if (previous.status !== "active" || poll.status !== "active") return null;
+  const { branches } = projectGoalPlanReadiness(plan, { nowMs });
+  const byId = new Map(branches.map(branch => [branch.nodeId, branch]));
+  let delayed: Map<string, LiveTactic> | undefined;
+  let referenced: Set<string> | undefined;
+  let first: { task: LiveTactic; at: number } | null = null;
+  for (const t of plan.tactics) {
+    if (t.status === "retired" || (t.status === "done" && t.evidence?.trim())) continue;
+    const branch = byId.get(t.id);
+    // A locally paused, independent monitor cannot change the next useful
+    // wake. Keep its pause intact and never look through a dependency or hold.
+    if (t.status === "active" && t.kind === "recurring" && t.ownerPaused &&
+        !t.guidance && !t.deferredUntil && t.depends_on?.length === 0 &&
+        branch?.reasonCodes.length === 1 && branch.reasonCodes[0] === "owner_paused") {
+      referenced ??= new Set(plan.tactics.flatMap(node => node.status === "retired" ? [] : node.depends_on ?? []));
+      if (!referenced.has(t.id)) continue;
+    }
+    if (t.status !== "active" || !branch?.inspectable) return null;
+    const reasons = branch.reasonCodes;
+    if (reasons.includes("dependency_unmet") && reasons.every(r => r === "dependency_unmet" || r === "deferred")) {
+      const unscheduled = !t.guidance && !t.deferredUntil;
+      if (unscheduled && t.kind === "one_off") continue;
+      // A consumer's own timer (even when due) cannot release its input.
+      // Trace from independent reservations only. The consumer keeps its
+      // timer and must pass readiness again after the input reports.
+      const resourceWait = t.guidance?.cause === "resource_busy" &&
+        (pendingRetryAt(t, nowMs) !== null || resourceRetryDue(t, nowMs));
+      if ((unscheduled && t.kind === "recurring") || resourceWait) {
+        delayed ??= retryDependents(plan, nowMs, root => !byId.get(root.id)?.reasonCodes.includes("dependency_unmet"));
+        if (delayed.has(t.id)) continue;
+      }
+    }
+    if (t.kind === "recurring" && !t.guidance && !t.deferredUntil) {
+      if (!recurringPassOrder(t) || !canPredictTactic(t, branch, nowMs)) return null;
+      continue;
+    }
+    // A recurring check can itself be waiting for a resource, even on its first pass.
+    if (t.kind !== "one_off" && t.kind !== "recurring") return null;
+    const at = pendingRetryAt(t, nowMs);
+    if (!at || t.guidance?.cause !== "resource_busy" ||
+        reasons.some(r => r !== "deferred" && r !== "prerequisites_legacy_unknown")) return null;
+    if (!first || at < first.at) first = { task: t, at };
+  }
+  if (first && plan.deadline_at && !(first.at < Date.parse(plan.deadline_at))) return null;
+  return first;
+}
+
 /**
  * Builds the facts of this Goal turn end, composes, and records the prediction as the next turn end's history. Null when the facts
  * cannot be built or recorded: the caller keeps its existing path.
@@ -206,7 +279,17 @@ export function predictGoalTurnEnd(input: GoalTurnEndInput): GoalTurnEndPredicti
       dispatchedTacticIds: dispatched,
       turnMark: input.progressed ? input.runId : null,
     });
-    const prediction = composeTurnPrediction(facts);
+    let prediction = composeTurnPrediction(facts);
+    // Only replace an allowed repeat, never a stop, hold, observation or budget decision.
+    if (prediction.decision === "run" && prediction.streak > 0 && !input.progressed &&
+        history?.planSeq === plan.planSeq && history.step && facts.step?.action === "run") {
+      const retry = nextRetryAfterPoll(plan, history.step.need, prediction.step?.need, input.nowMs);
+      if (retry) {
+        facts.step = { action: "wait", why: "backoff", at_ms: retry.at, need: retry.task.id,
+          label: tacticLabel(retry.task), attempts: goalTacticAttempts(plan, retry.task.id), max_attempts: null };
+        prediction = composeTurnPrediction(facts);
+      }
+    }
     recordGoalPlanDecision({ goalId: input.goalId, revision: plan.revision, planSeq: PREDICTION_PLAN_SEQ, kind: "turn_prediction",
       createdAt: new Date(input.nowMs).toISOString(),
       payload: { ...prediction, planSeq: plan.planSeq, mutationIdentity: plan.mutationIdentity ?? null, runId: input.runId, hostStarted: input.hostStarted } });

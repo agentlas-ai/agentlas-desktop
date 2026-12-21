@@ -1,6 +1,8 @@
 "use client";
 
 import type { GoalPlanView } from "../../../shared/goal-shape";
+import { useRef } from "react";
+import { IconArrowUp, IconCheck, IconChevronRight, IconClock } from "../Icon";
 import styles from "./GoalPlanSummary.module.css";
 
 const SHAPE_LABEL: Record<GoalPlanView["shape"], { ko: string; en: string }> = {
@@ -39,23 +41,71 @@ export function GoalPlanSummary({ plan, locale, variant = "inline" }: {
   /** "composer-tab": continues the Work composer goal tab (same border/background, attached to the composer). */
   variant?: "inline" | "composer-tab";
 }) {
+  const activeStep = useRef<HTMLLIElement>(null);
   if (!plan) return null;
   const ko = locale === "ko";
   const shape = SHAPE_LABEL[plan.shape][ko ? "ko" : "en"];
-  const currentReadiness = plan.readiness?.branches.find(branch => branch.nodeId === plan.currentTactic?.id);
+  const branches = new Map(plan.readiness?.branches.map(branch => [branch.nodeId, branch]));
+  const currentReadiness = plan.currentTactic && branches.get(plan.currentTactic.id);
   const readinessLabel = (id: string): string => {
-    const branch = plan.readiness?.branches.find(branch => branch.nodeId === id);
+    const branch = branches.get(id);
     if (!branch) return "";
-    if (branch.ownerHeld) return ko ? "사용자 일시정지" : "Paused by owner";
-    if (branch.reasonCodes.includes("strategy_inactive")) return ko ? "전략 대기" : "Strategy inactive";
-    if (branch.reasonCodes.includes("deferred")) return ko ? "예정 시각까지 실행 대기 · 관찰 가능" : "Execution deferred · inspection available";
-    if (branch.reasonCodes.includes("boundary_hold")) return ko ? "경계 판단 대기 · 관찰 가능" : "Boundary hold · inspection available";
-    if (branch.prerequisiteState === "unmet") return ko ? "선행조건 미충족" : "Prerequisite unmet";
-    if (branch.prerequisiteState === "unknown") return ko ? "선행조건 확인 안 됨" : "Prerequisites unknown";
-    return ko ? "계획 선행조건 충족" : "Plan prerequisites met";
+    const reasons = branch.reasonCodes;
+    if (reasons.includes("node_done") || reasons.includes("node_retired")) return "";
+    if (branch.ownerHeld) return ko ? "사용자가 일시정지함" : "Paused by owner";
+    if (reasons.includes("deadline_reached")) return ko ? "기한이 지났어요" : "Deadline reached";
+    if (reasons.includes("strategy_inactive")) return ko ? "상위 작업 대기 중" : "Waiting for the parent task";
+    if (reasons.includes("effect_observation_required")) return ko ? "이전 실행 결과 확인 필요" : "Previous result needs checking";
+    if (reasons.includes("boundary_hold")) return ko ? "진행 범위 확인 필요" : "Scope needs review";
+    if (reasons.includes("deferred_invalid")) return ko ? "재시도 시각을 확인할 수 없어요" : "Retry time unavailable";
+    if (reasons.includes("deferred")) return ko ? "예약 시각까지 대기 중" : "Waiting for the scheduled time";
+    if (reasons.includes("prerequisite_evidence_unverified")) return ko ? "선행 조건의 근거 확인 필요" : "Prerequisite evidence needs checking";
+    if (reasons.includes("dependency_unmet")) return ko ? "선행 작업 대기 중" : "Waiting for an earlier step";
+    if (branch.prerequisiteState === "unmet") return ko ? "선행 조건 미충족" : "Prerequisite unmet";
+    if (branch.prerequisiteState === "unknown") return ko ? "선행 조건 확인 필요" : "Prerequisites need checking";
+    return ko ? "선행 조건 충족" : "Prerequisites met";
   };
+  if (variant === "composer-tab" && plan.shape === "tactic_list" && plan.tactics.length) {
+    // Collapse only an uninterrupted, finished prefix directly before the current step.
+    const firstOpen = plan.tactics.findIndex(step => step.status !== "done");
+    const folded = firstOpen >= 4 && plan.tactics[firstOpen].id === plan.currentTactic?.id ? firstOpen : 0;
+    const showJump = !folded && !!plan.currentTactic &&
+      plan.tactics.findIndex(step => step.id === plan.currentTactic?.id && step.status !== "done") >= 4;
+    const renderStep = (step: GoalPlanView["tactics"][number], index: number) => {
+      const done = step.status === "done";
+      const selected = !done && step.id === plan.currentTactic?.id;
+      const state = done ? (ko ? "완료" : "Done") : selected ? (ko ? "현재 단계" : "Current step") : undefined;
+      const detail = !done && readinessLabel(step.id);
+      return <li key={step.id} data-status={step.status} ref={selected ? activeStep : undefined}
+        tabIndex={selected && showJump ? -1 : undefined} aria-current={selected ? "step" : undefined}>
+        <span aria-label={state} role={state ? "img" : undefined}>
+          {done ? <IconCheck size={14} strokeWidth={2.4}/> : selected ? <IconClock size={14}/> : index + 1}
+        </span>
+        <div>{step.description}{detail && <small>{detail}</small>}</div>
+      </li>;
+    };
+    return <div className={styles.steps} data-goal-plan={plan.shape} data-goal-plan-fallback={plan.fallback ? "true" : "false"}>
+      {plan.fallback && <span>{ko ? "임시 계획" : "Provisional plan"}</span>}
+      {showJump && <button type="button" className={styles.jump} data-jump-current="" onClick={() => {
+        const row = activeStep.current;
+        row?.focus({ preventScroll: true });
+        row?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      }}>
+        <IconArrowUp size={14}/>{ko ? "현재 단계로 이동" : "Go to current step"}
+      </button>}
+      {folded > 0 && <details className={styles.completed}>
+        <summary><IconChevronRight size={14}/>{ko ? `완료한 단계 ${folded}개` : `${folded} completed steps`}</summary>
+        <ol>{plan.tactics.slice(0, folded).map(renderStep)}</ol>
+      </details>}
+      <ol aria-label={ko ? "작업 단계" : "Plan steps"} start={folded + 1}>
+        {plan.tactics.slice(folded).map((step, index) => renderStep(step, folded + index))}
+      </ol>
+    </div>;
+  }
+  const currentDetail = plan.currentTactic && readinessLabel(plan.currentTactic.id);
   const current = plan.currentTactic
-    ? `${plan.currentTactic.id} ${plan.currentTactic.description}`
+    ? plan.currentTactic.description
+    : !plan.tactics.length ? (ko ? "계획된 단계 없음" : "No planned steps")
     : plan.tactics.some((tactic) => tactic.status === "active" || tactic.status === "proposed")
       ? (ko ? "남은 하위목표 대기 중" : "Remaining sub-goals waiting")
       : (ko ? "계획된 하위목표 완료 · 기준 확인 중" : "All planned sub-goals done · checking criteria");
@@ -65,7 +115,7 @@ export function GoalPlanSummary({ plan, locale, variant = "inline" }: {
       <span className={styles.sep} aria-hidden="true"> · </span>
       <span className={styles.current}>{currentReadiness && !currentReadiness.workClasses.includes("external_effect")
         ? (ko ? "확인할 하위목표" : "Sub-goal to inspect") : (ko ? "지금" : "Now")}: {current}
-        {plan.currentTactic && readinessLabel(plan.currentTactic.id) && ` · ${readinessLabel(plan.currentTactic.id)}`}</span>
+        {currentDetail && ` · ${currentDetail}`}</span>
     </p>
     {plan.shape === "mission_tree" && plan.mission?.keyResults.some((kr) => kr.current != null) && <p className={styles.line} data-goal-kpi-line="true">
       {plan.mission.keyResults.filter((kr) => kr.current != null).map((kr) => {
@@ -86,11 +136,14 @@ export function GoalPlanSummary({ plan, locale, variant = "inline" }: {
       </ul> : null}
       <ul className={styles.strategies}>
         {plan.strategies.map((strategy) => <li key={strategy.id} data-status={strategy.status}>
-          <span>{STATUS_MARK[strategy.status] ?? "•"} {strategy.id} {strategy.hypothesis}</span>
+          <span>{STATUS_MARK[strategy.status] ?? "•"} {strategy.hypothesis}</span>
           {strategy.tactics.length ? <ul className={styles.tactics}>
-            {strategy.tactics.map((tactic) => <li key={tactic.id} data-status={tactic.status}>
-              {STATUS_MARK[tactic.status] ?? "•"} {tactic.id} {tactic.description} · {readinessLabel(tactic.id)}
-            </li>)}
+            {strategy.tactics.map((tactic) => {
+              const detail = readinessLabel(tactic.id);
+              return <li key={tactic.id} data-status={tactic.status}>
+                {STATUS_MARK[tactic.status] ?? "•"} {tactic.description}{detail && ` · ${detail}`}
+              </li>;
+            })}
           </ul> : null}
         </li>)}
       </ul>
