@@ -402,6 +402,7 @@ import {
 } from "./updater";
 import { deferUpdaterInstall, requestUpdaterInstall } from "./updater/update-resume";
 import { listDirectory, pickDirectory, readTextFilePreview } from "./fs/workspace";
+import { revertTurnEdits } from "./fs/turn-revert";
 import { grantDroppedPath, grantPastedAttachment, grantPastedImage, grantPath, pathFromGrant, resolveFsReadPath } from "./fs/access";
 import { unwatchFsPreviewFile, unwatchFsPreviewFilesForOwner, watchFsPreviewFile } from "./fs/file-watch";
 import { connectGithubProject } from "./project-sources/github";
@@ -2939,6 +2940,11 @@ export function registerIpcHandlers(): void {
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };
     }
+  });
+  // The person's Undo under an answer's files: writes the answer's own edits back out of the conversation's work folder (fs/turn-revert.ts).
+  ipcMain.handle("fs:revertTurnEdits", (event, chatId: unknown, files: unknown) => {
+    assertTrustedSitePublishIpcSender(event);
+    return revertTurnEdits(chatId, files);
   });
   // 산출물 내보내기 — 네이티브 저장 다이얼로그로 사용자가 고른 위치에 텍스트를 쓴다(lock-in 없음).
   ipcMain.handle(

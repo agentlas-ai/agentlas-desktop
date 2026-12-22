@@ -219,7 +219,10 @@ function turnOutcomeLine(v: ReceiptCardValue, locale: ReceiptLocale): string {
     stopped: { ko: "멈췄어요", en: "Stopped" }, limit: { ko: "사용량 한도에 닿아 멈췄어요", en: "Stopped at the usage limit" }, login: { ko: "로그인이 필요해 멈췄어요", en: "Stopped: sign-in needed" },
     restart: { ko: "앱이 다시 시작되며 끊겼어요", en: "Cut off when the app restarted" }, crash: { ko: "예기치 않게 끊겼어요", en: "Cut off unexpectedly" }, failed: { ko: "실패로 끝났어요", en: "Ended in a failure" },
   };
-  const word = lead[(v.cause ?? "failed") as Exclude<TurnOutcomeCause, "not_started">] ?? lead.failed;
+  // An empty credit balance is a limit too, but "usage limit" sends the person to wait for a reset that never comes.
+  const word = v.cause === "limit" && v.code === "insufficient_credits"
+    ? { ko: "크레딧이 부족해 멈췄어요", en: "Stopped: out of credits" }
+    : lead[(v.cause ?? "failed") as Exclude<TurnOutcomeCause, "not_started">] ?? lead.failed;
   const counted = countsWord(v.counts, locale);
   return `${word[locale]}${runner}${counted ? (ko ? ` · 이번 실행에서 기록된 일: ${counted}` : ` · recorded in this run: ${counted}`) : ""} · ${TURN_OUTCOME_FIXED[locale]}`;
 }
@@ -345,7 +348,9 @@ export function receiptShortLine(value: ReceiptCardValue, live: ReceiptLive | nu
     return `${UNCERTAIN_NOUN[value.kind][i]} ${ko ? "확인 못 함" : "unconfirmed"}`;
   }
   switch (value.kind) {
-    case "turn-outcome": return TURN_SHORT[(value.cause ?? "failed") as TurnOutcomeCause]?.[i] ?? TURN_SHORT.failed[i]!;
+    case "turn-outcome":
+      if (value.cause === "limit" && value.code === "insufficient_credits") return ko ? "크레딧 부족" : "Out of credits";
+      return TURN_SHORT[(value.cause ?? "failed") as TurnOutcomeCause]?.[i] ?? TURN_SHORT.failed[i]!;
     case "schedule": {
       if (value.outcome !== "done") return `${ko ? "예약 안 됨" : "Not scheduled"}${off()}`;
       if (l.gone || value.verb === "delete") return ko ? "지워진 예약" : "Schedule deleted";

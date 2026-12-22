@@ -23,6 +23,7 @@ import { memo, useId, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import { positionComposerMenu } from "./composer/position-menu";
 import { useSlashPicker } from "./composer/SlashPicker";
+import { readChatPermission, writeChatPermission } from "@/lib/chat-permission";
 import { WorkResumeDialog } from "@/components/composer/WorkResumeDialog";
 import { WorkPluginsDialog } from "@/components/composer/WorkPluginsDialog";
 import { WorkUsageDialog } from "@/components/composer/WorkUsageDialog";
@@ -638,7 +639,8 @@ function ChatInputComponent({
   const [appsGenerateChoice, setAppsGenerateChoice] = useState<AppGenerateChoice>("dedicated");
   // 기본값을 write로 — 바이브코딩 앱에서 read-only 기본은 첫 "만들어줘"가 파일을 못 써 조용히 실패한다.
   // write는 cwd 파일 편집만 허용(셸·외부 자동호출은 차단)이라 안전한 기본값.
-  const [permissions, setPermissions] = useState<PermissionLevel>("write");
+  const [permissions, setPermissionLevel] = useState<PermissionLevel>(() => readChatPermission(activeChatId));
+  const setPermissions = (level: PermissionLevel) => { setPermissionLevel(level); writeChatPermission(activeChatId, level); };
   const permissionLabel = `${t(`chatinput.perm.${permissions}` as `chatinput.perm.${PermissionLevel}`)}${alwaysApproval.enabled ? (locale === "ko" ? " · 항상 승인" : " · Always approve") : ""}`;
   // R2-I5: a write run on an AI nothing confines (kimi, cursor, antigravity on Windows) says so in the chip's title and aria-label; the visible label stays the permission.
   const unconfinedWriteLine = unconfinedWriteWarning(runtime, permissions, platformOfNavigator(typeof navigator === "undefined" ? "" : navigator.platform), locale === "ko" ? "ko" : "en");
@@ -703,6 +705,7 @@ function ChatInputComponent({
     setRecoveredFiles(restored.recoveredFiles ?? []);
     setInputState(restored.input);
     setStagedSteeringState(null);
+    setPermissionLevel(readChatPermission(activeChatId));
   }, [activeChatId]);
 
   const [firstBatch, setFirstBatch] = useState<{ message: FirstPhotoMessage; files: ChatFileDraft[] } | null>(null);

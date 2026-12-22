@@ -15,7 +15,7 @@
 import { classifyOwnerFailureDetailed, externalFailureEntry, type ExternalFailureCause } from "../../shared/owner-failure-class";
 import { remedyActionsOf } from "../../shared/owner-remedy";
 import type { TurnOutcomeCause } from "../../shared/receipt-card";
-import { receiptCountsOfRun, recordReceipt, type RecordReceiptResult } from "../harness/turn-receipts";
+import { receiptCountsOfRun, receiptsOfChat, recordReceipt, type RecordReceiptResult } from "../harness/turn-receipts";
 
 export type TurnEndState =
   /** The run finished normally: no line. */
@@ -43,6 +43,11 @@ export interface TurnOutcomeFacts {
   crashed?: boolean;
   /** The turn ended waiting for the owner (a question card, a sign-in): the owner's move, no line. */
   ownerWait?: boolean;
+  /**
+   * Set for a run the host started by itself (a Goal continuation). The Goal wakes again and again against the same closed door, so the same end is
+   * told once: not again until the person wrote or an answer finished after `at` (the time of the last line).
+   */
+  hostStarted?: { answeredSince: (at: string) => boolean };
 }
 
 export interface TurnOutcomeDecision { cause: TurnOutcomeCause; code?: string }
@@ -90,13 +95,21 @@ export function turnOutcomeActions(decision: TurnOutcomeDecision, cause: Externa
   return actions;
 }
 
+/** The conversation's last end line already says this, and nothing was asked or answered since. */
+function alreadyTold(facts: TurnOutcomeFacts, decision: TurnOutcomeDecision): boolean {
+  if (!facts.hostStarted) return false;
+  const last = receiptsOfChat(facts.chatId).filter((value) => value.kind === "turn-outcome").at(-1);
+  return Boolean(last && last.runId !== facts.runId && last.cause === decision.cause && last.code === decision.code
+    && !facts.hostStarted.answeredSince(last.at));
+}
+
 /**
  * Writes the run's one `turn-outcome` receipt (idempotent: the id derives from the run, so a second call for the same run is the same row). Returns null when
  * the run needs no line. Call it in the same step that writes the run's end state.
  */
 export function writeTurnOutcome(facts: TurnOutcomeFacts): RecordReceiptResult | null {
   const decision = decideTurnOutcome(facts);
-  if (!decision) return null;
+  if (!decision || alreadyTold(facts, decision)) return null;
   const counts = receiptCountsOfRun(facts.chatId, facts.runId);
   const cause = decision.code ? (externalFailureEntry(decision.code)?.cause ?? null) : null;
   const actions = turnOutcomeActions(decision, cause);

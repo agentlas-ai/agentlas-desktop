@@ -18,6 +18,7 @@ import {
   TURN_FILES_LIST_ROWS,
   turnFileDiff,
   turnFilesCounts,
+  turnFilesUndo,
   turnFileWords,
   type TurnFile,
   type TurnFileKind,
@@ -64,6 +65,7 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
   const [reviewed, setReviewed] = useState<string | null>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
   const reviewId = useId();
+  const [undo, setUndo] = useState<{ state: "busy" } | { state: "done"; count: number } | { state: "refused"; names: string } | { state: "failed" } | null>(null);
   const shown = useMemo(() => (open ? files : files.slice(0, TURN_FILES_CHIP_LIMIT)), [open, files]);
   const key = useMemo(() => shown.map((f) => f.path).join("\u0000"), [shown]);
 
@@ -130,7 +132,43 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
     return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", key); window.removeEventListener("resize", close); window.removeEventListener("scroll", close, true); };
   }, [menu]);
 
+  // A file that is already gone has nothing to undo; sending it would refuse the whole undo.
+  const undoPlan = useMemo(() => {
+    const plan = turnFilesUndo(files);
+    return { requests: plan.requests.filter((r) => !gone.has(r.path)), kept: plan.kept.filter((f) => !gone.has(f.path)) };
+  }, [files, gone]);
+  const runUndo = useCallback(async () => {
+    const api = ipc();
+    if (!api?.fs?.revertTurnEdits || !chatId || !undoPlan.requests.length) return;
+    setUndo({ state: "busy" });
+    try {
+      const result = await api.fs.revertTurnEdits(chatId, undoPlan.requests);
+      if (result.refused.length) {
+        const nameOf = (path: string) => files.find((f) => f.path === path)?.name ?? path.split(/[\\/]/).pop() ?? path;
+        setUndo({ state: "refused", names: result.refused.map((r) => nameOf(r.path)).join(", ") });
+      } else {
+        const removed = undoPlan.requests.filter((r) => r.created && result.reverted.includes(r.path)).map((r) => r.path);
+        if (removed.length) setGone((prev) => new Set([...prev, ...removed]));
+        setUndo({ state: "done", count: result.reverted.length });
+      }
+    } catch { setUndo({ state: "failed" }); }
+  }, [chatId, files, undoPlan]);
+
   if (files.length === 0) return null;
+  const canUndo = Boolean(chatId && undoPlan.requests.length && ipc()?.fs?.revertTurnEdits);
+  const undoButton = canUndo && undo?.state !== "done" ? (
+    <button type="button" className={`${s.chip} ${s.undoChip}`} data-turn-files-undo="true" disabled={undo?.state === "busy"}
+      title={w.undoTitle(undoPlan.requests.length)} onClick={() => { void runUndo(); }}>
+      <span className={s.glyph}><svg {...sv}><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></span>
+      {undo?.state === "busy" ? w.undoing : w.undo}
+    </button>
+  ) : null;
+  const undoNote = !undo || undo.state === "busy" ? null : (
+    <p className={s.undoNote} role="status" data-turn-files-undo-state={undo.state}>
+      {undo.state === "done" ? <>{w.undone(undo.count)}{undoPlan.kept.length ? ` ${w.kept(undoPlan.kept.length)}` : ""}</>
+        : undo.state === "refused" ? w.refused(undo.names) : w.undoFailed}
+    </p>
+  );
   const counts = turnFilesCounts(files);
   const extra = files.length - TURN_FILES_CHIP_LIMIT;
   const onMenu = (f: TurnFile) => (e: ReactMouseEvent) => {
@@ -162,6 +200,7 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
               {w.more(extra)}<span className={s.chev} aria-hidden="true"><IconChevronDown size={14} /></span>
             </button>
           )}
+          {undoButton}
         </div>
       )}
       {open && (
@@ -169,6 +208,7 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
           <div className={s.head}>
             <span className={s.headTitle}>{w.head(files.length)}</span>
             <span className={s.headCount}>{w.headCount(counts.created, counts.edited)}</span>
+            {undoButton && <span className={s.headUndo}>{undoButton}</span>}
             <button type="button" className={s.collapse} aria-label={w.collapse} title={w.collapse} onClick={() => { setOpen(false); setFootGone(false); }}>
               <span style={{ display: "grid", transform: "rotate(180deg)" }}><IconChevronDown size={16} /></span>
             </button>
@@ -195,6 +235,7 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
           )}
         </div>
       )}
+      {undoNote}
       {review && (
         <div ref={reviewRef} id={reviewId} data-turn-file-changes={review.file.path}>
           <EditPreview key={review.file.path} name={review.file.name} text={review.diff.text} returned={review.diff.returned} ko={locale === "ko"}

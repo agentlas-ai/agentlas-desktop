@@ -7469,6 +7469,8 @@ export interface AgentlasIpc {
       suggestedName: string,
       content: string,
     ) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
+    /** The person's Undo under an answer: undoes that answer's recorded edits in the conversation's work folder, all files or none (shared/turn-revert.ts). */
+    revertTurnEdits?: (chatId: string, files: import("./turn-revert").RevertFileRequest[]) => Promise<import("./turn-revert").RevertTurnResult>;
   };
   /** 채팅마다 마지막에 연 워킹 폴더 — SQLite에 저장. null이면 미설정. */
   workspace: {

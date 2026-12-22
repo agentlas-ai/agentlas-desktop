@@ -176,7 +176,7 @@ import {
   stripPermissionEscalationMarker,
 } from "../../shared/permission-escalation";
 import { stripStrayProtocolTokens } from "../../shared/protocol-token-strip";
-import { advanceMainLivePartial, markInterruptedPartial } from "./interrupted-partial";
+import { advanceMainLivePartial, isInterruptedPartial, markInterruptedPartial } from "./interrupted-partial";
 import { untrustedRuntimeFailurePayload } from "../runtime/untrusted-error";
 import { validatedRunnerNativeControlState, markRefusedBeforeDispatch, outwardFailureCode, preDispatchRefusal, RuntimeTurnUnsettledError, refusalCode, runnerRefusedBeforeDispatch } from "../runtime/runner";
 import { innermostTypedCode, STORE_BUSY_CODE } from "../../shared/turn-settlement";
@@ -4224,6 +4224,8 @@ export class InvocationService {
           ownerStopped: (terminalKind === "invoke_cancelled" && !hostCause) || isOwnerGoalStopCause(abortReason),
           hostRestart: hostCause === "app_closed" || hostCause === "update_restart",
           ownerWait: record.pendingQuestion || Boolean(record.browserLoginWait),
+          ...(runReq.promptOrigin === "system" ? { hostStarted: { answeredSince: (at: string) => listChatMessages(chat.id, 60).some((entry) => entry.createdAt > at
+            && (entry.role === "user" || (entry.role === "assistant" && !entry.hostNotice && !isInterruptedPartial(entry.text)))) } } : {}),
         });
       } catch { /* the run ledger stays authoritative; a line that cannot be written is the writer's own `recorded:false` */ }
     };

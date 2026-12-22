@@ -75,6 +75,8 @@ const FOLDER_WORDS = R(["pick_project_folder"], "프로젝트 폴더를 찾을 �
 const FOLDER_CODES: ReadonlySet<string> = new Set(["project_folder_missing", "project_folder_not_directory", "project_folder_unreadable", "agent_no_folder"]);
 
 const LIMIT_WORDS = R(["resend_other_ai"], "AI의 사용량 한도에 닿았어요", "The AI's usage limit was reached");
+/** The Agentlas credit balance is empty: a balance, not a usage limit that lifts with time. */
+const CREDIT_WORDS = R(["resend_other_ai"], "크레딧이 부족해요", "You are out of credits");
 const LOGIN_WORDS = R(["login"], "AI에 로그인이 필요해요", "The AI needs you to sign in");
 const OWNER_STATE_WORDS = R([], "이 대화를 시작할 수 없는 상태예요", "This conversation cannot start in its current state");
 
@@ -83,6 +85,7 @@ export function ownerRemedyOf(code: string | null | undefined, cause?: string | 
   const c = typeof code === "string" ? code : "";
   if (c && HARNESS_REMEDIES[c]) return HARNESS_REMEDIES[c];
   if (c && FOLDER_CODES.has(c)) return FOLDER_WORDS;
+  if (c === "insufficient_credits") return CREDIT_WORDS;
   const entry = c ? externalFailureEntry(c) : null;
   const klass = entry?.cause ?? cause ?? null;
   if (klass === "provider_limit") return LIMIT_WORDS;
@@ -120,6 +123,7 @@ export function remedyShortWordsOf(code: string | null | undefined, locale: "ko"
   const own = typeof code === "string" ? SHORT_WHY[code] : undefined;
   if (own) return own[i];
   if (remedy === FOLDER_WORDS) return ["폴더 없음", "no folder"][i]!;
+  if (remedy === CREDIT_WORDS) return ["크레딧 부족", "out of credits"][i]!;
   if (remedy === LIMIT_WORDS) return ["한도", "limit"][i]!;
   if (remedy === LOGIN_WORDS) return ["로그인 필요", "sign-in needed"][i]!;
   return ["시작 불가", "cannot start"][i]!;

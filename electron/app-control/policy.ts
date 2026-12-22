@@ -121,6 +121,8 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
   // App lifecycle: it would end this very turn.
   [/^updater\.install$/, "installing an update restarts the app and ends this turn; ask the owner to press Install", "write"],
   [/^menu\.setLocale$/, "use app.setLanguage", "write"],
+  // The Undo under an answer's files writes the work folder back; it is the person's button. An agent changes files with its own edit tools.
+  [/^fs\.revertTurnEdits$/, "undoing an answer's file changes is the owner's Undo button under that answer; change files with your own edit tools", "destructive"],
 ];
 
 // Operations no segment rule or regex names, declared one by one after reading the registered handler (the channel's

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.47 — 2026-12-23
+
+- Work: an Undo button under an answer puts back the files that answer edited, in one press. If one of them changed since, nothing is touched and the file is named. A file Claude newly made is removed only while it is unchanged.
+- Work: the permission you choose in a conversation stays with that conversation when you leave it and come back.
+- When credits run out in the middle of a task the app continued by itself, the conversation says so, once.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.46 — 2026-12-22
 
 - Agents can no longer quit the Claude, ChatGPT/Codex, Antigravity, Cursor or Agentlas app while it is open. Such a command is refused before it runs, in every permission mode, without an approval card.

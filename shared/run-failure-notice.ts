@@ -85,11 +85,12 @@ export const PROVIDER_REFUSAL_CODES: ReadonlySet<string> = new Set([
 type HostFailureClass = "capacity" | "unavailable" | "provider_unavailable" | "subscription_credits_off" | "tool_missing" | "tool_failed" | "tools_unprepared" | "runtime_unavailable" | "runtime_changed" | "goal_changed" | "store_busy" | "project_busy" | "provider_connection" | "local_server_unreachable" | "protocol_unrecognized" | "browser_host_unavailable" | "session_reopen" | "working_folder" | "memory_exhausted";
 
 /**
- * Codes whose notice names something only the owner can do (sign in to the Agentlas Browser). A Goal continuation the host
+ * Codes whose notice names something only the person can do (sign in to the Agentlas Browser, top up credits). A Goal continuation the host
  * started (promptOrigin "system") is otherwise quiet on failure; ending with one of these it still tells the owner the cause
  * and the next action, once while that notice is the chat's latest message (invocation/service.ts; YouTube review).
+ * `insufficient_credits`: a continuation cut off by an empty balance left only its half-written answer, with no reason.
  */
-export const OWNER_ACTION_FAILURE_CODES: ReadonlySet<string> = new Set(["agentlas-browser-host-unavailable"]);
+export const OWNER_ACTION_FAILURE_CODES: ReadonlySet<string> = new Set(["agentlas-browser-host-unavailable", "insufficient_credits"]);
 
 /** A request to the model server on this computer never connected (the server is off or not listening). Told by this code, never by the address. */
 export const LOCAL_ENDPOINT_UNREACHABLE_CODE = "local_endpoint_unreachable";

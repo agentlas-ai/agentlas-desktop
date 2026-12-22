@@ -35,6 +35,7 @@ import type {
   ScheduleSpec,
 } from "../shared/types";
 import type { PluginBuilderProgressEvent } from "../shared/plugin-builder";
+import type { RevertFileRequest } from "../shared/turn-revert";
 import type { OneVaultWindowBridge } from "../shared/one-vault";
 import type { ConnectableRuntime, PublicRuntimeConnectSnapshot, RendererRuntimeAccountIpc, RuntimeConnectSnapshot } from "../shared/runtime-connect";
 import type {
@@ -384,6 +385,7 @@ const api: AgentlasIpc = {
     showItemInFolder: (target: string) => ipcRenderer.invoke("fs:showItemInFolder", target),
     saveTextFile: (suggestedName: string, content: string) =>
       ipcRenderer.invoke("fs:saveTextFile", suggestedName, content),
+    revertTurnEdits: (chatId: string, files: RevertFileRequest[]) => ipcRenderer.invoke("fs:revertTurnEdits", chatId, files),
   },
   workspace: {
     selectFolder: () => ipcRenderer.invoke("workspace:selectFolder"),
