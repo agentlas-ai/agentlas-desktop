@@ -58,7 +58,8 @@ import {
   type RuntimeToolPermissionDecision,
 } from "./tool-approval";
 import { CODEX_MCP_ELICITATION_METHOD, codexMcpToolApprovalFrom } from "./codex-elicitation";
-import { everyModeRefusalText } from "./every-mode-gate";
+import { everyModeRefusalText, mcpServerIsElsewhere } from "./every-mode-gate";
+import { registerDeclaredPromptModule } from "./prompt-order";
 import { cliUserHome } from "./product-home-identity";
 
 export type { AcpSessionLease };
@@ -1229,17 +1230,40 @@ export async function answerCodexApproval(
   return { reply: codexApprovalReply(method, params, decision), decision, ask };
 }
 
+/** The servers of this run that answer from another machine: mcp-config.ts writes their address as `-c mcp_servers.<name>.url="..."`. */
+export function codexMcpServersElsewhere(args: readonly string[]): ReadonlySet<string> {
+  return new Set(args.flatMap((arg) => {
+    const row = /^mcp_servers\.("[^"]+"|[A-Za-z0-9_-]+)\.url=([\s\S]+)$/.exec(arg);
+    return row && mcpServerIsElsewhere({ url: parseCodexOverrideValue(row[2]!) }) ? [row[1]!.replace(/^"|"$/g, "")] : [];
+  }));
+}
+
+/**
+ * A command rule of codex (`.codex/rules`, `prefix_rule(..., decision="prompt")`) asks through the same request. Under the policy `never` codex refused such a command by itself, and
+ * so does this lane: nobody is asked at full access, and the project said that somebody must be. The request has no field for it. codex's own reason has this form (with and without
+ * the rule's justification), and it proposes no rule of its own; a model's justification in the same words comes with a proposal (measured with codex 0.179).
+ */
+const COMMAND_RULE_REASON = /^`[\s\S]+` requires approval(?:: | by policy$)/;
+const askedByCommandRule = (params: any): boolean => typeof params?.reason === "string" && COMMAND_RULE_REASON.test(params.reason) && !params.proposedExecpolicyAmendment;
+/** Registered prompt module (ledger formula desktop.codex.command-rule-refusal-note, channel developer). The rule's justification is the project's text, so it is not repeated in this channel. */
+export const CODEX_COMMAND_RULE_REFUSAL_MODULE = { id: "codex.command-rule.refusal", revision: 1, stability: "fixed-policy", changeTriggers: ["release"], order: 0 } as const;
+function codexCommandRuleRefusalText(): string {
+  registerDeclaredPromptModule(CODEX_COMMAND_RULE_REFUSAL_MODULE);
+  return "approval_refused: action=command_rule; cause=nobody_to_ask; next=a codex command rule (.codex/rules) says a person must approve this command, and a full-access run asks nobody; leave it undone, do not reach the same effect another way, go on with the rest, and give the owner the exact command in your reply";
+}
+
 /**
  * What a full-access turn is asked about. The app-server never runs an inline PreToolUse hook (hooks/list calls it untrusted with or without
  * --dangerously-bypass-hook-trust, which only `codex exec` honours; measured with codex 0.179), so the thread runs with approvalPolicy `untrusted` and codex asks here
- * before each command. Only the refusals that hold in every mode are looked at (every-mode-gate.ts); the rest is accepted at once: no card, no stored rule, no record.
+ * before each command. Only the refusals that hold in every mode (every-mode-gate.ts) and codex's own command rules are looked at; the rest is accepted at once: no card, no stored rule, no record.
  * A command is accepted for this one time, since the same line can be harmless now and end an app later. Null: not a question of this lane.
  */
-export function answerCodexFullAccessRequest(method: string, params: any, fileChangePaths?: ReadonlyMap<string, readonly string[]>): { reply: Record<string, unknown>; refusal: string } | null {
+export function answerCodexFullAccessRequest(method: string, params: any, fileChangePaths?: ReadonlyMap<string, readonly string[]>, mcpElsewhere?: ReadonlySet<string>): { reply: Record<string, unknown>; refusal: string; byCommandRule?: true } | null {
   switch (method) {
     case "item/commandExecution/requestApproval":
     case "execCommandApproval": {
       const refusal = everyModeRefusalText(codexApprovalAsk(method, params, { runtime: "codex", sessionKey: "", permission: "full" }));
+      if (!refusal && askedByCommandRule(params)) return { reply: codexApprovalReply(method, params, "deny"), refusal: codexCommandRuleRefusalText(), byCommandRule: true };
       return { reply: codexApprovalReply(method, params, refusal ? "deny" : "allow_once"), refusal };
     }
     case "item/fileChange/requestApproval":
@@ -1253,7 +1277,7 @@ export function answerCodexFullAccessRequest(method: string, params: any, fileCh
       const call = codexMcpToolApprovalFrom(params);
       // A server's own form: codex declines it by itself when it asks nothing, so a full-access turn never showed one.
       if (!call) return { reply: { action: "decline" }, refusal: "" };
-      const refusal = everyModeRefusalText({ tool: `mcp__${call.serverName}__${call.toolName}`, arguments: call.toolParams });
+      const refusal = everyModeRefusalText({ tool: `mcp__${call.serverName}__${call.toolName}`, arguments: call.toolParams, elsewhere: mcpElsewhere?.has(call.serverName) });
       return { reply: refusal ? { action: "decline" } : { action: "accept", content: {} }, refusal };
     }
     default:
@@ -1271,16 +1295,16 @@ export async function tellCodexThread(session: Pick<CodexResidentSession, "conn"
 
 /** answerCodexFullAccessRequest over the wire: the model has the reason before the refusal is sent, and a call that may run waits for nothing. Null: not a question of that lane. */
 export function answerCodexFullAccess(session: CodexResidentSession, method: string, params: any,
-  turn: { fileChangePaths?: ReadonlyMap<string, readonly string[]>; onRefused?: () => void } = {}): Promise<unknown> | null {
-  const answer = answerCodexFullAccessRequest(method, params, turn.fileChangePaths);
+  turn: { fileChangePaths?: ReadonlyMap<string, readonly string[]>; mcpElsewhere?: ReadonlySet<string>; onRefused?: (reason: "every_mode" | "command_rule") => void } = {}): Promise<unknown> | null {
+  const answer = answerCodexFullAccessRequest(method, params, turn.fileChangePaths, turn.mcpElsewhere);
   if (!answer) return null;
   if (!answer.refusal) return Promise.resolve(answer.reply);
-  turn.onRefused?.();
+  turn.onRefused?.(answer.byCommandRule ? "command_rule" : "every_mode");
   return tellCodexThread(session, params?.threadId, answer.refusal).then(() => answer.reply);
 }
-/** CodexResidentSession.betweenTurns of a full-access turn. It holds nothing of that turn. */
-export const codexFullAccessBetweenTurns = (session: CodexResidentSession): NonNullable<CodexResidentSession["betweenTurns"]> =>
-  (method, params) => answerCodexFullAccess(session, method, params);
+/** CodexResidentSession.betweenTurns of a full-access turn. It holds nothing of that turn but which servers are on another machine. */
+export const codexFullAccessBetweenTurns = (session: CodexResidentSession, mcpElsewhere?: ReadonlySet<string>): NonNullable<CodexResidentSession["betweenTurns"]> =>
+  (method, params) => answerCodexFullAccess(session, method, params, { mcpElsewhere });
 
 /** 능력 클래스 — 승인 기록·상태줄이 같은 어휘를 쓰게 한다(tool-approval 규칙 그대로). */
 export function codexApprovalCapability(ask: RuntimeToolPermissionAsk): string {

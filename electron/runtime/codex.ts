@@ -90,6 +90,7 @@ import {
   tellCodexThread,
   codexApprovalCapability,
   codexExecutableKey,
+  codexMcpServersElsewhere,
   codexMcpThreadConfig,
   codexPoolKey,
   codexProtocolReceipt,
@@ -138,7 +139,7 @@ import {
   toolApprovalRefusalText,
   type RuntimeToolPermissionAsk,
 } from "./tool-approval";
-import { isEveryModeRefusal } from "./every-mode-gate";
+import { everyModeRefusalText, isEveryModeRefusal } from "./every-mode-gate";
 import { rustRequired } from "../rust-core/gate";
 import { runtimeOutcome, runtimeRust, settleOutcome } from "../rust-core/runtime-call";
 
@@ -1413,7 +1414,8 @@ function runCodexProcess(
  * ★approvalPolicy: read/write 는 `on-request` 다 — 이것이 이번 작업의 요지다. codex 는
  * 지금까지 헤드리스라 실행 **전에** 물어볼 수 없었고(post-denial 만 가능), 이제 서버가
  * 우리에게 물어본다. full 은 `untrusted` 지만 승인 관문이 아니다: 모든 모드에서 거절되는 것(approval-rule.ts
- * refusedInEveryMode)만 보고 나머지는 그 자리에서 허용한다(codex-session.ts answerCodexFullAccessRequest). 단, Main이 명시한
+ * refusedInEveryMode)과 codex 명령 규칙이 사람에게 물으라고 한 것만 거절하고 나머지는 그 자리에서 허용한다(codex-session.ts
+ * answerCodexFullAccessRequest). 단, Main이 명시한
  * `auto_review` reviewer는 MCP 승인 prompt를 Codex의 내부 위험 검토 경로로 보내야 하므로 `on-request`를 사용한다.
  */
 export function codexThreadPolicy(
@@ -1575,6 +1577,7 @@ async function runCodexResidentTurn(input: {
   const policy = codexThreadPolicy(req.permission, cwd, approvalsReviewer);
   /** A full-access turn: asked only so that the every-mode refusals reach it (answerCodexFullAccessRequest). */
   const everyModeOnly = req.permission === "full" && approvalsReviewer !== "auto_review" && !remoteRowShellGateWanted(req);
+  const mcpElsewhere = codexMcpServersElsewhere(mcpArgs);
   const requestedConfigDigest = inspectCodexWorkforceGrant(req, mcpArgs);
   let workforceObservation: CodexWorkforceObservation | null = null;
   const imageDiagnosis = req.untrustedNoTools || req.restrictedReadBoundary || req.judgmentOnly
@@ -2306,8 +2309,8 @@ async function runCodexResidentTurn(input: {
       try {
       // Experimental server request: the host's clock, whole Unix seconds (CurrentTimeReadResponse). Not an approval.
       if (method === "currentTime/read") return { currentTimeAt: Math.floor(Date.now() / 1000) };
-      const answered = everyModeOnly ? answerCodexFullAccess(session, method, params, { fileChangePaths,
-        onRefused: () => events.onStatus(`[tool-approval] runtime=${KIND} decision=deny reason=every_mode method=${method}`) }) : null;
+      const answered = everyModeOnly ? answerCodexFullAccess(session, method, params, { fileChangePaths, mcpElsewhere,
+        onRefused: (reason) => events.onStatus(`[tool-approval] runtime=${KIND} decision=deny reason=${reason} method=${method}`) }) : null;
       if (answered) return await answered;
       if (method === "item/tool/call" || isCodexApprovalRequest(method)) {
         workforceObservation?.assertRequestContext(params, turnId);
@@ -2393,6 +2396,13 @@ async function runCodexResidentTurn(input: {
           // Codex's own MCP tool approvals are answered by the same arbiter as its bash approvals
           // (codex-elicitation.ts codexMcpToolApprovalFrom), not by an owner question sheet.
           decideToolApproval: async ({ serverName, toolName, toolParams }) => {
+            // The ask below names no arguments (a stored answer would be bound to them), so a command among them is judged here, as the full-access lane does.
+            const refused = everyModeRefusalText({ tool: `mcp__${serverName}__${toolName}`, arguments: toolParams, elsewhere: mcpElsewhere.has(serverName) });
+            if (refused) {
+              events.onStatus(`[tool-approval] runtime=${KIND} decision=deny reason=every_mode method=${method}`);
+              await tellCodexThread(session, params?.threadId, refused);
+              return "deny";
+            }
             const ask: RuntimeToolPermissionAsk = {
               ...(req.planMode ? { planMode: true as const } : {}),
               signal: elicitationAbort.signal,
@@ -2568,7 +2578,7 @@ async function runCodexResidentTurn(input: {
   return effects.withScope(async () => {
   try {
     session.active = sink;
-    session.betweenTurns = everyModeOnly ? codexFullAccessBetweenTurns(session) : null;
+    session.betweenTurns = everyModeOnly ? codexFullAccessBetweenTurns(session, mcpElsewhere) : null;
     const nativeSteeringCapability = events.onNativeTurnController && !req.signal?.aborted
       ? await probeCodexNativeSteering({ bin, cwd, env }) : null;
     if (req.workforceRuntimeToolGrant) workforceObservation = new CodexWorkforceObservation(req, session.init, req.workforceRuntimeToolGrant.canonicalConfigSha256);

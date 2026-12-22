@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.45 — 2026-12-22
+## 2.0.46 — 2026-12-22
 
 - Agents can no longer quit the Claude, ChatGPT/Codex, Antigravity, Cursor or Agentlas app while it is open. Such a command is refused before it runs, in every permission mode, without an approval card.
 - An app that an agent opens no longer inherits Agentlas's own settings, and Agentlas clears settings left over from an earlier run when it starts.

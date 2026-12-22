@@ -114,6 +114,8 @@ export interface RuntimeToolPermissionAsk {
   unattended?: boolean;
   /** Main-only: the registry identity of the server this call goes to (never a name prefix). Read by the approval rule alone. */
   catalogId?: string | null;
+  /** Main-only: the server of this call runs on another machine (every-mode-gate.ts mcpServerIsElsewhere), so a command in its arguments is not one for this machine. */
+  elsewhere?: boolean;
   /** Main-only: what the tool says about itself in the server's tool list (MCP annotations). Read by the approval rule alone. */
   annotations?: ApprovalToolAnnotations | null;
   /** Main-only: the whole shell command line of a shell-tool ask (codex command approval, the in-process `bash`, an ACP execute call). Read by the approval rule alone; never serialized into a card or a consent identity. */
