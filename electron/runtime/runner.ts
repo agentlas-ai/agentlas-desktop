@@ -1798,7 +1798,8 @@ export function wrapSystemPrompt(
     // The same menu rule as the judge and the lookups: a restricted menu names no owner-registered server and only its plugins' catalog servers.
     const pluginTools = runMenu ? (require("../plugins/plugin-candidates") as typeof import("../plugins/plugin-candidates")).listInstalledPluginCandidates().map((plugin) => ({ slug: plugin.slug, toolIds: plugin.toolIds })) : [];
     connectors = registry.listInstalledServers().filter((server) => server.enabled
-      && (!runMenu || (server.catalogId ? toolIdInMenu(runMenu, server.catalogId, pluginTools) : !runMenu.restricted))).map((server) => server.catalogId ?? server.id).sort();
+      && (!runMenu || (server.catalogId ? toolIdInMenu(runMenu, server.catalogId, pluginTools) : !runMenu.restricted))).map(connectorLabel).sort();
+    connectors = [...new Set(connectors)];
   } catch { connectors = []; }
   // Model-picks mode on a tool loop that does not read MCP server instructions: the installed-tools line goes into the prompt.
   let installedReach: string[] = [];
@@ -1817,4 +1818,15 @@ export function wrapSystemPrompt(
     managedLocal: contextProfile === "managed-local",
     ...(uiPresentationDecided === true ? { uiPresentationDecided: true } : {}),
   }).text;
+}
+
+/**
+ * What the prompt's "connectors:" line calls an installed server. Catalog servers keep their catalog id. A server the person
+ * added has no catalog id and used to be listed by its row UUID, so the model could not tell those services were connected. Its own name is used
+ * instead (whitespace collapsed, bounded); the UUID remains only when the server has no name.
+ */
+export function connectorLabel(server: { id: string; catalogId?: string | null; name?: string | null; nameEn?: string | null }): string {
+  if (server.catalogId) return server.catalogId;
+  const name = String(server.nameEn || server.name || "").replace(/[\s,]+/g, " ").trim();
+  return name ? [...name].slice(0, 60).join("") : server.id;
 }

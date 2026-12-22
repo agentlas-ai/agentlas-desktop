@@ -5,10 +5,9 @@ import { PROJECT_SETTINGS_EVENT, type ProjectSettingsRequest } from "@/lib/proje
 import { useT } from "@/lib/i18n";
 import { navigate } from "@/lib/navigation";
 import { openNewChatStart } from "@/lib/new-chat-start";
-import dynamic from "next/dynamic";
+// Static on purpose: the page behind is hidden in the same render, so a late code chunk would leave the area empty.
+import { ProjectSettingsModal } from "./ProjectSettingsModal";
 import styles from "./ProjectSettingsModal.module.css";
-
-const ProjectSettingsModal = dynamic(() => import("./ProjectSettingsModal").then((module) => module.ProjectSettingsModal), { ssr: false });
 
 export function ProjectSettingsHost({ onVisibilityChange }: { onVisibilityChange: (open: boolean) => void }) {
   const { locale } = useT();

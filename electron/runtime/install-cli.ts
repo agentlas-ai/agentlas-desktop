@@ -14,6 +14,7 @@ import { StringDecoder } from "node:string_decoder";
 import { spawnCli, killCliTree, cliPathValue, setCliPath, standardAntigravityBinDirs } from "./exec";
 import { resolveManagedNodeRuntime, type ManagedNodeRuntime } from "./managed-node";
 import { cliSelfUpdateEnv } from "./cli-update-prefix";
+import { osLauncherEnv } from "../os-launch-env";
 import { systemNetworkChildEnv, writeChildExtraCaBundle } from "../net/system-network-core";
 import {
   npmTransportEnv,
@@ -1168,7 +1169,7 @@ export async function openCliLogin(kind: ManageableCli, requestedSource?: string
         `tell application "Terminal" to do script "${posixCmd.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`,
         "-e",
         `tell application "Terminal" to activate`,
-      ], { detached: true, stdio: "ignore" }, { requireExit: true, timeoutMs: 60_000 });
+      ], { detached: true, stdio: "ignore", env: osLauncherEnv("darwin") }, { requireExit: true, timeoutMs: 60_000 });
       if (!started.ok) {
         return { ok: false, message: started.reason, command: posixFallback };
       }

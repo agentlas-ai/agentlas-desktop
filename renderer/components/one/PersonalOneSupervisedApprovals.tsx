@@ -18,7 +18,7 @@
  */
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { ipc } from "@/lib/ipc";
-import { markChatVisible, useApprovalDeck, useToolApprovals } from "@/lib/tool-approvals";
+import { approvalsOnDeck, markChatVisible, useApprovalDeck, useToolApprovals } from "@/lib/tool-approvals";
 import { usePendingBrowserApprovals } from "@/lib/attention";
 import { pendingConfirmationHref } from "@/lib/open-pending-confirmation";
 import type { SupervisedRoom } from "../../../shared/one-supervisor";
@@ -51,7 +51,7 @@ export function PersonalOneSupervisedApprovals({ conversationChatId, locale, com
   const ko = locale === "ko";
   const copy = (a: string, b: string) => (ko ? a : b);
   const personal = conversationChatId ?? null;
-  const { queue } = useToolApprovals();
+  const { queue, actions } = useToolApprovals();
   const browserRequests = usePendingBrowserRequests(personal);
   const toolRequests = useMemo(
     () => queue.filter((request) => request.chatId && request.chatId !== personal),
@@ -101,7 +101,7 @@ export function PersonalOneSupervisedApprovals({ conversationChatId, locale, com
         .map((request) => ({ id: request.id, kind: "browser" as const, chatId: request.chatId, request: null })),
     ];
   }, [shownKey, toolRequests, browserRequests]);
-  const deck = useApprovalDeck(items);
+  const deck = useApprovalDeck(approvalsOnDeck(items, actions));
   const item = deck.current;
   if (!shown.length || !item) return null;
   const openRoom = (chatId: string) => {

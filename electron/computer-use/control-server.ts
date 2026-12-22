@@ -33,6 +33,7 @@ import { noteScreenControl } from "../one/screen-control";
 import { runActLines, type ActLinesResult } from "./act-lines";
 import { screenAct, ScreenActUnavailable } from "./screen-act";
 import { drawGuide, type GuideShape } from "./guide-overlay";
+import { ownerAppQuitRefusal } from "./owner-app-quit";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_AUDIT_ROWS = 200;
@@ -812,6 +813,8 @@ async function runActionWithin(body: Record<string, unknown>, requestSignal: Abo
       if(!found)return {ok:false,error:"stale-element-reference",message:"That element could not be found again on the app's current screen. Call get_app_state again and use the new element indices."};
       observedElement.ref=found;request={...request,ref:found};
     }
+    const quit=await ownerAppQuitRefusal(request,observedElement?.label??null,targetPid,()=>invokeNativeInputDriver({action:"listApps"},undefined,nativeSignal()));
+    if(quit){recordAudit(action,quit);return quit;}
     const result=await invokeNativeInputDriver(request,undefined,nativeSignal());
     if(request.action==="elementAction"&&observedElement&&result.error==="stale-element-reference"){
       const found=await reresolve();assertRequestCurrent(requestSignal);

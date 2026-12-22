@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { RuntimeBackend, RuntimeKind, RuntimeSelection, RuntimeStatus } from "@/lib/types";
 import { API_GATEWAYS, isApiGatewayBackend } from "@shared/api-gateways";
-import { cliModelTagLabel, cliModels, runtimeUsesEngineModelSetting } from "@shared/models";
+import { claudeModelName, cliModelTagLabel, cliModels, runtimeUsesEngineModelSetting } from "@shared/models";
 import { runtimeIdentityKey, sameRuntimeIdentity } from "@shared/runtime-selection";
 import { llmLogoSrc } from "@/lib/llm-logo";
 import { IconChevronDown } from "@/components/Icon";
@@ -164,22 +164,23 @@ export function runtimeEffectiveModelId(
 export function runtimeModelFallbackLabel(
   kind: RuntimeKind,
   locale: "ko" | "en",
-  runtime?: Pick<RuntimeStatus, "cliDefaultModel" | "observedDefaultModel" | "label"> | null,
+  runtime?: Pick<RuntimeStatus, "cliDefaultModel" | "observedDefaultModel" | "modelLabels" | "label"> | null,
 ): string {
   if (!runtimeUsesEngineModelSetting(kind)) {
     return locale === "ko" ? "모델 미지정" : "Model not specified";
   }
   const configured = runtime?.cliDefaultModel
-    ? (cliModels(kind).find((option) => option.id === runtime.cliDefaultModel)?.label ?? runtime.cliDefaultModel)
+    ? (runtime.modelLabels?.[runtime.cliDefaultModel] ?? cliModels(kind).find((option) => option.id === runtime.cliDefaultModel)?.label ?? runtime.cliDefaultModel)
     : "";
-  const model = configured || runtime?.observedDefaultModel || "";
+  const observed = runtime?.observedDefaultModel ?? "";
+  const model = configured || runtime?.modelLabels?.[observed] || observed;
   if (model) return model;
   return runtime?.label ?? RUNTIME_LABEL[kind] ?? kind;
 }
 
 /** 모델 칩·헤더에 쓰는 이름: 고른 모델 라벨 → 실제로 돌 모델 이름. 목록(models)에 있으면 그 라벨을 쓴다. */
 export function runtimeModelDisplayLabel(
-  runtime: Pick<RuntimeStatus, "kind" | "model" | "cliDefaultModel" | "observedDefaultModel" | "label">,
+  runtime: Pick<RuntimeStatus, "kind" | "model" | "cliDefaultModel" | "observedDefaultModel" | "modelLabels" | "label">,
   locale: "ko" | "en",
   models: ReadonlyArray<{ id: string; label: string; resolvedId?: string }> = [],
 ): string {
@@ -187,6 +188,9 @@ export function runtimeModelDisplayLabel(
   if (id) {
     const row = models.find((model) => model.id === id);
     if (row) return row.label;
+    // The runtime's own names (Main read them from the CLI), then the name an exact Claude id carries in itself.
+    const named = runtime.modelLabels?.[id] ?? claudeModelName(id);
+    if (named) return named;
     if (runtime.model?.trim()) return runtime.model.trim();
     const configured = cliModels(runtime.kind).find((option) => option.id === id)?.label;
     if (configured) return configured;

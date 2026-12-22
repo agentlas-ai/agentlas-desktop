@@ -151,7 +151,7 @@ import { getProject, listProjects } from "../store/projects";
 import { getChatGoalContract, getChatGoalRevision, getLegacyGoalLifecycleSnapshot } from "../store/chat-goals";
 import { closeGoal } from "../store/goal-close";
 import { goalDeadlineAt } from "../long-run/goal-deadline";
-import { getLongRunByGoalId, longRunOwnerHold, recordLongRunUsage, transitionLongRun } from "../store/long-runs";
+import { getLongRunByGoalId, goalHasSettledAttempt, longRunOwnerHold, recordLongRunUsage, transitionLongRun } from "../store/long-runs";
 import { getDb } from "../store/db";
 import { summarizeRunToolDetail } from "../storage/run-detail-summary";
 import { desktopStoreTransaction } from "../store/change-bus";
@@ -996,6 +996,10 @@ export function invocationFailure(
     const en = "Another chat in this Work project is still using its provider. The new CLI was not started. Check the request's current status before sending it again. Your existing transcript and input are preserved.";
     return { code: projectResidencyFailure.code, message: pickLocale(req) === "ko" ? ko : en,
       ...(runtimeFailure ? { runtimeFailure } : {}) };
+  }
+  // The model the person picked cannot run: the sentence already names it and what to pick instead, so the runner's prefix stays out.
+  if (typedFailure?.source === "marker" && typedFailure.providerCode === "runtime_model_unavailable") {
+    return { code: typedFailure.providerCode, message: typedFailure.message, ...(runtimeFailure ? { runtimeFailure } : {}) };
   }
   const capabilityFailure = InvocationRunnerFailureError.imageInputFailure(error)
     ?? InvocationRunnerFailureError.localContextFailure(error);
@@ -6477,7 +6481,7 @@ async function runMcpInvocationInContext(
           // Goals stored before the objective came from ownerVisiblePrompt carry the standing-staff block; show the owner's goal only.
           activeGoal = { ...activeGoal, objective: stripStaffGuidance(activeGoal.objective), acceptanceCriteria: activeGoal.acceptanceCriteria.map(stripStaffGuidance) };
           goalContractInContext = { objective: activeGoal.objective, criteria: activeGoal.acceptanceCriteria };
-          turnContextParts.push(persistentGoalTurnContext(activeGoal, locale, !latestTaskCheckpoint(activeGoalId))); keepLastTurnContext("goal.contract", "task-context", ["goal-revision"]);
+          turnContextParts.push(persistentGoalTurnContext(activeGoal, locale, !latestTaskCheckpoint(activeGoalId) && !goalHasSettledAttempt(activeGoalId))); keepLastTurnContext("goal.contract", "task-context", ["goal-revision"]);
           // A room teammate gets the contract (what is wanted) but not the controller machinery: the completion/wait
           // protocols, the plan-shape judgement and the tactic grammar are One's and the orchestrator's. Since 2026-10-01
           // no teammate or installed agent emitted a plan marker (1,941 + 607 tactic_status from the orchestrator and One).

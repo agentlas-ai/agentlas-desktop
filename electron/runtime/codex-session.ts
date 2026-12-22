@@ -57,7 +57,8 @@ import {
   type RuntimeToolPermissionAsk,
   type RuntimeToolPermissionDecision,
 } from "./tool-approval";
-import { CODEX_MCP_ELICITATION_METHOD } from "./codex-elicitation";
+import { CODEX_MCP_ELICITATION_METHOD, codexMcpToolApprovalFrom } from "./codex-elicitation";
+import { everyModeRefusalText } from "./every-mode-gate";
 import { cliUserHome } from "./product-home-identity";
 
 export type { AcpSessionLease };
@@ -80,6 +81,8 @@ export const CODEX_CLIENT_REQUESTS = [
   "thread/compact/start",
   // A model change forks the held thread in the same process (codex.ts); pinned so the drift gate sees it (audit A1 C1.4).
   "thread/fork",
+  // The host's reason for a refused call (tellCodexThread): the answer to an approval request has no field for one.
+  "thread/inject_items",
   "thread/loaded/list",
   "thread/resume",
   "thread/start",
@@ -143,6 +146,11 @@ export interface CodexResidentSession {
   /** `initialize` 응답 — userAgent·codexHome·platform. 버전 스큐의 관측 지점. */
   init: any;
   active: CodexTurnSink | null;
+  /**
+   * Answers a request that arrives while no turn is active. Set by a full-access turn: what it left running (a sub-agent thread) still asks about each command, and it
+   * was started free to run them. Null: nobody answers, the request is refused.
+   */
+  betweenTurns: ((method: string, params: any) => Promise<unknown> | null) | null;
   /** 우리가 놓았다(풀 축출·리퍼·호스트 종료). */
   closed: boolean;
   /** 이 프로세스가 들고 있는 thread — 다음 턴이 그대로 이어 쓴다. */
@@ -190,6 +198,7 @@ export async function openCodexResidentSession(opts: {
     conn: null as unknown as AcpConnection,
     init: null,
     active: null,
+    betweenTurns: null,
     closed: false,
     threadId: null,
     modelAcknowledgement: null,
@@ -225,9 +234,11 @@ export async function openCodexResidentSession(opts: {
       },
       onRequest: (method, params) => {
         const handler = session.active?.onServerRequest;
+        if (handler) return handler(method, params);
         // 유휴 세션에 승인 요청이 오면 답할 사람이 없다 — 조용히 삼키지 않고 규격 오류로 답한다.
-        if (!handler) throw new AcpRpcError({ code: -32601, message: `Method not found: ${method}` });
-        return handler(method, params);
+        const answer = session.betweenTurns?.(method, params);
+        if (!answer) throw new AcpRpcError({ code: -32601, message: `Method not found: ${method}` });
+        return answer;
       },
       onClose: (code) => markClosed(`app-server transport closed (${code ?? "?"})`),
     });
@@ -1020,6 +1031,13 @@ export function noteCodexFileChangeDeletes(into: Set<string>, item: any): void {
   while (into.size > 256) { const oldest = into.values().next(); if (oldest.done) break; into.delete(oldest.value); }
 }
 
+/** The files a patch item names, remembered by item id for the same reason as the deletes above. */
+export function noteCodexFileChangePaths(into: Map<string, string[]>, item: any): void {
+  if (!item || typeof item.id !== "string" || !CODEX_FILE_CHANGE_ITEM_TYPES.includes(String(item.type ?? ""))) return;
+  into.set(item.id, (Array.isArray(item.changes) ? item.changes : []).map((change: any) => change?.path).filter((at: unknown) => typeof at === "string").slice(0, 200));
+  while (into.size > 256) { const oldest = into.keys().next(); if (oldest.done) break; into.delete(oldest.value); }
+}
+
 /** A legacy exec command arrives as argv; a shell reads one line, so a word with a space or a quote is quoted the way a shell would need. */
 const shellLineOfArgv = (argv: unknown[]): string =>
   argv.map((word) => { const w = String(word); return /^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`; }).join(" ");
@@ -1210,6 +1228,59 @@ export async function answerCodexApproval(
   }
   return { reply: codexApprovalReply(method, params, decision), decision, ask };
 }
+
+/**
+ * What a full-access turn is asked about. The app-server never runs an inline PreToolUse hook (hooks/list calls it untrusted with or without
+ * --dangerously-bypass-hook-trust, which only `codex exec` honours; measured with codex 0.179), so the thread runs with approvalPolicy `untrusted` and codex asks here
+ * before each command. Only the refusals that hold in every mode are looked at (every-mode-gate.ts); the rest is accepted at once: no card, no stored rule, no record.
+ * A command is accepted for this one time, since the same line can be harmless now and end an app later. Null: not a question of this lane.
+ */
+export function answerCodexFullAccessRequest(method: string, params: any, fileChangePaths?: ReadonlyMap<string, readonly string[]>): { reply: Record<string, unknown>; refusal: string } | null {
+  switch (method) {
+    case "item/commandExecution/requestApproval":
+    case "execCommandApproval": {
+      const refusal = everyModeRefusalText(codexApprovalAsk(method, params, { runtime: "codex", sessionKey: "", permission: "full" }));
+      return { reply: codexApprovalReply(method, params, refusal ? "deny" : "allow_once"), refusal };
+    }
+    case "item/fileChange/requestApproval":
+    case "applyPatchApproval": {
+      const changes = params?.fileChanges;
+      const paths = method === "applyPatchApproval" ? (changes && typeof changes === "object" ? Object.keys(changes) : []) : fileChangePaths?.get(params?.itemId) ?? [];
+      const refusal = paths.map((detail) => everyModeRefusalText({ kind: "edit", detail })).find(Boolean) ?? "";
+      return { reply: codexApprovalReply(method, params, refusal ? "deny" : "allow_once"), refusal };
+    }
+    case CODEX_MCP_ELICITATION_METHOD: {
+      const call = codexMcpToolApprovalFrom(params);
+      // A server's own form: codex declines it by itself when it asks nothing, so a full-access turn never showed one.
+      if (!call) return { reply: { action: "decline" }, refusal: "" };
+      const refusal = everyModeRefusalText({ tool: `mcp__${call.serverName}__${call.toolName}`, arguments: call.toolParams });
+      return { reply: refusal ? { action: "decline" } : { action: "accept", content: {} }, refusal };
+    }
+    default:
+      return null;
+  }
+}
+
+/** codex tells the model only "rejected by user" about a declined call, so the host's line is put into the thread beside it. Best effort: the call stays refused without it. */
+export async function tellCodexThread(session: Pick<CodexResidentSession, "conn">, threadId: unknown, line: string): Promise<void> {
+  if (typeof threadId !== "string" || !threadId || !line) return;
+  try {
+    await session.conn.request("thread/inject_items", { threadId, items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: line }] }] }, { timeoutMs: 2_000 });
+  } catch { /* an older app-server, or a thread that is gone */ }
+}
+
+/** answerCodexFullAccessRequest over the wire: the model has the reason before the refusal is sent, and a call that may run waits for nothing. Null: not a question of that lane. */
+export function answerCodexFullAccess(session: CodexResidentSession, method: string, params: any,
+  turn: { fileChangePaths?: ReadonlyMap<string, readonly string[]>; onRefused?: () => void } = {}): Promise<unknown> | null {
+  const answer = answerCodexFullAccessRequest(method, params, turn.fileChangePaths);
+  if (!answer) return null;
+  if (!answer.refusal) return Promise.resolve(answer.reply);
+  turn.onRefused?.();
+  return tellCodexThread(session, params?.threadId, answer.refusal).then(() => answer.reply);
+}
+/** CodexResidentSession.betweenTurns of a full-access turn. It holds nothing of that turn. */
+export const codexFullAccessBetweenTurns = (session: CodexResidentSession): NonNullable<CodexResidentSession["betweenTurns"]> =>
+  (method, params) => answerCodexFullAccess(session, method, params);
 
 /** 능력 클래스 — 승인 기록·상태줄이 같은 어휘를 쓰게 한다(tool-approval 규칙 그대로). */
 export function codexApprovalCapability(ask: RuntimeToolPermissionAsk): string {

@@ -29,17 +29,17 @@
  */
 import { useT } from "@/lib/i18n";
 import { ToolApprovalCard } from "@/components/ToolApprovalInline";
-import { useApprovalDeck, useToolApprovals } from "@/lib/tool-approvals";
+import { approvalsOnDeck, useApprovalDeck, useToolApprovals } from "@/lib/tool-approvals";
 import { useOrphanAttentionRevealed } from "@/lib/attention";
 
 /** 갈 대화가 없는 도구 승인 — 오너가 전환기 점 목록에서 열었을 때만 카드로 편다. */
 export function ToolApprovalSheet() {
   const { locale } = useT();
   const ko = locale === "ko";
-  const { queue } = useToolApprovals();
+  const { queue, actions } = useToolApprovals();
   const revealed = useOrphanAttentionRevealed();
   const orphan = queue.filter((request) => !request.chatId);
-  const deck = useApprovalDeck(orphan); // one card at a time (owner 2026-10-27)
+  const deck = useApprovalDeck(approvalsOnDeck(orphan, actions)); // one card at a time
   if (!revealed || orphan.length === 0) return null;
   if (!deck.current) return null;
 

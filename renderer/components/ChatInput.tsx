@@ -119,7 +119,7 @@ function effortOptionsForModel(runtime: RuntimeStatus): Array<{ id: string; labe
   if (perModel && perModel.length > 0) {
     const labels: Record<string, string> = {
       none: "None", minimal: "Minimal", low: "Low", medium: "Medium",
-      high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra",
+      high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra",
     };
     return perModel.map((id) => ({
       id,

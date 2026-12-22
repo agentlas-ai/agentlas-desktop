@@ -41,7 +41,8 @@ import {
   type ToolPermission,
 } from "../../shared/builtin-tools";
 import { askUser } from "../confirm/ask-user";
-import { APPROVAL_REFUSAL_RESULT_MODULE, approvalRefusalResultText, askRegistersOsScheduler, type ApprovalRefusal, type ApprovalToolAnnotations } from "./approval-rule-main";
+import { APPROVAL_REFUSAL_RESULT_MODULE, approvalRefusalResultText, type ApprovalRefusal, type ApprovalToolAnnotations } from "./approval-rule-main";
+import { everyModeRefusal } from "./every-mode-gate";
 import { registerDeclaredPromptModule } from "./prompt-order";
 import { routeRefusalOf } from "../connectors/route-gate";
 import type { AskAnswer, AskKind, CloseWhy, RemoteAsk } from "../one/plural-handoff-wire";
@@ -251,7 +252,8 @@ export interface ToolApprovalLedger {
   markHandler?(id: string, via: "desktop" | "phone"): boolean;
   consume(id: string, assertCurrent: (request: ToolApprovalRequest) => void):
     { decision: ToolApprovalDecision; decidedAt: string } | null;
-  cancel(id: string): void;
+  /** `timedOut`: nobody answered in time (kept as an expiry); otherwise the run stopped. */
+  cancel(id: string, timedOut?: boolean): void;
   recordConsent(id: string, receipt: ToolApprovalDurableConsentReceipt): void;
   get(id: string): ToolApprovalResolutionReceipt;
   /** The answered or closed cards of these conversations (oldest first); a read of the ledger's own rows. */
@@ -314,12 +316,13 @@ const refusedAsks = new WeakMap<object, ApprovalRefusal>();
 export function markToolApprovalRefusal(ask: object, refusal: ApprovalRefusal): void { refusedAsks.set(ask, refusal); }
 export function toolApprovalRefusal(ask: object): ApprovalRefusal | undefined { return refusedAsks.get(ask); }
 /**
- * A shell command or file write that puts a job in an OS scheduler (approval-rule.ts shellCommandRegistersScheduler) is refused in every mode, full access included, and
- * nobody is asked: Agentlas owns scheduling, an OS job is invisible in the app. The model's line sends it to the app automation. True when `ask` was refused here.
+ * What no run may do in any mode, full access included (approval-rule.ts refusedInEveryMode: a job in an OS scheduler, ending an agent app the owner is using, starting one
+ * with the run's environment). Nobody is asked; the model's line says what to do instead. True when `ask` was refused here.
  */
-function refuseOsSchedulerAsk(ask: object): boolean {
-  if (!askRegistersOsScheduler(ask as Parameters<typeof askRegistersOsScheduler>[0])) return false;
-  markToolApprovalRefusal(ask, { action: "os_scheduler", cause: "app_owns_schedules" });
+function refuseInEveryModeAsk(ask: object): boolean {
+  const refusal = everyModeRefusal(ask);
+  if (!refusal) return false;
+  markToolApprovalRefusal(ask, refusal);
   return true;
 }
 /**
@@ -359,8 +362,8 @@ export function getRuntimeToolPermissionArbiter(): RuntimeToolPermissionArbiter 
   if (!runtimeToolPermissionArbiter && runtimeToolPermissionRelays.size === 0) return null;
   return async (ask) => {
     if ((ask.planMode && ask.mutating) || ask.signal?.aborted) return "deny";
-    // Before any relay, stored rule or permission mode: no run puts a job in an OS scheduler (the relays and the base arbiter never see it).
-    if (refuseOsSchedulerAsk(ask)) return "deny";
+    // Before any relay, stored rule or permission mode (the relays and the base arbiter never see it).
+    if (refuseInEveryModeAsk(ask)) return "deny";
     // Same place, same reason: a lower road is never taken while a higher one is ready (a refusal the model can follow, not a card).
     if (refuseLowerRoadAsk(ask)) return "deny";
     try {
@@ -389,7 +392,7 @@ export function defaultRuntimeToolPermission(
   ask: Pick<RuntimeToolPermissionAsk, "permission" | "mutating" | "planMode"> & Partial<Pick<RuntimeToolPermissionAsk, "command" | "kind" | "detail" | "arguments">>,
 ): RuntimeToolPermissionDecision {
   if (ask.planMode && ask.mutating) return "deny";
-  if (refuseOsSchedulerAsk(ask)) return "deny";
+  if (refuseInEveryModeAsk(ask)) return "deny";
   if (refuseLowerRoadAsk(ask)) return "deny";
   const readOnly = ask.permission === "read" || ask.permission === undefined;
   return readOnly && ask.mutating ? "deny" : "allow_once";
@@ -683,7 +686,7 @@ function expirePending(entry: Pending, byTimeout = false): void {
     while (recentlyExpired.length > EXPIRED_APPROVAL_MEMORY_MAX) recentlyExpired.shift();
   }
   if (entry.durable) {
-    try { toolApprovalLedger?.cancel(entry.request.id); } catch { /* the ledger's own expiry closes it */ }
+    try { toolApprovalLedger?.cancel(entry.request.id, byTimeout); } catch { /* the ledger's own expiry closes it */ }
   }
   const outcome: ToolApprovalOutcome = { decision: "deny", decidedAt: new Date().toISOString(), reason: "expired" };
   rememberResolution({ requestId: entry.request.id, decision: "deny", actionId: null,

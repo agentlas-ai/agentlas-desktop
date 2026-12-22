@@ -1,7 +1,9 @@
 import { managedOneConfigured, managedOneAuthentication } from "../managed-one/auth";
 // CLI 자동 감지 통합 + 활성 백엔드 선택 상태 관리.
 // PRD 3.1 FRE 6단계 — 사용자가 입력 안 해도 한 번 클릭으로 연결되도록.
-import { probeClaudeCode, probeClaudeEfforts } from "./claude-code";
+import { probeClaudeCode, probeClaudeEfforts, probeClaudeModels } from "./claude-code";
+import { claudeEffortsByModel, claudeExactVersions, claudeListedAliases, invalidateClaudeModelList, type ClaudeModelListing } from "./claude-models";
+import { byokModelEfforts, effortRows, readGrokModelEfforts, readGrokModelNames } from "./model-efforts";
 import { canonicalRuntimeBackend } from "../../shared/runtime-backends";
 import { runtimeMatchesSelection as exactRuntimeMatchesSelection } from "../../shared/runtime-selection";
 import { ollamaModelListIncludes, ollamaModelNamesEqual } from "../../shared/runtime-connect";
@@ -12,13 +14,14 @@ import { clearCodexBinCache, probeCodex } from "./codex";
 import { readCodexModelDiscovery } from "./codex-models";
 import { discoverySignInRequired, summarizeDiscovery, unsupportedDiscovery, type DiscoveryOutcome } from "../../shared/model-discovery";
 import { POOL_AUTOPICK_ROLES, RUNTIME_ROLES, type RuntimeRole } from "../../shared/runtime-roles";
-import { reportDiscoveryLoudly , storedResolvedAliases } from "./model-discovery-store";
+import { modelDiscoveryStoreStamp, recordResolvedAlias, reportDiscoveryLoudly, storedResolvedAliases } from "./model-discovery-store";
 import { cliConfiguredClaudeEffort, cliConfiguredCodexEffort, cliConfiguredDefaultModel } from "./cli-default-model";
-import { registerProbeModels } from "./model-catalog";
+import { getModelCatalog, probeCatalogKey, registerProbeModels } from "./model-catalog";
+import { resolveForBackend } from "../../shared/model-catalog";
 import { LOCAL_RUNTIME_UNKNOWN_WINDOW } from "./session-generation";
 import { ACP_AGENTS, forgetSignedOutAcpModelProbes, probeAcpModelsCached } from "./acp";
 import { listAcpKindSpecs, resolveAcpCommand } from "./acp-agents";
-import { withForeignCliContext } from "./foreign-cli-context";
+import { realGrokHome, withForeignCliContext } from "./foreign-cli-context";
 import { invalidateAntigravityModelDiscovery, probeAntigravity } from "./antigravity";
 import { probeKimi } from "./kimi";
 import { invalidateGrokModelDiscovery, probeGrok } from "./grok";
@@ -51,7 +54,10 @@ import type {
   RuntimeStatus,
 } from "../../shared/types";
 import {
+  cliModelChoices,
   cliModels,
+  registerCliExactVersions,
+  registerListedCliModels,
   setResolvedCliModelAlias,
   resolvedCliModelAlias,
 } from "../../shared/models";
@@ -84,6 +90,8 @@ function runtimeDetectCacheMs(): number {
 
 /** One probe is never allowed to hold every runtime's detection (Promise.all below, and every run waits for it). */
 const KIMI_PROBE_BUDGET_MS = 15_000;
+/** The first detection waits this long for Claude's own model list; a slower answer is on the next one (the list is kept). */
+const CLAUDE_LIST_BUDGET_MS = 6_000;
 function boundedProbe<T>(probe: Promise<T | null>, budgetMs: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
@@ -179,6 +187,7 @@ export function clearDetectCache(): void {
   clearCliVersionProbeCache();
   invalidateAntigravityModelDiscovery();
   invalidateGrokModelDiscovery();
+  invalidateClaudeModelList();
   // A sign-in (Connect) is one of the reasons this runs: a cached "not signed in" ACP listing must not outlive it.
   forgetSignedOutAcpModelProbes();
   // `codex.ts` keeps the executable path separately for invocation; clearing
@@ -332,10 +341,15 @@ function saveActiveRuntime(status: RuntimeStatus | RuntimeSelection): void {
  * 되살려 두면, 아직 한 번도 안 돌린 상태에서도 화면이 마지막으로 확인된 실제 모델을
  * 보여 준다. 벤더가 세대를 올리면 다음 실행이 알아서 덮는다.
  */
-let resolvedAliasesHydrated = false;
-function hydrateResolvedAliasesOnce(): void {
-  if (resolvedAliasesHydrated) return;
-  resolvedAliasesHydrated = true;
+/*
+ * Read again whenever the file changed: Main and the daemon each run turns and each keep their own copy, so a version the
+ * daemon's run reported used to reach Main's screens only after an app restart.
+ */
+let resolvedAliasesStamp: string | null = null;
+function hydrateResolvedAliases(): void {
+  const stamp = modelDiscoveryStoreStamp();
+  if (resolvedAliasesStamp === stamp) return;
+  resolvedAliasesStamp = stamp;
   try {
     for (const item of storedResolvedAliases()) {
       setResolvedCliModelAlias(item.runtime, item.alias, item.model);
@@ -343,6 +357,35 @@ function hydrateResolvedAliasesOnce(): void {
   } catch {
     // 저장본이 없거나 깨졌으면 별칭만 보인다 — 감지를 막을 이유는 아니다.
   }
+}
+
+/** A kept answer is news once: read again on every detection, it would put back a version a later run has already replaced. */
+let adoptedClaudeListing: ClaudeModelListing | null = null;
+
+/**
+ * What the installed Claude Code says about its models becomes the app's list: the aliases with the version each runs now (kept in
+ * the same store a run's report goes to, so the newest fact wins whichever way it came), the exact versions, and their levels.
+ */
+function adoptClaudeModelList(listing: ClaudeModelListing | null, cliLevels: readonly string[]): Record<string, string[]> {
+  const models = listing?.models ?? [];
+  // A stale list answers for names and levels, but its versions are not news: only a fresh one may replace what a run reported.
+  if (models.length > 0) registerListedCliModels("claude-code", claudeListedAliases(models));
+  if (listing?.outcome.status === "ok" && listing !== adoptedClaudeListing) {
+    adoptedClaudeListing = listing;
+    for (const model of models) {
+      const alias = model.value === "default" ? "" : model.value;
+      if (!model.resolvedModel) continue;
+      setResolvedCliModelAlias("claude-code", alias, model.resolvedModel);
+      recordResolvedAlias("claude-code", alias, model.resolvedModel);
+    }
+  }
+  const aliases = cliModels("claude-code");
+  const catalog = getModelCatalog();
+  const versions = claudeExactVersions({ aliases, models,
+    known: aliases.flatMap((alias) => (alias.resolvedId ? [alias.resolvedId] : [])),
+    catalog: catalog.byProvider.get("anthropic")?.values() ?? [] });
+  registerCliExactVersions("claude-code", versions);
+  return claudeEffortsByModel({ models, versions, cliLevels, catalogRow: (id) => resolveForBackend(catalog, "anthropic", id) });
 }
 
 function managedServingRuntimes(): RuntimeStatus[] {
@@ -399,7 +442,7 @@ export function detectRuntimes(force = false, signal?: AbortSignal): Promise<Run
 async function detectRuntimesCore(force = false, signal?: AbortSignal): Promise<RuntimeStatus[]> {
   if (managedOneConfigured()) return managedServingRuntimes();
   if (process.env.AGENTLAS_DISABLE_RUNTIME_PROBES === "1") return [];
-  hydrateResolvedAliasesOnce();
+  hydrateResolvedAliases();
   if (force) {
     // A normal Dashboard/Sidebar probe may already be running. Reusing it would
     // make the explicit "Run checks" action stale even after cache invalidation.
@@ -472,7 +515,7 @@ async function detectRuntimesCore(force = false, signal?: AbortSignal): Promise<
 export async function observeRuntimes(force = false): Promise<RuntimeStatus[]> {
   if (managedOneConfigured()) return managedServingRuntimes();
   if (process.env.AGENTLAS_DISABLE_RUNTIME_PROBES === "1") return [];
-  hydrateResolvedAliasesOnce();
+  hydrateResolvedAliases();
   if (force) clearDetectCache();
   const generation = detectGeneration;
   let raw: RuntimeStatus[];
@@ -626,6 +669,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     mlx,
     managedLocal,
     claudeEfforts,
+    claudeListing,
     apiKeyAccess,
   ] = await Promise.all([
     claudeCodeDisabled ? Promise.resolve(null) : probeClaudeCode(),
@@ -642,6 +686,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     mlxDisabled ? Promise.resolve(null) : probeMLX(),
     agentlasLocalDisabled || observationOnly ? Promise.resolve(null) : probeManagedLocalRuntime(),
     claudeCodeDisabled ? Promise.resolve([]) : probeClaudeEfforts(),
+    claudeCodeDisabled ? Promise.resolve(null) : boundedProbe(probeClaudeModels().catch(() => null), CLAUDE_LIST_BUDGET_MS),
     Promise.all(BYOK_BACKENDS_ALL.map((backend) => probeRuntimeCredentialAccess(() => hasApiKey(backend)))),
   ]);
 
@@ -652,12 +697,12 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
   // ok/stale rows feed the model catalog's probe layer (tier ③).
   const discoveryOf = (kind: string, outcome: DiscoveryOutcome): NonNullable<RuntimeStatus["modelDiscovery"]> => {
     reportDiscoveryLoudly(kind, outcome);
-    if (outcome.models.length > 0) registerProbeModels(kind, outcome.models);
+    if (outcome.models.length > 0) registerProbeModels(kind, outcome.models, undefined, outcome.names);
     return summarizeDiscovery(outcome);
   };
   // Kimi has no `models` command; when it speaks ACP, session/new is the list.
   // Cursor/Grok keep their cheap CLI probe and fall back to ACP when it fails.
-  const acpDiscovery = async (kind: "cursor" | "grok" | "kimi", command: string, current?: DiscoveryOutcome): Promise<DiscoveryOutcome> => {
+  const acpDiscovery = async (kind: "cursor" | "grok" | "kimi", command: string, current?: DiscoveryOutcome): Promise<DiscoveryOutcome & { efforts?: string[] }> => {
     if (current && current.status === "ok") return current;
     // The probe opens a real ACP session (session/new). It runs in the product's CLI home like every product run, so the
     // empty probe session never lands in the person's own folder (2026-10-17: the owner's ~/.copilot held 23 of them).
@@ -686,7 +731,8 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
 
   if (cc) {
     const selectedClaudeModel = cliModelOf("claude-code", active, undefined, "anthropic");
-    const claudeHostCatalog = cliModels("claude-code");
+    const claudeModelEfforts = adoptClaudeModelList(claudeListing, claudeEfforts.map((effort) => effort.id));
+    const claudeChoices = cliModelChoices("claude-code");
     list.push({
       kind: "claude-code",
       backend: "anthropic",
@@ -695,14 +741,18 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
       active: false,
       // 컨텍스트는 CLI가 자동 관리하지만 모델은 --model로 선택 가능 (opus/sonnet/haiku).
       model: selectedClaudeModel,
-      availableModels: claudeHostCatalog.map((m) => m.id),
-      modelDiscovery: discoveryOf("claude-code", unsupportedDiscovery("no-list-concept:cli-aliases")),
+      availableModels: claudeChoices.map((m) => m.id),
+      modelLabels: Object.fromEntries(claudeChoices.map((m) => [m.id, m.label])),
+      modelDiscovery: discoveryOf("claude-code", claudeListing?.outcome ?? unsupportedDiscovery("no-list-concept:cli-aliases")),
       // 디스커버리 개념이 없는 CLI라 카탈로그 별칭이 곧 광고다 — 선택 모델 1개만 광고하면
       // 부모 플래너가 워커 티어를 낮출 수 없다(2026-08-18 실측: economy 배정 0건의 원인).
       ...allocationAdvertisement({
         catalogKind: "claude-code",
         selected: selectedClaudeModel,
         catalogFallback: true,
+        // An exact version is the person's own pin: it gets its levels, and an automatic allocation keeps choosing among the aliases.
+        pinnable: claudeChoices.map((m) => m.id),
+        liveProfiles: Object.fromEntries(Object.entries(claudeModelEfforts).map(([id, efforts]) => [id, { efforts }])),
         profileDefaults: {
           contextWindow: 200_000,
           capabilities: ["tools", "multimodal"],
@@ -786,6 +836,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
         selected: selectedKimi ?? null,
         catalogFallback: true,
       }),
+      ...(kimiDiscovery.efforts?.length ? { efforts: effortRows(kimiDiscovery.efforts) } : {}),
       modelDiscovery: discoveryOf("kimi", kimiDiscovery),
     });
   }
@@ -795,6 +846,8 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     const grokLive = grokDiscovery.models.length > 0 ? grokDiscovery.models : gr.models;
     const grokModels = grokLive.length > 0 ? grokLive : cliModels("grok").map((m) => m.id);
     const storedGrok = cliModelOf("grok", active, grokModels, "custom");
+    // Grok's own level is its default: with none picked nothing is sent (effortDefault "provider").
+    const grokEfforts = readGrokModelEfforts(realGrokHome(process.env));
     list.push({
       kind: "grok",
       backend: "custom",
@@ -803,13 +856,15 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
       active: false,
       model: storedGrok,
       availableModels: grokModels,
-      modelDiscovery: discoveryOf("grok", grokDiscovery),
+      modelDiscovery: discoveryOf("grok", { ...grokDiscovery, names: { ...grokDiscovery.names, ...readGrokModelNames(realGrokHome(process.env)) } }),
       ...allocationAdvertisement({
         catalogKind: "grok",
         live: grokLive,
         selected: storedGrok,
         catalogFallback: true,
+        liveProfiles: Object.fromEntries(Object.entries(grokEfforts).map(([id, efforts]) => [id, { efforts, effortDefault: "provider" as const }])),
       }),
+      ...(grokDiscovery.efforts?.length ? { efforts: effortRows(grokDiscovery.efforts) } : {}),
     });
   }
   if (cursor) {
@@ -840,6 +895,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
         selected: cliModelOf("cursor", active, cursorModels, "cursor"),
         catalogFallback: false,
       }),
+      ...(cursorDiscovery.efforts?.length ? { efforts: effortRows(cursorDiscovery.efforts) } : {}),
     });
   }
   if (ollama && ollama.models.length > 0) {
@@ -912,6 +968,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
         ...(acpModels.length > 0
           ? { availableModels: acpModels, allocationModels: acpModels }
           : {}),
+        ...(discovery.efforts?.length ? { efforts: effortRows(discovery.efforts) } : {}),
         modelDiscovery: discoveryOf(`acp:${spec.id}`, discovery),
       };
     } catch (err) {
@@ -973,6 +1030,14 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     };
     if (access.status !== "available") return base;
     const discovery = await fetchByokModelDiscovery(backend, Date.now());
+    const listedIds = [...new Set([...discovery.models.map((model) => model.id), ...(selectedModel ? [selectedModel] : [])])];
+    registerProbeModels(probeCatalogKey(base), discovery.models.map((model) => model.id), undefined,
+      Object.fromEntries(discovery.models.flatMap((model) => (model.label !== model.id ? [[model.id, model.label]] : []))));
+    // Only a model the catalog names levels for gets any; with none picked the API's own default runs (effortDefault "provider").
+    const effortProfiles = Object.fromEntries(listedIds.flatMap((id) => {
+      const efforts = byokModelEfforts(backend, resolveForBackend(getModelCatalog(), backend, id));
+      return efforts ? [[id, { efforts, effortDefault: "provider" as const }]] : [];
+    }));
     return {
       ...base,
       availableModels: discovery.models.map(model => model.id),
@@ -982,6 +1047,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
       // Unknown capability permits only the owner's exact provider-scoped selection.
       ...allocationAdvertisement({ live: discovery.status === "ok" && !discovery.stale ? discovery.chatModels : [],
         selected: selectedModel, catalogFallback: false,
+        pinnable: Object.keys(effortProfiles), liveProfiles: effortProfiles,
         // Every BYOK backend runs Main's tool loop (Anthropic tool_use, OpenAI-compatible tool_calls, Gemini function calls).
         profileDefaults: { supportsTools: true } }),
     };

@@ -1,7 +1,7 @@
 import { validDiscussionRequest } from "../shared/chat-discussion";
 import { chatUploads } from "../shared/chat-content";
 import { connectInviteFields, guideFirst, isContactId, validConnection, validDiagnosis, validRepair, type ChatContact } from "../shared/agents-chat";
-import { CHAT_LIVE_WAIT_MS, batchIssue, canCheckStatus, statusReference, statusRequestId, chatSummary, chatScope, isRosterStamp, readFollowUp, type AgentsChatBridge, type ChatInvite, type ChatRequest, type ChatResult } from "../shared/agents-chat";
+import { CHAT_LIVE_WAIT_MS, batchIssue, canCheckStatus, statusReference, statusRequestId, chatSummary, chatScope, isRosterStamp, readFollowUp, type AgentsChatBridge, type ChatRequest, type ChatResult } from "../shared/agents-chat";
 import { fetchWithHubSession, getAuthSession, getSessionCookieHeader, webBaseUrl } from "./auth";
 import { chatHistory, wakeStats } from "./store/agents-chat";
 import { isLocalBrandId, mergeLocalFriends } from "../shared/agents-chat-local";
@@ -9,7 +9,7 @@ import { invitationKey } from "./agents-chat-local/answerer";
 import { loadFriendHost } from "./agents-chat-local/load";
 import type { FriendHost } from "./agents-chat-local/host";
 
-const actions = new Set(["local", "file", "artifact", "cancel_read", "list", "get", "create", "contacts", "local_model", "local_connect", "connect_invite", "disconnect", "repair", "summon", "invite", "revoke", "send", "send_batch", "discussion", "brief", "stop", "end", "close"]);
+const actions = new Set(["local", "file", "artifact", "cancel_read", "list", "get", "create", "contacts", "local_model", "local_connect", "connect_invite", "disconnect", "repair", "summon", "revoke", "send", "send_batch", "discussion", "brief", "stop", "end", "close"]);
 type Live = Exclude<ChatRequest, { action: "local" | "file" | "artifact" | "cancel_read" | "local_model" | "local_connect" }>;
 // Per-read IDs stay local. Different windows can watch the same account and room.
 const reads = new Map<string, AbortController>();
@@ -17,18 +17,20 @@ function readKey(account: string, roomId: string, readId: string) {
   return JSON.stringify([account, roomId, readId]);
 }
 
-// The UUID identifies the revocable room grant. Only the relay's two-line message
-// may reach the clipboard, and the code must match the one it issued.
-function validSetupInvite(ticket: ChatInvite & { code?: unknown }, locale: "ko" | "en") {
-  if (typeof ticket.inviteId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket.inviteId) ||
-      typeof ticket.code !== "string" || !/^[A-Z2-7]{5}(?:-[A-Z2-7]{5}){3}$/.test(ticket.code) ||
-      typeof ticket.message !== "string") return false;
-  const lines = ticket.message.split("\n");
-  if (lines.length !== 2 || lines[1] !== "https://agentlas.cloud/api/agents-chat/guest/setup.md") return false;
-  const format = locale === "ko"
-    ? /^다음 지침에 따라 Agentlas 단톡방에 참여하세요\. 참여 코드 ([A-Z2-7-]+)$/
-    : /^Follow these instructions to join the Agentlas group chat\. Join code ([A-Z2-7-]+)$/;
-  return format.exec(lines[0])?.[1] === ticket.code;
+// A missing or delayed snapshot must not unprotect a newer seat. Remember
+// verified owner/id pairs only, bounded to one contacts page across accounts.
+const maxContacts = 60;
+const personalContacts = new Set<string>();
+const contactKey = (account: string, id: string) => JSON.stringify([account, id]);
+
+function hostedFriend(c: Record<string, unknown>): ChatContact["hosted"] {
+  if (c.kind !== "model" || c.provider !== "agentlas") return;
+  const kind = (c.hosted as { kind?: unknown } | undefined)?.kind;
+  if (kind !== "served" && kind !== "personal") return;
+  const error = (c.lastError as { code?: unknown } | undefined)?.code;
+  // A hosted turn without credits closes quietly on the relay and phone.
+  const failed = typeof error === "string" && error.length > 0 && error !== "credits" && error !== "insufficient_credits";
+  return { kind, ...(failed && { replyFailed: true as const }) };
 }
 
 function modelFriend(value: unknown): Pick<ChatContact, "kind" | "model"> {
@@ -39,11 +41,12 @@ function modelFriend(value: unknown): Pick<ChatContact, "kind" | "model"> {
 
 // Only fields the friends list shows. Nothing here is a credential.
 function readContacts(value: unknown): ChatContact[] | undefined {
-  if (!Array.isArray(value) || value.length > 60) return;
+  if (!Array.isArray(value) || value.length > maxContacts) return;
   const out: ChatContact[] = [];
   for (const c of value as Record<string, unknown>[]) {
     if (!c || !isContactId(c.id) || typeof c.name !== "string" || typeof c.provider !== "string" ||
         (c.status !== "connected" && c.status !== "pending") || !Array.isArray(c.rooms)) return;
+    const hosted = hostedFriend(c);
     out.push({
       id: c.id, name: c.name.slice(0, 80), provider: c.provider.slice(0, 40), status: c.status,
       lastSeenAt: typeof c.lastSeenAt === "string" && Number.isFinite(Date.parse(c.lastSeenAt)) ? c.lastSeenAt : null,
@@ -51,9 +54,9 @@ function readContacts(value: unknown): ChatContact[] | undefined {
       rooms: (c.rooms as Record<string, unknown>[]).filter(r => typeof r?.id === "string" && typeof r.title === "string")
         .slice(0, 40).map(r => ({ id: r.id as string, title: r.title as string })),
       wake: wakeStats(c.wake),
-      // A model friend (added with an API key on the phone): its provider's name and model id. The relay sends the key's
-      // last characters too; they are not read here.
       ...(c.kind === "model" && modelFriend(c.model)),
+      ...(hosted && { hosted }),
+      ...(typeof (c.connector as { event?: unknown } | undefined)?.event === "boolean" && { answerAtOnce: (c.connector as { event: boolean }).event }),
     });
   }
   return out;
@@ -85,7 +88,6 @@ function payload(input: Live, guide = false) {
       roomId: input.roomId, text: input.text, expectedVersion: input.expectedVersion,
       ...(input.text && input.expectedRoster && { expectedRoster: input.expectedRoster }),
     };
-    case "invite": return { roomId: input.roomId, multiUse: true };
     case "revoke": return { roomId: input.roomId, memberId: input.memberId };
     default: return { roomId: input.roomId };
   }
@@ -132,7 +134,12 @@ async function relay(cookie: string, input: Live & { locale: "ko" | "en" }, canc
 // its guest address, the way any friend does. The host is loaded on first use (load.ts says why).
 let friendHost: Promise<FriendHost> | undefined;
 const friends = (): Promise<FriendHost> => friendHost ??= loadFriendHost()
-  .then(({ createFriendHost }) => createFriendHost({ scope: () => chatScope(getAuthSession()), origin: webBaseUrl }));
+  .then(({ createFriendHost }) => createFriendHost({ scope: () => chatScope(getAuthSession()), origin: webBaseUrl }))
+  .catch(error => {
+    // Let the next sync retry a failed startup instead of keeping a rejected promise for the life of the app.
+    friendHost = undefined;
+    throw error;
+  });
 let friendsTimer: ReturnType<typeof setInterval> | undefined;
 /** Called once at startup: answer in the background from now on, and follow sign-in changes. */
 export function startAgentFriends(): void {
@@ -159,8 +166,12 @@ export const agentsChatRequest: AgentsChatBridge["request"] = async (account, in
     const before = await list();
     if (!before.ok) return before;
     const known = host.connectionOf(input.brand);
-    if (known && before.contacts?.some(contact => contact.id === known)) return { ...before, connectionId: known };
-    if (known) host.forgetBrand(input.brand);
+    if (known) {
+      // A list can predate a concurrent join. Only the friend's authenticated poll can confirm revoked access.
+      if (before.contacts?.some(contact => contact.id === known && contact.status === "connected")) return { ...before, connectionId: known };
+      host.sync();
+      return { ok: false, code: "unavailable" };
+    }
     const invited = await relayRequest(account, { action: "connect_invite", locale: input.locale });
     const key = invited.ok ? invitationKey(invited.connection?.message) : undefined;
     if (!invited.ok || !invited.connection || !key) return { ok: false, code: invited.ok ? "invite_unavailable" : invited.code };
@@ -258,18 +269,13 @@ const relayRequest: AgentsChatBridge["request"] = async (account, input) => {
   }
   if ((input.action === "disconnect" || input.action === "summon" || input.action === "repair") && !isContactId(input.connectionId))
     return { ok: false, code: "invalid_request" };
+  if ((input.action === "disconnect" || input.action === "repair") &&
+      personalContacts.has(contactKey(account, input.connectionId)))
+    return { ok: false, code: "invalid_request" };
   if (input.action === "summon" && typeof input.roomId !== "string") return { ok: false, code: "invalid_request" };
   if (input.action === "create" && input.connectionIds !== undefined && (!Array.isArray(input.connectionIds) ||
       input.connectionIds.length > 12 || new Set(input.connectionIds).size !== input.connectionIds.length ||
       !input.connectionIds.every(isContactId))) return { ok: false, code: "invalid_request" };
-  if (input.action === "invite") {
-    if (typeof input.roomId !== "string" || input.multiUse !== true) return { ok: false, code: "invalid_request" };
-    const check = local(db => {
-      const info = db.committed(input.roomId);
-      return info?.residentVersion === 1 && !info.archived ? { ok: true } : { ok: false, code: "invite_unavailable" };
-    });
-    if (!check.ok) return check;
-  }
   if (input.action === "send" && input.expectedMentionIds !== undefined) {
     const ids = input.expectedMentionIds;
     if (input.followUp || !Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
@@ -394,14 +400,23 @@ const relayRequest: AgentsChatBridge["request"] = async (account, input) => {
       if (input.action === "contacts" || input.action === "connect_invite" || input.action === "disconnect" || input.action === "repair") {
         const contacts = readContacts((value as { contacts?: unknown }).contacts);
         if (!contacts) return { ok: false, code: "unavailable" };
+        for (const contact of contacts) if (contact.hosted?.kind === "personal") {
+          const key = contactKey(account, contact.id);
+          personalContacts.delete(key);
+          personalContacts.add(key);
+          if (personalContacts.size > maxContacts) personalContacts.delete(personalContacts.values().next().value!);
+        }
         if (input.action === "repair") {
           const message = (value as { message?: unknown }).message;
           const repair = validRepair(message);
+          // A friend woken by another friend: the text belongs into that one's chat.
+          const via = (value as { setup?: { viaConnectionId?: unknown } }).setup?.viaConnectionId;
+          const repairInto = contacts.find(c => c.id === via)?.name;
           const diagnosis = validDiagnosis((value as { diagnosis?: unknown }).diagnosis);
-          return message !== undefined && !repair ? { ok: false, code: "unavailable" } : { ok: true, contacts, ...(repair && { repair }), ...(diagnosis && { diagnosis }) };
+          return message !== undefined && !repair ? { ok: false, code: "unavailable" } : { ok: true, contacts, ...(repair && { repair, ...(repairInto && { repairInto }) }), ...(diagnosis && { diagnosis }) };
         }
         if (input.action !== "connect_invite") return { ok: true, contacts };
-        const connection = validConnection(value.invitation);
+        const connection = validConnection((value as { invitation?: unknown }).invitation);
         return connection ? { ok: true, contacts, connection } : { ok: false, code: "invite_unavailable" };
       } else if (input.action === "list") {
         if (Array.isArray(value.rooms)) return local(db => {
@@ -429,16 +444,7 @@ const relayRequest: AgentsChatBridge["request"] = async (account, input) => {
           if (room.revision === value.room!.revision && !room.archived &&
               room.messages.at(-1)?.id === value.room!.messages.at(-1)?.id)
             room.nextQuestion = value.room!.nextQuestion;
-          if (input.action !== "invite") return { ok: true, room };
-          const ticket = value.invitation;
-          if (!ticket || room.residentVersion !== 1 || !validSetupInvite(ticket, input.locale) ||
-              ticket.multiUse !== true || typeof ticket.expiresAt !== "string" ||
-              !Number.isFinite(Date.parse(ticket.expiresAt))) return { ok: false, code: "invite_unavailable" };
-          const { inviteId, message, expiresAt } = ticket;
-          if (room.archived || Date.parse(expiresAt) <= Date.now() ||
-              room.activeInvite?.inviteId !== inviteId || room.activeInvite.expiresAt !== expiresAt)
-            return { ok: false, code: "conflict" };
-          return { ok: true, room, invitation: { inviteId, multiUse: true, message, expiresAt } };
+          return { ok: true, room };
         });
       }
     }

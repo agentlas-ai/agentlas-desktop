@@ -23,6 +23,7 @@ import path from "node:path";
 import { setResourceWork } from "../diagnostics/resource-sampler";
 import { observeLocalProcessIdentity } from "../local-model-hub/platform";
 import { commandLineShellSpawn, killCliTree } from "../runtime/exec";
+import { everyModeRefusalText } from "../runtime/every-mode-gate";
 import { survivingHiddenSpawn } from "../runtime/windows-hidden-detach";
 
 export type BackgroundTaskStatus = "running" | "completed" | "failed" | "stopped" | "lost";
@@ -238,6 +239,8 @@ export class BackgroundTaskRegistry {
     if (command.length > MAX_COMMAND) throw new Error("background_task_command_too_long");
     const cwd = path.resolve(input.cwd && input.cwd.trim() ? input.cwd : process.env.HOME || this.root);
     if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error("background_task_cwd_missing");
+    const refusal = everyModeRefusalText({ command });
+    if (refusal) throw new Error(refusal);
     let id = newTaskId();
     while (fs.existsSync(path.join(this.root, id))) id = newTaskId();
     const dir = this.dir(id);

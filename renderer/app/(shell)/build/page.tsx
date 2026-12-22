@@ -70,6 +70,8 @@ import type { CloudAgentPublishProgressEvent, CloudAgentPublishStage } from "@sh
 import { selectionForRuntime } from "@shared/runtime-selection";
 import { providerQuotaExhausted } from "@shared/runtime-quota";
 import { Select } from "@/components/Select";
+import { effortsForModel } from "@/lib/effort-label";
+import { cliModelTagLabel } from "@shared/models";
 import { fileManagerName, shortcutLabel, useUiPlatform } from "@/lib/platform-copy";
 
 type StageState = "pending" | "active" | "done" | "error";
@@ -610,10 +612,11 @@ export default function BuildPage() {
       const models = await api.runtime.listModels({
         kind: r.kind, backend: r.backend, availableModels: r.availableModels,
       }).catch(() => []);
-      return [`${r.kind}:${r.source}`, models.map((m) => ({ id: m.id, label: m.label }))] as const;
+      // Two rows can carry one name (an alias and the version it runs now): the tag says which one stays on that version.
+      return [`${r.kind}:${r.source}`, models.map((m) => ({ id: m.id, label: m.tag === "pinned" ? `${m.label} (${cliModelTagLabel(m.tag, ko ? "ko" : "en")})` : m.label }))] as const;
     })).then((pairs) => { if (!cancelled) setModelsByRuntime(Object.fromEntries(pairs)); });
     return () => { cancelled = true; };
-  }, [runtimes]);
+  }, [runtimes, ko]);
 
   const onSelectRuntime = (key: string) => {
     if (!canEditBuildDraft()) return;
@@ -790,12 +793,14 @@ export default function BuildPage() {
   const waiting = phase === "interview" || phase === "mcp-review" || phase === "runtime-approval";
   const folderLabel = workspace ? workspace.split(/[\\/]/).slice(-2).join("/") : "";
   const kindMeta = MODES.find((m) => m.id === mode) ?? null;
+  const buildEfforts = runtime ? effortsForModel(runtimes.find((item) => runtimeKey(item) === runtimeKey(runtime)), runtime.model, ko ? "ko" : "en") : [];
   const runtimeSummary = (() => {
     if (!runtime) return ko ? "자동 선택" : "Auto";
     const known = runtimes.find((item) => runtimeKey(item) === runtimeKey(runtime));
     const base = known ? engineLabel(known, ko) : String(runtime.kind);
     const model = runtime.model ? (modelsByRuntime[runtimeKey(runtime)]?.find((m) => m.id === runtime.model)?.label ?? runtime.model) : "";
-    return model ? `${base} · ${model}` : base;
+    const effort = buildEfforts.find((level) => level.id === runtime.effort)?.label;
+    return [base, model, effort].filter(Boolean).join(" · ");
   })();
   const startNow = () => {
     const active = runtimes.find((item) => item.active) ?? runtimes[0];
@@ -1253,7 +1258,7 @@ export default function BuildPage() {
                     <Select
                       id="build-model-select"
                       className="build-model-select titlebar-nodrag"
-                      value={runtimeKey(runtime)}
+                      value={runtime?.model && modelsByRuntime[runtimeKey(runtime)]?.some((m) => m.id === runtime.model) ? `${runtimeKey(runtime)}::${runtime.model}` : runtimeKey(runtime)}
                       onChange={(e) => onSelectRuntime(e.target.value)}
                       disabled={editingLocked}
                     >
@@ -1283,6 +1288,18 @@ export default function BuildPage() {
                         });
                       })}
                     </Select>
+                    {buildEfforts.length > 0 && runtime && (
+                      <Select
+                        className="build-model-select titlebar-nodrag"
+                        aria-label={ko ? "빌드 모델의 추론 강도" : "Reasoning effort of the build model"}
+                        value={buildEfforts.some((level) => level.id === runtime.effort) ? runtime.effort! : ""}
+                        onChange={(e) => { if (canEditBuildDraft()) setBuildRuntime({ ...runtime, effort: e.target.value || undefined }); }}
+                        disabled={editingLocked}
+                      >
+                        <option value="">{ko ? "추론 강도 · 기본" : "Reasoning effort · default"}</option>
+                        {buildEfforts.map((level) => <option key={level.id} value={level.id}>{ko ? `추론 강도 · ${level.label}` : `Reasoning effort · ${level.label}`}</option>)}
+                      </Select>
+                    )}
                   </section>
                   <section className={styles.panel}>
                     <h2 className={styles.panelTitle}>{ko ? "저장 폴더" : "Output folder"}</h2>

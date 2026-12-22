@@ -24,9 +24,13 @@
  * A tool with no mark and no telling name is not asked (three kinds of card only, no new blocker). A shell command line is read by
  * the program it runs (shellCommandDeletes, below: the delete card only;); a network call a CLI makes with its own tools is not
  * classified here: see docs/Agentlas2.0/evidence/d8/fact-table.md.
- * One thing is refused, not asked, in every mode (full access included): registering a job in an OS scheduler from a run (shellCommandRegistersScheduler,
- * below). Agentlas owns scheduling (runtime-builtin-egress-policy.ts, category "schedule"): an app automation is listed, paused and deleted in the
- * app, an OS job is none of that, and a card would let "allow" create exactly that invisible job.
+ * Three things are refused, not asked, in every mode (full access included; refusedInEveryMode, at the end of this file):
+ *   - registering a job in an OS scheduler from a run (shellCommandRegistersScheduler). Agentlas owns scheduling (runtime-builtin-egress-policy.ts, category
+ *     "schedule"): an app automation is listed, paused and deleted in the app, an OS job is none of that, and a card would let "allow" create exactly that
+ *     invisible job;
+ *   - ending an agent app the person is using, or one of its processes (shellCommandTouchesOwnerApp): it cuts every session that runs in it, and a run nobody
+ *     attends would get no answer to a card;
+ *   - starting such an app with the run's environment (same function): it would read the run's settings folders instead of the person's.
  */
 export type ApprovalActionClass = "money" | "delete" | "send" | "other";
 
@@ -40,6 +44,9 @@ export interface ApprovalToolAnnotations {
    */
   costsMoneyHint?: boolean;
 }
+
+/** Claude Code's tools that run a shell command, each with it in `command`: the gate hooks and their matchers go by this one list. */
+export const CLAUDE_SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "Monitor"]);
 
 /** The hints a tool states as booleans in a server's tool list, or null when it states none. A missing hint is not a statement. */
 export function approvalToolAnnotations(raw: unknown): ApprovalToolAnnotations | null {
@@ -553,22 +560,24 @@ export const NOT_OWNER_ANSWER_SOURCES: readonly string[] = ["one-delegation"];
 /* ── What the model is told when a card ends without a "yes" (item 5) ─────────────────────────────────────────────── */
 
 /** Why a call the rule asks about did not run. */
-export type ApprovalRefusalCause = "owner_denied" | "no_answer" | "nobody_to_ask" | "app_owns_schedules";
-/** `os_scheduler` is not a card: it is refused outright in every mode, so no one is asked (shellCommandRegistersScheduler, below). */
-export interface ApprovalRefusal { action: Exclude<ApprovalActionClass, "other"> | "os_scheduler"; cause: ApprovalRefusalCause }
+export type ApprovalRefusalCause = "owner_denied" | "no_answer" | "nobody_to_ask" | "app_owns_schedules" | "owner_is_using_app" | "run_environment";
+/** `os_scheduler`, `quit_owner_app` and `launch_owner_app` are not cards: they are refused outright in every mode, so no one is asked (refusedInEveryMode, below). */
+export interface ApprovalRefusal { action: Exclude<ApprovalActionClass, "other"> | "os_scheduler" | "quit_owner_app" | "launch_owner_app"; cause: ApprovalRefusalCause }
 
 /**
  * Registered prompt module (docs/PROMPT-COMPOSITION-POLICY.md; ledger formula desktop.approval-rule.refusal-result, channel tool-result).
  * One fixed `key: value` line per fact, closed vocabularies only: nothing of the call, the owner or the machine is in it.
  */
 export const APPROVAL_REFUSAL_RESULT_MODULE: { readonly id: string; readonly revision: number; readonly stability: "fixed-policy"; readonly changeTriggers: readonly "release"[]; readonly order: number } = {
-  id: "approval.refusal.result", revision: 2, stability: "fixed-policy", changeTriggers: ["release"], order: 0,
+  id: "approval.refusal.result", revision: 3, stability: "fixed-policy", changeTriggers: ["release"], order: 0,
 };
 const REFUSAL_NEXT: Readonly<Record<ApprovalRefusalCause, string>> = {
   owner_denied: "the owner said no to this call; do not repeat it; continue without it or ask the owner in your reply what they want instead",
   no_answer: "nobody answered the approval card before it closed (not a refusal); say in your reply what is waiting for approval, or continue another way; do not repeat this exact call now",
   nobody_to_ask: "this run has nobody to approve it (unattended); leave the payment undone and report it so the owner can do it in a conversation",
   app_owns_schedules: "OS schedulers (launchd, cron, at, systemd timers, Windows tasks) are not set up from a run; make the schedule as an app automation (read_automation_protocol, then the ## Automation block) so the owner can see and pause it, or give the owner the exact command to run themselves",
+  owner_is_using_app: "this would stop an app the owner is using (Claude, ChatGPT / Codex, Antigravity, Cursor or Agentlas) or a process of it, and cut the sessions running in it; leave the app open; stop only what this run started, by its pid; if the task needs the app closed, give the owner the exact command to run themselves",
+  run_environment: "this would start an agent app of the owner with this run's settings folders and keys instead of the owner's own; start it with an empty environment and no added variable: /usr/bin/env -i /usr/bin/open -a \"<App>\"",
 };
 /** The line appended to a refused tool result. The same text on every surface that can return text to the model. */
 export function approvalRefusalResultText(refusal: ApprovalRefusal): string {
@@ -715,6 +724,8 @@ function writerTargets(program: string, rest: string[]): string[] {
 }
 
 interface SchedulerWalkState { cdKind: OsSchedulerKind | null }
+/** Words of the shell's own that stand before a command (`for p in a; do launchctl load $p; done`). */
+const SHELL_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!"]);
 
 function schedulerOfSimpleCommand(words: string[], depth: number, state: SchedulerWalkState): OsSchedulerKind | null {
   // Redirection targets anywhere in the command (`cat > ~/Library/LaunchAgents/x.plist`, `echo x >> /etc/crontab`).
@@ -733,7 +744,7 @@ function schedulerOfSimpleCommand(words: string[], depth: number, state: Schedul
   let queryOnly = false;
   while (i < words.length) {
     const w = words[i]!;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || /^\d*[<>]/.test(w) || /^&>/.test(w)) { i += 1; continue; }
+    if (SHELL_KEYWORDS.has(w) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || /^\d*[<>]/.test(w) || /^&>/.test(w)) { i += 1; continue; }
     const wrapper = programName(w);
     if (SHELL_WRAPPERS.has(wrapper)) {
       i += 1;
@@ -870,4 +881,1347 @@ export function askRegistersOsScheduler(ask: { command?: unknown; kind?: unknown
     }
   }
   return null;
+}
+
+/* ── what a shell command line does to an APP THE PERSON IS USING ──────────────────────────────────────────────────────────────────
+ * The person's own agent apps (Claude, ChatGPT / Codex, Antigravity, Cursor, Agentlas) hold live sessions, and a run that quits one to measure or restart
+ * something cuts them all. So a command that would signal such an app NOW is refused in every mode.
+ *
+ * Quitting is judged against the live process table the host hands in: the line is read the way a shell reads it (loops, assignments, arrays, functions and their
+ * arguments, read loops, xargs, pipes from ps / pgrep), the pattern or pid it ends up with is looked up in the table, and it is refused when a hit is one of these
+ * apps, sits in its bundle or descends from it, unless it is the run's own process tree. An app that is not running is never a reason to refuse, nor is what it left
+ * behind. Without a table (Windows, ps failed) only the apps' exact names count. AppleScript and JXA name the app themselves. A filter between a pid lookup and the
+ * kill that is not understood lets the command through: stopping a careful cleanup is worse than missing one. A quitting program whose operand cannot be read is
+ * refused only when an app's exact name also stands on the line.
+ *
+ * Starting (macOS): an app opened from a run inherits the run's environment (its settings folders and keys), so opening one of the other vendors' apps that is not
+ * running is refused unless the launcher itself is started with an empty environment.
+ *
+ * Not visible here: a script file a run writes and then runs, code handed to python / node / perl, a menu quit by keystroke, another machine (ssh). Pure; no imports. */
+export type OwnerAppId = "claude" | "chatgpt" | "antigravity" | "cursor" | "agentlas";
+/** One live process: `name` is what pkill and killall compare it by, `line` its full argument list. */
+export interface HostProcess { pid: number; ppid: number; name: string; line: string }
+/** What the host knows and this file cannot (pure). */
+export interface OwnerAppHost {
+  platform: "darwin" | "win32" | "linux";
+  /** The process that judges: a hook inside the run, or the app itself. The run's own tree is found from here. */
+  self?: number;
+  /** The live process table, asked for only when a command needs it; null when it cannot be read. */
+  processes?: () => readonly HostProcess[] | null;
+}
+export interface OwnerAppTouch { act: "quit" | "launch"; app: OwnerAppId }
+
+interface OwnerApp {
+  id: OwnerAppId;
+  /** Bundle name (also the Windows image name) and bundle id. */
+  bundles: ReadonlyArray<readonly [string, string]>;
+  linux: readonly string[];
+}
+const OWNER_APPS: readonly OwnerApp[] = [
+  { id: "claude", bundles: [["Claude", "com.anthropic.claudefordesktop"]], linux: ["claude-desktop"] },
+  { id: "chatgpt", bundles: [["ChatGPT", "com.openai.codex"], ["Codex", "com.openai.codex"], ["ChatGPT", "com.openai.chat"]], linux: [] },
+  { id: "antigravity", bundles: [["Antigravity", "com.google.antigravity"], ["Antigravity IDE", "com.google.antigravity-ide"]], linux: ["antigravity"] },
+  { id: "cursor", bundles: [["Cursor", "com.todesktop.230313mzl4w4u92"]], linux: ["cursor"] },
+  { id: "agentlas", bundles: [["Agentlas", "com.agentlas.desktop"]], linux: ["agentlas-desktop"] },
+];
+const appOfBundle = (name: string): OwnerApp | null => OWNER_APPS.find((app) => app.bundles.some(([bundle]) => bundle.toLowerCase() === name.toLowerCase())) ?? null;
+
+const MAC_BUNDLE = /^(?:\/Users\/[^/]+)?\/Applications\/(Claude|ChatGPT|Codex|Antigravity IDE|Antigravity|Cursor|Agentlas)\.app\/Contents\/([\s\S]*)$/;
+const LINUX_PROGRAM = new RegExp(String.raw`^(?:/opt|/usr|/snap|/app|/var/lib/flatpak|/tmp/\.mount_[^/]+|/home/[^/]+/\.local)(?:/\S*)?/`
+  + String.raw`(claude-desktop|antigravity|cursor|agentlas-desktop)(?=\s|$)([\s\S]*)$`);
+/**
+ * The app a process's own executable is in. `main`: the app itself, not a helper or a tool in its bundle. `daemon`: a main process that stays when the app is closed.
+ * `copy`: it runs on a data folder of its own (a test copy).
+ */
+interface AppProcess { app: OwnerAppId; bundle: string; main: boolean; daemon: boolean; copy: boolean }
+const DAEMON_ENTRY = /\/electron\/daemon\/main\.js(?=\s|$)/;
+function appOfExecutable(row: HostProcess, platform: OwnerAppHost["platform"]): AppProcess | null {
+  const read = platform === "darwin" ? MAC_BUNDLE.exec(row.line) : platform === "linux" ? LINUX_PROGRAM.exec(row.line) : null;
+  if (!read) return null;
+  const bundle = read[1]!;
+  const app = platform === "darwin" ? appOfBundle(bundle)!.id : OWNER_APPS.find((one) => one.linux.includes(bundle))!.id;
+  const main = (platform === "linux" || read[2]!.startsWith("MacOS/")) && !/ --type=/.test(read[2]!);
+  if (app === "agentlas") {
+    // Runs use the product's bundled Python, Node and its own binary as Node: those are the run's processes, and only their parents tell whose.
+    if (read[2]!.startsWith("Resources/")) return null;
+    const given = platform === "darwin" ? read[2]!.replace(/^MacOS\/\S+/, "") : read[2]!;
+    if (main && given && !DAEMON_ENTRY.test(given) && (/\.[cm]?js(?=\s|$)/.test(given) || !/^ (?:--|agentlas:)/.test(given))) return null;
+  }
+  const folder = /--user-data(?:-dir)?[= ](.*?)(?= --|$)/.exec(row.line)?.[1];
+  const usual = app === "agentlas" ? /\/(?:Application Support|\.config)\/[Aa]gentlas(?:-desktop)?\/?$/ : /\/(?:Application Support|\.config)\//;
+  return { app, bundle, main, daemon: main && DAEMON_ENTRY.test(read[2]!), copy: folder !== undefined && !usual.test(folder) };
+}
+
+interface ProcessView {
+  rows: readonly HostProcess[];
+  live: boolean;
+  /** Whose app a signal to this process would hurt; null for everybody else's and for the run's own tree. */
+  ownerOf(pid: number): OwnerAppId | null;
+  /** pkill and pgrep on macOS never match their own ancestors. */
+  ancestors: ReadonlySet<number>;
+  running(app: OwnerAppId, bundle?: string): boolean;
+}
+/** The apps' main processes as they would look, for a host with no table. Linux keeps 15 characters of a process name. */
+const assumedRows = (platform: OwnerAppHost["platform"]): HostProcess[] => OWNER_APPS.flatMap((app) => {
+  if (platform === "darwin") return [...new Set(app.bundles.map(([name]) => name))].map((name) => ({ name, line: `/Applications/${name}.app/Contents/MacOS/${name}` }));
+  return platform === "linux" ? app.linux.map((name) => ({ name: name.slice(0, 15), line: `/usr/share/${name}/${name}` })) : [];
+}).map((row, k) => ({ ...row, pid: 4_000_000 + k, ppid: 1 }));
+
+function processView(host: OwnerAppHost): ProcessView {
+  let table: readonly HostProcess[] | null = null;
+  try { table = host.processes?.() ?? null; } catch { /* an unreadable table is no table */ }
+  const live = table !== null && table.length > 0;
+  const rows = live ? table! : assumedRows(host.platform);
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  /** A process and its parents, itself first. */
+  const chainOf = (pid: number): HostProcess[] => {
+    const chain: HostProcess[] = [];
+    for (let row = byPid.get(pid); row && chain.length < 64 && !chain.includes(row); row = byPid.get(row.ppid)) chain.push(row);
+    return chain;
+  };
+  const known = new Map<HostProcess, AppProcess | null>();
+  const isOpen = (bundle: string): boolean => rows.some((row) => {
+    const one = appOfExecutable(row, host.platform);
+    return one !== null && one.main && !one.daemon && !one.copy && one.bundle === bundle;
+  });
+  /**
+   * The person's app a process is part of by itself. A helper or a bundled tool goes with the app that started it, whatever bundle its path names. One whose starter is
+   * gone (a crash handler, or what a closed app left behind) counts only while its app is open.
+   */
+  const partOf = (row: HostProcess): AppProcess | null => {
+    let part = known.get(row);
+    if (part !== undefined) return part;
+    part = appOfExecutable(row, host.platform);
+    if (part && !part.main) {
+      const starter = chainOf(row.pid).slice(1).map((one) => appOfExecutable(one, host.platform)).find((one) => one?.main);
+      if (starter ? starter.copy || starter.app !== part.app : !isOpen(part.bundle)) part = null;
+    }
+    if (part?.copy) part = null;
+    known.set(row, part);
+    return part;
+  };
+  const above = host.self === undefined ? [] : chainOf(host.self);
+  const at = above.findIndex((row) => partOf(row) !== null);
+  // Everything below the app that hosts the run is the run's own. When that app itself judges, it cannot tell its runs' processes apart, so none of them counts.
+  const runRoot = at > 0 ? above[at - 1]! : null;
+  const judging = at === 0 ? partOf(above[0]!)!.app : null;
+  return {
+    rows, live, ancestors: new Set(above.map((row) => row.pid)),
+    ownerOf: (pid) => {
+      const chain = chainOf(pid);
+      const owner = chain.findIndex((row) => partOf(row) !== null);
+      if (owner < 0 || (runRoot !== null && chain.includes(runRoot))) return null;
+      const app = partOf(chain[owner]!)!.app;
+      return owner > 0 && app === judging ? null : app;
+    },
+    running: (app, bundle) => rows.some((row) => {
+      const part = partOf(row);
+      return part !== null && part.main && part.app === app && (bundle === undefined || part.bundle === bundle);
+    }),
+  };
+}
+
+/* Reading a line as a shell does. Every expansion is lifted out of its word as a mark, so a word is text with marks and is given its values only when it is used. */
+type ShellLift =
+  | { kind: "run"; tokens: ShellToken[]; pipes?: ShellPipe[]; split: boolean }
+  | { kind: "name"; name: string; rest: string; split: boolean }
+  | { kind: "any"; words: string[] }
+  | { kind: "unknown" };
+/** `body`: where a here-document's body stands in the text it was read from. */
+type ShellIo = { io: string; fd: string; word: string; body?: { text: string; start: number; end: number } };
+type ShellToken = { op: string } | { word: string; bare: boolean } | ShellIo;
+const LIFTED = /(\u0001\d+\u0002)/;
+const UNREAD = "\u0000";
+
+function readExpansion(text: string, i: number, lifts: ShellLift[], split: boolean): { mark: string; end: number } | null {
+  const put = (one: ShellLift, end: number) => { inTime(); lifts.push(one); return { mark: `\u0001${lifts.length - 1}\u0002`, end }; };
+  if (text[i] === "`") {
+    let end = i + 1;
+    while (end < text.length && text[end] !== "`") end += text[end] === "\\" ? 2 : 1;
+    return end < text.length ? put({ kind: "run", split, tokens: readShell(text.slice(i + 1, end).replace(/\\([`$\\])/g, "$1"), lifts).tokens }, end + 1) : null;
+  }
+  if (text[i] !== "$") return null;
+  if (text.startsWith("$((", i)) { const end = text.indexOf("))", i); return put({ kind: "unknown" }, end < 0 ? text.length : end + 2); }
+  if (text[i + 1] === "(") { const inner = readShell(text, lifts, i + 2, true); return put({ kind: "run", split, tokens: inner.tokens }, inner.end); }
+  if (text[i + 1] === "{") {
+    let end = i + 2;
+    for (let depth = 1; end < text.length; end += 1) {
+      if (text[end] === "\\") end += 1;
+      else if (text[end] === "{") depth += 1;
+      else if (text[end] === "}" && (depth -= 1) === 0) break;
+    }
+    const read = /^(\([^)]*\)|=)?([A-Za-z_]\w*|\d+|[@*$!])(?:\[[^\]]*\])?([\s\S]*)$/.exec(text.slice(i + 2, end));
+    return put(read ? { kind: "name", name: read[2]!, rest: read[3]!, split: split || read[1] !== undefined } : { kind: "unknown" }, end + 1);
+  }
+  const plain = /^\$([A-Za-z_]\w*|\d|[@*#?$!])/.exec(text.slice(i, i + 80));
+  return plain ? put({ kind: "name", name: plain[1]!, rest: "", split }, i + plain[0].length) : null;
+}
+
+/** An unquoted here-document's body: only its expansions are the shell's. */
+function liftBody(body: string, lifts: ShellLift[]): string {
+  let out = "";
+  for (let i = 0; i < body.length;) {
+    const one = body[i] === "$" || body[i] === "`" ? readExpansion(body, i, lifts, false) : null;
+    out += one ? one.mark : body[i]; i = one ? one.end : i + 1;
+  }
+  return out;
+}
+
+const ANSI_ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r", "0": "" };
+/**
+ * Words, operators and redirections of a command text. A here-document's body becomes its redirection's word.
+ * `nested`: read up to the `)` that closes the caller's `(`.
+ */
+function readShell(text: string, lifts: ShellLift[], from = 0, nested = false): { tokens: ShellToken[]; end: number } {
+  const tokens: ShellToken[] = [];
+  const bodies: Array<{ io: ShellIo; delimiter: string; raw: boolean }> = [];
+  let word = "", has = false, bare = true, io: ShellIo | null = null, depth = 0, i = from;
+  const flush = (): void => {
+    inTime();
+    if (has && io) { if (io.io.startsWith("<<") && io.io !== "<<<") bodies.push({ io, delimiter: word, raw: !bare }); else io.word = word; io = null; }
+    else if (has) tokens.push({ word, bare });
+    word = ""; has = false; bare = true;
+  };
+  const op = (value: string): void => { flush(); io = null; tokens.push({ op: value }); i += value.length; };
+  const add = (piece: string, plain: boolean): void => { word += piece; has = true; if (!plain) bare = false; };
+  const lift = (one: ShellLift): void => { lifts.push(one); add(`\u0001${lifts.length - 1}\u0002`, false); };
+  while (i < text.length && tokens.length < 8_000) {
+    const ch = text[i]!;
+    if (ch === "'") { const end = text.indexOf("'", i + 1), stop = end < 0 ? text.length : end; add(text.slice(i + 1, stop), false); i = stop + 1; continue; }
+    if (ch === "$" && text[i + 1] === "'") {
+      add("", false);
+      for (i += 2; i < text.length && text[i] !== "'"; i += 1) {
+        if (text[i] !== "\\") { word += text[i]; continue; }
+        i += 1; word += ANSI_ESCAPES[text[i] ?? ""] ?? text[i] ?? "";
+      }
+      i += 1; continue;
+    }
+    if (ch === '"' || (ch === "$" && text[i + 1] === '"')) {
+      add("", false);
+      for (i += ch === '"' ? 1 : 2; i < text.length && text[i] !== '"';) {
+        if (text[i] === "\\" && i + 1 < text.length) {
+          const next = text[i + 1]!;
+          word += /["$`\\]/.test(next) ? next : next === "\n" ? "" : `\\${next}`;
+          i += 2; continue;
+        }
+        const one = readExpansion(text, i, lifts, false);
+        if (one) { word += one.mark; i = one.end; } else { word += text[i]; i += 1; }
+      }
+      i += 1; continue;
+    }
+    if (ch === "\\") { if (text[i + 1] === "\n") { i += 2; continue; } add(text[i + 1] ?? "", false); i += 2; continue; }
+    if (ch === "#" && !has) { const end = text.indexOf("\n", i); i = end < 0 ? text.length : end; continue; }
+    if (ch === " " || ch === "\t" || ch === "\r") { flush(); i += 1; continue; }
+    if (ch === "\n") {
+      op("\n");
+      for (const body of bodies.splice(0)) {
+        const start = i;
+        let end = text.length;
+        while (i < text.length) {
+          const eol = text.indexOf("\n", i), stop = eol < 0 ? text.length : eol, line = text.slice(i, stop);
+          if ((body.io.io === "<<-" ? line.replace(/^\t+/, "") : line) === body.delimiter) { end = i; i = stop; break; }
+          i = eol < 0 ? text.length : eol + 1;
+        }
+        body.io.body = { text, start, end };
+        body.io.word = body.raw ? text.slice(start, end) : liftBody(text.slice(start, end), lifts);
+      }
+      continue;
+    }
+    if ((ch === "<" || ch === ">") && text[i + 1] === "(") {
+      const inner = readShell(text, lifts, i + 2, true);
+      lift({ kind: "run", split: false, tokens: inner.tokens });
+      i = inner.end; continue;
+    }
+    const redirect = /^(?:&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>])/.exec(text.slice(i, i + 3));
+    if (redirect) {
+      const fd = has && bare && /^\d+$/.test(word) ? word : "";
+      if (fd) { word = ""; has = false; } else flush();
+      io = { io: redirect[0], fd, word: "" };
+      tokens.push(io); i += redirect[0].length; continue;
+    }
+    if (ch === ";" || ch === "&" || ch === "|") { op(text[i + 1] === ch ? ch + ch : ch); if (ch === "|" && text[i] === "&") i += 1; continue; }
+    if (ch === "(") {
+      if (has && /^[A-Za-z_]\w*\+?=$/.test(word)) { // name=(a b c), name=([key]=a)
+        const inner = readShell(text, lifts, i + 1, true);
+        lift({ kind: "any", words: inner.tokens.flatMap((one) => "bare" in one ? [one.word.replace(/^\[[^\]]*\]=/, "")] : []) });
+        i = inner.end; continue;
+      }
+      depth += 1; op("("); continue;
+    }
+    if (ch === ")") { if (nested && depth === 0) { flush(); return { tokens, end: i + 1 }; } depth = Math.max(0, depth - 1); op(")"); continue; }
+    const braces = ch === "{" ? /^\{([^{}\s;|&]*)\}/.exec(text.slice(i, i + 400)) : null;
+    if (braces?.[1]!.includes(",")) {
+      lift({ kind: "any", words: braces[1]!.split(",").map((piece) => { const one = readShell(piece, lifts).tokens[0]; return one && "word" in one ? one.word : ""; }) });
+      i += braces[0].length; continue;
+    }
+    const one = readExpansion(text, i, lifts, true);
+    if (one) { add(one.mark, false); i = one.end; continue; }
+    add(ch, true); i += 1;
+  }
+  flush();
+  return { tokens, end: text.length };
+}
+
+/** `body` with `each`: a `for` over `items` (none: "$@"); with `on`: a `case`; with `defines`: a function; alone: a group, an `if` or a `while`. */
+interface ShellCommand { words: string[]; io: ShellIo[]; body?: ShellPipe[]; each?: { name: string; items: string[] | null }; on?: string; defines?: string }
+/** `decides`: what follows runs only when this one did (`&&`, `||`, the condition of an `if` or a `while`). */
+interface ShellPipe { stages: ShellCommand[]; decides: boolean }
+const IF_PARTS = new Set(["then", "elif", "else", "fi"]);
+const LEADING_WORDS = new Set(["!", "time", "coproc", "do", "then", "else"]);
+
+function parseShell(tokens: readonly ShellToken[]): ShellPipe[] {
+  let at = 0;
+  const bareWord = (k = at): string | null => { const token = tokens[k]; return token && "bare" in token && token.bare ? token.word : null; };
+  const isOp = (value: string, k = at): boolean => { const token = tokens[k]; return token !== undefined && "op" in token && token.op === value; };
+  const isBreak = (): boolean => isOp("\n") || isOp(";");
+  const list = (until: ReadonlySet<string>): ShellPipe[] => {
+    const out: ShellPipe[] = [];
+    while (at < tokens.length) {
+      const token = tokens[at]!;
+      if ("op" in token && token.op !== "(") {
+        if (until.has(token.op)) break;
+        if ((token.op === "&&" || token.op === "||") && out.length > 0) out[out.length - 1]!.decides = true;
+        at += 1;
+        continue;
+      }
+      if (until.has(bareWord() ?? "")) break;
+      const stages = [command()];
+      while (isOp("|")) {
+        at += 1;
+        while (isBreak()) at += 1;
+        stages.push(command());
+      }
+      out.push({ stages, decides: false });
+    }
+    return out;
+  };
+  /** The list up to a closing word, and past it. */
+  const block = (until: string): ShellPipe[] => { const body = list(new Set([until])); at += 1; return body; };
+  const condition = (pipes: ShellPipe[]): ShellPipe[] => { for (const pipe of pipes) pipe.decides = true; return pipes; };
+
+  const ifBody = (): ShellPipe[] => {
+    const body: ShellPipe[] = [];
+    for (let part: string | null = "elif"; part !== null && part !== "fi" && at < tokens.length; part = bareWord()) {
+      at += 1;
+      const pipes = list(IF_PARTS);
+      body.push(...(part === "elif" ? condition(pipes) : pipes));
+    }
+    at += 1;
+    return body;
+  };
+  const forBody = (out: ShellCommand): ShellPipe[] => {
+    const name = bareWord(at += 1);
+    let items: string[] | null = null;
+    if (name !== null) at += 1; // else `for ((i = 0; ...))`
+    if (bareWord() === "in") { at += 1; items = []; }
+    while (at < tokens.length && bareWord() !== "do" && bareWord() !== "{" && !(name !== null && isBreak())) {
+      const token = tokens[at]!;
+      if (items && "bare" in token) items.push(token.word);
+      at += 1;
+    }
+    while (isBreak()) at += 1;
+    if (name !== null) out.each = { name, items };
+    const end = bareWord() === "{" ? "}" : "done";
+    at += 1;
+    return block(end);
+  };
+  const caseBody = (out: ShellCommand): ShellPipe[] => {
+    const on = tokens[at += 1];
+    out.on = on && "bare" in on ? on.word : "";
+    const body: ShellPipe[] = [];
+    at += 2;
+    while (at < tokens.length && bareWord() !== "esac") {
+      while (at < tokens.length && !isOp(")") && bareWord() !== "esac") at += 1;
+      if (bareWord() === "esac") break;
+      at += 1;
+      body.push(...list(new Set([";;", "esac"])));
+      if (isOp(";;")) at += 1;
+    }
+    at += 1;
+    return body;
+  };
+  const compound = (out: ShellCommand): ShellPipe[] | undefined => {
+    if (isOp("(")) { at += 1; return block(")"); }
+    switch (bareWord()) {
+      case "{": at += 1; return block("}");
+      case "if": return ifBody();
+      case "while": case "until": at += 1; return [...condition(block("do")), ...block("done")];
+      case "for": case "select": return forBody(out);
+      case "case": return caseBody(out);
+      default: return undefined;
+    }
+  };
+  const command = (): ShellCommand => {
+    const out: ShellCommand = { words: [], io: [] };
+    while (LEADING_WORDS.has(bareWord() ?? "")) at += bareWord() === "time" && bareWord(at + 1) === "-p" ? 2 : 1;
+    out.body = compound(out);
+    const named = !out.body && bareWord() === "function";
+    if (named) at += 1;
+    for (let token = tokens[at]; token && !("op" in token); token = tokens[at]) {
+      if ("io" in token) out.io.push(token);
+      else if (out.body) break;
+      else out.words.push(token.word);
+      at += 1;
+      if (named) break;
+    }
+    if (out.words.length === 1 && (named || (isOp("(") && isOp(")", at + 1)))) {
+      if (isOp("(")) at += 2;
+      while (isBreak()) at += 1;
+      return { words: [], io: [], defines: out.words[0]!, body: [{ stages: [command()], decides: false }] };
+    }
+    return out;
+  };
+  return list(new Set());
+}
+
+class TooMuchToRead extends Error {}
+/**
+ * A command that takes longer to read than this is let through: the app's main process must not stall on it. The clock is only looked at between steps, so no single step
+ * may run away: a pattern of this file never has two ways to share out the same characters, and one the run wrote is walked (withoutStart) or taken only when plain (patternOf).
+ */
+const READ_MS = 400;
+let readUntil = 0;
+const inTime = (): void => { if (Date.now() > readUntil) throw new TooMuchToRead(); };
+/** A value built up past this is not read. */
+const LONGEST_VALUE = 200_000;
+/**
+ * `text` without the shortest (`long`: the longest) start that a glob of `*` and `?` matches; `text` itself when there is none. The first place each part fits leaves the
+ * most room for the rest, so nothing is ever tried twice.
+ */
+function withoutStart(text: string, glob: string, long: boolean): string {
+  const [first = "", ...parts] = glob.split("*");
+  const fits = (part: string, at: number): boolean => {
+    if (at + part.length > text.length) return false;
+    for (let k = 0; k < part.length; k += 1) if (part[k] !== "?" && part[k] !== text[at + k]) return false;
+    return true;
+  };
+  if (!fits(first, 0)) return text;
+  let at = first.length;
+  const last = parts.pop();
+  if (last === undefined) return text.slice(at);
+  for (const part of parts) {
+    while (at + part.length <= text.length && !fits(part, at)) at += 1;
+    if (!fits(part, at)) return text;
+    at += part.length;
+  }
+  const step = long ? -1 : 1;
+  for (let end = long ? text.length - last.length : at; end >= at && end + last.length <= text.length; end += step) if (fits(last, end)) return text.slice(end + last.length);
+  return text;
+}
+const withoutEndSlashes = (text: string): string => { let end = text.length; while (text[end - 1] === "/") end -= 1; return text.slice(0, end); };
+const backwards = (text: string): string => text.split("").reverse().join("");
+/** What stands between the `.*` of a pattern, searched one after the other: a pattern of a run never backtracks over a long line. */
+type LinePattern = readonly RegExp[];
+interface PatternOptions { exact?: boolean; ignoreCase?: boolean; literal?: boolean; basic?: boolean; wordwise?: boolean }
+const POSIX_CLASSES: Readonly<Record<string, string>> = { space: "\\s", digit: "0-9", alpha: "A-Za-z", alnum: "A-Za-z0-9", upper: "A-Z", lower: "a-z" };
+const literalText = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A pattern the run wrote, or null when it is not a plain one. */
+function patternOf(source: string, options: PatternOptions = {}): LinePattern | null {
+  let text = options.literal ? literalText(source) : source;
+  if (!options.literal) {
+    // A basic expression spells its operators with a backslash and means the bare ones literally.
+    if (options.basic) text = text.replace(/\\([|(){}+?])|([|(){}+?])/g, (_all, operator: string | undefined, plain: string) => operator ?? `\\${plain}`);
+    text = text.replace(/\[:(\w+):\]/g, (all, name: string) => POSIX_CLASSES[name] ?? all).replace(/\\[<>]/g, "\\b");
+  }
+  if (!text || text.length > 400) return null;
+  const parts = options.literal || /(?<!\\)[|()]/.test(text) ? [text] : text.split(/(?<!\\)\.\*/).filter((part, _k, all) => part !== "" || all.length === 1);
+  const count = (part: string, of: RegExp): number => part.match(of)?.length ?? 0;
+  if (!options.literal && parts.some((part) => /\)[*+{]/.test(part) || count(part, /(?<!\\)[*+{]/g) > 1)) return null;
+  // Every `(a|b)` and every `?` in a row multiplies the ways to match.
+  const groups = count(text, /\(/g);
+  if (!options.literal && (count(text, /\|/g) / Math.max(1, groups) + 1) ** groups * 2 ** count(text, /\?/g) > 256) return null;
+  const starts = options.exact && !text.startsWith(".*") ? "^" : "", ends = options.exact && !text.endsWith(".*") ? "$" : "";
+  const edge = options.wordwise ? ["(?<!\\w)", "(?!\\w)"] : ["", ""];
+  const all = parts.length > 0 ? parts : [""];
+  const spelled = all.map((part, k) => `${k === 0 ? starts : ""}${edge[0]}(?:${part})${edge[1]}${k === all.length - 1 ? ends : ""}`);
+  try { return spelled.map((part) => new RegExp(part, options.ignoreCase ? "gi" : "g")); } catch { return null; }
+}
+/** The text a pattern matches in a line, or null. */
+function matched(pattern: LinePattern, line: string): string | null {
+  inTime();
+  // Only a part with a quantifier can cost more than its line is long.
+  const text = line.length > 4_096 && pattern.some((part) => /[*+{]/.test(part.source)) ? line.slice(0, 4_096) : line;
+  let from = 0, start = -1;
+  for (const part of pattern) {
+    part.lastIndex = from;
+    const hit = part.exec(text);
+    if (!hit) return null;
+    if (start < 0) start = hit.index;
+    from = hit.index + hit[0].length;
+  }
+  return text.slice(start, from);
+}
+const matches = (pattern: LinePattern, line: string): boolean => matched(pattern, line) !== null;
+
+/** Windows image name / PowerShell -Name: ignoring case, `*` and `?` wild. */
+function appOfImage(value: string): OwnerAppId | null {
+  const name = value.trim().replace(/\.exe$/i, "");
+  // `claude.exe` is the app's image and the CLI's; lower-case `codex` is read as the CLI, whose desktop image name is not certain.
+  if (!name || name.length > 120 || name.includes(UNREAD) || name === "codex") return null;
+  return OWNER_APPS.find((app) => app.bundles.some(([one]) => withoutStart(one.toLowerCase(), name.toLowerCase(), true) === ""))?.id ?? null;
+}
+
+/** Signals that end nothing. */
+const HARMLESS_SIGNALS = new Set(["0", "cont", "urg", "winch", "info", "chld"]);
+const SIGNAL_NAMES = new Set(("hup int quit ill trap abrt kill bus segv sys pipe alrm term stop tstp usr1 usr2 cont urg winch info chld").split(" "));
+const signalOf = (word: string): string | null => {
+  const name = word.replace(/^-/, "").toLowerCase().replace(/^sig/, "");
+  return /^\d+$/.test(name) || SIGNAL_NAMES.has(name) ? name : null;
+};
+
+/** `"X"`, a variable or an expression after `application`; only the quoted name is read. */
+const SCRIPT_APP = String.raw`app(?:lication)?\s+(?:id\s+)?(?:"([^"\\]+)"|\w+|\([^)]*\))`;
+const TOLD_ON_ONE_LINE = new RegExp(String.raw`\btell\s+${SCRIPT_APP}\s+to\s+(quit|activate|launch|run)\b`, "gi");
+const TELL_LINE = new RegExp(String.raw`\btell\s+${SCRIPT_APP}\s*$`, "i");
+/** The apps an AppleScript or JXA text quits and starts, by name or bundle id; UNREAD for one it names in a way not read here. */
+function appsOfScript(source: string): { quits: string[]; starts: string[] } {
+  // `set a to "X"` and `repeat with a in {"X", "Y"}` name the app for a later `application a`.
+  let scripts = [source];
+  const named = [...source.matchAll(/\bset\s+(\w+)\s+to\s+("[^"\\]+")/gi), ...source.matchAll(/\brepeat\s+with\s+(\w+)\s+in\s+\{([^}]*)\}/gi)];
+  for (const one of named.slice(0, 6)) {
+    inTime();
+    const values = [...one[2]!.matchAll(/"([^"]+)"/g)].map((match) => match[1]!).slice(0, 32);
+    const use = new RegExp(`\\b(app(?:lication)?)\\s+${one[1]}\\b`, "gi");
+    scripts = scripts.flatMap((script) => values.map((value) => script.replace(use, `$1 "${value}"`))).slice(0, 32);
+  }
+  const quits: string[] = [], starts: string[] = [];
+  const outOf = (verb: string): string[] => verb.toLowerCase() === "quit" ? quits : starts;
+  for (const script of scripts) {
+    inTime();
+    for (const match of script.matchAll(TOLD_ON_ONE_LINE)) outOf(match[2]!).push(match[1] ?? UNREAD);
+    // A `tell` that ends its line speaks to its app until the next `end tell`: the first line that starts with a verb is what the app is told.
+    let toQuit: string[] = [], toStart: string[] = [];
+    for (const line of script.split(/[\n\r]/)) {
+      const verb = /^\s*(quit|activate|launch|run)\b/i.exec(line)?.[1]?.toLowerCase();
+      if (verb === "quit") { quits.push(...toQuit); toQuit = []; } else if (verb) { starts.push(...toStart); toStart = []; }
+      if (/\bend\s+tell\b/i.test(line)) { toQuit = []; toStart = []; }
+      const told = TELL_LINE.exec(line);
+      if (told) { toQuit.push(told[1] ?? UNREAD); toStart.push(told[1] ?? UNREAD); }
+    }
+    for (const match of script.matchAll(new RegExp(String.raw`\b(quit|activate|launch)\s+${SCRIPT_APP}`, "gi"))) outOf(match[1]!).push(match[2] ?? UNREAD);
+    // JXA: `Application("X").quit()`, `var a = Application("X"); a.quit()`.
+    for (const match of script.matchAll(/(?:\b(\w+)\s*=\s*)?\bApplication\(\s*(?:["']([^"'\\]+)["']|\w+)\s*\)(?:\s*\.\s*(quit|activate|launch)\s*\()?/g)) {
+      const verb = match[3] ?? (match[1] ? new RegExp(`\\b${match[1]}\\s*\\.\\s*(quit|activate|launch)\\s*\\(`).exec(script)?.[1] : undefined);
+      if (verb) outOf(verb).push(match[2] ?? UNREAD);
+    }
+  }
+  return { quits, starts };
+}
+/** `Claude`, `Claude.app`, `/Applications/Claude.app` or a bundle id. `bundle` is set where the app's bundles are separate programs that run side by side. */
+function bundleNamed(value: string): { app: OwnerApp; bundle: string | undefined } | null {
+  const text = withoutEndSlashes(value.trim());
+  const byId = OWNER_APPS.find((app) => app.bundles.some(([, id]) => id === text.toLowerCase()));
+  if (!byId && text.includes("/") && !/^(?:~|\/Users\/[^/]+)?\/Applications\/[^/]+$/.test(text)) return null;
+  const name = text.replace(/^.*\//, "").replace(/\.app$/i, "").toLowerCase();
+  const app = byId ?? appOfBundle(name);
+  if (!app) return null;
+  return { app, bundle: app.id === "antigravity" ? app.bundles.find(([bundle, id]) => bundle.toLowerCase() === name || id === text.toLowerCase())?.[0] : undefined };
+}
+
+/** A pid lookup (ps, pgrep, pidof). `tested`: a condition this does not follow has looked at what it gave. */
+interface PidLookup { tested: boolean }
+/** What a word can stand for. `some`: only a part of the list is meant (`head -1`). `from`: the pid lookups in it. */
+interface Values { list: string[]; some?: boolean; from?: readonly PidLookup[] }
+const NOTHING: Values = { list: [] };
+const NOT_READ: Values = { list: [UNREAD] };
+/** A pid no process has: `$$`, `$!`. */
+const RUN_PID = "999999999";
+const joined = (all: readonly Values[]): Values => {
+  const from = [...new Set(all.flatMap((one) => one.from ?? []))];
+  return {
+    list: all.flatMap((one) => one.list).slice(0, 2_000),
+    ...(all.some((one) => one.some) ? { some: true } : {}),
+    ...(from.length > 0 ? { from } : {}),
+  };
+};
+const pieces = (value: Values): Values => ({ ...value, list: value.list.flatMap((one) => one.split(/\s+/).filter(Boolean)) });
+const mapped = (value: Values, to: (one: string) => string | string[]): Values => ({ ...value, list: value.list.flatMap((one) => { inTime(); return one === UNREAD ? [one] : to(one); }) });
+const composed = (text: string): string => text.length > LONGEST_VALUE ? UNREAD : text;
+/** What a program this does not read makes of a value. */
+const lost = (value: Values): Values => ({ ...value, list: [UNREAD] });
+
+/** Programs that run the words after them, with the flags of theirs that take a value. */
+const WRAPPING: Readonly<Record<string, RegExp | null>> = {
+  sudo: /^-[ugChprtUDRT]$/, doas: /^-[uC]$/, env: /^(?:-[uCP]|--unset|--chdir)$/, command: null, builtin: null, nohup: null, exec: /^-a$/, time: /^-[fo]$/,
+  gtime: /^-[fo]$/, nice: /^-n$/, ionice: /^-[cn]$/, setsid: null, caffeinate: /^-[tw]$/, stdbuf: null, timeout: /^-[ks]$/, gtimeout: /^-[ks]$/, chronic: null,
+  arch: /^-(?:arch|e|d)$/, script: /^-[tFT]$/,
+};
+/** Those of them with an operand of their own before the program. */
+const WRAPPING_OPERAND = new Set(["timeout", "gtimeout", "script"]);
+const SILENT = new Set(("cd pushd popd sleep wait true false : unset shopt setopt mkdir rm touch chmod return exit break continue disown").split(" "));
+const PASSING = new Set(["cat", "tac", "sort", "uniq", "column"]);
+const GREPS = new Set(["grep", "egrep", "fgrep", "ggrep", "rg"]);
+const AWKS = new Set(["awk", "gawk", "mawk"]);
+const SEDS = new Set(["sed", "gsed"]);
+/** Programs whose words are a sentence, not an operand. */
+const SAYING = new Set(["echo", "printf", "git", "gh"]);
+/** What an empty environment may be given and still be the person's own start of an app. */
+const HARMLESS_ENV = /^(?:PATH|LANG|LC_\w+|TERM|TMPDIR)=/;
+const SYSTEM_USER = /^(?:root|0|_\w+)$/;
+
+const PS_COLUMNS: Readonly<Record<string, string>> = {
+  aux: "user pid %cpu %mem vsz rss tt stat started time command", ef: "uid pid ppid c stime tty time command", e: "pid tty time command", "": "pid tt stat time command",
+};
+function psColumn(row: HostProcess, column: string, platform: OwnerAppHost["platform"]): string {
+  if (column === "pid") return String(row.pid);
+  if (column === "ppid") return String(row.ppid);
+  if (/^(?:command|args|cmd)$/.test(column)) return row.line;
+  if (column === "lstart") return "Mon Jan 1 00:00:00 2024";
+  if (/^(?:ucomm|ucmd|fname)$/.test(column) || (column === "comm" && platform !== "darwin")) return row.name;
+  if (column !== "comm") return "-";
+  // macOS `comm` is argv[0] with its path.
+  if (row.line.startsWith(`${row.name} `)) return row.name;
+  for (let at = row.line.indexOf(`/${row.name}`); at >= 0; at = row.line.indexOf(`/${row.name}`, at + 1)) {
+    const end = at + 1 + row.name.length;
+    if (end === row.line.length || row.line[end] === " ") return row.line.slice(0, end);
+  }
+  return row.name;
+}
+/** The lines `ps` with these words prints, without its header; null for a form not read here. */
+function psLines(words: readonly string[], all: readonly HostProcess[], platform: OwnerAppHost["platform"]): string[] | null {
+  let format = "", rows = all;
+  const columns: string[] = [], pids: string[] = [];
+  for (let k = 0; k < words.length; k += 1) {
+    const word = words[k]!;
+    if (/^\d+(?:,\d+)*$/.test(word)) { pids.push(...word.split(",")); continue; }
+    const letters = /^-?([A-Za-z]+)$/.exec(word)?.[1];
+    if (letters === undefined || /[jlvXZ]/.test(letters)) return null;
+    const dashed = word.startsWith("-"), last = letters.at(-1)!;
+    if (/[oO]/.test(last)) columns.push(...(words[k += 1] ?? "").split(",").map((one) => one.replace(/=.*$/, "").toLowerCase()));
+    else if (last === "p") pids.push(...(words[k += 1] ?? "").split(","));
+    else if (last === "C") { const names = (words[k += 1] ?? "").split(","); rows = rows.filter((row) => names.includes(row.name)); }
+    else if (last === "U" || (last === "u" && dashed)) k += 1;
+    if (letters.includes("u") && !dashed) format = "aux";
+    else if (letters.includes("f") && dashed) format = "ef";
+    else if (/^-(?:e|A)$/.test(word) && !format) format = "e";
+  }
+  if (pids.length > 0) rows = rows.filter((row) => pids.includes(String(row.pid)));
+  if (columns.length === 0) columns.push(...PS_COLUMNS[format]!.split(" "));
+  return rows.map((row) => columns.map((column) => psColumn(row, column, platform)).join(" "));
+}
+
+const PGREP_WORDS: Readonly<Record<string, string>> = {
+  "--exact": "x", "--full": "f", "--ignore-case": "i", "--newest": "n", "--oldest": "o", "--inverse": "v", "--list-name": "l", "--list-full": "a",
+};
+const GREP_WORDS: Readonly<Record<string, string>> = {
+  "--invert-match": "v", "--ignore-case": "i", "--extended-regexp": "E", "--fixed-strings": "F", "--word-regexp": "w", "--line-regexp": "x", "--quiet": "q",
+};
+/** The lines grep keeps, or null when a flag, a pattern or a file is not read here. */
+function grepLines(program: string, words: readonly string[], lines: readonly string[]): string[] | null {
+  const flags = new Set(program === "fgrep" ? "F" : program === "egrep" || program === "rg" ? "E" : "");
+  const patterns: string[] = [], operands: string[] = [];
+  for (let k = 0; k < words.length; k += 1) {
+    const word = words[k]!;
+    if (word === "--") { operands.push(...words.slice(k + 1)); break; }
+    if (!word.startsWith("-") || word === "-") operands.push(word);
+    else if (word.startsWith("--regexp=")) patterns.push(word.slice("--regexp=".length));
+    else if (word.startsWith("--")) { const flag = GREP_WORDS[word]; if (flag) flags.add(flag); else if (!/^--(?:colou?r|line-buffered)/.test(word)) return null; }
+    else {
+      const given = word.indexOf("e", 1);
+      for (const flag of given < 0 ? word.slice(1) : word.slice(1, given)) { if (!"vFixwEPoqaHhGsU".includes(flag)) return null; flags.add(flag); }
+      if (given >= 0) patterns.push(word.slice(given + 1) || (words[k += 1] ?? ""));
+    }
+  }
+  if (patterns.length === 0) patterns.push(operands.shift() ?? "");
+  if (flags.has("q")) return [];
+  if (operands.length > 0 || patterns.some((one) => !one || one.includes(UNREAD))) return null;
+  const basic = !flags.has("E") && !flags.has("P");
+  const options: PatternOptions = { literal: flags.has("F"), ignoreCase: flags.has("i"), exact: flags.has("x"), wordwise: flags.has("w"), basic };
+  const read = patterns.map((one) => patternOf(one, options)).filter((one) => one !== null);
+  if (read.length < patterns.length) return null;
+  const kept = lines.filter((line) => line === UNREAD || read.some((one) => matches(one, line)) !== flags.has("v"));
+  return flags.has("o") && !flags.has("v") ? kept.flatMap((line) => read.flatMap((one) => matched(one, line) ?? [])) : kept;
+}
+
+/** The lines a plain `condition { print $N }` awk prints, or null for any other program. `ends`: it stops after the first. */
+function awkLines(code: string, given: ReadonlyMap<string, string>, lines: readonly string[]): { lines: string[]; ends: boolean } | null {
+  const program = code.trim(), at = program.indexOf("{");
+  if (program.length > 2_000 || program.includes(UNREAD) || (at >= 0 && !program.endsWith("}"))) return null;
+  const condition = (at < 0 ? program : program.slice(0, at)).trim(), action = at < 0 ? "print" : program.slice(at + 1, -1).trim();
+  const [print = "", ...after] = action.split(";").map((one) => one.trim()), last = after.filter(Boolean);
+  if (/[{}]/.test(condition + action) || !print.startsWith("print") || last.length > 1 || (last.length === 1 && last[0] !== "exit")) return null;
+  const tests: Array<(field: (n: number) => string) => boolean> = [];
+  for (const atom of condition ? condition.split("&&").map((one) => one.trim()) : []) {
+    if (/^NR\s*(?:>=?|!=)\s*\d+$/.test(atom)) continue; // past the header
+    const pattern = /^(?:(?:\$(\d+)\s*)?(!?~)\s*|(!)?\s*)\/((?:[^/\\]|\\.)+)\/$/.exec(atom);
+    const equal = /^\$(\d+)\s*(==|!=)\s*(?:"([^"]*)"|(\w+))$/.exec(atom);
+    if (pattern) {
+      const one = patternOf(pattern[4]!.replace(/\\\//g, "/"));
+      if (!one) return null;
+      const field = Number(pattern[1] ?? 0), not = pattern[2] === "!~" || pattern[3] === "!";
+      tests.push((value) => matches(one, value(field)) !== not);
+    } else if (equal) {
+      const wanted = equal[3] ?? (/^\d+$/.test(equal[4]!) ? equal[4]! : given.get(equal[4]!));
+      if (wanted === undefined || wanted.includes(UNREAD)) return null;
+      tests.push((value) => (value(Number(equal[1])) === wanted) !== (equal[2] === "!="));
+    } else return null;
+  }
+  const printed = print.slice("print".length).trim() || "$0";
+  const parts = printed.match(/"(?:[^"\\]|\\.)*"|\$\d+|,|\s+/g) ?? [];
+  if (parts.join("") !== printed) return null;
+  const out = lines.flatMap((line) => {
+    if (line === UNREAD) return [line];
+    const fields = line.trim().split(/\s+/);
+    const value = (n: number): string => n === 0 ? line : fields[n - 1] ?? "";
+    if (!tests.every((one) => one(value))) return [];
+    return [parts.map((part) => part === "," ? " " : part.startsWith('"') ? part.slice(1, -1) : part.startsWith("$") ? value(Number(part.slice(1))) : "").join("")];
+  });
+  return { lines: out, ends: last.length > 0 };
+}
+
+/**
+ * What this shell command line does to an app the person is using: quits it, or starts it with the run's environment. null when neither.
+ * `bash`: the caller knows the line is a Bash one, so on Windows it is not read as PowerShell too.
+ */
+export function shellCommandTouchesOwnerApp(command: string, host: OwnerAppHost, bash = false): OwnerAppTouch | null {
+  if (typeof command !== "string" || !/kill|osascript|\bopen\b|spps|stop-process|closemainwindow|terminate|wmic|cim|powershell|pwsh/i.test(command)) return null;
+  let quit: OwnerAppId | null = null, launch: OwnerAppId | null = null;
+  const lifts: ShellLift[] = [];
+  let lineTokens: ShellToken[] = [];
+  const vars = new Map<string, Values>([["HOME", { list: ["~"] }], ["PPID", { list: [RUN_PID] }], ["BASHPID", { list: [RUN_PID] }]]);
+  const files = new Map<string, Values>();
+  const functions = new Map<string, ShellPipe[]>();
+  /** Apps this line has started cleanly: from then on they are running. */
+  const started = new Set<string>();
+  let positional: readonly Values[] = [];
+  /** The commands being read run under an empty environment. */
+  let clean = false;
+  let steps = 0, depth = 0;
+  readUntil = Date.now() + READ_MS;
+  const step = (): void => { if ((steps += 1) > 6_000) throw new TooMuchToRead(); inTime(); };
+  let table: ProcessView | null = null;
+  const view = (): ProcessView => {
+    if (!table) { const before = Date.now(); table = processView(host); readUntil += Date.now() - before; } // a slow `ps` is not a long command
+    return table;
+  };
+
+  /* ── verdicts ── */
+  const ends = (app: OwnerAppId | null): void => { quit ??= app; };
+  const isUp = (app: OwnerAppId, bundle?: string): boolean => !view().live || view().running(app, bundle);
+  /** A running app whose exact name stands as a word of its own on the line; what an echo or a commit message says does not count. */
+  const standing = (): OwnerAppId | null => {
+    const words: string[] = [];
+    const collect = (tokens: readonly ShellToken[]): void => {
+      let own: string[] = [];
+      const settle = (piped: boolean): void => {
+        if (piped || !SAYING.has(programName(own.find((word) => !/^[A-Za-z_]\w*=/.test(word)) ?? ""))) words.push(...own);
+        own = [];
+      };
+      for (const token of tokens) { if ("op" in token) settle(token.op === "|"); else if ("bare" in token) own.push(token.word); }
+      settle(false);
+    };
+    collect(lineTokens);
+    for (const one of lifts) { if (one.kind === "any") words.push(...one.words); else if (one.kind === "run") collect(one.tokens); }
+    for (const piece of words.filter((word) => word.length <= 200).flatMap((word) => word.split(/[\s,:;="'(){}]+/))) {
+      const name = /^(?:(?:~|\/Users\/[^/]+)?\/Applications\/)?([A-Za-z]+)(?:\.app(?:\/.*)?)?$/.exec(piece)?.[1];
+      const app = OWNER_APPS.find((one) => one.bundles.some(([bundle]) => bundle === name));
+      if (app && isUp(app.id)) return app.id;
+    }
+    return null;
+  };
+  /** An operand that is nothing but an unread value, or an app's path or process name built around one. */
+  const standsForName = (value: string): boolean => value.includes(UNREAD)
+    && value.replace(/^\^|\$$|\/Applications\/|\.app\b|\/?Contents\/MacOS\/|\.exe$/g, "").split(UNREAD).join("").trim() === "";
+  const endsNamed = (name: string): void => {
+    const named = name === UNREAD ? null : bundleNamed(name);
+    if (name === UNREAD) ends(standing());
+    else if (named && isUp(named.app.id)) ends(named.app.id);
+  };
+  const endsImage = (name: string): void => { ends(standsForName(name) ? standing() : appOfImage(name)); };
+  const endsPids = (value: Values): void => {
+    if (value.from?.some((one) => one.tested)) return;
+    const owners = pieces(value).list.filter((one) => /^-?\d{1,10}$/.test(one)).map((one) => view().ownerOf(Math.abs(Number(one))));
+    if (!value.some || owners.every((one) => one !== null)) ends(owners.find((one) => one !== null) ?? null);
+  };
+  const endsRows = (rows: readonly HostProcess[], some = false): void => { endsPids({ list: rows.map((row) => String(row.pid)), some }); };
+  const starts = (name: string, always = false): void => {
+    const named = host.platform === "darwin" ? bundleNamed(name) : null;
+    // Agentlas is left out: activating it is how a run looks at the app it works on, and it drops a run's variables at its own start.
+    if (!named || named.app.id === "agentlas") return;
+    const key = named.bundle ?? named.app.id;
+    if (clean) started.add(key);
+    else if (view().live && !started.has(key) && (always || !isUp(named.app.id, named.bundle))) launch ??= named.app.id;
+  };
+
+  /* ── values ── */
+  const expand = (word: string): Values => {
+    if (!word.includes("\u0001")) {
+      const percent = /%%?([A-Za-z])(?![A-Za-z%])/.exec(word); // cmd: `for %p in (...)`
+      const known = percent ? vars.get(`%${percent[1]}`) : undefined;
+      return known ? mapped(known, (one) => word.replace(percent![0], one)) : { list: [word] };
+    }
+    step();
+    const parts = word.split(LIFTED).filter(Boolean).map((piece) => piece.startsWith("\u0001") ? valueOf(lifts[Number(piece.slice(1, -1))]!) : { list: [piece] });
+    if (parts.length === 1) return parts[0]!;
+    let list = [""];
+    for (const part of parts) { inTime(); list = list.flatMap((before) => (part.list.length > 0 ? part.list : [""]).slice(0, 64).map((one) => composed(before + one))).slice(0, 256); }
+    return { ...joined(parts), list };
+  };
+  const valueOf = (lift: ShellLift): Values => {
+    if (lift.kind === "unknown") return NOT_READ;
+    if (lift.kind === "any") return joined(lift.words.map(expand));
+    if (lift.kind === "run") { const out = runList(lift.pipes ??= parseShell(lift.tokens), NOTHING); return lift.split ? pieces(out) : out; }
+    const value = parameterOf(lift.name, lift.rest);
+    return lift.split ? pieces(value) : value;
+  };
+  /** `$name` and `${name...}`: defaults, trimmed ends (`%.app`, `##*` + `/`), lower case, a plain replacement. */
+  const parameterOf = (name: string, rest: string): Values => {
+    const known = /^\d+$/.test(name) ? positional[Number(name) - 1]
+      : name === "@" || name === "*" ? joined(positional)
+      : name === "$" || name === "!" ? { list: [RUN_PID] } : vars.get(name);
+    const [, operator, text] = /^(:?[-=]|%%?|##?|,,?|\/\/?)([\s\S]*)$/.exec(rest) ?? [];
+    if (operator === undefined || text === undefined) return rest ? NOT_READ : known ?? NOT_READ;
+    if (/[-=]$/.test(operator)) {
+      if (known && known.list.some((one) => one !== "") && !known.list.includes(UNREAD)) return known;
+      const word = readShell(text, lifts).tokens[0];
+      return word && "bare" in word ? expand(word.word) : { list: [""] };
+    }
+    const value = known ?? NOT_READ;
+    if (operator.startsWith(",")) return mapped(value, (one) => one.toLowerCase());
+    if (/[$`\\]/.test(text)) return NOT_READ;
+    if (operator.startsWith("/")) { const [what = "", by = ""] = text.split("/"); return /[*?[]/.test(what) ? NOT_READ : mapped(value, (one) => composed(one.split(what).join(by))); }
+    const long = operator.length === 2, glob = text.replace(/["']/g, ""), atEnd = operator.startsWith("%");
+    if (glob.length > 200) return NOT_READ;
+    return mapped(value, (one) => one.length > 10_000 ? UNREAD : atEnd ? backwards(withoutStart(backwards(one), backwards(glob), long)) : withoutStart(one, glob, long));
+  };
+  const assign = (name: string, value: Values, append = false): void => { vars.set(name, append ? joined([vars.get(name) ?? NOTHING, value]) : value); };
+  const testedNow = (value: Values): void => { for (const lookup of value.from ?? []) lookup.tested = true; };
+  const lookup = (lines: string[], some = false): Values => ({ list: lines, from: [{ tested: false }], ...(some ? { some } : {}) });
+
+  /* ── running what was parsed ── */
+  const runList = (pipes: readonly ShellPipe[], input: Values): Values => joined(pipes.map((pipe) => {
+    let flow = input;
+    for (const stage of pipe.stages) flow = runCommand(stage, flow, pipe.decides ? pipe.stages.length : 0);
+    return flow;
+  }));
+  const runText = (text: string, input: Values = NOTHING): Values => {
+    if (depth >= 6) return NOT_READ;
+    depth += 1;
+    const out = runList(parseShell(readShell(text, lifts).tokens), input);
+    depth -= 1;
+    return out;
+  };
+  const withPositional = (given: readonly Values[], body: () => Values): Values => {
+    const before = positional;
+    positional = given;
+    const out = body();
+    positional = before;
+    return out;
+  };
+  const runCommand = (one: ShellCommand, piped: Values, deciding: number): Values => {
+    if (one.defines) { functions.set(one.defines, one.body ?? []); return NOTHING; }
+    let input = piped;
+    for (const io of one.io) {
+      if (io.io.startsWith("<<")) input = mapped(expand(io.word), (text) => text.split("\n"));
+      else if (io.io === "<") {
+        const lift = LIFTED.test(io.word) ? lifts[Number(io.word.slice(1, -1))] : undefined; // `< <(command)`
+        input = lift?.kind === "run" ? expand(io.word) : files.get(expand(io.word).list[0] ?? "") ?? NOT_READ;
+      }
+    }
+    if (one.each) vars.set(one.each.name, joined(one.each.items ? one.each.items.map(expand) : positional));
+    if (one.on !== undefined) testedNow(expand(one.on));
+    let out = one.body ? runList(one.body, input) : runSimple(one.words, input, deciding);
+    for (const io of one.io) {
+      if (!/^(?:&?>>?|>\|)$/.test(io.io) || (io.fd !== "" && io.fd !== "1")) continue;
+      const name = expand(io.word).list[0];
+      if (name && name !== "/dev/null") files.set(name, out);
+      out = NOTHING;
+    }
+    return out;
+  };
+  const runSimple = (words: readonly string[], input: Values, deciding: number): Values => {
+    let k = 0;
+    for (; k < words.length; k += 1) {
+      const read = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?(\+?)=/.exec(words[k]!);
+      if (!read) break;
+      assign(read[1]!, expand(words[k]!.slice(read[0].length)), read[2] === "+");
+    }
+    if (k < words.length) return run(words.slice(k).map(expand), input, deciding);
+    return k === 0 ? input : NOTHING; // no word at all is `$(< file)`
+  };
+
+  /* ── programs that pick processes ── */
+  interface Picked { rows: readonly HostProcess[]; flags: ReadonlySet<string>; /** a name could not be read, and nothing narrows the pick */ unread: boolean }
+  /** pkill and pgrep. null when it signals nothing, or is narrowed to processes of the run (-g, -t, -F ...). */
+  const pickedByPattern = (words: readonly string[], kills: boolean): Picked | null => {
+    const flags = new Set<string>(), patterns: string[] = [];
+    let parents: ReadonlySet<string> | null = null, everyone = false;
+    for (let k = 0; k < words.length; k += 1) {
+      const word = words[k]!;
+      if (word === "--") { patterns.push(...words.slice(k + 1)); break; }
+      if (!word.startsWith("-") || word === "-") { patterns.push(word); continue; }
+      const signal = kills ? signalOf(word) : null;
+      if (signal) { if (HARMLESS_SIGNALS.has(signal)) return null; continue; }
+      const [, long, attached] = /^(--[a-z-]+)(?:=([\s\S]*))?$/.exec(word) ?? [];
+      if (long && PGREP_WORDS[long]) { flags.add(PGREP_WORDS[long]!); continue; }
+      if (long) {
+        const value = attached ?? words[k += 1] ?? "";
+        if (long === "--signal" ? HARMLESS_SIGNALS.has(signalOf(value) ?? "") : !/^--(?:euid|uid|delimiter)$/.test(long)) return null;
+        continue;
+      }
+      for (let c = 1; c < word.length; c += 1) {
+        const flag = word[c]!;
+        if ("xfivqnolaLIc".includes(flag)) { flags.add(flag); continue; }
+        const value = word.slice(c + 1) || (words[k += 1] ?? "");
+        if (flag === "P" && /^\d+(?:,\d+)*$/.test(value)) parents = new Set(value.split(","));
+        else if (/[uU]/.test(flag) && !SYSTEM_USER.test(value)) everyone = true;
+        else if (flag !== "d") return null;
+        break;
+      }
+    }
+    const read = patterns.filter((one) => !one.includes(UNREAD)).map((one) => patternOf(one, { exact: flags.has("x"), ignoreCase: flags.has("i") })).filter((one) => one !== null);
+    const picked = { flags, unread: parents === null && patterns.some(standsForName) };
+    if (patterns.length > 0 ? read.length === 0 : parents === null && !everyone) return { ...picked, rows: [] };
+    const full = flags.has("f"), invert = flags.has("v");
+    const hits = (row: HostProcess, pattern: LinePattern): boolean => matches(pattern, full ? row.line : row.name)
+      // Without a live table a pattern counts only because of the app's own name in it.
+      && (view().live || !full || !matches(pattern, row.line.split(row.name).join(UNREAD)));
+    const skipsAncestors = host.platform === "darwin" && !flags.has("a") && !invert;
+    return { ...picked, rows: view().rows.filter((row) => !(skipsAncestors && view().ancestors.has(row.pid)) && (parents === null || parents.has(String(row.ppid)))
+      && (patterns.length === 0 || read.some((one) => hits(row, one)) !== invert)) };
+  };
+  /** killall and pidof: whole names. null as above. */
+  const pickedByName = (words: readonly string[]): Picked | null => {
+    const mac = host.platform === "darwin", names: string[] = [];
+    let regex = false, ignoreCase = false, everyone = false;
+    for (let k = 0; k < words.length; k += 1) {
+      const word = words[k]!;
+      if (word === "--") { names.push(...words.slice(k + 1)); break; }
+      const signal = word.startsWith("-") ? signalOf(word) : null;
+      if (!word.startsWith("-") || word === "-") names.push(word);
+      else if (signal) { if (HARMLESS_SIGNALS.has(signal)) return null; }
+      // macOS -s only shows what it would signal.
+      else if (word === "-s" || word === "--signal") { if (mac || HARMLESS_SIGNALS.has(signalOf(words[k += 1] ?? "") ?? "0")) return null; }
+      else if (/^(?:-[ldtnoy]|-help|--(?:list|help|version|ns|older-than|younger-than))$/.test(word)) return null;
+      else if (/^(?:-m|-r|--regexp)$/.test(word)) regex = true;
+      else if (word === "--ignore-case" || (word === "-I" && !mac)) ignoreCase = true;
+      else if (word === "-c") names.push(words[k += 1] ?? "");
+      else if (word === "-u" || word === "--user") { if (SYSTEM_USER.test(words[k += 1] ?? "")) return null; everyone = true; }
+    }
+    const options: PatternOptions = { literal: !regex, exact: !regex, ignoreCase };
+    const read = names.filter((one) => !one.includes(UNREAD)).map((one) => patternOf(regex ? one : one.replace(/^.*\//, ""), options)).filter((one) => one !== null);
+    const rows = names.length === 0 ? (everyone ? view().rows : []) : view().rows.filter((row) => read.some((one) => matches(one, row.name)));
+    return { rows, flags: new Set(), unread: names.some(standsForName) };
+  };
+  const signals = (picked: Picked | null): Values => {
+    if (picked) { endsRows(picked.rows, picked.flags.has("n") || picked.flags.has("o")); if (picked.unread) ends(standing()); }
+    return NOTHING;
+  };
+  const kill = (rest: readonly Values[]): Values => {
+    const [first = "", second = ""] = [rest[0]?.list[0], rest[1]?.list[0]];
+    if (/^(?:-l|-L|--list)$/.test(first)) return NOTHING;
+    const spelled = /^(?:-s|-n|--signal)$/.test(first);
+    const signal = signalOf(spelled ? second : first.startsWith("-") ? first : "?");
+    if (signal && HARMLESS_SIGNALS.has(signal)) return NOTHING;
+    for (const one of rest.slice(spelled ? 2 : signal ? 1 : 0)) {
+      if (one.list.includes("-1")) endsRows(view().rows); // every process of the user
+      endsPids(mapped(one, (word) => word === "-1" ? [] : word));
+    }
+    return NOTHING;
+  };
+
+  /* ── programs that name an app ── */
+  const osascript = (rest: readonly Values[], input: Values): Values => {
+    const scripts: Values[] = [], operands: string[] = [];
+    for (let k = 0; k < rest.length; k += 1) {
+      const word = rest[k]!.list[0]!;
+      if (word === "-e") scripts.push(rest[k += 1] ?? NOTHING);
+      else if (word === "-l" || word === "-s") k += 1;
+      else if (!word.startsWith("-") || word === "-") operands.push(word);
+    }
+    let texts = scripts.length > 0 ? [""] : operands.length === 0 || operands[0] === "-" ? [input.list.join("\n")] : [];
+    for (const one of scripts) texts = texts.flatMap((before) => one.list.map((now) => `${before}\n${now}`)).slice(0, 64);
+    for (const text of texts.map((one) => one.slice(0, 20_000))) {
+      for (const match of text.matchAll(/do shell script\s+"((?:[^"\\]|\\.)*)"/gi)) runText(match[1]!.replace(/\\(["\\])/g, "$1"));
+      const apps = appsOfScript(text);
+      // A name kept in a list or a property of the script is quoted somewhere in it.
+      if (apps.quits.includes(UNREAD)) for (const match of text.matchAll(/"([^"\\]+)"/g)) endsNamed(match[1]!);
+      apps.quits.forEach(endsNamed);
+      if (!/\bis\s+(?:not\s+)?running\b|\.running\(/.test(text)) for (const name of apps.starts) starts(name);
+    }
+    return NOTHING;
+  };
+  const open = (rest: readonly Values[]): Values => {
+    const names: string[] = [];
+    let fresh = false, chosen = false;
+    for (let k = 0; k < rest.length; k += 1) {
+      const word = rest[k]!.list[0]!;
+      if (word === "--args") break;
+      if (!word.startsWith("-") || word === "-") { if (!chosen && /\.app\/*$/.test(word)) names.push(...rest[k]!.list); continue; }
+      if (word.startsWith("--")) { if (/^--(?:env|stdin|stdout|stderr|arch|url)$/.test(word)) k += 1; continue; }
+      const [, letters = "", by, attached] = /^-([^ab]*)([ab])?([\s\S]*)$/.exec(word)!;
+      if (letters.includes("R")) return NOTHING; // shows it in Finder
+      if (letters.includes("n")) fresh = true;
+      if (by) { chosen = true; names.push(...(attached ? [attached] : rest[k += 1]?.list ?? [])); }
+      else if (/[us]$/.test(letters)) k += 1;
+    }
+    for (const name of names) starts(name, fresh);
+    return NOTHING;
+  };
+  const taskkill = (rest: readonly Values[]): Values => {
+    for (let k = 0; k < rest.length; k += 1) {
+      const flag = rest[k]!.list[0]!.replace(/^\/{1,2}|^-/, "/").toLowerCase();
+      if (flag === "/im") rest[k + 1]?.list.forEach(endsImage);
+      else if (flag === "/fi") endsImage(/^imagename\s+eq\s+(.+)$/i.exec(rest[k + 1]?.list[0] ?? "")?.[1] ?? "");
+    }
+    return NOTHING;
+  };
+  const wmic = (words: readonly string[]): Values => {
+    const text = words.join(" "), name = /name\s*(?:=|like)\s*['"]?([^'"\s)]+)/i.exec(text)?.[1];
+    if (name && /\b(?:delete|terminate)\b/i.test(text)) endsImage(name.replace(/%/g, "*"));
+    return NOTHING;
+  };
+  const powershell = (words: readonly string[], input: Values): Values => {
+    const encoded = words.findIndex((word) => /^-e(?:nc(?:odedcommand)?)?$/i.test(word));
+    const given = words.slice(words.findIndex((word) => /^-c(?:ommand)?$/i.test(word)) + 1);
+    const text = encoded >= 0 ? Buffer.from(words[encoded + 1] ?? "", "base64").toString("utf16le")
+      : given.every((word) => word.startsWith("-")) ? input.list.join("\n") : given.join(" "); // `-Command -` reads its input
+    ends(powershellEnds(text.slice(0, 20_000), standing));
+    return NOT_READ;
+  };
+
+  /* ── programs that run other commands ── */
+  const wrapped = (program: string, rest: readonly Values[], input: Values, deciding: number): Values => {
+    const before = clean;
+    let k = 0, operand = WRAPPING_OPERAND.has(program), empty = false, dirty = false, split = false;
+    for (; k < rest.length && !split; k += 1) {
+      const word = rest[k]!.list[0]!;
+      if (word.startsWith("-")) {
+        if ((program === "command" || program === "builtin") && /^-[vV]/.test(word)) return NOT_READ; // looks it up
+        if (program === "env" && /^-(?:i\w*|-ignore-environment)?$/.test(word)) empty = true;
+        if (program === "env" && /^(?:-S|--split-string)$/.test(word)) split = true;
+        else if (WRAPPING[program]?.test(word)) k += 1;
+      } else if (/^[A-Za-z_]\w*=/.test(word) || (program === "env" && word.includes(UNREAD))) { if (program === "env" && !HARMLESS_ENV.test(word)) dirty = true; }
+      else if (operand) operand = false;
+      else break;
+    }
+    if (k >= rest.length) return NOT_READ; // `env` alone prints what it was given
+    clean = !dirty && (empty || clean);
+    const out = split ? runText(rest.slice(k).map((one) => one.list[0]).join(" "), input) : run(rest.slice(k), input, deciding);
+    clean = before;
+    return out;
+  };
+  const xargs = (rest: readonly Values[], input: Values, deciding: number): Values => {
+    let k = 0, holder: string | undefined, whole = false;
+    for (; k < rest.length && rest[k]!.list[0]!.startsWith("-"); k += 1) {
+      const word = rest[k]!.list[0]!;
+      if (/^-[IJ]/.test(word)) holder = word.slice(2) || (rest[k += 1]?.list[0] ?? "{}");
+      else if (/^(?:-i|--replace)/.test(word)) holder = word.replace(/^(?:-i|--replace=?)/, "") || "{}";
+      else if (word === "-0" || word === "--null") whole = true;
+      else if (/^(?:-[nLPsERda]|--max-args|--max-procs|--delimiter)$/.test(word)) k += 1;
+    }
+    const target = rest.slice(k), fed = whole || holder !== undefined ? input : pieces(input);
+    if (target.length === 0) return input;
+    if (holder === undefined) return run([...target, fed], NOTHING, deciding);
+    const place = holder;
+    const filled = (one: Values): Values => one.list.some((text) => text.includes(place))
+      ? { ...joined([one, fed]), list: one.list.flatMap((text) => text.includes(place) ? fed.list.map((value) => text.split(place).join(value)) : [text]) } : one;
+    return run(target.map(filled), NOTHING, deciding);
+  };
+  const shell = (rest: readonly Values[], input: Values): Values => {
+    const words = rest.flatMap((one) => one.list);
+    if (words.some((word) => /^-[a-z]+$/.test(word) && word.includes("n"))) return NOTHING; // checks the syntax, runs nothing
+    const at = rest.findIndex((one) => /^-[A-Za-z]+$/.test(one.list[0]!) && one.list[0]!.includes("c"));
+    // Without `-c` a shell reads its commands from its input; a script file is not opened.
+    if (at < 0) return words.every((word) => word.startsWith("-")) ? runText(input.list.join("\n")) : NOT_READ;
+    return withPositional(rest.slice(at + 3), () => joined((rest[at + 1]?.list ?? []).map((text) => runText(text, input))));
+  };
+  const find = (rest: readonly Values[]): Values => {
+    const at = rest.findIndex((one) => /^-(?:exec|execdir|ok|okdir)$/.test(one.list[0]!));
+    if (at < 0) return NOT_READ;
+    const end = rest.findIndex((one, k) => k > at && /^[;+]$/.test(one.list[0]!));
+    return run(rest.slice(at + 1, end < 0 ? undefined : end).map((one) => mapped(one, (text) => text.split("{}").join(UNREAD))), NOTHING, 0);
+  };
+
+  /* ── programs that hand text on ── */
+  const readNames = (program: string, words: readonly string[], input: Values): Values => {
+    const names: string[] = [];
+    const valued = program === "read" ? /^-[pdntuN]$/ : /^-[dnOscCu]$/;
+    for (let k = 0; k < words.length; k += 1) { if (valued.test(words[k]!)) k += 1; else if (!words[k]!.startsWith("-")) names.push(words[k]!); }
+    const separators = vars.get("IFS")?.list[0]?.replace(/[\s\]\\^-]/g, "");
+    const fields = (line: string): string[] => line.trim().split(separators ? new RegExp(`[${separators}]`) : /\s+/);
+    const source = input === NOTHING ? NOT_READ : input;
+    const whole = program !== "read" || words.some((word) => /^-\w*a$/.test(word));
+    names.forEach((name, k) => assign(name, whole ? pieces(source) : mapped(source, (line) => k === names.length - 1 ? fields(line).slice(k).join(" ") : fields(line)[k] ?? "")));
+    return NOTHING;
+  };
+  const said = (rest: readonly Values[]): Values => {
+    const words = /^-[neE]+$/.test(rest[0]?.list[0] ?? "") ? rest.slice(1) : rest;
+    return words.every((one) => one.list.length === 1) ? { ...joined(words), list: words.map((one) => one.list[0]).join(" ").split("\n") } : joined(words);
+  };
+  const printed = (rest: readonly Values[]): Values => {
+    const format = (rest[0]?.list[0] ?? "").replace(/\\n/g, "\n");
+    const lines = rest.length > 1 ? mapped(joined(rest.slice(1)), (one) => format.replace(/%[-\d]*[sdq]/, () => one)) : { list: [format] };
+    return mapped(lines, (one) => one.split("\n").filter(Boolean));
+  };
+  const translated = (words: readonly string[], input: Values): Values => {
+    const isBreak = (word: string | undefined): boolean => word === "\n" || word === "\\n";
+    if (words[0] === " " && isBreak(words[1])) return pieces(input);
+    return words[0] === "-d" || words[0] === "-s" || isBreak(words[0]) ? input : lost(input);
+  };
+  const cut = (words: readonly string[], input: Values): Values => {
+    const text = words.join(" "), field = /-f\s*(\d+)(?![,\d-])/.exec(text)?.[1], by = /-d(?: ?)(.)/.exec(text)?.[1] ?? "\t";
+    return field ? mapped(input, (one) => one.split(by)[Number(field) - 1] ?? "") : lost(input);
+  };
+  const awk = (words: readonly string[], input: Values): Values => {
+    const given = new Map<string, string>();
+    let k = 0;
+    for (; words[k] === "-v"; k += 2) { const [name = "", ...value] = (words[k + 1] ?? "").split("="); given.set(name, value.join("=")); }
+    const out = words.length === k + 1 ? awkLines(words[k]!, given, input.list) : null;
+    return out ? { ...input, list: out.lines, ...(out.ends ? { some: true } : {}) } : lost(input);
+  };
+  const baseNames = (rest: readonly Values[]): Values => mapped(rest[0] ?? NOT_READ, (one) => {
+    const name = withoutEndSlashes(one).replace(/^.*\//, ""), suffix = rest[1]?.list[0];
+    return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+  });
+  /** A condition that only asks whether a pid is there says nothing about which process it is. */
+  const asksOnlyPresence = (program: string, words: readonly string[], stages: number): boolean => {
+    if (SAYING.has(program) || SILENT.has(program) || program === "kill" || program === "read") return true;
+    if (program === "ps" || program === "pgrep") return stages === 1;
+    const operands = words.filter((word) => !/^(?:!|\]\]?)$/.test(word));
+    return /^(?:\[\[?|test)$/.test(program) && (operands.length <= 1 || /^-[nz]$/.test(operands[0]!) || operands.includes(RUN_PID));
+  };
+
+  const run = (given: readonly Values[], input: Values, deciding: number): Values => {
+    if (quit) return NOTHING;
+    step();
+    const [head, ...rest] = given.filter((one) => one.list.length > 0);
+    if (!head) return NOTHING;
+    const name = head.list[0]!, program = programName(name), words = rest.flatMap((one) => one.list);
+    const body = functions.get(name);
+    if (body) {
+      if (depth >= 6) return NOT_READ;
+      depth += 1;
+      // A body that shifts walks its arguments one by one, so every one of them can be any of them.
+      const any = joined(rest), every = JSON.stringify(body).includes('"shift"') ? rest.map(() => any) : rest;
+      const out = withPositional(every, () => runList(body, input));
+      depth -= 1;
+      return out;
+    }
+    if (Object.prototype.hasOwnProperty.call(WRAPPING, program)) return wrapped(program, rest, input, deciding);
+    if (program === "xargs") return xargs(rest, input, deciding);
+    if (deciding > 0 && !asksOnlyPresence(program, words, deciding)) {
+      given.forEach(testedNow);
+      if (GREPS.has(program) || AWKS.has(program) || SEDS.has(program)) testedNow(input);
+    }
+    if (SILENT.has(program)) return NOTHING;
+    if (PASSING.has(program)) {
+      const names = words.filter((word) => !word.startsWith("-"));
+      return names.length > 0 ? joined(names.map((one) => files.get(one) ?? NOT_READ)) : input;
+    }
+    if (GREPS.has(program)) return { ...input, list: grepLines(program, words, input.list) ?? [UNREAD] };
+    if (AWKS.has(program)) return awk(words, input);
+    if (SEDS.has(program)) return words.length === 1 && /^s([/|#])(?:\^|\$|\\s|\[\[:space:\]\]| |\*|\+)+\1\1g?$/.test(words[0]!) ? mapped(input, (one) => one.trim()) : lost(input);
+    if (SHELL_INTERPRETERS.has(program) || program === "su") return shell(rest, input);
+    // A Windows path in double quotes loses its backslashes, so these two are matched by the end of the word.
+    if (program.endsWith("taskkill")) return taskkill(rest);
+    if (program.endsWith("wmic")) return wmic(words);
+    switch (program) {
+      case "pkill": return signals(pickedByPattern(words, true));
+      case "killall": return signals(pickedByName(words));
+      case "kill": return kill(rest);
+      case "pgrep": {
+        const picked = pickedByPattern(words, false);
+        if (!picked || picked.unread) return lookup([UNREAD]);
+        const { flags } = picked, linux = host.platform !== "darwin";
+        const line = (row: HostProcess): string => linux && flags.has("a") || flags.has("l") && flags.has("f") ? ` ${row.line}` : flags.has("l") ? ` ${row.name}` : "";
+        return flags.has("q") ? NOTHING : lookup(picked.rows.map((row) => `${row.pid}${line(row)}`), flags.has("n") || flags.has("o"));
+      }
+      case "pidof": return lookup(pickedByName(words.filter((word) => !word.startsWith("-")))?.rows.map((row) => String(row.pid)) ?? [UNREAD]);
+      case "ps": {
+        const lines = words.some((word) => word.includes(UNREAD)) ? null : psLines(words, view().rows, host.platform);
+        const asked = joined(rest);
+        return asked.from ? { ...asked, list: lines ?? [UNREAD] } : lookup(lines ?? [UNREAD]);
+      }
+      case "osascript": return osascript(rest, input);
+      case "open": return open(rest);
+      case "eval": return runText(words.join(" "), input);
+      case "trap": return joined((rest[0]?.list ?? []).map((text) => runText(text)));
+      case "hyperfine": case "watch": return joined(words.filter((word) => /\s/.test(word)).map((word) => runText(word.replace(/^--\w[\w-]*=/, ""))));
+      case "parallel": {
+        const at = rest.findIndex((one) => one.list[0] === ":::");
+        return at > 0 ? run([...rest.slice(0, at), joined(rest.slice(at + 1))], NOTHING, 0) : NOT_READ;
+      }
+      case "find": case "gfind": return find(rest);
+      case "launchctl": return words[0] === "asuser" ? run(rest.slice(2), input, deciding) : NOT_READ;
+      case "cmd": { const at = words.findIndex((word) => /^\/{1,2}[ck]$/i.test(word)); return at >= 0 ? runText(words.slice(at + 1).join(" "), input) : NOT_READ; }
+      case "pwsh": case "powershell": return powershell(words, input);
+      case "set": { const at = rest.findIndex((one) => one.list[0] === "--"); if (at >= 0) positional = rest.slice(at + 1); return NOTHING; }
+      case "export": case "declare": case "local": case "readonly": case "typeset":
+        for (const one of rest) {
+          const read = /^([A-Za-z_]\w*)(\+?)=/.exec(one.list[0]!);
+          if (read) assign(read[1]!, { ...one, list: one.list.map((text) => text.slice(text.indexOf("=") + 1)) }, read[2] === "+");
+        }
+        return NOTHING;
+      case "read": case "mapfile": case "readarray": return readNames(program, words, input);
+      case "echo": return said(rest);
+      case "printf": return printed(rest);
+      case "basename": return baseNames(rest);
+      case "tee": for (const word of words) files.set(word, input); return input;
+      case "head": case "tail": return { ...input, some: input.some || input.list.length > 1 };
+      case "tr": return translated(words, input);
+      case "cut": return cut(words, input);
+      default: return lost(joined(rest));
+    }
+  };
+
+  try {
+    const line = command.slice(0, 1_000_000);
+    lineTokens = readShell(line, lifts).tokens;
+    const bodies = [...lineTokens, ...lifts.flatMap((one) => one.kind === "run" ? one.tokens : [])];
+    runList(parseShell(lineTokens), NOTHING);
+    if (host.platform === "win32" && !bash) ends(powershellEnds(withoutBodies(line, bodies).slice(0, 20_000), standing));
+  } catch { /* a line this cannot finish reading is let through */ }
+  const app = quit ?? launch;
+  return app ? { act: quit ? "quit" : "launch", app } : null;
+}
+
+/** A line without its here-documents' bodies: they are what it writes or hands on, not what it runs. */
+function withoutBodies(line: string, tokens: readonly ShellToken[]): string {
+  let out = "", at = 0;
+  for (const body of tokens.flatMap((one) => "io" in one && one.body?.text === line ? [one.body] : []).sort((a, b) => a.start - b.start)) {
+    if (body.start >= at) { out += line.slice(at, body.start); at = body.end; }
+  }
+  return out + line.slice(at);
+}
+
+/** The app a PowerShell text ends by its image name: Stop-Process, `.Kill()`, a CIM terminate, fed by a literal, a variable, a loop or a Get-Process pipe. */
+function powershellEnds(text: string, standing: () => OwnerAppId | null): OwnerAppId | null {
+  /** Image names a variable can stand for; null: something this does not read. */
+  const held = new Map<string, string[] | null>();
+  let found: OwnerAppId | null = null;
+  const ends = (names: readonly string[] | null): void => { for (const name of names ?? []) found ??= name === UNREAD ? standing() : appOfImage(name); };
+  /** Calls `at` for every character outside quotes, with the bracket depth it stands at. */
+  const scan = (source: string, at: (ch: string, i: number, depth: number) => void): void => {
+    inTime();
+    let depth = 0, quote = "";
+    for (let i = 0; i < source.length; i += 1) {
+      const ch = source[i]!;
+      if (quote) { if (ch === quote) quote = ""; continue; }
+      if (ch === "'" || ch === '"') { quote = ch; continue; }
+      if (ch === ")" || ch === "}") depth -= 1;
+      at(ch, i, depth);
+      if (ch === "(" || ch === "{") depth += 1;
+    }
+  };
+  const split = (source: string, by: RegExp): string[] => {
+    const out: string[] = [];
+    let from = 0;
+    scan(source, (ch, i, depth) => { if (depth <= 0 && by.test(ch)) { out.push(source.slice(from, i)); from = i + 1; } });
+    return [...out, source.slice(from)].map((one) => one.trim()).filter(Boolean);
+  };
+  /** The text of every outermost group of one kind of bracket. */
+  const groups = (source: string, open: "(" | "{"): string[] => {
+    const out: string[] = [], close = open === "(" ? ")" : "}";
+    let from = 0;
+    scan(source, (ch, i, depth) => { if (depth === 0 && ch === open) from = i + 1; else if (depth === 0 && ch === close) out.push(source.slice(from, i)); });
+    return out;
+  };
+  const listed = (source: string): string[] | null => {
+    const out: string[] = [];
+    for (const piece of split(source.trim().replace(/^@?\(([\s\S]*)\)$/, "$1"), /,/)) {
+      const name = /^"?\$\{?(\w+)\}?(?:\.exe)?"?$/i.exec(piece)?.[1]?.toLowerCase();
+      if (name === undefined) { out.push(piece.replace(/^(['"])([\s\S]*)\1$/, "$2")); continue; }
+      const known = held.get(name);
+      if (known === null) return null;
+      out.push(...(known ?? [UNREAD]));
+    }
+    return out;
+  };
+  /** The words after a parameter, up to the next one. */
+  const parameter = (source: string, name: RegExp): string | null => {
+    const words = split(source, /\s/), at = words.findIndex((word) => name.test(word));
+    const end = words.findIndex((word, k) => k > at && word.startsWith("-"));
+    return at < 0 ? null : words.slice(at + 1, end < 0 ? undefined : end).join(" ");
+  };
+  const operand = (source: string, unset: string[] | null = [UNREAD]): string[] | null => {
+    const inner = /^\(([\s\S]*)\)(?:\.\w+)?$/.exec(source)?.[1];
+    if (inner !== undefined) return pipeline(inner);
+    const name = /^\$(\w+)(?:\[\d+\])?(?:\.\w+)?$/.exec(source)?.[1]?.toLowerCase();
+    if (name === undefined) return listed(source);
+    return held.has(name) ? held.get(name)! : unset;
+  };
+  const NAME = /^-(?:n|na|nam|name|processname)$/i;
+  const ENDING_CALL = /^(\([\s\S]*\)|\$\w+(?:\[\d+\])?|\[[\w.]+\]::GetProcessesByName\([^)]*\))\s*\.\s*(?:Kill|CloseMainWindow|Terminate)\s*\(/i;
+  /** Only a test of the name is read; a test of the path, the id or anything else picks processes this cannot tell. */
+  const filtered = (test: string): string[] | null => {
+    const inner = test.trim().replace(/^\{/, "").replace(/\}$/, "").trim();
+    const [, by = "", value = ""] = /^(?:\$_\.)?(?:process)?name\s+-(eq|ieq|ceq|like|ilike|match|imatch|in)\s+([\s\S]*)$/i.exec(inner) ?? [];
+    if (!by || /\s-(?:and|or)\s/i.test(value)) return null;
+    const names = listed(value);
+    return names && /match$/i.test(by) ? names.flatMap((one) => one.split("|").map((name) => `*${name.replace(/^\^|\$$/g, "")}*`)) : names;
+  };
+  /** Judges one pipeline and gives the processes it ends with. */
+  const pipeline = (source: string): string[] | null => {
+    let now: string[] | null = null;
+    for (const part of split(source, /\|/)) {
+      const call = ENDING_CALL.exec(part)?.[1];
+      if (call) { ends(operand(call)); continue; }
+      const word = /^[\w?%-]+/.exec(part)?.[0].toLowerCase() ?? "", rest = part.slice(word.length).trim();
+      switch (word) {
+        case "get-process": case "gps": case "ps": {
+          const words = split(rest, /\s/), flag = words.findIndex((one) => one.startsWith("-"));
+          const name = parameter(rest, NAME) ?? words.slice(0, flag < 0 ? undefined : flag).join(" ");
+          now = /^-id\b/i.test(rest) ? null : name ? listed(name) : ["*"];
+          break;
+        }
+        case "get-ciminstance": case "gcim": case "get-wmiobject": case "gwmi": {
+          const name = /name\s*(?:=|like)\s*['"]?([^'"]+)/i.exec(rest)?.[1];
+          now = name ? [name.replace(/%/g, "*")] : /win32_process/i.test(rest) ? ["*"] : null;
+          break;
+        }
+        case "where-object": case "where": case "?": now = now && filtered(rest); break;
+        case "select-object": case "select": case "sort-object": case "sort": break;
+        case "foreach-object": case "foreach": case "%":
+          held.set("_", now);
+          if (/^(?:-MemberName\s+)?(?:Kill|CloseMainWindow|Terminate)\b/i.test(rest)) ends(now);
+          groups(rest, "{").forEach(statements);
+          now = null;
+          break;
+        case "stop-process": case "spps": case "kill": {
+          const name = parameter(rest, NAME), id = parameter(rest, /^-id$/i);
+          const given = id ?? parameter(rest, /^-inputobject$/i) ?? split(rest, /\s/).find((one) => !one.startsWith("-"));
+          // Only -Name is given a name. Anything else is a pid or a process: a number, or a variable nothing was put in (every `kill $PID` of a Bash line), names no app.
+          const names = name !== null ? listed(name) : given ? (/^[($]/.test(given) ? operand(given, null) : null) : now;
+          // A pid that cannot be read is no name.
+          ends(id !== null && names?.includes(UNREAD) ? null : names);
+          now = null;
+          break;
+        }
+        case "invoke-cimmethod": case "remove-ciminstance": case "remove-wmiobject":
+          if (word !== "invoke-cimmethod" || /terminate/i.test(rest)) ends(now);
+          now = null;
+          break;
+        default:
+          if (/^\[[\w.]+\]::GetProcessesByName\(/i.test(part)) now = listed(groups(part, "(")[0] ?? "");
+          else now = /^[($'"@]/.test(part) ? operand(part) : null;
+      }
+    }
+    return now;
+  };
+  const statements = (source: string): void => {
+    for (const statement of split(source, /[;\n]/)) {
+      if (found) return;
+      const over = /^foreach\s*\(/i.test(statement) ? /^\s*\$(\w+)\s+in\s+([\s\S]+)$/i.exec(groups(statement, "(")[0] ?? "") : null;
+      const assigned = /^\$(\w+)\s*=\s*([\s\S]+)$/.exec(statement);
+      if (over) { held.set(over[1]!.toLowerCase(), listed(over[2]!) ?? operand(over[2]!.trim())); groups(statement, "{").forEach(statements); }
+      else if (assigned) held.set(assigned[1]!.toLowerCase(), pipeline(assigned[2]!));
+      else if (/^(?:(?:if|elseif|else|try|catch|finally|while|do|function)\b|&)/i.test(statement)) [...groups(statement, "("), ...groups(statement, "{")].forEach(statements);
+      else pipeline(statement);
+    }
+  };
+  statements(text.replace(/^[ \t]*#.*$/gm, ""));
+  return found;
+}
+
+/**
+ * The refusals that hold in every mode, full access included, before any card, stored rule or relay. Every gate asks this one function: the arbiter (tool-approval.ts)
+ * and the CLI hooks. null when the call is not one of them.
+ */
+export function refusedInEveryMode(ask: { command?: unknown; kind?: unknown; detail?: unknown; arguments?: unknown; tool?: unknown }, host: OwnerAppHost): ApprovalRefusal | null {
+  if (askRegistersOsScheduler(ask)) return { action: "os_scheduler", cause: "app_owns_schedules" };
+  // "Bash" is Claude Code's tool by that name; the arbiter's "bash" can be PowerShell on Windows.
+  const touch = typeof ask.command === "string" ? shellCommandTouchesOwnerApp(ask.command, host, ask.tool === "Bash") : null;
+  if (!touch) return null;
+  return touch.act === "quit" ? { action: "quit_owner_app", cause: "owner_is_using_app" } : { action: "launch_owner_app", cause: "run_environment" };
 }

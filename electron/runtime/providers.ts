@@ -9,7 +9,7 @@ import { fetchGatewayCatalog, fetchOpenRouterCatalog, type GatewayModel, type Ga
 import {
   BYOK_BACKENDS_ALL,
   BYOK_MODELS,
-  cliModels,
+  cliModelChoices,
   type ByokBackend,
   type CliModelOption,
 } from "../../shared/models";
@@ -328,7 +328,7 @@ export async function listRuntimeModels(
   if (kind === "ollama") {
     return (availableModels ?? []).map((m) => ({ id: m, label: m }));
   }
-  const catalog = cliModels(kind);
+  const catalog = cliModelChoices(kind);
   const catalogById = new Map(catalog.map((model) => [model.id, model] as const));
   const discoveredIds = [...new Set(availableModels ?? [])];
   if (discoveredIds.length === 0) return catalog;

@@ -281,7 +281,6 @@ export function OneRuntimeChips({
       // Validate against the destination model before the composer clears its draft.
       const effort = parts[2];
       if (effort) {
-        if (match.runtime.kind !== "codex") return false;
         try { assertOneExplicitEffort(match.runtime, match.id, effort); }
         catch { return false; }
       }

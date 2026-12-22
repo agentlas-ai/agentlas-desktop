@@ -43,7 +43,6 @@ export interface FriendHost {
   connectionOf(brand: string): string | undefined;
   join(brand: string, key: string): Promise<{ ok: true; connectionId: string } | { ok: false; code: string }>;
   forget(connectionId: string): void;
-  forgetBrand(brand: string): void;
   stop(): void;
 }
 
@@ -109,7 +108,6 @@ export function createFriendHost(deps: { scope(): string; origin(): string }): F
       } catch { return { ok: false, code: "local_storage" }; }
     },
     forget(connectionId) { current()?.store.unlinkConnection(connectionId); },
-    forgetBrand(brand) { current()?.store.unlink(brand); },
     stop: close,
   };
 }

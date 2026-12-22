@@ -44,7 +44,10 @@ import type { ComputerHistoryState } from "@shared/computer-history";
 import type { OneBriefingCadence, OneBriefingPreferences } from "@shared/one-briefing";
 import { oneComposerModelOptionKey, type OneComposerModelOption, type OnePermissionMode } from "./OneComposerControls";
 import { runtimeEffectiveModelId } from "@/components/dashboard/RuntimeModelPicker";
+import { cliModelTagLabel } from "@shared/models";
 import { sameRuntimeIdentity } from "@shared/runtime-selection";
+import { effortsForModel } from "@/lib/effort-label";
+import { Select } from "@/components/Select";
 import { OneBottomSheet, type OneBottomSheetSize } from "./OneBottomSheet";
 import { MediaDisplaySettings } from "../MediaDisplaySettings";
 import styles from "./OneSettings.module.css";
@@ -97,7 +100,7 @@ type SheetProps = {
   onClose: () => void;
   onTogglePlugin: (id: string, enabled: boolean) => Promise<void>;
   onSelectPermission: (permission: OnePermissionMode) => void;
-  onSelectModel: (runtime: RuntimeStatus, model: string) => Promise<void>;
+  onSelectModel: (runtime: RuntimeStatus, model: string, effort?: string) => Promise<void>;
   onHistoryConsent: (enabled: boolean) => Promise<void>;
   onOpenMcpLibrary: () => void;
   onToolTabChange: (tab: "plugins" | "mcp") => void;
@@ -191,7 +194,7 @@ function PermissionSettings({ locale, value, onChange }: { locale: string; value
   </button>)}</div>;
 }
 
-function ModelSettings({ locale, runtime, models, onSelect }: { locale: string; runtime: RuntimeStatus | null; models: OneComposerModelOption[]; onSelect: (runtime: RuntimeStatus, model: string) => Promise<void> }) {
+function ModelSettings({ locale, runtime, models, onSelect }: { locale: string; runtime: RuntimeStatus | null; models: OneComposerModelOption[]; onSelect: (runtime: RuntimeStatus, model: string, effort?: string) => Promise<void> }) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const options = useMemo(() => {
     const seen = new Set<string>();
@@ -206,19 +209,25 @@ function ModelSettings({ locale, runtime, models, onSelect }: { locale: string; 
   const effectiveModelId = runtime
     ? runtimeEffectiveModelId(runtime, options.filter((item) => sameRuntimeIdentity(item.runtime, runtime)))
     : undefined;
-  const choose = async (nextRuntime: RuntimeStatus, model: string) => {
+  const choose = async (nextRuntime: RuntimeStatus, model: string, effort?: string) => {
     const key = oneComposerModelOptionKey(nextRuntime, model);
     setBusyKey(key);
-    try { await onSelect(nextRuntime, model); } finally { setBusyKey(null); }
+    try { await onSelect(nextRuntime, model, effort); } finally { setBusyKey(null); }
   };
+  const levels = effortsForModel(runtime, effectiveModelId, locale);
   return <>
     <div className={styles.policyNote}><IconSparkles size={16} /><div><strong>{locale === "ko" ? "직원 모델은 자동 배정" : "Worker models stay automatic"}</strong><span>{locale === "ko" ? "대화에 사용할 One 모델을 선택합니다." : "Choose the One model for a conversation."}</span></div></div>
     {!runtime ? <div className={styles.emptyState}>{locale === "ko" ? "사용 가능한 런타임을 확인하는 중입니다." : "Checking available runtimes."}</div> : <div className={styles.choiceList}>
       {options.map((item) => {
         const active = sameRuntimeIdentity(runtime, item.runtime) && effectiveModelId === item.id;
-        return <button type="button" key={oneComposerModelOptionKey(item.runtime, item.id)} data-active={active ? "true" : "false"} disabled={busyKey !== null} onClick={() => void choose(item.runtime, item.id)}><span><strong>{item.label}</strong><small>{item.tag || `${item.runtime.kind} · ${item.runtime.backend}`}</small></span>{active && <IconCheck size={15} />}</button>;
+        return <button type="button" key={oneComposerModelOptionKey(item.runtime, item.id)} data-active={active ? "true" : "false"} disabled={busyKey !== null} onClick={() => void choose(item.runtime, item.id)}><span><strong>{item.label}</strong><small>{cliModelTagLabel(item.tag, locale) || `${item.runtime.kind} · ${item.runtime.backend}`}</small></span>{active && <IconCheck size={15} />}</button>;
       })}
     </div>}
+    {runtime && effectiveModelId && levels.length > 0 && <Select aria-label={locale === "ko" ? "추론 강도" : "Reasoning effort"} disabled={busyKey !== null}
+      value={levels.some((level) => level.id === runtime.effort) ? runtime.effort! : ""} onChange={(event) => void choose(runtime, effectiveModelId, event.target.value)}>
+      <option value="">{locale === "ko" ? "추론 강도 · 기본" : "Reasoning effort · default"}</option>
+      {levels.map((level) => <option key={level.id} value={level.id}>{locale === "ko" ? `추론 강도 · ${level.label}` : `Reasoning effort · ${level.label}`}</option>)}
+    </Select>}
   </>;
 }
 

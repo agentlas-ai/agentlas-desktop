@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { effortLabel, effortOptions } from "@/lib/effort-label";
+import { effortsForModel } from "@/lib/effort-label";
 import { ipc, ipcEvents } from "@/lib/ipc";
 import { useT } from "@/lib/i18n";
 import { invalidateViewData, loadViewData, readViewData, writeViewData } from "@/lib/view-data-cache";
@@ -47,12 +47,7 @@ function effortsFor(
   runtime: RuntimeStatus | null | undefined,
   modelId: string | null | undefined,
 ): Array<{ id: string; label: string }> {
-  const perModel = modelId ? runtime?.allocationModelProfiles?.[modelId]?.efforts : undefined;
-  if (perModel && perModel.length > 0) {
-    return perModel.map((id) => ({ id, label: effortLabel(id) }));
-  }
-  /* ★엔진이 준 영어 라벨을 그대로 올리던 자리 (실측). */
-  return effortOptions(runtime?.efforts);
+  return effortsForModel(runtime, modelId);
 }
 
 /**

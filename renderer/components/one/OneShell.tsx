@@ -76,7 +76,7 @@ import { runtimeModelDisplayLabel } from "@/components/dashboard/RuntimeModelPic
 import { WorkUsageDialog } from "../composer/WorkUsageDialog";
 import { ModelCaption, effortText } from "./ComposerModelMenu";
 import modelCss from "./ComposerModelMenu.module.css";
-import { assertOneExplicitEffort, chipRuntimeFor, readOrchestratorPoolPick } from "@/lib/one-runtime-chip";
+import { assertOneExplicitEffort, chipRuntimeFor, readOrchestratorPoolPick, withOneRuntimeSelection } from "@/lib/one-runtime-chip";
 import { chatSelectionSendBlocked, sendWhenChatSelectionSettles } from "@/lib/chat-selection-send-guard";
 import { beginChatSelection, useChatSelectionIntent, readChatSelectionIntent, invalidateChatSelectionIntent, reconcileChatSelectionIntent } from "@/lib/chat-selection-intent";
 import { goalReceiptIsQueued, goalRuntimeRefusalNotice, isOvertakenSelectionCode } from "@/lib/goal-runtime-refusal";
@@ -608,39 +608,6 @@ function readStoredBoolean(key: string, fallback: boolean): boolean {
 function writeStoredOneRuntimeSelection(selection: RuntimeSelection): void {
   try { writeAppUiPreference("oneRuntimeSelection", selection); }
   catch { /* A storage failure must not make the model picker unusable for this turn. */ }
-}
-
-function oneEffortLabel(id: string): string {
-  const known: Record<string, string> = {
-    none: "None", minimal: "Minimal", low: "Low", medium: "Medium",
-    high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra",
-  };
-  return known[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
-}
-
-/** Keep One's compact model picker on the same per-model effort contract as
- * the full Runtime settings surface. */
-function withOneRuntimeSelection(
-  runtime: RuntimeStatus,
-  model: string | null,
-  requestedEffort: string | null | undefined,
-): RuntimeStatus {
-  const profile = model ? runtime.allocationModelProfiles?.[model] : undefined;
-  const supported = profile?.efforts;
-  // Null is the owner's explicit Default choice; undefined keeps existing default behavior.
-  const effort = requestedEffort === null ? null : supported === undefined
-    ? requestedEffort ?? runtime.effort ?? null
-    : requestedEffort && supported.includes(requestedEffort)
-      ? requestedEffort
-      : profile?.defaultEffort ?? supported[0] ?? null;
-  return {
-    ...runtime,
-    model,
-    effort,
-    efforts: supported === undefined
-      ? runtime.efforts
-      : supported.map((id) => ({ id, label: oneEffortLabel(id) })),
-  };
 }
 
 function cacheOneActivity(chatId: string, state: OneActivityState): void {
@@ -12595,7 +12562,7 @@ function OneSessionsShell({ embed }: { embed?: OneEmbed } = {}) {
               installedPlugins={installedPlugins} pluginCatalog={pluginCatalog} pluginStatuses={pluginStatuses}
               permission={onePermission} runtime={oneRuntime} models={oneModelOptions} history={computerHistory}
               onClose={closeOneSettings} onTogglePlugin={toggleOnePlugin}
-              onSelectPermission={setOnePermission} onSelectModel={(runtime, model) => applyOneRuntimeSelection({ model }, runtime)}
+              onSelectPermission={setOnePermission} onSelectModel={(runtime, model, effort) => applyOneRuntimeSelection({ model, effort }, runtime)}
               onHistoryConsent={enableComputerHistory} onOpenMcpLibrary={() => openOnePluginPicker()} onToolTabChange={setSettingsSheet} />
           </div>
         </main>

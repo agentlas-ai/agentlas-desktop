@@ -42,7 +42,7 @@ export function installDurableToolApprovalLedger(
     recordAuto: (event, basis) => store.recordAuto(event, { epoch, identity: LOCAL_OWNER_IDENTITY }, basis),
     markHandler: (id, via) => store.markHandler(id, via),
     consume: (id, assertCurrent) => store.consume(id, epoch, assertCurrent),
-    cancel: (id) => store.cancel(id, epoch),
+    cancel: (id, timedOut) => store.cancel(id, epoch, timedOut),
     recordConsent: (id, receipt) => store.recordConsent(id, epoch, receipt),
     get: (id) => store.get(id),
     settled: (chatIds) => store.listSettled(chatIds),

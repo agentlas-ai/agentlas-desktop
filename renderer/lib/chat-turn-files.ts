@@ -22,7 +22,8 @@ const rawCache = new WeakMap<object, { locale: string; root: string; files: Turn
 const settledCache = new WeakMap<object, readonly TurnFile[]>();
 const EMPTY: ChatTurnFiles = { byMessage: new Map(), chat: [] };
 
-const sameFiles = (a: readonly TurnFile[], b: readonly TurnFile[]): boolean => a.length === b.length && a.every((file, index) => file.path === b[index].path && file.op === b[index].op);
+const sameFiles = (a: readonly TurnFile[], b: readonly TurnFile[]): boolean => a.length === b.length && a.every((file, index) => file.path === b[index].path && file.op === b[index].op
+  && (file.edits?.length ?? 0) === (b[index].edits?.length ?? 0) && file.untold === b[index].untold);
 
 export function chatTurnFiles<M extends TurnFileMessage>(
   messages: readonly M[],

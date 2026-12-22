@@ -1,3 +1,5 @@
+import type { RuntimeStatus } from "@shared/types";
+
 /**
  * 작업량(effort) 이름 — 한 곳에서만 만든다.
  *
@@ -25,7 +27,7 @@ const EN: Record<string, string> = {
   low: "Low",
   medium: "Medium",
   high: "High",
-  xhigh: "XHigh",
+  xhigh: "Extra high",
   max: "Max",
   ultra: "Ultra",
 };
@@ -45,6 +47,19 @@ export function effortLabel(id: string, locale?: string): string {
 }
 
 /**
+ * The levels a person may pick for `modelId` on `runtime`: the model's own when the runtime names them per model (Codex, Claude Code,
+ * Grok, the APIs), else the runtime's. An empty per-model list is an answer: that model takes none. One rule for every picker.
+ */
+export function effortsForModel(
+  runtime: Pick<RuntimeStatus, "allocationModelProfiles" | "efforts"> | null | undefined,
+  modelId: string | null | undefined,
+  locale?: string,
+): Array<{ id: string; label: string }> {
+  const own = modelId ? runtime?.allocationModelProfiles?.[modelId]?.efforts : undefined;
+  return effortOptions(own ? own.map((id) => ({ id })) : runtime?.efforts, locale);
+}
+
+/**
  * 엔진이 준 목록을 사람 말로 바꾼다.
  *
  * ★엔진이 주는 `efforts` 는 라벨까지 들고 오는데 그게 영어다("Low"). 그 배열을
@@ -61,6 +76,6 @@ export function effortOptions(
   const table = resolved === "ko" ? KO : EN;
   return (efforts ?? []).map((entry) => ({
     id: entry.id,
-    label: table[entry.id] ?? entry.label ?? entry.id,
+    label: table[entry.id] ?? entry.label ?? effortLabel(entry.id, resolved),
   }));
 }

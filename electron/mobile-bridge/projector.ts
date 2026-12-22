@@ -26,7 +26,8 @@ import { automationRunPresentation } from "../../shared/automation-run-presentat
 import { listMyAgentsCached } from "../marketplace";
 import { isUserFacingProjectAgent } from "../../shared/project-agent-pool";
 import { detectRuntimes } from "../runtime/detect";
-import { cliModels, runtimeUsesEngineModelSetting } from "../../shared/models";
+import { modelDisplayName } from "../runtime/model-catalog";
+import { cliModelChoices, cliModels, runtimeUsesEngineModelSetting } from "../../shared/models";
 import {
   getAutomationLiveRunId,
   getAutomationLiveRunState,
@@ -157,6 +158,7 @@ import {
   type MobileBridgeOneValueClosureDto,
   type MobileBridgeOneProfileDto,
   type MobileBridgeProjectDto,
+  type MobileBridgeModelOptionDto,
   type MobileBridgeRuntimeDto,
   type MobileBridgeRuntimeRoleMemberDto,
   type MobileBridgeRuntimeRolePoolDto,
@@ -2059,14 +2061,48 @@ function runtimeDefaultModelFields(runtime: RuntimeStatus): { defaultModel?: str
   const row = cliModels(runtime.kind).find((option) => option.id === id || option.resolvedId === id);
   return {
     defaultModel: displayText(id, 160),
-    defaultModelLabel: displayText(row?.label ?? id, 256),
+    defaultModelLabel: displayText((row && row.label !== row.id ? row.label : null) ?? runtime.modelLabels?.[id] ?? modelDisplayName(runtime, id) ?? id, 256),
   };
+}
+
+/**
+ * The listed models that have a name or a version link (`MobileBridgeRuntimeDto.modelOptions`). A model nobody names is left out: the
+ * phone shows its id. Two ids under one name keep the id beside it, except an alias and its exact versions, which the phone tells apart.
+ */
+function runtimeModelOptions(runtime: RuntimeStatus): MobileBridgeModelOptionDto[] {
+  const choices = new Map(cliModelChoices(runtime.kind).map((option) => [option.id, option] as const));
+  const rows = (runtime.availableModels ?? []).filter((id): id is string => typeof id === "string").slice(0, 100).map((id) => {
+    const option = choices.get(id);
+    const name = option && option.label !== id ? option.label : modelDisplayName(runtime, id) ?? id;
+    return { id, name, versionOf: option?.versionOf, resolvesTo: option?.versionOf ? undefined : option?.resolvedId };
+  });
+  const shared = new Set(rows.filter((row, at) => !row.versionOf && rows.findIndex((other) => !other.versionOf && other.name === row.name) !== at).map((row) => row.name));
+  return rows.filter((row) => row.name !== row.id || row.versionOf || row.resolvesTo).map((row) => ({
+    id: displayText(row.id, 512),
+    label: displayText(!row.versionOf && row.name !== row.id && shared.has(row.name) ? `${row.name} (${row.id})` : row.name, 256),
+    ...(row.versionOf ? { versionOf: displayText(row.versionOf, 160) } : {}),
+    ...(row.resolvesTo ? { resolvesTo: displayText(row.resolvesTo, 512) } : {}),
+  }));
+}
+
+/**
+ * Effort levels by model, for every runtime that says them per model (Codex, Claude Code, Grok, the APIs), not Codex alone. A model
+ * without an entry takes the runtime's own `efforts`; an empty list says it takes none.
+ */
+function runtimeModelEfforts(runtime: RuntimeStatus): Record<string, string[]> {
+  return Object.fromEntries((runtime.availableModels ?? []).slice(0, 100).flatMap((model) => {
+    const levels = runtime.allocationModelProfiles?.[model]?.efforts;
+    return levels ? [[displayText(model, 512), levels.slice(0, 20).map((level) => displayText(level, 160))]] : [];
+  }));
 }
 
 export function projectMobileBridgeRuntimes(
   runtimes: readonly RuntimeStatus[],
 ): MobileBridgeRuntimeDto[] {
-  return runtimes.map((runtime) => ({
+  return runtimes.map((runtime) => {
+    const modelOptions = runtimeModelOptions(runtime);
+    const versions = new Set(modelOptions.filter((option) => option.versionOf).map((option) => option.id));
+    return {
     kind: runtime.kind,
     backend: runtime.backend,
     acpAgentId: runtime.kind === "acp" ? runtime.acpAgentId ?? null : null,
@@ -2086,21 +2122,17 @@ export function projectMobileBridgeRuntimes(
       id: displayText(effort.id, 160),
       label: displayText(effort.label, 256),
     })),
-    ...(runtime.kind === "codex" && runtime.allocationModelProfiles ? {
-      modelEfforts: Object.fromEntries((runtime.availableModels ?? []).slice(0, 100).flatMap(model => {
-        const levels = runtime.allocationModelProfiles?.[model]?.efforts;
-        if (!levels) return [];
-        return [[displayText(model, 512), levels.slice(0, 20).map(level => displayText(level, 160))]];
-      })),
-    } : {}),
+    ...(runtime.allocationModelProfiles ? { modelEfforts: runtimeModelEfforts(runtime) } : {}),
     availableModels: (runtime.availableModels ?? [])
-      .filter((model): model is string => typeof model === "string")
+      .filter((model): model is string => typeof model === "string" && !versions.has(model))
       .slice(0, 100)
       .map((model) => displayText(model, 512)),
+    ...(modelOptions.length > 0 ? { modelOptions } : {}),
     longContextEnabled: runtime.longContextEnabled === true,
     // DESKTOP_MOBILE_BRIDGE: source may be an absolute CLI path or provider
     // locator and is intentionally omitted.
-  }));
+    };
+  });
 }
 
 /** Runtime source paths are Desktop-only; Mobile receives only executable choices. */

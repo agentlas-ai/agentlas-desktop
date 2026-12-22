@@ -10,10 +10,9 @@ import { IconClose, IconExternalLink, IconPlus, IconSettings, IconUsers, IconRou
 import { RuntimeModelPicker, type RuntimeModelPickerOption } from "@/components/dashboard/RuntimeModelPicker";
 import { Select } from "@/components/Select";
 import { ipc } from "@/lib/ipc";
-import { effortOptions } from "@/lib/effort-label";
 import { runtimeUsesEngineModelSetting } from "@shared/models";
 import type { AgentModelLine, AgentModelOrderResult, AgentModelOrderView, RuntimeStatus } from "@shared/types";
-import { effortLabel, lineLabels, modelRefusalText, runtimeForLine } from "./agent-manage-model";
+import { effortLabel, effortsOfLine, lineLabels, modelRefusalText, runtimeForLine } from "./agent-manage-model";
 import styles from "./AgentManage.module.css";
 
 const MAX_LINES = 12;
@@ -25,7 +24,7 @@ function buildOptions(runtimes: RuntimeStatus[]): RuntimeModelPickerOption[] {
   for (const runtime of runtimes) {
     const ids = [...new Set([...(runtime.availableModels ?? []), ...(runtime.model ? [runtime.model] : [])])];
     if (runtimeUsesEngineModelSetting(runtime.kind)) options.push({ key: optionKey(runtime.kind, runtime.backend, runtime.acpAgentId, null), label: "", runtime, isDefault: true });
-    for (const id of ids) options.push({ key: optionKey(runtime.kind, runtime.backend, runtime.acpAgentId, id), model: id, label: id, runtime });
+    for (const id of ids) options.push({ key: optionKey(runtime.kind, runtime.backend, runtime.acpAgentId, id), model: id, label: runtime.modelLabels?.[id] ?? id, runtime });
   }
   return options;
 }
@@ -84,13 +83,13 @@ export function AgentModelPopover({ agentId, locale, runtimes, order, onOrder, o
           <div className={`${styles.lineBox} ${styles.lineGrey}`}><span>{names.model}</span><small>{names.engine}</small></div>
           <div className={`${styles.lineBox} ${styles.lineGrey}`}><span>{effort ?? "—"}</span></div></div>;
         const runtime = runtimeForLine(line, runtimes);
-        const efforts = effortOptions(runtime?.efforts, locale);
+        const efforts = effortsOfLine(line, runtime, locale);
         const selected = optionKey(line.kind, line.backend, line.acpAgentId, line.model);
         const shown = options.some((option) => option.key === selected) ? options : [{ key: selected, model: line.model ?? undefined, label: names.model, runtime: runtime ?? ({ kind: line.kind, backend: line.backend ?? "custom", source: line.source ?? "unavailable", version: null, active: false } as RuntimeStatus) }, ...options];
         return <div className={styles.line} key={index}>
           <div className={styles.pickerSlot}><RuntimeModelPicker options={shown} value={selected} locale={locale} disabled={busy} ariaLabel={`${ko ? "모델" : "Model"} ${index + 1}`} onSelect={(option) => writeOwn(order.own.map((item, at) => at === index ? lineFromOption(option, item) : item))} /></div>
           <Select aria-label={`${ko ? "작업량" : "Effort"} ${index + 1}`} value={line.effort ?? ""} disabled={busy || efforts.length === 0} onChange={(event) => writeOwn(order.own.map((item, at) => at === index ? { ...item, effort: event.target.value || null } : item))}>
-            {efforts.length === 0 && <option value="">—</option>}{efforts.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            <option value="">{efforts.length === 0 ? "—" : ko ? "기본" : "Default"}</option>{efforts.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </Select>
           {index > 0 ? <button type="button" className={styles.ib} disabled={busy} aria-label={ko ? "이 모델 삭제" : "Remove this line"} onClick={() => writeOwn(order.own.filter((_, at) => at !== index))}><IconClose size={14} /></button> : <span />}
         </div>;

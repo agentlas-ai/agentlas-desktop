@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nodeHookHandler, type ClaudeCommandHookHandler } from "../workflow/tool-broker-runtime";
+import { CLAUDE_SHELL_TOOLS } from "./approval-rule";
 
 export function writeSandboxLaunchGuardScriptPath(): string {
   return path.join(__dirname, "write-sandbox-launch-guard-hook.js");
@@ -10,11 +11,11 @@ export function writeSandboxLaunchGuardScriptPath(): string {
 export interface PreToolUseHookEntry { matcher: string; hooks: ClaudeCommandHookHandler[] }
 
 /**
- * The shell tools the guard watches. macOS/Linux: Claude's shell is Bash. Windows: Claude's shell is Bash (Git Bash)
- * or its PowerShell tool when Git Bash is missing, so both go through the gate.
+ * The shell tools the guard watches (CLAUDE_SHELL_TOOLS). macOS/Linux: Claude's shell is Bash. Windows: Claude's shell is Bash (Git Bash)
+ * or its PowerShell tool when Git Bash is missing, so both go through the gate. Monitor runs a shell command in the background on every OS.
  */
 export function writeSandboxLaunchGuardMatcher(platform: NodeJS.Platform = process.platform): string {
-  return platform === "win32" ? "Bash|PowerShell" : "Bash";
+  return [...CLAUDE_SHELL_TOOLS].filter((tool) => tool !== "PowerShell" || platform === "win32").join("|");
 }
 
 /** 스크립트가 없으면 null — 관문 없이 "걸었다"고 적지 않는다(호출부가 실행을 거부한다). */
@@ -45,7 +46,7 @@ export function osSchedulerGateScriptPath(): string {
 }
 
 /**
- * The OS scheduler gate (os-scheduler-gate-hook.ts) watches the shell tools and the file-edit tools: a job put in launchd / cron / systemd folders by a file write
+ * The gate of what is refused in every mode (os-scheduler-gate-hook.ts) watches the shell tools and the file-edit tools: a job put in launchd / cron / systemd folders by a file write
  * is a registration like the command that loads it. The tool names are Claude Code's (and codex's shell); on Windows the PowerShell tool is a shell too.
  */
 export function osSchedulerGateMatcher(platform: NodeJS.Platform = process.platform): string {

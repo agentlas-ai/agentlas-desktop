@@ -37,6 +37,8 @@ export interface DiscoveryOutcome {
   at?: string;
   /** The runtime's own current/default model when it reports one (ACP configOptions currentValue). */
   defaultModel?: string;
+  /** Names the source printed beside the ids ("Gemini 3.7 Flash (High)"), by id. Absent when it printed none. */
+  names?: Record<string, string>;
 }
 
 /** Runtime status summary carried on RuntimeStatus.modelDiscovery (IPC-safe subset). */
@@ -170,6 +172,15 @@ export function parseAgyModels(stdout: string): string[] {
     if (!out.includes(id)) out.push(id);
   }
   return out.slice(0, 100);
+}
+
+/** The second column of the same listing, by id. An older CLI that prints ids alone gives {}. */
+export function parseAgyModelNames(stdout: string): Record<string, string> {
+  const listed = new Set(parseAgyModels(stdout));
+  return Object.fromEntries(stripAnsi(stdout).split(/\r?\n/).flatMap((line) => {
+    const [id, name] = line.split("\t").map((cell) => cell.trim());
+    return id && name && listed.has(id) ? [[id, name]] : [];
+  }));
 }
 
 /**

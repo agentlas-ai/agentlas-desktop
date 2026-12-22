@@ -173,15 +173,16 @@ export class OneSupervisorApprovalStore {
     if (chatIds.length === 0) return [];
     if (chatIds.length > 128 || chatIds.some((id) => !id || id.length > 256)) throw new Error("supervisor_approval_scope_invalid");
     const cap = Math.max(1, Math.min(500, Math.floor(limit)));
-    const rows = this.db.prepare(`SELECT id, chat_id, request_json, status, decision, decided_at, reason${this.hasHandledBy ? ", handled_by" : ""} FROM one_supervisor_tool_approvals
+    const rows = this.db.prepare(`SELECT id, chat_id, request_json, status, decision, decided_at, expires_at, reason${this.hasHandledBy ? ", handled_by" : ""} FROM one_supervisor_tool_approvals
       WHERE status!='pending' AND chat_id IN (${chatIds.map(() => "?").join(",")}) ORDER BY rowid DESC LIMIT ?`)
-      .all(...chatIds, cap) as Array<{ id: string; chat_id: string; request_json: string; status: "resolved" | "expired"; decision: ToolApprovalDecision | null; decided_at: string | null; reason: string | null; handled_by?: string | null }>;
+      .all(...chatIds, cap) as Array<{ id: string; chat_id: string; request_json: string; status: "resolved" | "expired"; decision: ToolApprovalDecision | null; decided_at: string | null; expires_at: number; reason: string | null; handled_by?: string | null }>;
     const out: SettledToolApproval[] = [];
     for (const row of rows.reverse()) {
       let request: ToolApprovalRequestEvent;
       try { request = JSON.parse(row.request_json) as ToolApprovalRequestEvent; } catch { continue; }
       const outcome = row.status === "expired" ? "expired" : row.decision === "deny" ? "declined" : row.decision ? "approved" : null;
       if (!outcome) continue;
+      // Older rows say "run_cancelled" for a timeout too; one closed at its own deadline is a timeout.
       out.push({
         id: row.id, chatId: row.chat_id, tool: String(request.tool ?? "").slice(0, 200),
         ...(request.detail ? { detail: String(request.detail).slice(0, 600) } : {}),
@@ -189,7 +190,7 @@ export class OneSupervisorApprovalStore {
         ...(request.agentId ? { agentId: String(request.agentId).slice(0, 200) } : {}),
         requestedAt: String(request.requestedAt ?? ""), outcome,
         ...(outcome !== "expired" && row.decision ? { choice: row.decision } : {}),
-        ...(outcome === "expired" ? { closeReason: row.reason === "run_cancelled" ? "cancelled" as const : row.reason === "owner_restarted" ? "restarted" as const : "timed_out" as const } : {}),
+        ...(outcome === "expired" ? { closeReason: row.reason === "run_cancelled" && !(Date.parse(row.decided_at ?? "") >= row.expires_at) ? "cancelled" as const : row.reason === "owner_restarted" ? "restarted" as const : "timed_out" as const } : {}),
         decidedAt: row.decided_at ?? String(request.requestedAt ?? ""),
         // The device only for a human answer, the basis only for an automatic one; a value this build does not know is not drawn.
         ...(outcome !== "expired" && (row.handled_by === "desktop" || row.handled_by === "phone") ? { device: row.handled_by } : {}),
@@ -256,14 +257,14 @@ export class OneSupervisorApprovalStore {
       (SELECT rowid FROM one_supervisor_tool_approvals WHERE status!='pending' ORDER BY rowid DESC LIMIT ?)`)
       .run(Math.max(0, Math.floor(keepSettled))).changes);
   }
-  cancel(id: string, ownerEpoch: string): void {
+  cancel(id: string, ownerEpoch: string, timedOut = false): void {
     this.db.prepare(`UPDATE one_supervisor_tool_approvals SET
       status=CASE WHEN status='pending' THEN 'expired' ELSE status END,
       decision=CASE WHEN status='pending' THEN 'deny' ELSE decision END,
       decided_at=CASE WHEN status='pending' THEN ? ELSE decided_at END,lease_until=0,
-      reason=CASE WHEN status='pending' THEN 'run_cancelled' ELSE reason END
+      reason=CASE WHEN status='pending' THEN ? ELSE reason END
       WHERE id=? AND owner_epoch=? AND (status='pending' OR status='resolved' AND lease_until>0)`)
-      .run(new Date(this.now()).toISOString(), id, ownerEpoch);
+      .run(new Date(this.now()).toISOString(), timedOut ? "request_or_owner_expired" : "run_cancelled", id, ownerEpoch);
   }
   recordConsent(id: string, ownerEpoch: string, receipt: ToolApprovalDurableConsentReceipt): void {
     // This records the existing native persister's receipt. It never creates,

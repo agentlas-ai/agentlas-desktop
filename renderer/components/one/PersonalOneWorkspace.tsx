@@ -7,7 +7,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ipc, ipcEvents, grantForDroppedFile, grantForPastedAttachment, grantForPastedImage } from "@/lib/ipc";
 import { HandoffCard } from "@/components/PluralHandoffCards";
 import { decodeHandoffCard } from "@shared/plural-handoff-card";
-import { mergeCardsIntoTimeline, type TimelineCard } from "@/lib/timeline-cards";
+import { approvalRecordCard, joinApprovalCards, mergeCardsIntoTimeline, type TimelineCard } from "@/lib/timeline-cards";
+import { useSettledApprovals } from "@/lib/use-settled-approvals";
+import { ApprovalRecordLines } from "./OneApprovalRecords";
 import { isReceiptRowId } from "@shared/receipt-card";
 import { withdrawnWords } from "@/lib/chat-stop";
 import { CHAT_SIGNAL_SAFETY_MS } from "@/lib/chat-signal";
@@ -478,14 +480,17 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
     return merged;
   },[conversationRows,dispatchNotices]);
   // The hand-off cards and receipt rows sit among the turns by the time they were first written (they were all drawn after the last turn, so a new turn read ABOVE an older card; renderer/lib/timeline-cards.ts).
+  // The answered and closed approval cards of this conversation, one quiet line each where the card was asked (the same line as in One and Work).
+  const settledApprovals=useSettledApprovals(snapshot?.conversationChatId?[snapshot.conversationChatId]:[]);
+  const approvalCtx=useMemo(()=>({lang:(ko?"ko":"en") as "ko"|"en",now:Date.now()}),[ko,settledApprovals]);
   const timeline=useMemo(()=>{
     type Entry={row?:typeof conversationRows[number];notice?:ChatHistoryEntry;card?:TimelineCard};
     // The work other devices handed to this agent ("다른 기기에서 맡긴 일" cards) is a record too and sits by its own time (it was still drawn after the newest turn).
     const turnRuns=new Set((snapshot?.turns??[]).map(turn=>turn.runId));
     const received=(snapshot?.delegations??[]).filter(item=>!item.originReplyRunId||!turnRuns.has(item.originReplyRunId))
       .map(item=>({id:`delegation:${item.commandId}`,text:"",createdAt:item.createdAt,delegationId:item.commandId}));
-    return mergeCardsIntoTimeline(baseTimeline as Entry[],[...handoffRows,...received],entry=>Date.parse(entry.row?.createdAt ?? entry.notice?.createdAt ?? "")) as Entry[];
-  },[baseTimeline,handoffRows,snapshot?.delegations,snapshot?.turns]);
+    return joinApprovalCards(mergeCardsIntoTimeline(baseTimeline as Entry[],[...handoffRows,...received,...settledApprovals.map(approvalRecordCard)],entry=>Date.parse(entry.row?.createdAt ?? entry.notice?.createdAt ?? "")) as Entry[]);
+  },[baseTimeline,handoffRows,settledApprovals,snapshot?.delegations,snapshot?.turns]);
   // The list rises into place when a bubble comes out (renderer/lib/bubble-motion.ts). Anything that takes the scroll position over cancels it first.
   const followMotion=useRef<Animation|null>(null);const lastRowBox=useRef<{id:string;top:number}|null>(null);const risen=useRef(new Set<string>());
   const cancelFollowMotion=()=>{followMotion.current?.cancel();followMotion.current=null;};
@@ -764,6 +769,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
             let shownAt:number|null=null;let shownRole:string|null=null;
             return timeline.map(entry=>{
             const row=entry.row;
+            if(entry.approvalIds){const ids=new Set(entry.approvalIds);return <ApprovalRecordLines key={entry.card!.id} records={settledApprovals.filter(item=>ids.has(item.id))} ctx={approvalCtx}/>;}
             if(entry.card?.delegationId){const item=snapshot?.delegations?.find(d=>d.commandId===entry.card!.delegationId);return item?delegation(item):null;}
             if(entry.card){const card=entry.card;if(isReceiptRowId(card.id))return <div key={card.id} data-personal-one-receipt-card={card.id}><ReceiptRowCard row={{id:card.id,role:"system",text:card.text}} chatId={snapshot?.conversationChatId}/></div>;const decoded=decodeHandoffCard(card.text);return decoded?<div key={card.id} data-personal-one-handoff-card={card.id}><HandoffCard value={decoded}/></div>:null;}
             if(!row){const notice=entry.notice!;return <div key={`dispatch-notice:${notice.id}`} className={styles.turn} data-role="notice" data-personal-one-dispatch-notice={notice.id}>

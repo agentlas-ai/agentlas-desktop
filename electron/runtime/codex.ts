@@ -83,7 +83,11 @@ import {
   CodexSessionContinuityError,
   acknowledgeCodexThreadModel,
   answerCodexApproval,
+  answerCodexFullAccess,
+  codexFullAccessBetweenTurns,
   noteCodexFileChangeDeletes,
+  noteCodexFileChangePaths,
+  tellCodexThread,
   codexApprovalCapability,
   codexExecutableKey,
   codexMcpThreadConfig,
@@ -130,8 +134,11 @@ import { bindNativeRuntimeDiagnosticObserver, createAdapterEffectLedger } from "
 import {
   defaultRuntimeToolPermission,
   getRuntimeToolPermissionArbiter,
+  toolApprovalRefusal,
+  toolApprovalRefusalText,
   type RuntimeToolPermissionAsk,
 } from "./tool-approval";
+import { isEveryModeRefusal } from "./every-mode-gate";
 import { rustRequired } from "../rust-core/gate";
 import { runtimeOutcome, runtimeRust, settleOutcome } from "../rust-core/runtime-call";
 
@@ -1405,16 +1412,14 @@ function runCodexProcess(
  *
  * ★approvalPolicy: read/write 는 `on-request` 다 — 이것이 이번 작업의 요지다. codex 는
  * 지금까지 헤드리스라 실행 **전에** 물어볼 수 없었고(post-denial 만 가능), 이제 서버가
- * 우리에게 물어본다. full 은 기본적으로 예전 `--dangerously-bypass-approvals-and-sandbox` 와
- * 같게 `never` 다. 단, Main이 명시한 `auto_review` reviewer는 MCP 승인 prompt를 Codex의
- * 내부 위험 검토 경로로 보내야 하므로 `on-request`를 사용한다.
+ * 우리에게 물어본다. full 은 `untrusted` 지만 승인 관문이 아니다: 모든 모드에서 거절되는 것(approval-rule.ts
+ * refusedInEveryMode)만 보고 나머지는 그 자리에서 허용한다(codex-session.ts answerCodexFullAccessRequest). 단, Main이 명시한
+ * `auto_review` reviewer는 MCP 승인 prompt를 Codex의 내부 위험 검토 경로로 보내야 하므로 `on-request`를 사용한다.
  */
 export function codexThreadPolicy(
   permission: RunnerRequest["permission"],
   cwd = agentRunCwd(),
   approvalsReviewer: RunnerRequest["approvalsReviewer"] = "user",
-  /** A Work handed over by a hand-off row (plural-remote-ask.ts): full access keeps its sandbox, but every command that is not a known read goes to the host, which asks the sender about a delete / send / payment. */
-  remoteRowAsk = false,
 ): {
   sandbox: string;
   approvalPolicy: string;
@@ -1423,7 +1428,8 @@ export function codexThreadPolicy(
   if (permission === "full") {
     return {
       sandbox: "danger-full-access",
-      approvalPolicy: approvalsReviewer === "auto_review" ? "on-request" : remoteRowAsk ? "untrusted" : "never",
+      // A Work handed over by a hand-off row is asked the same way, but the arbiter answers it: the sender is asked about a delete / send / payment (plural-remote-ask.ts).
+      approvalPolicy: approvalsReviewer === "auto_review" ? "on-request" : "untrusted",
       sandboxPolicy: { type: "dangerFullAccess" },
     };
   }
@@ -1566,7 +1572,9 @@ async function runCodexResidentTurn(input: {
   // What this process has learned about the CLI (no thread rebind) belongs to this executable generation only.
   const executableKey = codexExecutableKey(bin, cwd, env);
   const approvalsReviewer = req.approvalsReviewer ?? "user";
-  const policy = codexThreadPolicy(req.permission, cwd, approvalsReviewer, remoteRowShellGateWanted(req));
+  const policy = codexThreadPolicy(req.permission, cwd, approvalsReviewer);
+  /** A full-access turn: asked only so that the every-mode refusals reach it (answerCodexFullAccessRequest). */
+  const everyModeOnly = req.permission === "full" && approvalsReviewer !== "auto_review" && !remoteRowShellGateWanted(req);
   const requestedConfigDigest = inspectCodexWorkforceGrant(req, mcpArgs);
   let workforceObservation: CodexWorkforceObservation | null = null;
   const imageDiagnosis = req.untrustedNoTools || req.restrictedReadBoundary || req.judgmentOnly
@@ -1958,9 +1966,10 @@ async function runCodexResidentTurn(input: {
 
   /** Ids of this turn's patch items that delete a file: the patch approval names only the item (codex-session.ts noteCodexFileChangeDeletes). */
   const fileChangeDeletes = new Set<string>();
+  const fileChangePaths = new Map<string, string[]>();
   const onNotification = (method: string, params: any): void => {
     silence?.touch();
-    if (method === "item/started") noteCodexFileChangeDeletes(fileChangeDeletes, params?.item);
+    if (method === "item/started") { noteCodexFileChangeDeletes(fileChangeDeletes, params?.item); noteCodexFileChangePaths(fileChangePaths, params?.item); }
     if ((method === "item/started" || method === "item/completed") && params?.item?.type === "agentMessage"
       && typeof params.item.id === "string" && typeof params.item.phase === "string") {
       messagePhases.set(params.item.id, normalizeMessagePhase(params.item.phase) ?? "");
@@ -2297,6 +2306,9 @@ async function runCodexResidentTurn(input: {
       try {
       // Experimental server request: the host's clock, whole Unix seconds (CurrentTimeReadResponse). Not an approval.
       if (method === "currentTime/read") return { currentTimeAt: Math.floor(Date.now() / 1000) };
+      const answered = everyModeOnly ? answerCodexFullAccess(session, method, params, { fileChangePaths,
+        onRefused: () => events.onStatus(`[tool-approval] runtime=${KIND} decision=deny reason=every_mode method=${method}`) }) : null;
+      if (answered) return await answered;
       if (method === "item/tool/call" || isCodexApprovalRequest(method)) {
         workforceObservation?.assertRequestContext(params, turnId);
       }
@@ -2441,6 +2453,8 @@ async function runCodexResidentTurn(input: {
       events.onStatus(
         `[tool-approval] runtime=${KIND} capability=${codexApprovalCapability(ask)} tool=${ask.tool} decision=${decision}`,
       );
+      // What no run may do carries its reason to the model here too (the reply has no field for one).
+      if (decision === "deny" && isEveryModeRefusal(toolApprovalRefusal(ask))) await tellCodexThread(session, params?.threadId, toolApprovalRefusalText(ask));
       return reply;
       } finally { silence?.toolEnd(silenceRequestKey); }
     },
@@ -2554,6 +2568,7 @@ async function runCodexResidentTurn(input: {
   return effects.withScope(async () => {
   try {
     session.active = sink;
+    session.betweenTurns = everyModeOnly ? codexFullAccessBetweenTurns(session) : null;
     const nativeSteeringCapability = events.onNativeTurnController && !req.signal?.aborted
       ? await probeCodexNativeSteering({ bin, cwd, env }) : null;
     if (req.workforceRuntimeToolGrant) workforceObservation = new CodexWorkforceObservation(req, session.init, req.workforceRuntimeToolGrant.canonicalConfigSha256);

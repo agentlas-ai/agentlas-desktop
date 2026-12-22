@@ -314,38 +314,47 @@ async function nonGitProjectSourceSignature(
   projectPath: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  const pending = [projectPath];
+  // Same depth-first order as before (the signature is unchanged), but a directory's listing starts as soon as the
+  // directory is queued, so the walk no longer waits on one readdir at a time.
+  const listing = (dir: string): Promise<fs.Dirent[] | null> => fs.promises.readdir(dir, { withFileTypes: true })
+    .then((entries) => entries.sort((left, right) => left.name.localeCompare(right.name)), () => null);
+  const pending: Array<{ dir: string; entries: Promise<fs.Dirent[] | null> }> = [{ dir: projectPath, entries: listing(projectPath) }];
   const rows: string[] = [];
   let truncated = false;
   while (pending.length > 0 && rows.length < NON_GIT_SIGNATURE_MAX_FILES) {
     if (signal?.aborted) return "";
-    const current = pending.pop();
-    if (!current) break;
-    let entries: fs.Dirent[];
-    try {
-      entries = (await fs.promises.readdir(current, { withFileTypes: true }))
-        .sort((left, right) => left.name.localeCompare(right.name));
-    } catch {
-      continue;
-    }
+    const next = pending.pop();
+    if (!next) break;
+    const current = next.dir;
+    const entries = await next.entries;
+    if (!entries) continue;
+    // The files of one directory are stat'ed 64 at a time, as the Git branch does: one await per file made this walk
+    // ~113 ms on every turn of a 5,000-file non-Git project, ahead of the turn's first request.
+    const files: string[] = [];
     for (const entry of entries) {
-      if (rows.length >= NON_GIT_SIGNATURE_MAX_FILES) {
+      if (rows.length + files.length >= NON_GIT_SIGNATURE_MAX_FILES) {
         truncated = true;
         break;
       }
       const absolute = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        if (!NON_GIT_IGNORED_DIRS.has(entry.name)) pending.push(absolute);
+        if (!NON_GIT_IGNORED_DIRS.has(entry.name)) pending.push({ dir: absolute, entries: listing(absolute) });
         continue;
       }
       if (!entry.isFile() || !NON_GIT_SOURCE_RE.test(entry.name)) continue;
-      const relative = path.relative(projectPath, absolute);
-      try {
-        const stat = await fs.promises.stat(absolute);
-        rows.push(`${relative}:${stat.size}:${stat.mtimeMs}`);
-      } catch {
-        rows.push(`${relative}:missing`);
-      }
+      files.push(absolute);
+    }
+    for (let offset = 0; offset < files.length; offset += 64) {
+      if (signal?.aborted) return "";
+      rows.push(...await Promise.all(files.slice(offset, offset + 64).map(async (absolute) => {
+        const relative = path.relative(projectPath, absolute);
+        try {
+          const stat = await fs.promises.stat(absolute);
+          return `${relative}:${stat.size}:${stat.mtimeMs}`;
+        } catch {
+          return `${relative}:missing`;
+        }
+      })));
     }
   }
   rows.sort();

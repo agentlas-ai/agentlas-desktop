@@ -16,6 +16,7 @@ import { bindPreparedMcpProxyAsk, preparedMcpConsentResource, preparedMcpTargetT
 import { mcpToolSchemaDigest } from "./tool-schema";
 import { bindMainToolConsentResource } from "../runtime/tool-consent";
 import { defaultRuntimeToolPermission, getRuntimeToolPermissionArbiter, toolApprovalRefusalText, type RuntimeToolPermissionAsk } from "../runtime/tool-approval";
+import { everyModeRefusalText } from "../runtime/every-mode-gate";
 import { approvalToolAnnotations, type ApprovalToolAnnotations } from "../runtime/approval-rule-main";
 import { beginMainMcpEffect } from "./effect-receipts";
 import { RUNTIME_MCP_SUPPORT } from "../../shared/runtime-mcp";
@@ -867,6 +868,9 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
         ...(gate.catalogId === "agentlas-turn" && tool === "harness_call" && (args as { operation?: unknown }).operation === "tool.call" ? { portAsksItsOwnRule: true as const } : {}) };
       bindMainToolConsentResource(ask, { tool: ask.tool, target: preparedMcpConsentResource(binding, binding.server), schema: digest, arguments: args });
       bindPreparedMcpProxyAsk(ask, binding);
+      // Read apart from the ask: a command among the arguments is no reason for a card (the approval rule would read a delete in it), only for what no run may do.
+      const refused = everyModeRefusalText({ tool: ask.tool, arguments: args });
+      if (refused) { deny(wireId, "policy_denied", refused); return; }
       const arbiter = getRuntimeToolPermissionArbiter();
       registerSlotLeaseSignal(signal, gate.slotLease); // N0b: a card raised for this call lets the building turn's run slot go
       // An in-process-loop runtime already asked this exact change in its own window (harness/loop-approval-note.ts): the same card is not asked a second time. No note = asked here, as before.

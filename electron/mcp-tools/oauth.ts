@@ -33,6 +33,7 @@ import {
 
 import { deleteSecret, readSecret, secretPresence, setSecret, type CredentialPresence } from "../secrets/vault";
 import { userDataPath } from "../runtime-paths";
+import { osLauncherEnv } from "../os-launch-env";
 import { externalOpenSuppressedForTest, noteSuppressedExternalOpen } from "../external-open-test-guard";
 
 /** 발견·등록·토큰의 만료 없는 부분. 값(토큰)은 별도 시크릿에 둔다. */
@@ -445,7 +446,7 @@ export async function openInDefaultBrowser(url: string): Promise<boolean> {
     : process.platform === "win32" ? ["explorer.exe", [url]]
       : ["xdg-open", [url]];
   return new Promise<boolean>((resolve) => {
-    execFile(command as string, args as string[], { timeout: 10_000 }, (error) => resolve(!error || process.platform === "win32"));
+    execFile(command as string, args as string[], { timeout: 10_000, env: osLauncherEnv() }, (error) => resolve(!error || process.platform === "win32"));
   });
 }
 

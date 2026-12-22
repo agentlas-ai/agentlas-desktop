@@ -1,6 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { execFile } from "node:child_process";
 import { isAppControlEvent } from "./app-control/ipc-registry";
+import { osLauncherEnv } from "./os-launch-env";
 import { dismissSystemPermissionIssue, subscribeSystemPermissionIssues, systemPermissionSnapshot } from "./os-permission-guidance";
 import { isSystemPermissionKey, systemPermissionSettingsTarget, type SystemPermissionKey } from "../shared/os-permissions";
 
@@ -14,7 +15,7 @@ function electronModule(): typeof import("electron") | null {
   } catch { return null; }
 }
 function openWithSystem(command: string, args: string[]): Promise<void> {
-  return new Promise<void>((resolve, reject) => execFile(command, args, { timeout: 10_000 }, error => error ? reject(error) : resolve()));
+  return new Promise<void>((resolve, reject) => execFile(command, args, { timeout: 10_000, env: osLauncherEnv() }, error => error ? reject(error) : resolve()));
 }
 
 /** Opens a known destination only; never enables permissions or retries a failed task. */

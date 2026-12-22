@@ -34,6 +34,8 @@ export interface CatalogModel {
   inputModalities?: string[];
   cost?: { input?: number; output?: number };
   releaseDate?: string;
+  /** The catalog says the vendor is retiring it: still resolvable, never offered as a version to pick. */
+  deprecated?: boolean;
   /** Layer that supplied the row (after merge: the highest layer that mentioned it) */
   source?: CatalogSource;
   /** Probe/override rows: is the model selectable on this machine right now */
@@ -207,6 +209,7 @@ export function rowsFromModelsDev(api: unknown, providers?: readonly string[]): 
         ...(efforts.length ? { reasoningEfforts: [...new Set(efforts as string[])] } : {}),
         ...(model.modalities && Array.isArray(model.modalities.input) ? { inputModalities: model.modalities.input.map(String) } : {}),
         ...(model.release_date ? { releaseDate: String(model.release_date) } : {}),
+        ...(model.status === "deprecated" ? { deprecated: true } : {}),
       });
     }
   }

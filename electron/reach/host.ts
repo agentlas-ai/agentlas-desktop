@@ -14,7 +14,7 @@ export const nodeExec: ExecFn = (file: string, args: readonly string[], options:
     execFile(
       file,
       [...args],
-      { timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxBuffer, encoding: "utf8", windowsHide: true, shell: false },
+      { timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxBuffer, encoding: "utf8", windowsHide: true, shell: false, ...(options.env ? { env: options.env } : {}) },
       (error, stdout, stderr) => {
         const failure = error as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
         const overflow = failure?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";

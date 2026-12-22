@@ -40,6 +40,7 @@ export type CodexModelInventoryEntry = {
 type CodexModelCache = {
   models?: Array<{
     slug?: unknown;
+    display_name?: unknown;
     visibility?: unknown;
     context_window?: unknown;
     effective_context_window_percent?: unknown;
@@ -355,6 +356,18 @@ function inventoryFromCacheText(raw: string | null): CodexModelInventoryEntry[] 
   }
 }
 
+/** The names Codex shows for the same models (`display_name`), by id. */
+function namesFromCacheText(raw: string): Record<string, string> {
+  try {
+    const models = (JSON.parse(raw) as CodexModelCache).models;
+    return Object.fromEntries((Array.isArray(models) ? models : []).slice(0, MAX_MODEL_COUNT).flatMap((model) =>
+      typeof model?.slug === "string" && typeof model.display_name === "string" && model.display_name.trim()
+        ? [[model.slug.trim(), model.display_name.trim()]] : []));
+  } catch {
+    return {};
+  }
+}
+
 export async function readCodexModelIds(
   codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
 ): Promise<string[]> {
@@ -388,5 +401,5 @@ export async function readCodexModelDiscovery(
     source: "file",
   });
   if (discovery.status === "failed" && !raw) discovery.reason = "no-cache";
-  return { inventory, discovery };
+  return { inventory, discovery: { ...discovery, names: namesFromCacheText(raw) } };
 }

@@ -1457,6 +1457,15 @@ function mobileRuntimeSelectionFromValue(
   };
 }
 
+/**
+ * The levels a phone may ask of `model` on `runtime`: the model's own, else the runtime's. Undefined = the runtime names none, and the
+ * run decides (effort-deviation.ts tells the person when a picked level could not be applied).
+ */
+function mobileSupportedEfforts(runtime: RuntimeStatus, model: string | null | undefined): string[] | undefined {
+  const perModel = model ? runtime.allocationModelProfiles?.[model]?.efforts : undefined;
+  return perModel ?? (runtime.efforts?.length ? runtime.efforts.map((item) => item.id) : undefined);
+}
+
 async function resolveMobileRoleSelection(
   selection: RuntimeSelection,
   detected?: readonly RuntimeStatus[],
@@ -1474,9 +1483,7 @@ async function resolveMobileRoleSelection(
   if (runtimeModelUnavailableByInventory(runtime, selection.model, ollamaModelListIncludes)) {
     throw new MobileBridgeRefusal("runtime_unavailable", "The selected model is unavailable on this Desktop runtime");
   }
-  const modelEfforts = selection.model && runtime.kind === "codex"
-    ? runtime.allocationModelProfiles?.[selection.model]?.efforts : undefined;
-  const supported = modelEfforts ?? (runtime.efforts?.length ? runtime.efforts.map(item => item.id) : undefined);
+  const supported = mobileSupportedEfforts(runtime, selection.model);
   if (selection.effort && supported && !supported.includes(selection.effort)) {
     throw new MobileBridgeRefusal("runtime_unavailable", "The selected effort is unavailable on this Desktop runtime");
   }
@@ -4770,7 +4777,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           throw new MobileBridgeRefusal("runtime_unavailable", "The selected model is unavailable on this Desktop runtime");
         }
         const effort = optionalIdentifier(params, "effort", 80);
-        if (effort && (runtime.efforts?.length ?? 0) > 0 && !runtime.efforts!.some((item) => item.id === effort)) {
+        const supportedEfforts = mobileSupportedEfforts(runtime, model ?? runtime.model);
+        if (effort && supportedEfforts && !supportedEfforts.includes(effort)) {
           throw new MobileBridgeRefusal("runtime_unavailable", "The selected effort is unavailable on this Desktop runtime");
         }
         const longContext = optionalBoolean(params, "longContext");
@@ -4782,7 +4790,8 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
             ? { acpAgentId: runtime.acpAgentId, label: runtime.label }
             : {}),
           ...(model !== undefined ? { model } : runtime.model ? { model: runtime.model } : {}),
-          ...(effort !== undefined ? { effort } : runtime.effort ? { effort: runtime.effort } : {}),
+          // The remembered level goes along only where the model takes it (an exact version can take none).
+          ...(effort !== undefined ? { effort } : runtime.effort && (!supportedEfforts || supportedEfforts.includes(runtime.effort)) ? { effort: runtime.effort } : {}),
           ...(longContext !== undefined ? { longContext } : { longContext: runtime.longContextEnabled === true }),
           role,
           inherit,

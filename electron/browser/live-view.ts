@@ -12,6 +12,7 @@ import {
   scheduleBrowserCdpIdleShutdown,
 } from "../mcp-tools/browser-cdp-launcher";
 import { onHostShutdown } from "../host-lifecycle";
+import { osLauncherEnv } from "../os-launch-env";
 import { getBrowserStatus } from "./connect";
 import type {
   BrowserLiveFrame,
@@ -941,7 +942,7 @@ function activateBrowserApplication(): Promise<void> {
   const match = chromePath.match(/^(.+?\.app)(?:\/|$)/u);
   const application = match?.[1] ?? chromePath;
   return new Promise((resolve) => {
-    execFile("/usr/bin/open", ["-a", application], { timeout: 2_000 }, () => resolve());
+    execFile("/usr/bin/open", ["-a", application], { timeout: 2_000, env: osLauncherEnv() }, () => resolve());
   });
 }
 

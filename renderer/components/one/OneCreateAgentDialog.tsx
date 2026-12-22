@@ -16,7 +16,8 @@ import type { CreateOneTeamAgentResult, OneOrgCollaborationStyle } from "@shared
 import { nameSaveAllowed, nextNameInput } from "@shared/one-agent-name";
 import type { RuntimeSelection, RuntimeStatus } from "@shared/types";
 import { readStoredRuntimeSelection, runtimeSupportsAgentOverride, selectionForRuntime } from "@shared/runtime-selection";
-import { runtimeUsesEngineModelSetting } from "@shared/models";
+import { cliModelTagLabel, runtimeUsesEngineModelSetting } from "@shared/models";
+import { effortsForModel } from "@/lib/effort-label";
 import { runtimeModelFallbackLabel } from "@/components/dashboard/RuntimeModelPicker";
 import { OneBottomSheet } from "./OneBottomSheet";
 import { OneMailSettings } from "./mail/OneMailSettings";
@@ -54,6 +55,8 @@ type AgentModelOption = {
   label: string;
   detail: string;
   selection: RuntimeSelection;
+  /** Levels this model takes; empty = none to choose. */
+  efforts: Array<{ id: string; label: string }>;
 };
 
 /** One 자신의 초상이 사는 주소. 창이 지금 얼굴을 보여줄 때 쓴다. */
@@ -323,6 +326,7 @@ export function OneCreateAgentDialog({
   // 협업 말투는 편집에서만 쓴다. 만들 때는 원본 역할을 그대로 쓰는 것이 기본이라 묻지 않는다.
   const [collaborationStyle, setCollaborationStyle] = useState<OneOrgCollaborationStyle>("default");
   const [modelOptions, setModelOptions] = useState<AgentModelOption[]>([]);
+  const selectedModelEfforts = runtimeSelection ? modelOptions.find((item) => item.key === runtimeSelectionKey(runtimeSelection))?.efforts : undefined;
   const [modelsLoading, setModelsLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generationStartedAt, setGenerationStartedAt] = useState<number | null>(null);
@@ -477,8 +481,9 @@ export function OneCreateAgentDialog({
           return {
             key,
             label: model.label,
-            detail: [model.tag, provider].filter(Boolean).join(" · "),
+            detail: [cliModelTagLabel(model.tag, ko ? "ko" : "en"), provider].filter(Boolean).join(" · "),
             selection,
+            efforts: effortsForModel(runtime, model.model, ko ? "ko" : "en"),
           } satisfies AgentModelOption;
         });
       }));
@@ -937,6 +942,14 @@ export function OneCreateAgentDialog({
               : (ko ? "자동 · Worker 런타임 우선" : "Automatic · worker runtime first")}</option>
             {modelOptions.map((option) => <option key={option.key} value={option.key}>{option.label}{option.detail ? ` · ${option.detail}` : ""}</option>)}
           </Select>
+          {runtimeSelection && Boolean(selectedModelEfforts?.length) && <Select
+            aria-label={ko ? "추론 강도" : "Reasoning effort"}
+            value={selectedModelEfforts!.some((level) => level.id === runtimeSelection.effort) ? runtimeSelection.effort! : ""}
+            onChange={(event) => setRuntimeSelection({ ...runtimeSelection, effort: event.target.value || undefined })}
+          >
+            <option value="">{ko ? "추론 강도 · 기본" : "Reasoning effort · default"}</option>
+            {selectedModelEfforts!.map((level) => <option key={level.id} value={level.id}>{ko ? `추론 강도 · ${level.label}` : `Reasoning effort · ${level.label}`}</option>)}
+          </Select>}
           <small>{ko
             ? "선택한 모델이 안 되면 Worker 런타임, 그다음 연결된 정상 런타임을 사용합니다."
             : "If this model is unavailable, One uses the worker runtime, then another connected working runtime."}</small>

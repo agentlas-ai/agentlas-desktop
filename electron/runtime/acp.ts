@@ -1,6 +1,7 @@
 import { selectionFor } from "../capabilities/one-capabilities";
 import { withForeignCliContext } from "./foreign-cli-context";
 import { adoptCopilotSession, copilotSessionGone, realCliHome } from "./cli-product-homes";
+import { grokEveryModePluginDir } from "./acp-every-mode-gate";
 import { attendedTurnStartsFresh, freshSessionReplacesStored, unattendedFreshSessionStatus, type UnattendedFreshSessionReason } from "./unattended-session-turns";
 import { attestKimiTurn, kimiJournalCursor, kimiSessionGone, type KimiJournalCursor } from "./kimi-journal";
 import { acpSpawnEnvWithoutMcpSecrets, resolveAcpMcpConfig, ACP_MCP_SECRET_ALIAS_RE } from "./acp-mcp-binding";
@@ -75,6 +76,7 @@ import {
 import { AcpSessionPool, type AcpSessionLease } from "./acp-session-pool";
 import { resolveAgentResidencySource, isResidencyExemptAgent, isAgentResidencyCapacityRefusal, AGENT_RESIDENCY_CAPACITY_CODE } from "./agent-residency";
 import { classifyDiscovery, type DiscoveryOutcome } from "../../shared/model-discovery";
+import { orderedEfforts } from "./model-efforts";
 import { failedDiscoveryRetryWaitMs } from "./failed-discovery-retry";
 import { schemaFallbackInstruction } from "../../shared/runtime-capabilities";
 import { composeDeclaredPrompt } from "./prompt-order";
@@ -585,12 +587,15 @@ async function openAcp(
      * grok 의 유일한 실행 경로가 이 `agent stdio` 이므로 관문은 여기에 건다.
      */
     toolBrokerPluginDir?: string;
+    /** grok only, on every turn: what no run may do (acp-every-mode-gate.ts). The flag repeats. */
+    everyModePluginDir?: string;
   },
 ): Promise<Session> {
+  const pluginDirs = [opts.toolBrokerPluginDir, opts.everyModePluginDir].filter((dir): dir is string => Boolean(dir));
   const spawnArgs =
-    opts.toolBrokerPluginDir && spec.args[0] === "agent"
+    pluginDirs.length > 0 && spec.args[0] === "agent"
       ? // `agent` 바로 뒤에 넣는다 — 하위 명령의 플래그이므로 자리를 지켜야 한다.
-        ["agent", "--plugin-dir", opts.toolBrokerPluginDir, ...spec.args.slice(1)]
+        ["agent", ...pluginDirs.flatMap((dir) => ["--plugin-dir", dir]), ...spec.args.slice(1)]
       : spec.args;
   const state: AcpSessionState = { active: null, closed: false };
   const child = spawnCli(opts.command ?? spec.command, spawnArgs, {
@@ -865,6 +870,9 @@ class AcpResumeTimedOutError extends Error {
   }
 }
 
+/** A model listing plus what the same session/new answer says about effort (the `thought_level` option configureAcpSessionEffort sets). */
+export type AcpModelProbe = DiscoveryOutcome & { init?: any; efforts?: string[] };
+
 /**
  * Model discovery through ACP: session/new configOptions[category=model].
  * Zero text parsing. Used by detect for kinds that speak ACP.
@@ -872,14 +880,16 @@ class AcpResumeTimedOutError extends Error {
 export async function probeAcpModels(
   spec: AcpAgentSpec,
   opts?: { command?: string; cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number },
-): Promise<DiscoveryOutcome & { init?: any }> {
+): Promise<AcpModelProbe> {
   const timeoutMs = opts?.timeoutMs ?? 20_000;
   let session: Session | null = null;
   try {
     session = await openAcp(spec, { command: opts?.command, cwd: opts?.cwd ?? agentRunCwd(), env: opts?.env ?? process.env, timeoutMs });
     const created = await session.conn.request("session/new", { cwd: opts?.cwd ?? agentRunCwd(), mcpServers: [] }, { timeoutMs });
     const rows = modelOptionsFromNewSession(created);
-    const outcome = classifyDiscovery({ stdout: rows.length ? rows.map((r) => r.id).join("\n") : "", models: rows.map((r) => r.id), source: "acp" });
+    const levels = orderedEfforts(thoughtLevelConfigOptionFromSession(created)?.values ?? []);
+    const outcome = { ...classifyDiscovery({ stdout: rows.length ? rows.map((r) => r.id).join("\n") : "", models: rows.map((r) => r.id), source: "acp" }),
+      ...(levels.length > 0 ? { efforts: levels } : {}), names: Object.fromEntries(rows.map((r) => [r.id, r.name])) };
     // A successful ACP session with no model config option is a valid fixed-model
     // provider, not a failed connection. Treating this as failed made every
     // startup emit a scary discovery error for GitHub Copilot CLI even though
@@ -922,8 +932,8 @@ function stableAcpErrorData(data: unknown): unknown {
     .filter(([key]) => !/^(headers|request|date)$|request_?id$/i.test(key)));
 }
 
-const acpProbeCache = new Map<string, { at: number; outcome: DiscoveryOutcome & { init?: any }; failures: number }>();
-const acpProbeInFlight = new Map<string, Promise<DiscoveryOutcome & { init?: any }>>();
+const acpProbeCache = new Map<string, { at: number; outcome: AcpModelProbe; failures: number }>();
+const acpProbeInFlight = new Map<string, Promise<AcpModelProbe>>();
 export const ACP_PROBE_TTL_MS = 10 * 60 * 1000;
 
 /**
@@ -939,7 +949,7 @@ export const ACP_PROBE_TTL_MS = 10 * 60 * 1000;
 export async function probeAcpModelsCached(
   spec: AcpAgentSpec,
   opts?: { command?: string; cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; now?: number },
-): Promise<DiscoveryOutcome & { init?: any }> {
+): Promise<AcpModelProbe> {
   const key = `${spec.id}\u0000${opts?.command ?? spec.command}`;
   const now = opts?.now ?? Date.now();
   const hit = acpProbeCache.get(key);
@@ -1421,6 +1431,7 @@ export function createAcpRunner(spec: AcpAgentSpec): Runner {
         ...(executableOwner ? { executableOwner } : {}),
         // 도구 관문 — grok 의 `agent` 하위 명령만 이 플래그를 받는다(openAcp 주석 참조).
         ...(req.toolBrokerPluginDir ? { toolBrokerPluginDir: req.toolBrokerPluginDir } : {}),
+        everyModePluginDir: spec.id === "grok" ? grokEveryModePluginDir() : undefined,
       });
     };
 

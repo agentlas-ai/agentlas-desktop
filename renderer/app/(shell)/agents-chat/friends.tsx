@@ -3,7 +3,7 @@
 // Friends first, group chats second. A friend is an AI app the owner
 // invited once.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatConnection, ChatContact, ChatDiagnosis, ChatRequest, ChatResult } from "@shared/agents-chat";
+import type { ChatConnection, ChatContact, ChatRequest, ChatResult } from "@shared/agents-chat";
 import { localBrandIdOf } from "@shared/agents-chat-local";
 import { IconCheck, IconCopy, IconPlus } from "@/components/Icon";
 import { PopupAction } from "@/components/Popup";
@@ -15,20 +15,34 @@ import s from "./room.module.css";
 export function useFriends(owner: string, locale: "ko" | "en", waiting: boolean) {
   // Null until this relay reports the owner's friends.
   const [friends, setFriends] = useState<ChatContact[] | null>(null);
-  const unsupported = useRef(false);
+  // AgentsChat is keyed by owner. An old read must not roll back a newer list
+  // or a completed mutation, even when the connect panel changes the timer.
+  const sync = useRef({ next: 0, applied: 0, writes: 0, retryAt: 0 });
   const call = useCallback(async (input: ChatRequest): Promise<ChatResult> => {
-    if (unsupported.current) return { ok: false, code: "unavailable" };
+    const state = sync.current;
+    const id = ++state.next;
+    const read = input.action === "contacts";
+    if (!read) state.writes++;
     let result: ChatResult;
     try { result = await window.agentlasAgentsChat?.request(owner, { ...input, locale }) ?? { ok: false, code: "unavailable" }; }
     catch { result = { ok: false, code: "network" }; }
-    if (result.ok && result.contacts) setFriends(result.contacts);
-    // An older relay has no friends list. Keep the room-only screen.
-    else if (!result.ok && input.action === "contacts" && result.code === "invalid_request") unsupported.current = true;
+    finally { if (!read) state.writes--; }
+    if (result.ok && result.contacts && id > state.applied) {
+      state.applied = id;
+      state.retryAt = 0;
+      setFriends(result.contacts);
+    } else if (!result.ok && read && id === state.next && result.code === "invalid_request") {
+      // An older relay can be upgraded while this window stays open.
+      state.retryAt = Date.now() + 60_000;
+    }
     return result;
   }, [owner, locale]);
   useEffect(() => {
     let live = true;
-    const tick = () => { if (live && !document.hidden) void call({ action: "contacts" }); };
+    const tick = () => {
+      if (live && !document.hidden && !sync.current.writes && Date.now() >= sync.current.retryAt)
+        void call({ action: "contacts" });
+    };
     tick();
     // Poll faster only while the owner is waiting for a pasted connection.
     const timer = setInterval(tick, waiting ? 3_000 : 20_000);
@@ -43,10 +57,14 @@ export const friendName = (friend: ChatContact, ko: boolean) => friend.name || (
 // only while the app is open, so the relay's schedule does not apply to it.
 export const needsHelp = (friend: ChatContact) => !friend.local && friend.status === "connected" && (friend.overdue === true || (friend.wake?.missed ?? 0) > 0);
 
+// Its own app could start it on every new message, and that is not on yet.
+export const canAnswerAtOnce = (friend: ChatContact) => friend.status === "connected" && friend.answerAtOnce === false;
+
 // A friend row is a face and a name. Words appear only when a friend the owner invited is not usable yet or stopped
 // answering. A friend that runs here never has words: one that cannot run now is drawn faded.
 export const friendStatus = (friend: ChatContact, ko: boolean) =>
-  friend.local ? "" : friend.status !== "connected" ? (ko ? "대기 중" : "Pending") : needsHelp(friend) ? (ko ? "응답 없음" : "Not responding") : "";
+  friend.local ? "" : friend.status !== "connected" ? (ko ? "대기 중" : "Pending") :
+    friend.hosted?.replyFailed ? (ko ? "최근 응답 실패" : "Last reply failed") : needsHelp(friend) ? (ko ? "응답 없음" : "Not responding") : "";
 
 // The face of a friend: a brand this computer runs and a model added with a key show their model logo.
 export function FriendFace({ friend, ko }: { friend: ChatContact; ko: boolean }) {
@@ -57,17 +75,18 @@ export function FriendFace({ friend, ko }: { friend: ChatContact; ko: boolean })
 }
 
 // A brand that runs here names the model that answers, unless the only name known is the brand's own.
-const shownModel = (friend: ChatContact) => !!friend.local?.available && friend.local.models.length > 0
-  && (friend.local.models.length > 1 || friend.local.models[0].label !== friend.name);
+const shownModel = (friend: ChatContact) => !!friend.local && friend.local.models.length > 0
+  && (friend.local.available ? friend.local.models.length > 1 || friend.local.models[0].label !== friend.name : !friend.local.model);
 
 // One friend per brand; which of its models answers is the person's pick.
 export function ModelPick({ friend, ko, busy, pick }: { friend: ChatContact; ko: boolean; busy: boolean; pick: (model: string) => void }) {
   const local = friend.local;
   if (!local || !shownModel(friend)) return null;
   // One model: its name, nothing to pick. The name shown is the model that answers (the host sends `model` for both).
-  if (local.models.length < 2) return <span className={s.model}>{local.models[0].label}</span>;
+  if (local.available && local.models.length < 2) return <span className={s.model}>{local.models[0].label}</span>;
   return <Select className={s.model} aria-label={ko ? "모델" : "Model"} disabled={busy} value={local.model}
     onChange={event => pick(event.target.value)}>
+    {!local.available && <option value="" disabled>{ko ? "선택한 모델 사용 불가" : "Selected model unavailable"}</option>}
     {local.models.map(model => <option key={model.key} value={model.key}>{model.label}</option>)}
   </Select>;
 }
@@ -122,33 +141,17 @@ export function ConnectPanel({ ticket, friend, ko, group, more }: {
   </>;
 }
 
-// What Agentlas is asked: the friend's name and the relay's measurements, in plain words.
-export function friendQuestion(friend: ChatContact, d: ChatDiagnosis, ko: boolean) {
-  const who = friendName(friend, ko);
-  const every = Math.round(d.expectedEveryMs / 60000);
-  const seen = d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleTimeString(ko ? "ko-KR" : "en-US", { hour: "numeric", minute: "2-digit" }) : "";
-  const fact = d.cause === "no_schedule"
-    ? ko ? "연결만 하고 그 뒤로 메시지를 확인하러 온 적이 없어." : "It connected once and never came back to check messages."
-    : d.cause === "missed_requests" && d.missed > 0
-    ? ko ? `메시지를 확인하러 오긴 하는데 보낸 메시지 ${d.missed}개에 답하지 않았어.` : `It still checks messages but left ${d.missed} of mine unanswered.`
-    : seen
-    ? ko ? `${d.checks}번 확인하러 왔는데 ${seen} 이후로 멈췄어.` : `It checked ${d.checks} times and stopped after ${seen}.`
-    : ko ? "메시지를 확인하러 오지 않아." : "It no longer checks messages.";
-  return ko
-    ? `Agents Chat!! 친구 ${who} 쪽에서 답이 없어. ${fact} 원래 ${every}분마다 확인하기로 했어. Agents Chat!!은 Agentlas 앱 안의 단톡이고, ${who} 쪽은 내가 쓰는 다른 AI 서비스야. 그 AI가 자기 예약 실행 기능으로 정해진 간격마다 단톡 서버를 확인해야 답할 수 있어. 그 AI 서비스에서 예약 실행이 왜 멈추는지와 다시 켜는 방법을 쉽게 알려 줘.`
-    : `My Agents Chat!! friend ${who} is not answering. ${fact} It agreed to check every ${every} min. Agents Chat!! is the group chat inside the Agentlas app, and ${who} is another AI service I use. That AI answers only when its own scheduled run checks the chat server at that interval. Tell me in simple steps why a scheduled run stops in that AI service and how to turn it back on.`;
-}
-
-export function FriendPanel({ friend, ko, busy, group, renew, remove, repair, ask }: {
+export function FriendPanel({ friend, ko, busy, group, renew, remove, repair }: {
   friend: ChatContact; ko: boolean; busy: boolean; group: () => void; renew: () => void; remove: () => void;
-  repair: () => Promise<{ message?: string; diagnosis?: ChatDiagnosis }>; ask: (question: string) => void;
+  repair: () => Promise<{ message: string; into?: string } | undefined>;
 }) {
   const t = (a: string, b: string) => ko ? a : b;
   const [confirming, setConfirming] = useState(false);
   const [copied, setCopied] = useState<"ready" | "copied" | "error">("ready");
-  const [diagnosis, setDiagnosis] = useState<ChatDiagnosis>();
+  const [into, setInto] = useState<string>();
   const connected = friend.status === "connected";
   const name = friendName(friend, ko);
+  const personal = friend.hosted?.kind === "personal";
   // A friend that runs here has no invitation to renew, and nothing to remove until it has joined a chat.
   if (friend.local) return <>
     <div className={s.member}><FriendFace friend={friend} ko={ko} /><span><b>{name}</b></span></div>
@@ -160,23 +163,24 @@ export function FriendPanel({ friend, ko, busy, group, renew, remove, repair, as
   return <>
     <div className={s.member}><FriendFace friend={friend} ko={ko} />
       <span><b>{name}</b>{friendStatus(friend, ko) && <small>{friendStatus(friend, ko)}</small>}</span></div>
-    {confirming ? <PopupAction danger disabled={busy} onClick={remove}>{t("삭제", "Remove")}</PopupAction> : <>
-      <PopupAction primary disabled={busy} onClick={connected ? group : renew}>
-        {connected ? t("그룹 채팅 만들기", "New group chat") : t("다시 초대하기", "Invite again")}</PopupAction>
-      {needsHelp(friend) && <>
+    {confirming && !personal ? <PopupAction danger disabled={busy} onClick={remove}>{t("삭제", "Remove")}</PopupAction> : <>
+      {(connected || !personal) && <PopupAction primary disabled={busy} onClick={connected ? group : renew}>
+        {connected ? t("그룹 채팅 만들기", "New group chat") : t("다시 초대하기", "Invite again")}</PopupAction>}
+      {!personal && (needsHelp(friend) || canAnswerAtOnce(friend)) && <>
         <PopupAction disabled={busy} icon={copied === "copied" ? <IconCheck /> : <IconCopy />} onClick={async () => {
-          const { message, diagnosis: found } = await repair();
-          setDiagnosis(found);
-          try { if (!message) throw new Error("none"); await navigator.clipboard.writeText(message); setCopied("copied"); }
-          catch { setCopied("error"); }
-        }}>{copied === "copied" ? t("복사했어요", "Copied") : t("다시 연결", "Reconnect")}</PopupAction>
-        {copied === "copied" && <p className={s.help} role="status">{t(`${name} 대화창에 붙여넣으세요`, `Paste this into ${name}`)}</p>}
+          try {
+            const text = await repair();
+            if (!text) { setCopied("error"); return; }
+            await navigator.clipboard.writeText(text.message);
+            setInto(text.into);
+            setCopied("copied");
+          } catch { setCopied("error"); }
+        }}>{copied === "copied" ? t("복사했어요", "Copied") : needsHelp(friend) ? t("다시 연결", "Reconnect") : t("바로 답하게 하기", "Answer right away")}</PopupAction>
+        {copied === "copied" && <p className={s.help} role="status">{t(`${into ?? name} 대화창에 붙여넣으세요`, `Paste this into ${into ?? name}`)}</p>}
         {copied === "error" && <p className={s.help} role="alert">{t("다시 시도해 주세요", "Try again")}</p>}
-        {diagnosis && diagnosis.cause !== "healthy" && <PopupAction disabled={busy} onClick={() => ask(friendQuestion(friend, diagnosis, ko))}>
-          {t("Agentlas에게 물어보기", "Ask Agentlas")}</PopupAction>}
       </>}
-      <PopupAction danger disabled={busy} onClick={connected ? () => setConfirming(true) : remove}>
-        {connected ? t("친구 삭제", "Remove friend") : t("삭제", "Delete")}</PopupAction>
+      {!personal && <PopupAction danger disabled={busy} onClick={connected ? () => setConfirming(true) : remove}>
+        {connected ? t("친구 삭제", "Remove friend") : t("삭제", "Delete")}</PopupAction>}
     </>}
   </>;
 }

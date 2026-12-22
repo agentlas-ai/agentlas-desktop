@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { classifyDiscovery, discoveryEntitlementRefused, discoverySignInRequired, type DiscoveryOutcome, type DiscoverySource } from "../../shared/model-discovery";
+import { cliAliasResolutionFits } from "../../shared/models";
 import { isPackagedRuntime, userDataPath } from "../runtime-paths";
 
 interface StoredRun {
@@ -43,6 +44,8 @@ interface StoreFile {
 }
 
 const MAX_MODELS_PERSISTED = 500;
+/** `at` of a resolved alias is when it was last seen, not first seen: a value that stays the same is stamped again after this long. */
+const ALIAS_SEEN_STAMP_MS = 60 * 60_000;
 
 let cachedPath: string | null = null;
 
@@ -111,11 +114,27 @@ export function recordResolvedAlias(runtime: string, alias: string, model: strin
   // alias === "" 는 **모델 미지정 실행**을 뜻한다(= 이 런타임의 기본 선택이 실제로
   // 무엇으로 풀렸는가). 기본값으로 쓰는 사람이 대다수라 이 칸을 막으면 아무도 못 본다.
   if (!runtime || typeof alias !== "string" || !value || value === alias || value.length > 128) return;
+  if (!cliAliasResolutionFits(runtime, alias, value)) return;
   const file = readStore();
   const current = file.resolvedAliases?.[key];
-  if (current?.model === value) return;
+  // An unchanged value used to keep its first date for good, so a three-month-old stamp could not be told from a stale fact.
+  const seen = current ? Date.parse(current.at) : Number.NaN;
+  if (current?.model === value && Date.now() - seen < ALIAS_SEEN_STAMP_MS) return;
   file.resolvedAliases = { ...(file.resolvedAliases ?? {}), [key]: { model: value, at: new Date().toISOString() } };
   writeStore(file);
+}
+
+/**
+ * Changes whenever the store file does. Main and the daemon share the file and each keeps its own memory copy; a value the other
+ * process learned is picked up by comparing this, not only at the next app start.
+ */
+export function modelDiscoveryStoreStamp(): string {
+  try {
+    const stat = fs.statSync(modelDiscoveryStorePath());
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return "absent";
+  }
 }
 
 /** 저장된 별칭 해석 전부 — 부팅 시 한 번 읽어 메모리 레지스트리를 채운다. */

@@ -26,7 +26,7 @@ export interface ConfigHomeMirrorInput {
    * mirrored with a different rule). They are never linked; the caller fills them.
    */
   folders?: readonly string[];
-  /** Files the mirror owns, written whole (name -> text). A name listed here is never linked. */
+  /** Files the mirror owns, written whole (name -> text). A name listed here is never linked. One inside a folder ("hooks/x.json") needs that folder hidden. */
   own?: Readonly<Record<string, string>>;
 }
 
@@ -83,6 +83,7 @@ export function syncConfigHomeMirror(input: ConfigHomeMirrorInput): void {
     try { current = fs.readFileSync(at, "utf8"); } catch { /* none yet */ }
     if (current !== text) {
       const temp = `${at}.${process.pid}.tmp`;
+      fs.mkdirSync(path.dirname(at), { recursive: true, mode: 0o700 });
       fs.writeFileSync(temp, text, { mode: 0o600 });
       fs.renameSync(temp, at);
     }

@@ -865,6 +865,18 @@ export interface MobileBridgeHostDto {
   capabilities: string[];
 }
 
+/** One model a person may pick on a runtime, named as this computer's own picker names it. */
+export interface MobileBridgeModelOptionDto {
+  /** What a selection's `model` carries. */
+  id: string;
+  /** "Opus 5.6"; for an alias, the version it runs now. */
+  label: string;
+  /** Present when `id` is an alias: the exact model it runs now. It changes when the vendor moves the alias. */
+  resolvesTo?: string;
+  /** Present when `id` is an exact version: the alias of its family (`opus`). It never moves to a newer version. */
+  versionOf?: string;
+}
+
 export interface MobileBridgeRuntimeDto {
   kind: string;
   backend: string;
@@ -888,6 +900,13 @@ export interface MobileBridgeRuntimeDto {
   /** Missing entries inherit runtime efforts. An empty array explicitly disables them. */
   modelEfforts?: Record<string, string[]>;
   availableModels: string[];
+  /**
+   * The models of the same list that have a name ("GPT-6.2-Sol" for `gpt-6.2-sol`), and the exact versions of an alias (Claude Code:
+   * `opus`). A listed id without an entry is its own name. Absent when no id has another name, and from an older computer: the phone
+   * then lists `availableModels`. Always present for Claude Code, so without it the phone tells the person to update the computer.
+   * Exact versions are only here, so an older phone, which would print their raw ids, keeps the short list it knows.
+   */
+  modelOptions?: MobileBridgeModelOptionDto[];
   longContextEnabled: boolean;
 }
 

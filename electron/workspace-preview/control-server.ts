@@ -8,6 +8,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { onHostShutdown } from "../host-lifecycle";
 import { userDataPath } from "../runtime-paths";
 import { commandLineShellSpawn, killCliTree } from "../runtime/exec";
+import { everyModeRefusalText } from "../runtime/every-mode-gate";
 import { redactSecrets } from "../../shared/secret-patterns";
 import { outsideInvocationJudgmentContext } from "../runtime/judgment-context";
 import {
@@ -272,6 +273,10 @@ async function startPreview(binding: WorkspacePreviewCapabilityBinding, request:
     }
     throw new Error("workspace-preview-already-running");
   }
+
+  // The owner's full grant does not cover what no run may do; the message is the model's tool result.
+  const refusal = everyModeRefusalText({ command });
+  if (refusal) throw new Error(refusal);
 
   // A preview receives normal project tooling but never Main's opaque credential aliases.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>

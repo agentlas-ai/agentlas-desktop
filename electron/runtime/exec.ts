@@ -135,15 +135,38 @@ export function withCliPath(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const existing = cliPathValue(base).split(sep).filter((entry) => isAbsolutePathEntry(entry, process.platform));
   const managed = preferredManagedCliDir();
   const bundledNode = bundledNodeBinDir();
+  const supplementary = cliSearchDirs(base);
+  // The documented intent above is "respect a node the user already has". A Finder/Dock launch inherits only
+  // /usr/bin:/bin:/usr/sbin:/sbin, so the user's node lives in a supplementary dir (/opt/homebrew/bin, ~/.volta/bin, ...);
+  // putting the bundled node before those shadowed it. Measured: `agentlas` (npm, native driver built for the
+  // user's Node 25) failed inside Agentlas shells because `env node` resolved to the bundled Node 24 (ABI mismatch).
+  const userNode = bundledNode
+    ? [...existing, ...supplementary].some((dir) => dir !== bundledNode && hasNodeExecutable(dir))
+    : false;
   const merged = Array.from(new Set([
     // 검증된 공식 네이티브 exe(윈도우)가 맨 앞 — install-cli searchDirs()와 같은 순서.
     ...nativeCliBinDirs(),
     ...(managed ? [managed] : []),
     ...existing.filter((entry) => entry !== managed),
-    ...(bundledNode ? [bundledNode] : []),
-    ...cliSearchDirs(base),
+    ...(bundledNode && !userNode ? [bundledNode] : []),
+    ...supplementary,
+    ...(bundledNode && userNode ? [bundledNode] : []),
   ].filter(Boolean)));
   return setCliPath(base, merged.join(sep));
+}
+
+/** A regular executable `node` (node.exe on Windows) directly in dir. */
+export function hasNodeExecutable(dir: string, platform = process.platform): boolean {
+  try {
+    const file = path.join(dir, platform === "win32" ? "node.exe" : "node");
+    const stat = fs.statSync(file);
+    if (!stat.isFile()) return false;
+    if (platform === "win32") return true;
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

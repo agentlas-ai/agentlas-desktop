@@ -528,6 +528,17 @@ export function getLongRunByGoalId(goalId: string): LongRunRecord | null {
   return rowToLongRun(row);
 }
 
+/**
+ * True once any worker attempt of the Goal's run has settled, in any state. A pass the owner interrupts writes no
+ * task checkpoint (verifier.ts), so "no checkpoint yet" alone kept a Goal at its first start for every later turn
+ * and asked for the first-start briefing again on each.
+ */
+export function goalHasSettledAttempt(goalId: string): boolean {
+  const run = getLongRunByGoalId(goalId);
+  if (!run) return false;
+  return Boolean(getDb().prepare("SELECT 1 FROM long_run_events WHERE run_id = ? AND kind = 'worker.attempt_settled' LIMIT 1").get(run.id));
+}
+
 /*
  * ★Owner stop is a boundary (owner 2026-09-25). A goal the owner/user paused stays paused until the owner
  * resumes it. Before this, a pause landed as a ledger fact only: pausing a `blocked` goal changed nothing,

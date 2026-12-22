@@ -170,6 +170,8 @@ export interface ExecResult {
 export interface ExecOptions {
   timeoutMs?: number;
   maxBytes?: number;
+  // The child's whole environment. Absent: this process's own.
+  env?: NodeJS.ProcessEnv;
 }
 
 // argv only. There is no shell string anywhere in Reach, so an app name or a path can never become a command.

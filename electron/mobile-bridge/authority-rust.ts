@@ -12,18 +12,29 @@ import { rustCallExclusive } from "../rust-core/gate";
 import type { RustCore } from "../rust-core/loader";
 import { MobileBridgeRefusal } from "../../shared/mobile-bridge-refusal";
 import { withMobileRequestTiming } from "./request-timing";
-/** The methods answered by the Rust port (a subset of what it ports: the ones whose host questions are all plain service calls). */
+/**
+ * The methods answered by the Rust port (a subset of what it ports: the ones whose host questions are all plain service calls).
+ *
+ * `runtime.detect` and `runtime.setActive` are ported but answered by TypeScript: the port projects the runtime list itself
+ * (snapshot.rs project_runtimes) and does not know `modelEfforts` (since 5539a4aa0) or `modelOptions`, while `snapshot.get` asks the
+ * TypeScript projector. The phone calls `runtime.detect` every time a model sheet opens, so the levels the snapshot had brought were
+ * gone the moment the sheet refreshed. They come back here once the port projects the same fields.
+ *
+ * `one.invoke.start` and `runtime.setRoleMembers` are ported too, and answered by TypeScript for the levels alone: the port
+ * (authority_runtime.rs resolve_with_candidates) reads a model's own levels for Codex only, so it took a level that an exact Claude
+ * version, a Grok model or an API model does not have. They come back once it follows `mobileSupportedEfforts` (authority.ts).
+ */
 export const WIRED: ReadonlySet<string> = new Set([
   "one.org.get", "one.org.add", "one.org.openMember", "one.org.markRead", "one.front.get", "one.front.set", "one.avatar.get", "one.avatar.set", "one.artifacts.recent", "one.profile.get", "one.profile.update", "one.supervisor.receipt", "one.supervisor.control", "one.supervisor.stopReply", "one.supervisor.appearance", "one.phoneTool.pending", "one.phoneTool.answer", "one.decision.clarify", "one.decision.clarifyAnswer", "one.decision.retryReview", "one.suggestions.act", "one.dispatch.answerQuestion", "one.dispatch.resultPage",
   "invoke.historyPage", "one.supervisor.historyPage", "one.supervisor.snapshot", "one.supervisor.send",
   "device.revokeSelf", "notifications.register", "notifications.unregister", "snapshot.get", "runtime.submitUserInput", "chat.question.close", "browser.resolveApproval", "runtime.resolveToolApproval",
-  "one.invoke.start", "build.active", "build.status", "build.cancel", "chat.file.open", "chat.file.prepare", "chat.file.chunk", "chat.file.close", "legacy.video.list", "legacy.video.releaseList", "legacy.video.open", "legacy.video.prepare", "legacy.video.chunk", "legacy.video.close",
+  "build.active", "build.status", "build.cancel", "chat.file.open", "chat.file.prepare", "chat.file.chunk", "chat.file.close", "legacy.video.list", "legacy.video.releaseList", "legacy.video.open", "legacy.video.prepare", "legacy.video.chunk", "legacy.video.close",
   "one.artifact.imagePreview", "chat.attachments.begin", "chat.attachments.chunk", "chat.attachments.finish", "chat.attachment.imagePreview", "harness.read", "harness.command",
   "billing.credits", "hephaestus.engineToggles",
   "hub.borrowable.list", "hub.search", "hub.detail", "hub.install", "hub.invoke",
   "workspace.setProject", "workspace.clear", "composer.context",
   "connectors.list", "connectors.setEnabled", "connectors.install", "connectors.test",
-  "runtime.detect", "runtime.setActive", "runtime.listRoleMembers", "runtime.setRoleMembers",
+  "runtime.listRoleMembers",
   "mail.status", "mail.identity", "mail.threads", "mail.thread", "mail.contacts", "mail.contact", "mail.contact.save", "mail.contact.delete",
   "mail.directory.search", "mail.draft.get", "mail.draft.save", "mail.draft.delete", "mail.create", "mail.send", "mail.delegate",
   "mail.archive", "mail.markRead", "mail.delete", "mail.updateSettings",

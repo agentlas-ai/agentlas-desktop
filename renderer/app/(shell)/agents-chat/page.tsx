@@ -1,11 +1,10 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
-import { canCheckStatus, statusReference, statusRequestId, type ChatConnection, type ChatContact, type ChatFollowUp, type ChatInvite, type ChatMember, type ChatRequest, type ChatRoom } from "@shared/agents-chat";
+import { canCheckStatus, statusReference, statusRequestId, type ChatConnection, type ChatContact, type ChatFollowUp, type ChatMember, type ChatRequest, type ChatRoom } from "@shared/agents-chat";
 import { IconArrowUp, IconChevronLeft, IconChevronRight, IconLayers, IconMoreHorizontal, IconPlus, IconRefresh, IconTrash, IconUsers } from "@/components/Icon";
 import type { OneComposerInputHandle } from "@/components/one/OneComposerInput";
 import { PopupAction, PopupFrame } from "@/components/Popup";
-import { startChatWithPrompt } from "@/components/PromptPickerDialog";
 import { useT } from "@/lib/i18n";
 import { usePersonalAgentIdentity } from "@/lib/personal-agent-identity";
 import fields from "@/components/NewAgentChatDialog.module.css";
@@ -13,7 +12,6 @@ import { problem, useChat, useOwner } from "./use-chat";
 import one from "@/components/one/PersonalOneWorkspace.module.css";
 import type { ChatUpload } from "@shared/chat-content";
 import { captionFor, FilePicker, Files, quoteText, ReplyCard, UploadTray } from "./chat-content";
-import { Invitation } from "./invitation";
 import { ConnectPanel, FriendFace, FriendList, FriendPanel, FriendPicker, friendName, friendStatus, useFriends } from "./friends";
 import { localBrandIdOf } from "@shared/agents-chat-local";
 import { Avatar, brandName, idSuffix, MemberName, memberSuffix } from "./agent-avatar";
@@ -164,15 +162,6 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
   const friend = friends?.find(f => f.id === friendId);
   const toggle = (id: string) => setPicked(old => old.includes(id) ? old.filter(x => x !== id) : [...old, id]);
   const invitationRoom = useRef("");
-  // A join does not consume the group invitation. Keep it in this signed-in
-  // view only and erase it on rotation, expiry, revocation or room switch.
-  const [ticket, setTicket] = useState<ChatInvite>();
-  useEffect(() => {
-    if (!ticket) return;
-    if (room?.archived || room?.activeInvite?.inviteId !== ticket.inviteId) { setTicket(undefined); return; }
-    const timer = setTimeout(() => setTicket(undefined), Math.max(0, Date.parse(ticket.expiresAt) - Date.now()));
-    return () => clearTimeout(timer);
-  }, [ticket, room?.archived, room?.activeInvite?.inviteId]);
   const [query, setQuery] = useState("");
   const input = useRef<OneComposerInputHandle>(null);
   const preference = "agents-chat.suggestions";
@@ -302,25 +291,16 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
     setTarget(null);
     setPanel(old => old === "create" || (old === "invite" && invitationRoom.current === selected) ? old : null);
   }, [selected]);
-  async function issueInvite(roomId: string) {
-    const result = await mutate({ action: "invite", roomId, multiUse: true });
-    if (result?.invitation) setTicket(result.invitation);
-  }
   function presentInvite(current: ChatRoom) {
     invitationRoom.current = current.id;
     show("invite");
-    // With friends, a pasted room invitation is only for a one-off guest.
-    if (!friends && current.residentVersion === 1 && !(current.activeInvite && Date.parse(current.activeInvite.expiresAt) > Date.now()))
-      void issueInvite(current.id);
   }
   function openInvite() {
     if (busy) return;
-    if (!room || room.archived) {
-      setTitle(room?.title ?? "");
-      show("create");
-      return;
-    }
-    presentInvite(room);
+    if (room && !room.archived) return presentInvite(room);
+    // The next room for one that ended: the same name, and the same friends already picked.
+    const before = new Set(room?.members.map(m => m.connectionId));
+    startRoom(room?.title, linked.filter(f => before.has(f.id)).map(f => f.id));
   }
   // A friend that runs on this computer becomes a friend the chat server knows the first time it joins a chat.
   async function reach(target: ChatContact): Promise<string | undefined> {
@@ -330,9 +310,15 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
     if (result.ok && result.connectionId) return result.connectionId;
     setError(result.ok ? "unavailable" : result.code);
   }
+  // A room is made of the friends picked for it: nobody could answer in an empty one.
+  const chosen = linked.filter(f => picked.includes(f.id));
+  function startRoom(name = "", ids: string[] = []) {
+    if (friends && !linked.length) return void addFriend();
+    setTitle(name); setPicked(ids); show("create");
+  }
   async function create() {
+    if (busy || !chosen.length) return;
     const stamp = overlayEpoch.current;
-    const chosen = linked.filter(f => picked.includes(f.id));
     // Like a messenger group, a room of friends needs no name of its own.
     const names = chosen.map(f => f.name).join(", ").slice(0, 80).trim();
     const ids: string[] = [];
@@ -342,11 +328,10 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
       ids.push(id);
     }
     const result = await mutate({ action: "create", title: title.trim() || names || newRoom, moderatorName: identity?.name || "Agents Chat",
-      ...(ids.length && { connectionIds: ids }) });
+      connectionIds: ids });
     if (result?.room && stamp === overlayEpoch.current) {
       setTitle(""); setPicked([]);
-      if (ids.length) { setTab("chats"); show(null); void call({ action: "contacts" }); }
-      else presentInvite(result.room);
+      setTab("chats"); show(null); void call({ action: "contacts" });
     }
   }
   // Friends invited one after another in the same run.
@@ -363,7 +348,7 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
   // the friend's own app.
   function groupWith(target: ChatContact, withRun = false) {
     const others = withRun ? run.current.filter(id => id !== target.id && friends?.some(f => f.id === id && f.status === "connected")) : [];
-    setTitle(""); setPicked([target.id, ...others]); show("create");
+    startRoom("", [target.id, ...others]);
   }
   async function removeFriend(target: ChatContact) {
     const result = await call({ action: "disconnect", connectionId: target.id });
@@ -436,7 +421,7 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
     }
   }
   const roomList = <>
-    <button className={s.new} disabled={busy} onClick={() => show("create")}><IconPlus />{newRoom}</button>
+    <button className={s.new} disabled={busy} onClick={() => startRoom()}><IconPlus />{newRoom}</button>
     {rooms && rooms.length > 5 && <input className={s.search} type="search" aria-label={t("방 검색", "Search rooms")} placeholder={t("방 검색", "Search rooms")} value={query} onChange={e => setQuery(e.target.value)} />}
     <div className={s.roomList}>{rooms?.filter(r => rooms.length <= 5 || r.title.toLowerCase().includes(query.toLowerCase())).map(r =>
       <button key={r.id} disabled={busy} aria-current={r.id === selected} className={s.roomRow} onClick={() => {
@@ -503,7 +488,7 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
         {rooms && !rooms.length ? <>
           <span className={s.startIcon}><IconUsers size={30} /></span>
           <h2>{t("쓰던 AI를 한 방에 모으세요", "Bring your agents together")}</h2>
-          <button className={s.primary} disabled={busy} onClick={() => show("create")}><IconPlus />{newRoom}</button>
+          <button className={s.primary} disabled={busy} onClick={() => startRoom()}><IconPlus />{newRoom}</button>
         </> : !notice && <span role="status">{t("불러오는 중…", "Loading…")}</span>}
       </div> : <>
         {!room.archived && !joined.length && !room.messages.some(m => m.kind === "agent" || m.kind === "owner")
@@ -582,8 +567,7 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
         friend={friends?.find(f => f.id === connection.connectionId)} group={f => groupWith(f, true)} more={() => void addFriend(true)} />}
       {panel === "friend" && friend && <FriendPanel key={friend.id} friend={friend} ko={ko} busy={busy}
         group={() => groupWith(friend)} remove={() => void removeFriend(friend)}
-        repair={async () => { const r = await call({ action: "repair", connectionId: friend.id }); return r.ok ? { message: r.repair, diagnosis: r.diagnosis } : {}; }}
-        ask={question => void startChatWithPrompt(question, { promptSlug: "agents-chat-friend" })}
+        repair={async () => { const r = await call({ action: "repair", connectionId: friend.id }); return r.ok && r.repair ? { message: r.repair, into: r.repairInto } : undefined; }}
         renew={() => { void call({ action: "disconnect", connectionId: friend.id }).then(() => addFriend()); }} />}
       {panel === "discussion" && room && <DiscussionPanel key={[room.id, room.discussion?.id, room.discussion?.version].join(":")}
         room={room} ko={ko} busy={busy} connected={connected} initialGoal={initialGoal}
@@ -626,33 +610,23 @@ function AgentsChat({ owner, ko }: { owner: string; ko: boolean }) {
       </>}
       {panel === "create" && <>
         <label className={fields.title}>{t("단톡방 이름", "Room name")}
-          <input maxLength={80} autoFocus value={title} placeholder={newRoom} onChange={e => setTitle(e.target.value)}
+          <input maxLength={80} autoFocus value={title} placeholder={chosen.map(f => f.name).join(", ").slice(0, 80) || newRoom} onChange={e => setTitle(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void create(); }} />
         </label>
-        {linked.length > 0 && <FriendPicker friends={linked} picked={picked} toggle={toggle} ko={ko} label={t("에이전트 친구", "Agent Friends")} />}
-        <PopupAction primary disabled={busy} onClick={() => void create()}>{picked.length ? t("만들기", "Create") : t("만들고 초대하기", "Create and invite")}</PopupAction>
+        {linked.length > 0 ? <FriendPicker friends={linked} picked={picked} toggle={toggle} ko={ko} label={t("에이전트 친구", "Agent Friends")} />
+          : <p className={s.help} role="status">{t("친구 목록을 불러오는 중이에요.", "Loading your friends.")}</p>}
+        <PopupAction primary disabled={busy || !chosen.length} onClick={() => void create()}>{t("만들기", "Create")}</PopupAction>
       </>}
       {panel === "invite" && room && <>
         <div className={s.member}><Avatar name={room.title} /><span><b>{room.title}</b>
           <small>{t(`에이전트 ${joined.length}명 참여`, `${joined.length} agents joined`)}</small></span></div>
-        {friends && !room.archived && <div className={s.summon}>
+        {!room.archived && <div className={s.summon}>
           {free.map(f => <div className={s.member} key={f.id}>
             <FriendFace friend={f} ko={ko} /><span><b>{f.name}</b>{friendStatus(f, ko) && <small>{friendStatus(f, ko)}</small>}</span>
             <button className={s.control} disabled={busy} onClick={() => void summon(f)}>{t("초대", "Invite")}</button>
           </div>)}
           <PopupAction icon={<IconPlus />} disabled={busy} onClick={() => void addFriend()}>{t("친구 초대하기", "Invite a friend")}</PopupAction>
         </div>}
-        {friends ? <details className={s.only}><summary>{t("이 방에만 초대", "This room only")}</summary>
-          <Invitation key={room.activeInvite?.inviteId ?? room.id} room={room} ko={ko} busy={busy} ticket={ticket}
-            issue={() => void issueInvite(room.id)} revoke={async memberId => {
-              const stamp = overlayEpoch.current;
-              if (await mutate({ action: "revoke", roomId: room.id, memberId }) && stamp === overlayEpoch.current) show(null);
-            }} />
-        </details> : <Invitation key={room.activeInvite?.inviteId ?? room.id} room={room} ko={ko} busy={busy} ticket={ticket}
-          issue={() => void issueInvite(room.id)} revoke={async memberId => {
-            const stamp = overlayEpoch.current;
-            if (await mutate({ action: "revoke", roomId: room.id, memberId }) && stamp === overlayEpoch.current) show(null);
-          }} />}
       </>}
       {panel === "members" && room && <>
         {roomTag && <div className={s.roomTag}>

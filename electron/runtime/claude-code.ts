@@ -108,7 +108,9 @@ import {
 import { validSiteAgentAppMcpGrantTools } from "../site/agent-app-tool-policy";
 import { isAuthenticSystemTimeMcpLaunch } from "../mcp-tools/system-time-server";
 import { createClaudeWorkforceObservation } from "./claude-workforce-observation";
-import { adoptClaudeSessionIntoProductHome, claudeProductHomeDir, withClaudeMirrorExcludes, withClaudeProductHome } from "./claude-product-home";
+import { adoptClaudeSessionIntoProductHome, claudeProductHomeDir, withClaudeMirrorExcludes, withClaudeProductHome, withCurrentClaudeProductHome } from "./claude-product-home";
+import { cachedClaudeModelList, claudeModelUnavailable, claudeVersionReplaced, listClaudeModels, type ClaudeModelListing } from "./claude-models";
+import { effortRows } from "./model-efforts";
 import { claudeSandboxEnvFile, ensureSandboxNpmCacheDir, sandboxNpmCacheDir } from "./sandbox-tool-cache";
 import { bindNativeFileProofObserver, mcpFileProofCandidate } from "../long-run/file-proof";
 import { normalEndToolEvidence, settleNormalEnd, trackReportedToolCalls } from "../../shared/turn-settlement";
@@ -254,7 +256,7 @@ export function windowsShellGateHostAvailable(env: NodeJS.ProcessEnv = process.e
  * 있기 때문이다 — Bash 를 열어 둔 채 "읽기 전용"이라고 말하면 그 경계는 거짓말이고,
  * 이 제품은 지킬 수 없는 경계를 조용히 통과시키지 않기로 했다.
  */
-export const READ_ONLY_DENIED_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "BashOutput", "KillShell"];
+export const READ_ONLY_DENIED_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "BashOutput", "KillShell", "Monitor"]; // Monitor runs a shell command too
 // judgment-exempt: 관측된 이름을 **분류**하는 게 아니라, 이 런타임에 **줄 도구를
 //   열거**하는 목록이다. 분류기는 이름을 받아 답할 뿐 열거를 못 한다.
 //   그리고 이건 벤더 CLI 플래그라 이름도 그 벤더의 것이어야 한다.
@@ -779,14 +781,6 @@ function capabilitiesFor(identity: CliExecutableIdentity): ClaudeExecutableCapab
 // ── 작업량(effort) 자동 동기화 ─────────────────────────────
 // 하드코딩 대신 `claude --help`를 파싱해 이 CLI 버전이 실제 지원하는 --effort 레벨만 노출한다.
 // CLI가 업데이트돼 레벨이 바뀌면 자동 반영. --effort 자체가 없으면 빈 배열(=작업량 미지원).
-function effortLabel(id: string): string {
-  return id
-    .split(/[-_\s]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
 function runClaudeHelp(bin: string, timeoutMs = 4000): Promise<string | null> {
   return new Promise((resolve) => {
     let out = "";
@@ -832,13 +826,22 @@ export async function probeClaudeEfforts(): Promise<Array<{ id: string; label: s
     let current: CliExecutableIdentity | null;
     try { current = getExecutable(); } catch { return []; }
     if (!help?.trim() || !current || current.generation !== identity.generation) return [];
-    const efforts = parseEffortChoices(help).map((id) => ({ id, label: effortLabel(id) }));
+    const efforts = effortRows(parseEffortChoices(help));
     capabilities.efforts = efforts;
     return efforts.map((item) => ({ ...item }));
   })();
   capabilities.effortRead = started;
   try { return await started; }
   finally { if (capabilities.effortRead === started) capabilities.effortRead = undefined; }
+}
+
+/** What this CLI says it can run now (claude-models.ts): asked without a model call, kept per executable generation. */
+export async function probeClaudeModels(): Promise<ClaudeModelListing | null> {
+  let identity: CliExecutableIdentity | null;
+  try { identity = getExecutable(); } catch { return null; }
+  if (!identity) return null;
+  const { executable, generation } = identity;
+  return cachedClaudeModelList(generation, () => listClaudeModels(executable, withCurrentClaudeProductHome(process.env)));
 }
 
 function flattenHistory(req: RunnerRequest): string {
@@ -2045,6 +2048,8 @@ const runClaudeTurn = async (
     let resultFactsEmitted = 0;
     /** 스트림 표식이 말한 실패 — 있으면 종료코드와 무관하게 이 턴은 답이 아니다. */
     let runnerFailure: import("./runner").RunnerFailure | null = null;
+    /** The CLI started this turn on another version than the exact one asked for: ended before it answers (claude-models.ts). */
+    let versionRefusal: import("./runner").RunnerFailure | null = null;
     /** The CLI relayed the usage window's own refusal (rate_limit_event "rejected"); see usageRefusedBeforeModel. */
     let usageWindowRejected = false;
     /** A stream delta or a non-synthetic assistant message: the model ran (the CLI's refusal notice is a "<synthetic>" message). */
@@ -2433,8 +2438,17 @@ const runClaudeTurn = async (
           return;
         }
       }
-      if (agentAppMcpInitFailed) return;
+      if (agentAppMcpInitFailed || versionRefusal) return;
       const isAgentAppMcpInit = ev.type === "system" && ev.subtype === "init";
+      // A pooled process moved by set_model repeats no system/init: its first message_start names the model instead.
+      const startedOn = isAgentAppMcpInit ? (ev as { model?: unknown }).model
+        : ev.type === "stream_event" && ev.event?.type === "message_start" && toolEvidence.count() === 0 && !combined()
+          ? (ev.event as { message?: { model?: unknown } }).message?.model : undefined;
+      if (startedOn !== undefined && !ev.parent_tool_use_id && ev.isSidechain !== true && claudeVersionReplaced(runReq.model, startedOn)) {
+        versionRefusal = claudeModelUnavailable(runReq.model!.trim(), runReq.locale);
+        killCliTree(child, 250);
+        return;
+      }
       if (isAgentAppMcpInit && !terminalSessionId && !ev.parent_tool_use_id && ev.isSidechain !== true
         && typeof ev.session_id === "string" && ev.session_id.trim()) {
         terminalSessionId = ev.session_id;
@@ -2601,6 +2615,9 @@ const runClaudeTurn = async (
       }
       // A root assistant message's typed provider error (rate_limit, billing_error, …) is the turn's cause; the terminal
       // result envelope then keeps it (claudeFailureFromEvent). Authentication was handled above.
+      if (ev.type === "assistant" && !fromSubAgent && ev.error === "model_not_found" && runReq.model?.trim()) {
+        runnerFailure ??= claudeModelUnavailable(runReq.model.trim(), runReq.locale);
+      }
       if (ev.type === "assistant" && !fromSubAgent && typeof ev.error === "string" && ev.error !== "authentication_failed") {
         runnerFailure = claudeFailureFromEvent(ev, finalText, runnerFailure, runReq.locale);
       }
@@ -2959,6 +2976,13 @@ const runClaudeTurn = async (
       }
       if (hostObservation?.error) {
         rejectRuntime(new Error(hostObservation.error));
+        return;
+      }
+      if (versionRefusal) {
+        // Ended before the first word: no answer and no tool ran, so the host may take this as a turn that was never started.
+        broken = true;
+        resolve({ text: versionRefusal.message, ownerControlTerminal: "uncertain", failure: versionRefusal, turnDelivery: "not-dispatched",
+          ...(resumeSessionId ? { sessionId: resumeSessionId } : {}), appliedEffort });
         return;
       }
       // ★침묵 한도로 호스트가 끝낸 시도 — 이 settle 이 유일한 정산이다. result 를 받은 턴·사용자 취소는 해당 없다.

@@ -1005,6 +1005,8 @@ export interface RuntimeStatus {
   model?: string | null;
   /** ollama가 로컬에 받아둔 모델 목록 (설정 화면의 모델 선택용). 그 외 LLM은 미설정 */
   availableModels?: string[];
+  /** Names of `availableModels` ids where the id is not the name: `opus` -> "Opus 5.6". A screen that holds the runtime but not the listed rows reads it. */
+  modelLabels?: Record<string, string>;
   /**
    * How `availableModels` was obtained (PRD D-3). `failed` means the
    * probe ran and yielded nothing usable — the picker may show a stale last-good

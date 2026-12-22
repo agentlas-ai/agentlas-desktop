@@ -139,7 +139,9 @@ function extractProseAskFences(input: string): ExtractedAskFences {
     if (close < 0) return { text: visible, questions };
     const body = afterOpen.slice(0, close);
     const parsed = parseAskFenceBody(body);
-    if (parsed && questions.length < MAX_QUESTIONS) questions.push(parsed);
+    // One stored reply can carry the same question many times (a continued run appends each pass's reply to the same
+    // message, and the card counted every copy). The person answers it once.
+    if (parsed && questions.length < MAX_QUESTIONS && !questions.some((seen) => sameAskQuestion(seen, parsed))) questions.push(parsed);
     const prose = parsed ? "" : plainAskFenceProse(body);
     rest = afterOpen.slice(close + AGENT_ASK_CLOSE.length);
     if (prose) {
@@ -150,6 +152,14 @@ function extractProseAskFences(input: string): ExtractedAskFences {
   // Adversarially many fences fail closed. No unparsed control payload reaches
   // a display surface from the truncated tail.
   return { text: visible, questions };
+}
+
+/** Same question, same choices (wording compared after whitespace is collapsed). */
+function sameAskQuestion(left: AgentlasAskQuestion, right: AgentlasAskQuestion): boolean {
+  const flat = (value: string) => value.replace(/\s+/g, " ").trim();
+  return flat(left.question) === flat(right.question) && left.multiSelect === right.multiSelect
+    && left.options.length === right.options.length
+    && left.options.every((option, index) => flat(option.label) === flat(right.options[index].label));
 }
 
 /** Rebuild only validated fields for durable legacy consumers. */

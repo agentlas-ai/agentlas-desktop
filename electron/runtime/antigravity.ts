@@ -74,7 +74,7 @@ import { isAgentlasProductHome, productHomeRefusedOnThisHost } from "./product-h
 import { abortReasonError } from "./abort-reason";
 import { agentRunCwd, detachedSpawnOpts, killCliTree, probeCliVersion, spawnCli, trackRunChild, standardAntigravityBinDirs, windowsCliCommandBudget } from "./exec";
 import { stageCliImageAttachments } from "./image-attachments";
-import { parseAgyModels, unsupportedDiscovery, type DiscoveryOutcome } from "../../shared/model-discovery";
+import { parseAgyModelNames, parseAgyModels, unsupportedDiscovery, type DiscoveryOutcome } from "../../shared/model-discovery";
 import { resolveEffectiveContextWindow, UNKNOWN_CONTEXT_WINDOW } from "../../shared/models";
 import { settleDiscovery } from "./model-discovery-store";
 import { failedDiscoveryRetryWaitMs } from "./failed-discovery-retry";
@@ -217,7 +217,7 @@ async function probeAgyModels(binary: string): Promise<DiscoveryOutcome> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(settleDiscovery("antigravity", { stdout, models: parseAgyModels(stdout), source: "cli", ...input }));
+      resolve({ ...settleDiscovery("antigravity", { stdout, models: parseAgyModels(stdout), source: "cli", ...input }), names: parseAgyModelNames(stdout) });
     };
     const timer = setTimeout(() => {
       killCliTree(child, 250);

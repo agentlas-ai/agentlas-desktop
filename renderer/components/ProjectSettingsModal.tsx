@@ -246,7 +246,7 @@ export function ProjectSettingsModal({ request, onClose, onSaved, onBackgroundEr
   const folderBlock = <div className={styles.sourceBody}>
     {!editing && <div role="radiogroup" aria-label={ko ? "작업 폴더" : "Work folder"} className={styles.sourceChoices} data-project-source-choices>
       {sourceOptions.map((option) => <button key={option.id} type="button" role="radio" aria-checked={source === option.id} data-project-source={option.id} disabled={Boolean(pending)}
-        className={styles.sourceChoice} data-selected={source === option.id} onClick={() => selectSource(option.id)}>{option.icon}<strong>{option.label}</strong><span>{option.detail}</span></button>)}
+        className={styles.sourceChoice} data-selected={source === option.id} onClick={() => { selectSource(option.id); /* A local folder is the next thing to pick: open the picker now (one press, as Codex and Claude do). Cancel leaves "Choose folder" in place. */ if (option.id === "local") void chooseFolder(); }}>{option.icon}<strong>{option.label}</strong><span>{option.detail}</span></button>)}
     </div>}
     {source === "github" ? <label className={styles.field}><span>{ko ? "GitHub 주소" : "GitHub URL"}</span><div className={styles.urlRow}>
       <input type="url" aria-label={ko ? "GitHub 주소" : "GitHub URL"} value={githubUrl} placeholder="https://github.com/owner/repository" disabled={Boolean(pending)} onChange={(event) => { setGithubUrl(event.target.value); setConnectedGithub(""); setFolderGrant(null); setFolderPath(""); }} />

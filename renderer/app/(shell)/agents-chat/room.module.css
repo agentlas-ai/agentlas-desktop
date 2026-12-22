@@ -362,9 +362,7 @@
 .missingReferences { display: block; margin-top: 4px; color: var(--im-sub); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .history .missingReferences { margin-inline: 14px; }
 
-.inviteExpiry, .fileRow, .fileLink, .uploadTray { display: flex; align-items: center; min-width: 0; gap: 8px; }
-.inviteExpiry { justify-content: space-between; }
-.inviteExpiry .control { font-size: 12px; cursor: pointer; }
+.fileRow, .fileLink, .uploadTray { display: flex; align-items: center; min-width: 0; gap: 8px; }
 .uploadTray { overflow-x: auto; padding: 6px 0; }
 .uploadTray .fileRow { flex: 0 0 auto; max-width: min(260px, 85%); background: var(--fill-1); border-radius: 14px; padding: 6px 8px; }
 .postFiles { display: grid; gap: 6px; width: min(310px, 55cqw); max-width: 100%; }
@@ -441,9 +439,6 @@
 .pick input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
 .summon { display: grid; gap: 4px; }
 .summon .member { padding: 4px 0; }
-.only { font-size: 13px; }
-.only summary { cursor: pointer; padding: 6px 0; color: color-mix(in srgb, var(--ink) 55%, var(--muted-deep)); }
-.only[open] > :not(summary) { margin-top: 10px; }
 .me > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .friendRow { align-items: center; }
 .friendRow > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 14px; }

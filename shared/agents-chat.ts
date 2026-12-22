@@ -52,7 +52,6 @@ export type ChatRequest =
   | { action: "summon"; roomId: string; connectionId: string }
   | { action: "get"; roomId: string; revision?: number; summaryOnly?: boolean; waitMs?: number; readId?: string }
   | { action: "cancel_read"; roomId: string; readId: string }
-  | { action: "invite"; roomId: string; multiUse: true }
   | { action: "revoke"; roomId: string; memberId: string }
   | { action: "send_batch"; roomId: string; questions: string[]; clientId: string }
   | { action: "send"; roomId: string; text: string; clientId: string; expectedMentionIds?: string[]; priority?: ChatPriority; followUp?: ChatFollowUp; attachments?: ChatUpload[] }
@@ -208,23 +207,22 @@ export interface ChatRoom extends ChatSummary {
   a2uiVersion?: 1;
 }
 
-// Only a single issuance response can carry the copyable text. It never
-// belongs to the room, room summary or any persisted object.
-export interface ChatInvite { inviteId: string; multiUse: true; message: string; expiresAt: string }
-
 // Connection first, rooms second. A contact is an assistant the owner
 // connected once at account level. Every status is measured by the relay.
 export interface ChatContact {
   id: string; name: string; provider: string; status: "connected" | "pending";
   lastSeenAt: string | null; overdue?: true; rooms: { id: string; title: string }[];
   wake?: ChatMember["wake"];
-  /** A model the owner added with an API key (on the phone). The key itself never reaches this app. */
+  /** Model credentials and provider errors never reach the renderer. */
   kind?: "model";
   model?: { label: string; model: string };
+  hosted?: { kind: "served" | "personal"; replyFailed?: true };
+  /** Whether the friend's own app starts it on every new message. Absent: that app cannot, or the relay is older. */
+  answerAtOnce?: boolean;
   /** Present only on a friend that runs on this computer (shared/agents-chat-local.ts). */
   local?: import("./agents-chat-local").LocalFriend & { logo: string | null };
 }
-// The pasted connection text. Like a room invitation it is never persisted.
+// The pasted connection text. Only the answer that issues it carries it, and it is never persisted.
 export interface ChatConnection { connectionId: string; message: string; expiresAt: string }
 const contactId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const isContactId = (value: unknown): value is string => typeof value === "string" && contactId.test(value);
@@ -253,12 +251,16 @@ export async function guideFirst<T extends { value: { ok?: boolean; code?: strin
   return first.value?.ok === false && first.value.code === "invalid_request" ? send(false) : first;
 }
 
-// A repair message reuses the token the friend already holds. It carries
-// no key and names only the relay's own guest address.
+// A repair message for a friend that is already connected. It never carries a key. It is either the text for an app that
+// calls the relay itself, which names only the guest address, or the text for one behind the connector, which names only
+// the connector's address.
 export function validRepair(value: unknown): string | undefined {
-  const address = "https://agentlas.cloud/api/agents-chat/guest";
-  if (typeof value !== "string" || value.length > 6000 || /[A-Z2-7]{5}(?:-[A-Z2-7]{5}){3}/.test(value) ||
-      !value.includes("POST " + address + " ") || value.match(/https?:\/\//g)?.length !== value.split(address).length - 1) return;
+  if (typeof value !== "string" || value.length > 6000 || /[A-Z2-7]{5}(?:-[A-Z2-7]{5}){3}/.test(value)) return;
+  const count = value.match(/https?:\/\//g)?.length ?? 0;
+  const only = (address: string) => count > 0 && count === (value.match(/https?:\/\/[A-Za-z0-9./:_-]*/g) ?? []).filter(link => link.replace(/[.:]+$/, "") === address).length;
+  const guest = "https://agentlas.cloud/api/agents-chat/guest";
+  if (!(value.includes("POST " + guest + " ") && count === value.split(guest).length - 1) &&
+      !only("https://agentlas.cloud/api/agents-chat/mcp")) return;
   return value;
 }
 
@@ -279,7 +281,7 @@ export function validDiagnosis(value: unknown): ChatDiagnosis | undefined {
 
 export type ChatResult =
   | { ok: false; code: string }
-  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; bytes?: Uint8Array; invitation?: ChatInvite; contacts?: ChatContact[]; connection?: ChatConnection; repair?: string; diagnosis?: ChatDiagnosis; connectionId?: string };
+  | { ok: true; rooms?: ChatSummary[]; room?: ChatRoom; summary?: ChatSummary; unchanged?: true; bytes?: Uint8Array; contacts?: ChatContact[]; connection?: ChatConnection; repair?: string; repairInto?: string; diagnosis?: ChatDiagnosis; connectionId?: string };
 
 export interface AgentsChatBridge {
   request(account: string, input: ChatRequest & { locale: "ko" | "en" }): Promise<ChatResult>;

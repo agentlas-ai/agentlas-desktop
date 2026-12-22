@@ -2,19 +2,21 @@
 
 /**
  * The line of files under an answer (Agentlas 2.0 AK; pictures desktop-impl-gaps-8). Chips of the first three files and "N more" that opens the whole list in place.
- * A press opens the file in the right panel's preview through the caller's own open function (the one a link in the answer uses); the right-click menu is
- * Preview / Show in folder / Copy path through the existing bridge (`fs.showItemInFolder`) and the clipboard. A file is checked for being gone once, when its
+ * A press on a file whose calls carried their text opens the change right here, with "Open file" beside it; any other press opens the file in the right
+ * panel's preview through the caller's own open function (the one a link in the answer uses). The right-click menu is Changes / Preview / Show in folder / Copy path through the existing bridge (`fs.showItemInFolder`) and the clipboard. A file is checked for being gone once, when its
  * chip or row is drawn (no timer, no watcher); only the file system's own "missing" marks it deleted, never a failed or refused read. Draws nothing for no file.
  * The answer text, its start marker and what the phone reads are not touched: this is a separate element under the answer.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { IconChevronDown, IconCopy, IconFolder } from "@/components/Icon";
+import { EditPreview } from "@/components/EditPreview";
+import { IconChevronDown, IconCode, IconCopy, IconFolder } from "@/components/Icon";
 import { fileUrlForLinkedFile, type LinkedFileArtifact } from "@/components/Markdown";
 import { ipc } from "@/lib/ipc";
 import {
   TURN_FILES_CHIP_LIMIT,
   TURN_FILES_LIST_ROWS,
+  turnFileDiff,
   turnFilesCounts,
   turnFileWords,
   type TurnFile,
@@ -59,6 +61,9 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
   const menuRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const [footGone, setFootGone] = useState(false);
+  const [reviewed, setReviewed] = useState<string | null>(null);
+  const reviewRef = useRef<HTMLDivElement>(null);
+  const reviewId = useId();
   const shown = useMemo(() => (open ? files : files.slice(0, TURN_FILES_CHIP_LIMIT)), [open, files]);
   const key = useMemo(() => shown.map((f) => f.path).join("\u0000"), [shown]);
 
@@ -91,6 +96,18 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
   }, [key, chatId, shown]);
 
   const preview = useCallback((f: TurnFile) => { if (!gone.has(f.path)) onPreview?.(linkedFileOfTurnFile(f)); }, [gone, onPreview]);
+  const review = useMemo(() => {
+    const file = files.find((f) => f.path === reviewed);
+    const diff = file ? turnFileDiff(file) : null;
+    return file && diff ? { file, diff } : null;
+  }, [files, reviewed]);
+  const openFile = useCallback((f: TurnFile) => {
+    if (gone.has(f.path)) return;
+    if (turnFileDiff(f)) setReviewed((path) => (path === f.path ? null : f.path));
+    else preview(f);
+  }, [gone, preview]);
+  // The change opens under the last answer, which is often at the bottom edge.
+  useEffect(() => { if (reviewed) reviewRef.current?.scrollIntoView({ block: "nearest" }); }, [reviewed]);
   const reveal = useCallback((f: TurnFile) => { if (f.absolute) void ipc()?.fs?.showItemInFolder?.(f.path); }, []);
   const copy = useCallback((f: TurnFile) => { try { void navigator.clipboard.writeText(f.path); } catch { /* the clipboard is the OS's to refuse */ } }, []);
 
@@ -122,7 +139,8 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
   };
   const wrapStyle: CSSProperties | undefined = inset ? { paddingLeft: inset } : undefined;
   const opWord = (f: TurnFile) => (gone.has(f.path) ? w.deleted : f.op === "created" ? w.created : w.edited);
-  const press = (f: TurnFile) => (e: ReactKeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); preview(f); } };
+  const press = (f: TurnFile) => (e: ReactKeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFile(f); } };
+  const disclosure = (f: TurnFile) => (f.edits?.length ? { "aria-expanded": review?.file.path === f.path, ...(review?.file.path === f.path ? { "aria-controls": reviewId } : {}) } : {});
 
   return (
     <div className={s.wrap} style={wrapStyle} data-turn-files={files.length}>
@@ -132,7 +150,7 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
             const deleted = gone.has(f.path);
             return (
               <button key={f.path} type="button" className={s.chip} data-deleted={deleted || undefined} data-turn-file-chip={f.kind} aria-disabled={deleted || undefined}
-                title={f.path} onClick={() => preview(f)} onContextMenu={onMenu(f)}>
+                title={f.path} onClick={() => openFile(f)} onContextMenu={onMenu(f)} {...disclosure(f)}>
                 <span className={s.glyph}><FileGlyph kind={f.kind} deleted={deleted} /></span>
                 <span className={s.name}>{f.name}</span>
                 <span className={s.op}>{opWord(f)}</span>
@@ -160,7 +178,7 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
               const deleted = gone.has(f.path);
               return (
                 <div key={f.path} role="button" tabIndex={deleted ? -1 : 0} className={s.row} data-deleted={deleted || undefined} aria-disabled={deleted || undefined}
-                  title={f.path} onClick={() => preview(f)} onKeyDown={press(f)} onContextMenu={onMenu(f)}>
+                  title={f.path} onClick={() => openFile(f)} onKeyDown={press(f)} onContextMenu={onMenu(f)} {...disclosure(f)}>
                   <span className={s.glyph}><FileGlyph kind={f.kind} deleted={deleted} /></span>
                   <span className={s.rowName}>{f.name}</span>
                   <span className={s.rowDir}>{f.dir}</span>
@@ -177,8 +195,16 @@ export function OneTurnFiles({ files, chatId, locale, onPreview, inset = 0 }: {
           )}
         </div>
       )}
+      {review && (
+        <div ref={reviewRef} id={reviewId} data-turn-file-changes={review.file.path}>
+          <EditPreview key={review.file.path} name={review.file.name} text={review.diff.text} returned={review.diff.returned} ko={locale === "ko"}
+            note={review.file.untold ? w.untold(review.file.untold) : undefined}
+            action={onPreview && !gone.has(review.file.path) ? <button type="button" onClick={() => preview(review.file)}>{w.openFile}</button> : undefined} />
+        </div>
+      )}
       {menu && typeof document !== "undefined" && createPortal(
         <div ref={menuRef} className={s.menu} style={{ left: menu.x, top: menu.y }} role="menu" aria-label={menu.file.name}>
+          {menu.file.edits?.length ? <button type="button" role="menuitem" className={s.menuItem} onClick={() => { setReviewed(menu.file.path); setMenu(null); }}><IconCode size={16} />{w.changes}</button> : null}
           <button type="button" role="menuitem" className={s.menuItem} disabled={gone.has(menu.file.path)} onClick={() => { preview(menu.file); setMenu(null); }}>
             <svg {...sv}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.6" /></svg>{w.preview}
           </button>

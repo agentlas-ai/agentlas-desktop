@@ -21,3 +21,21 @@ export function mergeCardsIntoTimeline<E extends { card?: TimelineCard }>(
   for (const card of pending) merged.push({ card });
   return merged;
 }
+
+/** An approval record (lib/use-settled-approvals.ts) as a card of the timeline; the screen draws it from the record, not from `text`. */
+const APPROVAL_CARD_PREFIX = "approval-record:";
+export function approvalRecordCard(record: { id: string; requestedAt: string }): TimelineCard {
+  return { id: `${APPROVAL_CARD_PREFIX}${record.id}`, text: "", createdAt: record.requestedAt };
+}
+/** Approval records that stand next to each other become one entry, so the grouping rule of the lines sees the whole slot. */
+export function joinApprovalCards<E extends { card?: TimelineCard }>(entries: readonly E[]): Array<E & { approvalIds?: string[] }> {
+  const joined: Array<E & { approvalIds?: string[] }> = [];
+  for (const entry of entries) {
+    const id = entry.card?.id.startsWith(APPROVAL_CARD_PREFIX) ? entry.card.id.slice(APPROVAL_CARD_PREFIX.length) : null;
+    const last = joined[joined.length - 1];
+    if (id === null) joined.push(entry);
+    else if (last?.approvalIds) last.approvalIds.push(id);
+    else joined.push({ ...entry, approvalIds: [id] });
+  }
+  return joined;
+}

@@ -16,6 +16,8 @@ const CHANNEL_PATTERN = /^[A-Za-z0-9_-]{24}$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43,256}$/;
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 const CONTROL_HEARTBEAT_MS = 20_000;
+/** After the computer wakes, the control channel has this long to answer one ping before a replacement is opened beside it. */
+export const CONTROL_WAKE_PROBE_MS = 4_000;
 const REPAIR_LATCH_MAX_TOKENS = 64;
 const REPAIR_LATCH_TTL_MS = 10 * 60_000;
 
@@ -212,6 +214,21 @@ function upgradeRefusal(response: unknown): string | null {
   const raw = (headers as Record<string, unknown>)["x-agentlas-refusal"];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return typeof value === "string" && value.length > 0 && value.length <= 64 ? value : null;
+}
+
+/**
+ * Why this Desktop ended a phone's tunnel, sent as the tunnel's close reason with the unchanged code 1012. The relay repeats
+ * only the words it knows (mobile-relay.mjs TUNNEL_CLOSE_WORDS, the same list); an older relay drops them.
+ */
+export const TUNNEL_CLOSE_WORDS: ReadonlySet<string> = new Set([
+  "desktop_signed_out", "account_authority_unreachable", "account_inactive", "device_unknown_or_revoked", "device_repair_required",
+  "local_bridge_refused", "local_bridge_closed", "local_bridge_down", "local_certificate_mismatch",
+]);
+
+/** The word for a local hop that failed before it opened, from the error's machine code. */
+function localHopFailureWord(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /CERT|VERIFY/.test(code) ? "local_certificate_mismatch" : "local_bridge_down";
 }
 
 /** 재페어링 말고는 회복 경로가 없는 사유 — 터널을 계속 열면 안 된다. */
@@ -435,7 +452,8 @@ function pinnedCertificateIdentity(certificateDer: string) {
   const expected = createHash("sha256").update(Buffer.from(certificateDer, "base64")).digest("hex");
   return (_host: string, presented: { raw?: Buffer }): Error | undefined => {
     const actual = presented?.raw ? createHash("sha256").update(presented.raw).digest("hex") : null;
-    return actual === expected ? undefined : new Error("local hop certificate does not match the pinned Desktop certificate");
+    return actual === expected ? undefined
+      : Object.assign(new Error("local hop certificate does not match the pinned Desktop certificate"), { code: "LOCAL_CERT_MISMATCH" });
   };
 }
 
@@ -514,6 +532,8 @@ export class MobileBridgeCloudRelay {
   // The monitor's CPU reading has to reach the log line: dropping it made every stall read "app CPU 0%" (E28, observed in use).
   private readonly stallMonitor = new MainLoopStallMonitor(Date.now, (ms, facts) => this.noteStall(ms, facts));
   private lastSystemResumeAt = -Infinity;
+  private controlPongs = 0;
+  private wakeProbeTimer: NodeJS.Timeout | null = null;
   private powerWatch: (() => void) | null = null;
   // 한 번에 몰려 온 relay.device 를 기기 토큰별로 모은다(가장 새 것만 연다).
   private readonly pendingDevices = new Map<string, { channelId: string; deviceToken: string; superseded: number; control: RelaySocket; endpoint: string }>();
@@ -601,7 +621,7 @@ export class MobileBridgeCloudRelay {
     this.scheduleConnect(0);
   }
 
-  /** Records system resumes so a stall that spanned sleep says so. Electron's powerMonitor exists only after app ready in an Electron
+  /** On a system resume: records it, so a stall that spanned sleep says so, and checks the control channel. Electron's powerMonitor exists only after app ready in an Electron
    *  process; anywhere else (a plain-Node host, a gate) this is a no-op. */
   private watchSystemResume(): void {
     if (this.powerWatch) return;
@@ -609,10 +629,48 @@ export class MobileBridgeCloudRelay {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const monitor = (require("electron") as { powerMonitor?: { on?: (e: string, f: () => void) => void; removeListener?: (e: string, f: () => void) => void } }).powerMonitor;
       if (!monitor?.on) return;
-      const onResume = () => { this.lastSystemResumeAt = Date.now(); };
+      const onResume = () => { this.lastSystemResumeAt = Date.now(); this.checkControlAfterWake(); };
       monitor.on("resume", onResume);
       this.powerWatch = () => { try { monitor.removeListener?.("resume", onResume); } catch { /* already gone */ } };
     } catch { /* powerMonitor is not available in this process */ }
+  }
+
+  /**
+   * The computer woke. A channel that died during sleep says nothing until the heartbeat has missed a whole round (20 to 40 s),
+   * and a pending retry can be up to 2 min away. Ask the channel once, or connect now. A refused sign-in keeps its long wait
+   * (openControl checks it before it uses the network).
+   */
+  private checkControlAfterWake(): void {
+    if (this.stopped || this.renewing) return;
+    const control = this.control;
+    if (!control) {
+      if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
+      this.retryAttempt = 0;
+      this.scheduleConnect(0);
+      return;
+    }
+    if (control.readyState !== WS_OPEN || this.wakeProbeTimer) return;
+    const pongs = this.controlPongs;
+    try { control.ping(); } catch { control.terminate(); return; }
+    this.awaitWakePong(control, pongs);
+  }
+
+  /**
+   * Silence can also mean that the network is not back yet, so the old channel is never cut here: the relay would drop every
+   * attached phone. A replacement opens beside it, again after each silent wait, until the channel answers, is replaced, or is
+   * ended by the heartbeat.
+   */
+  private awaitWakePong(control: RelaySocket, pongs: number): void {
+    this.wakeProbeTimer = setTimeout(() => {
+      // Judge after the poll phase: a pong that arrived while Main was busy waking up is read first.
+      setImmediate(() => {
+        this.wakeProbeTimer = null;
+        if (this.stopped || this.control !== control || control.readyState !== WS_OPEN || this.controlPongs !== pongs) return;
+        this.renewControl("silent_after_wake");
+        this.awaitWakePong(control, pongs);
+      });
+    }, CONTROL_WAKE_PROBE_MS);
+    this.wakeProbeTimer.unref?.();
   }
 
   private noteStall(ms: number, facts: { cpuMs: number } = { cpuMs: 0 }): void {
@@ -643,6 +701,8 @@ export class MobileBridgeCloudRelay {
     this.stallMonitor.stop();
     this.powerWatch?.();
     this.powerWatch = null;
+    if (this.wakeProbeTimer) clearTimeout(this.wakeProbeTimer);
+    this.wakeProbeTimer = null;
     if (this.deviceFlush) clearImmediate(this.deviceFlush);
     this.deviceFlush = null;
     this.pendingDevices.clear();
@@ -740,7 +800,7 @@ export class MobileBridgeCloudRelay {
    * 지금 열린 제어 채널을 새 자격으로 바꾼다. 새 채널이 열린 뒤에 옛 채널을 닫는다 — 중계는 같은 hostId 의 새 데스크탑
    * 연결이 오면 옛 연결을 "replaced" 로 정리하고 폰 통로는 닫지 않는다. 그래서 붙어 있는 폰 터널은 그대로다.
    */
-  private renewControl(reason: "tunnel_refused" | "credential_changed"): void {
+  private renewControl(reason: "tunnel_refused" | "credential_changed" | "silent_after_wake"): void {
     if (this.stopped || this.renewing || this.control?.readyState !== WS_OPEN) return;
     // 터널 거절로 시작한 재인증만 간격을 둔다(같은 거절이 반복돼도 2분에 한 번). 쿠키가 바뀐 경우는 바뀐 동안만 일어나므로
     // 심박마다(20초) 다시 시도해도 고리가 생기지 않는다.
@@ -851,10 +911,12 @@ export class MobileBridgeCloudRelay {
     });
     socket.on("pong", () => {
       controlAlive = true;
+      if (this.control === socket) this.controlPongs += 1;
     });
     let refusedStatus: number | null = null;
     // 끝난 사유(같은 쿠키로 다시 해도 안 됨)인지. 아니면 거절도 일시 장애처럼 짧게 다시 한다.
     let refusedTerminal = false;
+    let refusedWord: string | null = null;
     socket.on("unexpected-response", (_request, response) => {
       if (this.stopped || (renew ? this.renewing !== socket : this.control !== socket) || cookie !== this.authenticationEpoch()) {
         socket.terminate();
@@ -864,6 +926,7 @@ export class MobileBridgeCloudRelay {
       refusedStatus = status ?? 0;
       const refusal = upgradeRefusal(response);
       refusedTerminal = isRelayTerminalRefusal(status, refusal);
+      refusedWord = refusal;
       // Server-side reason, no secrets: 401 = bad relay credential/session,
       // 503 = relay endpoint unavailable, 429 = too many devices. The relay also
       // names the reason in X-Agentlas-Refusal (session_expired, …).
@@ -916,10 +979,17 @@ export class MobileBridgeCloudRelay {
         } else if (!migration && refusedTerminal) {
           console.warn("[mobile-bridge-relay] the relay refused this Desktop's sign-in while renewing; remote access waits for a new sign-in");
           this.control?.close(1000, "desktop sign-in refused");
+        } else if (!migration && refusedWord === "relay_host_authority_changed" && !this.options.authentication) {
+          // Signed in to another account: this Desktop's own channel still holds the host id for the previous account, so a
+          // replacement can never open beside it. Close it, then connect anew.
+          console.info("[mobile-bridge-relay] this Desktop's account changed; reconnecting the remote access control channel");
+          this.control?.close(1000, "desktop account changed");
         } else {
           console.info("[mobile-bridge-relay] control channel renewal did not open; keeping the current channel");
+          // Renew at once only for a credential that changed again while this attempt was out. The refused one is tried again
+          // by the control heartbeat (20 s), never back to back.
           const currentEpoch = this.authenticationEpoch();
-          if (currentEpoch !== null && currentEpoch !== this.controlCookie) this.renewControl("credential_changed");
+          if (currentEpoch !== null && currentEpoch !== cookie && currentEpoch !== this.controlCookie) this.renewControl("credential_changed");
         }
         return;
       }
@@ -1168,7 +1238,7 @@ export class MobileBridgeCloudRelay {
     // side and no log on the relay, while the phone was told only "relay
     // unavailable". A remote command that never arrived left no evidence
     // anywhere, on either machine.
-    const closeBoth = (why: string, detail?: unknown) => {
+    const closeBoth = (why: string, detail?: unknown, word = "tunnel closed") => {
       if (closed) return;
       closed = true;
       pending = [];
@@ -1179,7 +1249,7 @@ export class MobileBridgeCloudRelay {
           ` (localHopStarted=${reachedLocal}, ageSec=${Math.round((Date.now() - openedAt) / 1000)})` +
           (detail ? ` — ${detail instanceof Error ? detail.message : String(detail)}` : ""),
       );
-      if (cloud.readyState === WS_OPEN) cloud.close(1012, "tunnel closed");
+      if (cloud.readyState === WS_OPEN) cloud.close(1012, word);
       if (local?.readyState === WS_OPEN) local.close(1012, "tunnel closed");
       // A hop still in its TLS handshake has no close handshake to run. Left alone it finishes later, the bridge counts it
       // as the device's live (authenticated) connection, supersedes the phone's real one, and nobody reads it.
@@ -1218,11 +1288,11 @@ export class MobileBridgeCloudRelay {
       local.on("message", (data, isBinary) => {
         if (cloud.readyState === WS_OPEN) cloud.send(data, { binary: isBinary });
       });
-      local.on("close", () => closeBoth("local hop closed"));
+      local.on("close", (code) => closeBoth("local hop closed", `code=${typeof code === "number" ? code : "none"}`, "local_bridge_closed"));
       // The local hop pins this Desktop's own certificate. A LAN address change
       // after the certificate was generated fails exactly here, and used to be
       // completely silent on both ends.
-      local.on("error", (error) => closeBoth("local hop failed", error));
+      local.on("error", (error) => closeBoth("local hop failed", error, localHopFailureWord(error)));
       local.on("unexpected-response", (_request, response) => {
         const refusal = upgradeRefusal(response);
         if (refusal && TERMINAL_REFUSALS.has(refusal)) {
@@ -1237,6 +1307,8 @@ export class MobileBridgeCloudRelay {
         closeBoth(
           `local hop refused the upgrade (HTTP ${upgradeStatus(response)}` +
             `${refusal ? `, refusal=${refusal}` : ", refusal=none"})`,
+          undefined,
+          refusal && TUNNEL_CLOSE_WORDS.has(refusal) ? refusal : "local_bridge_refused",
         );
         local?.terminate();
       });

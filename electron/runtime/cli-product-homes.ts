@@ -30,6 +30,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { userDataPath } from "../runtime-paths";
+import { copilotEveryModeHookFile, kimiEveryModeHookToml } from "./acp-every-mode-gate";
 import { isMirrorLink, syncConfigHomeMirror } from "./config-home-mirror";
 import { mirrorEntryTarget, reportIsolationUnavailable } from "./mirror-link";
 import { scanTomlStatements, tomlKey, type TomlStatement } from "./codex-product-home";
@@ -129,7 +130,8 @@ const SPECS: Record<ProductHomeKind, HomeSpec> = {
     envVar: "KIMI_CODE_HOME", folder: ".kimi-code", mirrorDir: "kimi-product-home",
     linked: ["credentials", "device_id", "migrations-effort.json", "bin", "updates"],
     signIn: ["credentials"],
-    own: (realHome) => ({ "config.toml": productKimiConfig(readText(path.join(realHome, "config.toml")) ?? "") }),
+    // The one hook in it is the app's (acp-every-mode-gate.ts); the person's are never carried.
+    own: (realHome) => ({ "config.toml": productKimiConfig(readText(path.join(realHome, "config.toml")) ?? "") + kimiEveryModeHookToml() }),
   },
   // Nothing is linked: cli-config.json is the mirror's own allowlisted file and the tokens are not in this folder.
   cursor: {
@@ -144,7 +146,7 @@ const SPECS: Record<ProductHomeKind, HomeSpec> = {
   "github-copilot-cli": {
     envVar: "COPILOT_HOME", folder: ".copilot", mirrorDir: "copilot-product-home",
     linked: ["config.json"], signIn: ["config.json"],
-    own: (realHome, selection) => ({ "mcp-config.json": copilotMcpConfig(realHome, selection) }),
+    own: (realHome, selection) => ({ "mcp-config.json": copilotMcpConfig(realHome, selection), ...copilotEveryModeHookFile() }),
   },
 };
 

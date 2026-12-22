@@ -52,10 +52,9 @@ export interface FriendStore {
   prepare(brand: string): FriendLink;
   connect(brand: string, connectionId: string, token: string): void;
   /** The friend is gone (removed by the owner, or the relay ended its access): forget the token, keep the picked model. */
-  unlink(brand: string): void;
-  unlinkConnection(connectionId: string): void;
+  unlinkConnection(connectionId: string, expectedToken?: string): boolean;
   setModel(brand: string, model: string): void;
-  setError(brand: string, code: string | null): void;
+  setError(link: FriendLink, code: string | null): void;
   claim(request: string, member: string, brand: string, host: string): FriendClaim;
   /** This host stops before its run ended: the next host may take the request at once. */
   release(request: string, member: string): void;
@@ -114,11 +113,15 @@ export function openFriendStore(file: string, now: () => number = Date.now): Fri
       db.prepare("UPDATE links SET connection = ?, token = ?, error = NULL, error_at = NULL WHERE brand = ?").run(connectionId, token, brand);
     },
     // A new attempt id with it: the next connection is a new friend, never a retry of the removed one.
-    unlink: brand => { db.prepare("UPDATE links SET connection = NULL, token = NULL, attempt = ? WHERE brand = ?").run(randomUUID(), brand); },
-    unlinkConnection: connectionId => { db.prepare("UPDATE links SET connection = NULL, token = NULL, attempt = ? WHERE connection = ?").run(randomUUID(), connectionId); },
+    // A late poll for an old token must not revoke a replacement link. An explicit owner removal names the connection.
+    unlinkConnection(connectionId, expectedToken) {
+      return db.prepare("UPDATE links SET connection = NULL, token = NULL, attempt = ? WHERE connection = ? AND (? IS NULL OR token = ?)")
+        .run(randomUUID(), connectionId, expectedToken ?? null, expectedToken ?? null).changes > 0;
+    },
     setModel(brand, model) { prepare(brand); db.prepare("UPDATE links SET model = ? WHERE brand = ?").run(model, brand); },
-    setError(brand, code) {
-      db.prepare("UPDATE links SET error = ?, error_at = ? WHERE brand = ?").run(code, code ? new Date(now()).toISOString() : null, brand);
+    setError(link, code) {
+      db.prepare("UPDATE links SET error = ?, error_at = ? WHERE brand = ? AND connection = ? AND token = ?")
+        .run(code, code ? new Date(now()).toISOString() : null, link.brand, link.connectionId, link.token);
     },
     claim: db.transaction((request: string, member: string, brand: string, host: string): FriendClaim => {
       const row = answer.get(request, member);
@@ -136,7 +139,7 @@ export function openFriendStore(file: string, now: () => number = Date.now): Fri
       if (row.state === "posted" || row.state === "closed" || row.state === "failed") return { state: "skip", why: row.state };
       if (row.state === "ready" && row.text) return { state: "post", text: row.text };
       // Unfinished. Another host that started it a moment ago is still on it; an old one was interrupted.
-      if (row.host !== host && now() - row.at < FRIEND_ANSWER_LEASE_MS) return { state: "skip", why: "held" };
+      if (row.host && row.host !== host && now() - row.at < FRIEND_ANSWER_LEASE_MS) return { state: "skip", why: "held" };
       if (row.runs >= FRIEND_ANSWER_MAX_RUNS) {
         settle.run("failed", null, "interrupted", now(), request, member);
         return { state: "skip", why: "failed", failed: "interrupted" };
@@ -144,8 +147,10 @@ export function openFriendStore(file: string, now: () => number = Date.now): Fri
       db.prepare("UPDATE answers SET runs = runs + 1, host = ?, at = ? WHERE request = ? AND member = ?").run(host, now(), request, member);
       return { state: "run", runs: row.runs + 1 };
     }),
-    release: (request, member) => { db.prepare("UPDATE answers SET host = '', at = 0 WHERE request = ? AND member = ? AND state = 'answering'").run(request, member); },
-    releaseHost: host => { db.prepare("UPDATE answers SET host = '', at = 0 WHERE host = ? AND state = 'answering'").run(host); },
+    // An empty host releases the lease. Keep the start time for the hourly cap
+    // and the run count for recovery: startup prunes old timestamps.
+    release: (request, member) => { db.prepare("UPDATE answers SET host = '' WHERE request = ? AND member = ? AND state = 'answering'").run(request, member); },
+    releaseHost: host => { db.prepare("UPDATE answers SET host = '' WHERE host = ? AND state = 'answering'").run(host); },
     ready: (request, member, text) => { settle.run("ready", text, null, now(), request, member); },
     // The text is not kept once the relay has it (or refused it for good).
     done: (request, member, state) => { settle.run(state, null, null, now(), request, member); },

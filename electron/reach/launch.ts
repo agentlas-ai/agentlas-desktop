@@ -1,6 +1,7 @@
 // Opening an app that is not open yet, for the callers whose job is "use this app" (the computer tool focus_app, Reach's invoke / explore / verify).
 // Production /04: "open Calculator and enter 7+8" ended in "No running application matched" and "Reach only drives an app that is already
 // running" because nothing in the tool set could open an app. This is that one missing step: argv only (no shell), no electron import (the daemon loads it).
+import { osLauncherEnv } from "../os-launch-env";
 import type { ExecFn } from "./types";
 
 export interface LaunchTarget { key?: string; name?: string; bundleId?: string; path?: string }
@@ -35,7 +36,7 @@ export async function launchApp(exec: ExecFn, target: LaunchTarget, platform: No
   const plan = launchPlan(target, platform);
   if (!plan) return false;
   try {
-    const result = await exec(plan.file, plan.args, { timeoutMs: 8_000, maxBytes: 64 * 1024 });
+    const result = await exec(plan.file, plan.args, { timeoutMs: 8_000, maxBytes: 64 * 1024, env: osLauncherEnv(platform) });
     // explorer.exe answers 1 for a successful shell: launch; a timeout is the only failure it reports.
     return platform === "win32" ? !result.timedOut : result.code === 0 && !result.timedOut;
   } catch { return false; }

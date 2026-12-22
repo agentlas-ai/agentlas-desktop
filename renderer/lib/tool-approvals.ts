@@ -17,7 +17,7 @@
  *
  *   대화는 자기가 감독하는 방(맡긴 Work 방·메시지를 보낸 방·팀원 디스패치 방, Main 이 정함)의 카드도 그 방의 chatId 로
  *   그린다(components/one/PersonalOneSupervisedApprovals). 같은 큐·같은 답 경로이고, 원래 방에서도 같은 카드가 보인다.
- *   먼저 답한 쪽이 이기고 다른 쪽은 아래 terminal(conflict) 처리로 정리된다. 다른 화면의 동작은 그대로다.
+ *   먼저 답한 쪽이 이기고 다른 쪽 카드는 물러난다(아래 retireClosedCard). 다른 화면의 동작은 그대로다.
  */
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { ipc, ipcEvents } from "@/lib/ipc";
@@ -100,17 +100,18 @@ async function upsert(next: ToolApprovalRequestEvent): Promise<void> {
   emit();
 }
 
-// A closed, unanswered escalation already has a record in its conversation.
-// Keeping the same question in the deck hides the next live request. Never
-// consume feedback about a user's choice, a draft, or a remote request here.
-function retireExpiredEscalation(receipt: ToolApprovalResolutionReceipt): boolean {
+// Main closed this card and this window never touched it: the conversation already keeps its one line
+// (lib/use-settled-approvals.ts), and a dead card in the deck hides the next live one. A card with feedback about a
+// choice made here, an unsent note, or no conversation to keep the line stays.
+function retireClosedCard(receipt: ToolApprovalResolutionReceipt): boolean {
   const id = receipt.requestId;
-  if (receipt.status !== "expired" || receipt.requestedDecision !== null ||
-      receipt.ok || receipt.resolvedDecision !== "deny" || receipt.actionId !== null || !receipt.decidedAt ||
-      receipt.durableConsent || receipt.ownerNote || actions.has(id)) return false;
+  const closed = receipt.status === "expired"
+    ? receipt.resolvedDecision === "deny" && receipt.actionId === null
+    : (receipt.status === "resolved" || receipt.status === "replayed") && receipt.resolvedDecision !== null;
+  if (!closed || !receipt.decidedAt || receipt.ownerNote || actions.has(id) ||
+      (receipt.durableConsent && receipt.durableConsent.status !== "persisted")) return false;
   const request = queue.find(item => item.id === id);
-  if (!request || request.tool !== "permission-escalation" || request.remoteAsk || approvalNeedsOwnerAnswer(request) ||
-      !toolApprovalChatOf(request) || readApprovalNoteDraft(id).text) return false;
+  if (!request || !toolApprovalChatOf(request) || readApprovalNoteDraft(id).text) return false;
   decided.add(id);
   clearApprovalNoteDraft(id);
   queue = queue.filter(item => item.id !== id);
@@ -126,10 +127,10 @@ export function onRecoveredApproval(listener: (chatId: string) => void): () => v
 }
 
 /** The local deadline only locks the choices. Recover a missed close event by reading, never by answering. */
-export async function checkEscalationExpiry(id: string): Promise<void> {
+export async function checkApprovalExpiry(id: string): Promise<void> {
   const previous = actions.get(id);
   const request = queue.find(item => item.id === id);
-  if (request?.tool !== "permission-escalation" || decided.has(id) || (previous && previous.phase !== "retryable")) return;
+  if (!request || decided.has(id) || (previous && previous.phase !== "retryable")) return;
   try {
     const result = await ipc()?.getToolApprovalResolution?.(id);
     // A decision or a broadcast while the read was in flight wins.
@@ -147,7 +148,7 @@ export async function checkEscalationExpiry(id: string): Promise<void> {
 function receiveResolution(receipt: ToolApprovalResolutionReceipt): void {
   if (!isToolApprovalResolutionReceipt(receipt)) return;
   if (receipt.pending || receipt.status === "pending" || receipt.status === "not_found" || receipt.status === "invalid_action") return;
-  if (retireExpiredEscalation(receipt)) return;
+  if (retireClosedCard(receipt)) return;
   const currentAction = actions.get(receipt.requestId);
   if (currentAction?.noteFailure || (currentAction?.durableConsent && currentAction.durableConsent.status !== "persisted")) return;
   // This renderer already settled and dismissed the same receipt. A late
@@ -187,9 +188,9 @@ function receiveResolution(receipt: ToolApprovalResolutionReceipt): void {
     emit();
     return;
   }
-  // A timeout or a decision from Mobile/another window is terminal, but it
-  // is not the choice this card just sent. Keep one explicit result until the
-  // user acknowledges it instead of silently dropping a stale-looking card.
+  // A timeout or a decision from Mobile/another window ended a card this window
+  // had already touched. It is not the choice sent here, so keep one explicit
+  // result until the user acknowledges it.
   actions.set(receipt.requestId, {
     phase: "terminal",
     decision: currentAction?.decision ?? receipt.resolvedDecision ?? "deny",
@@ -250,6 +251,12 @@ export async function approvalUnitOfChat(chatId: string): Promise<"project" | "c
  */
 export function toolApprovalIsWaiting(id: string, actionStates: ReadonlyMap<string, ToolApprovalActionState>): boolean {
   return actionStates.get(id)?.phase !== "terminal";
+}
+
+/** What the pinned card slot shows: the cards still waiting; closed ones only when nothing waits, so they never cover a live card. */
+export function approvalsOnDeck<T extends { id: string }>(items: readonly T[], actionStates: ReadonlyMap<string, ToolApprovalActionState>): readonly T[] {
+  const live = items.filter((item) => toolApprovalIsWaiting(item.id, actionStates));
+  return live.length ? live : items;
 }
 
 /** 훅 밖(전역 주의 저장소 lib/attention)에서 같은 큐를 구독한다. */

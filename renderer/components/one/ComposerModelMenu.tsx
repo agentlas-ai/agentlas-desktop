@@ -1,10 +1,12 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
+import { cliModelTagLabel } from "@shared/models";
 import { sameRuntimeIdentity } from "@shared/runtime-selection";
 import type { RuntimeStatus } from "@shared/types";
 import { platformOfNavigator, unconfinedWriteWarning } from "@shared/runtime-confinement";
 import { llmLogoSrc } from "@/lib/llm-logo";
+import { effortOptions } from "@/lib/effort-label";
 import { oneEffortLabel, withOneRuntimeSelection } from "@/lib/one-runtime-chip";
 import { IconCheck, IconChevronLeft, IconChevronRight, IconRefresh, IconSearch, IconSparkles } from "../Icon";
 import type { OneComposerModelOption } from "./OneComposerControls";
@@ -17,7 +19,8 @@ export function ModelMark({ src }: { src?: string | null }) {
 export function effortText(runtime: RuntimeStatus | null) {
   const id = runtime?.effort;
   if (!id || (runtime?.efforts && !runtime.efforts.some(item => item.id === id))) return "";
-  return runtime?.efforts?.find(item => item.id === id)?.label || oneEffortLabel(id);
+  const own = runtime?.efforts?.find(item => item.id === id);
+  return own ? effortOptions([own])[0]!.label : oneEffortLabel(id);
 }
 
 export function ModelCaption({ runtime, label, pending }: { runtime: RuntimeStatus | null; label: string; pending?: boolean }) {
@@ -49,6 +52,11 @@ export function ComposerModelMenu({ ko, rows, runtime, selectedId, write, query,
   const last = useRef<string | null>(null);
   const focused = rows.find(row => row.key === detail);
   const isPicked = (row: Row) => sameRuntimeIdentity(runtime, row.runtime) && selectedId === row.id;
+  // Exact versions sit under their alias (its arrow opens them), so the list stays one row per model. A search shows every match.
+  const aliasOf = (row: Row) => row.versionOf ? rows.find(other => other.id === row.versionOf && sameRuntimeIdentity(other.runtime, row.runtime)) : undefined;
+  const versionsOf = (row: Row) => rows.filter(other => other.versionOf === row.id && sameRuntimeIdentity(other.runtime, row.runtime));
+  const listed = query.trim() ? rows : rows.filter(row => !aliasOf(row) || isPicked(row));
+  const versions = focused ? versionsOf(focused) : [];
   // Re-resolve by full provider identity after every catalog update. Never
   // write a model just because the owner opened its effort choices.
   const target = (row: Row) => withOneRuntimeSelection(row.runtime, row.id,
@@ -91,14 +99,26 @@ export function ComposerModelMenu({ ko, rows, runtime, selectedId, write, query,
         <IconChevronLeft size={14} />{focused.label}
       </button>
       {warningFor(focused) && <div className={css.meta}>{warningFor(focused)}</div>}
-      <div className={css.heading}>{ko ? "추론 강도" : "Reasoning effort"}</div>
-      {[{ id: "", label: ko ? "기본" : "Default" }, ...destination.efforts ?? []].map(level =>
+      {/* The level first: it is changed far more often than the version, and a long list of versions would push it away. */}
+      {Boolean(destination.efforts?.length) && <div className={css.heading}>{ko ? "추론 강도" : "Reasoning effort"}</div>}
+      {destination.efforts?.length ? [{ id: "", label: ko ? "기본" : "Default" }, ...destination.efforts].map(level =>
         <button type="button" key={level.id} className={css.pick} data-choice
-          disabled={Boolean(focused.runtime.signInRequired) || !destination.efforts?.length}
+          disabled={Boolean(focused.runtime.signInRequired)}
           aria-pressed={isPicked(focused) && (destination.effort ?? "") === level.id}
           onClick={() => select(focused.runtime, focused.id, level.id)}>
           {level.label}{isPicked(focused) && (destination.effort ?? "") === level.id && <IconCheck size={13} />}
+        </button>) : null}
+      {versions.length > 0 && <>
+        <div className={css.heading}>{ko ? "버전" : "Version"}</div>
+        {[focused, ...versions].map(row => <button type="button" key={row.key} className={css.pick} data-choice data-model-version={row.id}
+          disabled={Boolean(row.runtime.signInRequired)} aria-pressed={isPicked(row)}
+          onClick={() => select(row.runtime, row.id, runtime?.effort && target(row).efforts?.some(item => item.id === runtime.effort)
+            && (isPicked(focused) || versions.some(isPicked)) ? runtime.effort : undefined)}>
+          <span className={css.name}>{row === focused ? cliModelTagLabel("newest", ko ? "ko" : "en") : row.label}
+            {row === focused && <small className={css.effort}> {row.label}</small>}</span>
+          {isPicked(row) && <IconCheck size={13} />}
         </button>)}
+      </>}
     </> : <>
       <div className={css.heading}>
         {searching ? <input type="search" value={query} aria-label={ko ? "모델 검색" : "Search models"}
@@ -108,19 +128,21 @@ export function ComposerModelMenu({ ko, rows, runtime, selectedId, write, query,
           onClick={() => { search(""); setSearching(!searching); }}><IconSearch size={13} /></button>
       </div>
       <div data-one-composer-scroll="model" className={css.rows}>
-        {!rows.length && <p role="status">{query ? ko ? "검색 결과 없음" : "No matches" : ko ? "사용 가능한 모델 없음" : "No models available"}</p>}
-        {rows.map(row => {
+        {!listed.length && <p role="status">{query ? ko ? "검색 결과 없음" : "No matches" : ko ? "사용 가능한 모델 없음" : "No models available"}</p>}
+        {listed.map(row => {
           const active = isPicked(row);
           const model = target(row);
           const label = effortText(model);
-          const supports = Boolean(model.efforts?.length);
+          const supports = Boolean(model.efforts?.length) || versionsOf(row).length > 0;
           const warning = warningFor(row);
-          const meta = [row.tag && (rows.some(other => other !== row && other.label === row.label)
-            || !["Codex", "Claude", "Antigravity", "Kimi", "Grok", row.runtime.label].includes(row.tag)) ? row.tag : "",
+          // "Always the newest" tells an alias from the pinned version of the same name; alone in the list it says nothing new.
+          const tag = row.tag === "newest" && !listed.some(other => other !== row && other.label === row.label) ? "" : cliModelTagLabel(row.tag, ko ? "ko" : "en");
+          const meta = [tag && (listed.some(other => other !== row && other.label === row.label)
+            || !["Codex", "Claude", "Antigravity", "Kimi", "Grok", row.runtime.label].includes(tag)) ? tag : "",
             row.runtime.signInRequired ? ko ? "로그인 필요" : "Sign-in needed" : "", warning].filter(Boolean).join(" · ");
           return <div key={row.key} className={css.line}>
             <button type="button" className={css.pick} data-choice disabled={Boolean(row.runtime.signInRequired)}
-              title={[row.label, row.tag, label].filter(Boolean).join(" · ")} aria-pressed={active}
+              title={[row.label, tag, label].filter(Boolean).join(" · ")} aria-pressed={active}
               onClick={() => select(row.runtime, row.id, active ? runtime?.effort ?? "" : undefined)}>
               <ModelMark src={row.logo} />
               <span className={css.name}>{row.label}{label && <small className={css.effort}> {label}</small>}
@@ -128,7 +150,7 @@ export function ComposerModelMenu({ ko, rows, runtime, selectedId, write, query,
               {active && <IconCheck size={12} />}
             </button>
             {supports && <button type="button" className={css.more} disabled={Boolean(row.runtime.signInRequired)}
-              aria-label={row.label + (ko ? " 추론 강도" : " reasoning effort")} data-effort-key={row.key}
+              aria-label={row.label + (versionsOf(row).length > 0 ? ko ? " 버전과 추론 강도" : " version and reasoning effort" : ko ? " 추론 강도" : " reasoning effort")} data-effort-key={row.key}
               onClick={() => setDetail(row.key)}><IconChevronRight size={12} /></button>}
           </div>;
         })}

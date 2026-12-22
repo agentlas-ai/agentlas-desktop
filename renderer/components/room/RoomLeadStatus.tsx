@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ipc, ipcEvents } from "@/lib/ipc";
 import { ToolApprovalInline } from "../ToolApprovalInline";
-import { useToolApprovals } from "@/lib/tool-approvals";
+import { toolApprovalIsWaiting, useToolApprovals } from "@/lib/tool-approvals";
 import { subscribeStoreChanges } from "@/lib/store-change-bus";
 import { childOfRoom, useRoomChildren } from "@/lib/room-children";
 import { homeBridge } from "@/lib/home-tree";
@@ -110,7 +110,8 @@ function liveLineOf(event: { kind?: string; tool?: { name?: string } } | undefin
 export function RoomPaneWorking({ roomChatId, locale, childIds: runningChildren }: { roomChatId: string; locale: "ko" | "en"; childIds: string[] }) {
   const ko = locale === "ko";
   const { busy, held, working: recordedWorking, goal } = useRoomWaiting(roomChatId);
-  const { queue: approvalQueue } = useToolApprovals();
+  const { queue: approvals, actions: approvalActions } = useToolApprovals();
+  const approvalQueue = approvals.filter((item) => toolApprovalIsWaiting(item.id, approvalActions)); // a closed card waits for nobody
   const [names, setNames] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const workers = runningChildren.map((id) => childOfRoom.get(id)).filter((entry): entry is { parent: string | null; agentId: string } => Boolean(entry));
   const key = [...workers.map((entry) => entry.agentId), ...held.map((item) => item.agentId)].join(",");

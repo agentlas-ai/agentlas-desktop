@@ -31,6 +31,8 @@ export interface AllocationAdvertisementSpec {
   catalogFallback: boolean;
   /** 런타임이 직접 광고한 모델별 프로필 — 카탈로그·이름 추론보다 우선. */
   liveProfiles?: RuntimeStatus["allocationModelProfiles"];
+  /** Models a person may pin that a planner is not offered: they get a profile (effort levels, window), never a place in the list. */
+  pinnable?: readonly string[];
   /** 이 kind 전체에 공통인 호스트 실측 기본값(예: claude 200K 컨텍스트). */
   profileDefaults?: Partial<NonNullable<RuntimeStatus["allocationModelProfiles"]>[string]>;
 }
@@ -113,7 +115,7 @@ export function allocationAdvertisement(
     ...new Set([...base, ...(spec.selected && spec.selected.trim() ? [spec.selected.trim()] : [])]),
   ];
   const allocationModelProfiles: Profiles = {};
-  for (const modelId of allocationModels) {
+  for (const modelId of new Set([...allocationModels, ...(spec.pinnable ?? [])])) {
     const profile = mergedProfile(modelId, spec, catalogTierById.get(modelId));
     if (profile) allocationModelProfiles[modelId] = profile;
   }

@@ -36,6 +36,8 @@ export type OneComposerModelOption = {
   id: string;
   label: string;
   tag?: string;
+  /** An exact version: the alias of its family in the same runtime. The menu keeps it under that alias. */
+  versionOf?: string;
   runtime: RuntimeStatus;
   /**
    * 벤더 로고 주소. 없으면 기본 아이콘을 그린다 — 모르는 벤더에 아무 로고나 붙이지 않는다.

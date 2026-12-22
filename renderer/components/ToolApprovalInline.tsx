@@ -27,9 +27,11 @@ import { plainFolderTail } from "@/lib/managed-folder-label";
 import { RemoteAskPrompt } from "@/components/PluralHandoffCards";
 import { remoteAskCopy, type RemoteAskKind } from "@shared/plural-handoff-card";
 import type { ToolApprovalRequestEvent } from "@/lib/types";
+import { readApprovalNoteDraft } from "@/lib/approval-note-drafts";
 import {
+  approvalsOnDeck,
   approvalUnitOfChat,
-  checkEscalationExpiry,
+  checkApprovalExpiry,
   decideToolApproval,
   dismissToolApproval,
   markChatVisible,
@@ -107,8 +109,8 @@ export function ToolApprovalCard({
    */
   const escalation = request.tool === "permission-escalation";
   useEffect(() => {
-    if (clientExpired && escalation && !action) void checkEscalationExpiry(request.id);
-  }, [clientExpired, escalation, action, request.id]);
+    if (clientExpired && !action) void checkApprovalExpiry(request.id);
+  }, [clientExpired, action, request.id]);
   /*
    * A folder a room run needs (owner-named folder or a teammate's write lift, electron/mcp/run-workspace-grant.ts). The
    * phone already words this tool as a folder question (mobile tool_approval_presentation.dart); Desktop says the same:
@@ -327,6 +329,41 @@ export function ToolApprovalCard({
   ) : null;
 
   /*
+   * A closed card is one line here, whatever the tool (a hand-off question too): the conversation keeps its own record where the card
+   * was asked. An instruction that was typed but never sent is quoted in it. A failed "always allow" save, or an instruction the room did
+   * not take, keeps the full card.
+   */
+  const settledElsewhere = !durableFailure && action?.phase === "terminal" && action.terminalStatus === "conflict";
+  if (expired || settledElsewhere) {
+    const unconfirmed = !settledElsewhere && !confirmedExpired;
+    const unsent = readApprovalNoteDraft(request.id).text.trim();
+    return (
+      <section role="status" className="tool-approval-closed" data-testid="tool-approval-card"
+        data-approval-state={settledElsewhere ? "settled" : unconfirmed ? "unconfirmed" : "expired"}>
+        <IconShield size={16} />
+        <span data-testid="tool-approval-outcome">
+          {settledElsewhere
+            ? feedback
+            : unconfirmed
+              ? (escalation
+                ? (ko ? "전체 액세스 응답 시간이 지났어요. 처리 결과는 아직 확인되지 않았어요." : "Full access response window closed. Outcome unconfirmed.")
+                : (ko ? "응답 시간이 지났어요. 처리 결과는 아직 확인되지 않았어요." : "Response window closed. Outcome unconfirmed."))
+              : escalation
+                ? (ko ? "전체 액세스 요청이 종료돼 실행되지 않았어요." : "Full access request closed. The action did not run.")
+                : (ko ? `만료됨 · ${askTitle} · 실행되지 않았어요` : `Expired · ${askTitle} · The call did not run`)}
+          {unsent ? <span style={{ display: "block", userSelect: "text" }}>{ko ? "보내지 않은 지시: " : "Instruction not sent: "}<q>{unsent}</q></span> : null}
+        </span>
+        {unconfirmed ? (
+          <button type="button" onClick={() => void checkApprovalExpiry(request.id)}>{ko ? "상태 확인" : "Check status"}</button>
+        ) : (
+          <button type="button" onClick={() => dismissToolApproval(request.id)}>{ko ? "확인" : "Dismiss"}</button>
+        )}
+        {deck && deck.total > 1 && <button type="button" onClick={deck.onNext}>{ko ? "다음 요청" : "Next request"}</button>}
+      </section>
+    );
+  }
+
+  /*
    * A question of a Work another agent handed over (hand-off row; BP): the sender was asked first on its own screen and this is the same question here. Numbered choices, no clock, the same card in full access
    * (a delete / send question of a remote Work is asked there, which is the owner's rule for work that came from elsewhere). The click is the ordinary decision: Main puts it on the row first.
    */
@@ -341,64 +378,6 @@ export function ToolApprovalCard({
         {...(deck ? { deck } : {})}
         testId="tool-approval-card"
       />
-    );
-  }
-
-  if (expired && escalation) {
-    return (
-      <section role="status" className="tool-approval-closed" data-testid="tool-approval-card"
-        data-approval-state={confirmedExpired ? "expired" : "unconfirmed"}>
-        <IconShield size={16} />
-        <span data-testid="tool-approval-outcome">
-          {confirmedExpired
-            ? (ko ? "전체 액세스 요청이 종료돼 실행되지 않았어요." : "Full access request closed. The action did not run.")
-            : (ko ? "전체 액세스 응답 시간이 지났어요. 처리 결과는 아직 확인되지 않았어요." : "Full access response window closed. Outcome unconfirmed.")}
-        </span>
-        {confirmedExpired ? (
-          <button type="button" onClick={() => dismissToolApproval(request.id)}>{ko ? "확인" : "Dismiss"}</button>
-        ) : (
-          <button type="button" onClick={() => void checkEscalationExpiry(request.id)}>{ko ? "상태 확인" : "Check status"}</button>
-        )}
-        {deck && deck.total > 1 && <button type="button" onClick={deck.onNext}>{ko ? "다음 요청" : "Next request"}</button>}
-      </section>
-    );
-  }
-
-  if (expired) {
-    return (
-      <section
-        role="status"
-        aria-live="polite"
-        aria-label={ko ? "만료된 도구 승인" : "Expired tool approval"}
-        data-testid="tool-approval-card"
-        data-approval-state="expired"
-        style={{
-          padding: compact ? "12px 14px" : "16px 18px",
-          borderRadius: 14,
-          border: "1px solid color-mix(in srgb, currentColor 18%, transparent)",
-          background: "color-mix(in srgb, var(--surface, var(--paper)) 94%, currentColor 6%)",
-          opacity: 0.78,
-        }}
-      >
-        <small style={{ display: "block", marginBottom: 5, fontWeight: 800, letterSpacing: ".04em" }}>
-          {ko ? "승인 만료" : "Approval expired"}
-        </small>
-        <strong style={{ display: "block", lineHeight: 1.45 }}>{askTitle}</strong>
-        <div data-testid="tool-approval-outcome" style={{ marginTop: 7, fontSize: 12, lineHeight: 1.45 }}>
-          {ko
-            ? "승인 요청 시간이 만료돼 이 호출은 실행되지 않았어요."
-            : "This approval expired, so the call was not run."}
-          {action?.phase === "terminal" && (
-            <button
-              type="button"
-              onClick={() => dismissToolApproval(request.id)}
-              style={{ marginInlineStart: 8 }}
-            >
-              {ko ? "확인" : "Dismiss"}
-            </button>
-          )}
-        </div>
-      </section>
     );
   }
 
@@ -496,7 +475,7 @@ export function ToolApprovalInline({
    */
   composerInset?: number;
 }) {
-  const { queue } = useToolApprovals();
+  const { queue, actions } = useToolApprovals();
   useEffect(() => markChatVisible(chatId), [chatId]);
   const all = chatId ? queue.filter((item) => toolApprovalIsForChat(item, chatId)) : [];
   // Full access asks money only (owner decision O29): it settles the cards left over from before the switch, delete / send cards
@@ -504,7 +483,7 @@ export function ToolApprovalInline({
   // drawn in full access too. Before, full access answered every card "allow" and drew nothing, so a new install (full access by
   const mine = permission === "full" ? all.filter((item) => approvalIsMoney(item) || item.remoteAsk) : all;
   const stale = permission === "full" ? all.filter((item) => !approvalIsMoney(item) && !item.remoteAsk) : [];
-  const deck = useApprovalDeck(mine);
+  const deck = useApprovalDeck(approvalsOnDeck(mine, actions));
   const shown = deck.current;
   const staleKey = stale.map((item) => item.id).join(",");
   useEffect(() => {

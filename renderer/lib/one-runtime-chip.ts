@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { effortLabel } from "./effort-label";
 import { ipc, ipcEvents } from "./ipc";
 import { createTrailingDebounce } from "./store-change-policy";
 import { runtimeMatchesSelection } from "@shared/runtime-selection";
@@ -63,15 +64,25 @@ export function useRunningComposerModel(chatId: string | null): string | null {
   return run?.state === "running" ? run.model : null;
 }
 
+/** The level's name in the screen's language: the one table every effort control reads (effort-label.ts). */
 export function oneEffortLabel(id: string): string {
-  const known: Record<string, string> = {
-    none: "None", minimal: "Minimal", low: "Low", medium: "Medium",
-    high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra",
-  };
-  return known[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+  return effortLabel(id);
 }
 
-/** Same per-model effort contract as the One composer (OneShell withOneRuntimeSelection). */
+/**
+ * The level a model starts at when the person picked none. An engine that applies its own default per model (`effortDefault: "provider"`:
+ * Claude Code, Grok, the APIs) keeps the runtime's own level, or none; it used to fall to the first of the list, so picking Sonnet
+ * by its name alone sent `--effort low`.
+ */
+export function defaultEffortFor(runtime: RuntimeStatus, model: string | null): string | null {
+  const profile = model ? runtime.allocationModelProfiles?.[model] : undefined;
+  if (!profile?.efforts) return runtime.effort ?? null;
+  if (profile.defaultEffort) return profile.defaultEffort;
+  if (profile.effortDefault === "provider") return runtime.effort && profile.efforts.includes(runtime.effort) ? runtime.effort : null;
+  return profile.efforts[0] ?? null;
+}
+
+/** The per-model effort contract of every composer (One and Work): the levels are the model's own, else the runtime's. */
 export function withOneRuntimeSelection(
   runtime: RuntimeStatus,
   model: string | null,
@@ -84,7 +95,7 @@ export function withOneRuntimeSelection(
     ? requestedEffort ?? runtime.effort ?? null
     : requestedEffort && supported.includes(requestedEffort)
       ? requestedEffort
-      : profile?.defaultEffort ?? supported[0] ?? null;
+      : defaultEffortFor(runtime, model);
   return {
     ...runtime,
     model,

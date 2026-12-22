@@ -74,11 +74,19 @@ export async function friendModels(deps: Pick<FriendRuntimeDeps, "models">, runt
 export async function localFriendRows(deps: FriendRuntimeDeps, links: readonly FriendLink[], now: () => number = Date.now): Promise<LocalFriendRow[]> {
   const rows = new Map<string, LocalFriendRow>();
   const initial = new Map<string, string>();
+  const selected = new Map<string, LocalModel>();
   for (const runtime of await deps.detect()) {
     const brand = localBrandOf(runtime);
     if (!brand || !ready(deps, runtime)) continue;
     const row = rows.get(brand.id) ?? rows.set(brand.id, { brand: brand.id, name: brand.name, logo: brand.logo, available: true, models: [], model: "" }).get(brand.id)!;
     const { options, initial: first } = await friendModels(deps, runtime, brand.name);
+    // A saved option can be beyond the display limit or share a label with a sibling.
+    const saved = links.find(link => link.brand === brand.id);
+    const picked = readLocalModelKey(saved?.model);
+    if (saved && picked && sameRuntime(runtime, picked) && !selected.has(brand.id)) {
+      const label = options.find(option => option.id === picked.model)?.label || picked.model || brand.name;
+      selected.set(brand.id, { key: saved.model, label });
+    }
     // The brand's first runnable runtime answers while nothing is picked (resolve below takes the same one).
     if (!initial.has(brand.id)) initial.set(brand.id, localModelKey(refOf(runtime, first)));
     for (const model of options) {
@@ -100,13 +108,22 @@ export async function localFriendRows(deps: FriendRuntimeDeps, links: readonly F
       row = rows.set(link.brand, { brand: brand.id, name: brand.name, logo: brand.logo, available: false, models: [], model: "" }).get(link.brand)!;
     }
     if (link.connectionId) row.connectionId = link.connectionId;
-    if (row.models.some(model => model.key === link.model)) row.model = link.model;
+    const picked = selected.get(link.brand);
+    // Match resolve: a ready sibling (e.g. hosted Agentlas) cannot answer
+    // for a saved local runtime. Keep the choice until it returns or is changed.
+    if (picked) {
+      row.model = picked.key;
+      if (!row.models.some(model => model.key === picked.key)) row.models = [picked, ...row.models.filter(model => model.label !== picked.label)];
+    } else if (readLocalModelKey(link.model)) {
+      row.available = false;
+      row.model = "";
+    }
     if (link.lastError) row.lastError = link.lastError;
     // The last answer failed on sign-in or authorization: the brand is away, not offered as ready. A real answer clears
     // the code (answerer.ts); without one the brand is tried again after FRIEND_SIGN_IN_REST_MS.
     if (link.lastError && SIGN_IN_CODES.has(link.lastError.code) && now() - Date.parse(link.lastError.at) < FRIEND_SIGN_IN_REST_MS) row.available = false;
   }
-  return [...rows.values()].filter(row => row.available || row.connectionId);
+  return [...rows.values()].filter(row => row.available || row.connectionId || (!row.model && row.models.length));
 }
 
 export function friendRuntime(deps: FriendRuntimeDeps): FriendRuntime {

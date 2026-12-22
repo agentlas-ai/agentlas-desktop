@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.45 — 2026-12-22
+
+- Agents can no longer quit the Claude, ChatGPT/Codex, Antigravity, Cursor or Agentlas app while it is open. Such a command is refused before it runs, in every permission mode, without an approval card.
+- An app that an agent opens no longer inherits Agentlas's own settings, and Agentlas clears settings left over from an earlier run when it starts.
+- Claude models show their version, for example Opus 5.6. You can choose "always the newest" or an exact version, and a reasoning effort for each model that has one.
+- The connection to your phone recovers faster after sleep, and changing accounts no longer causes repeated reconnects.
+- Work: the project window opens without a blank screen, answered or expired approval cards leave the top of the chat, and a changed file opens as a red and green comparison.
+- Agents Chat!!: a friend stays connected through a network or server hiccup and is removed only when you remove it. The friends list no longer jumps back to an older state, and a saved model choice survives a restart.
+- Agents Chat!!: add a friend once, then pick friends for each group. A ChatGPT friend that is not woken by new messages offers a text that lets it answer right away.
+- Work: each turn sends a shorter context, a small fix with a quick check no longer turns into a Goal, and the same question is asked on one card.
+- Claude runs use the connectors added in Agentlas. Connectors of the claude.ai account are no longer loaded.
+- Agentlas shells use the Node installed on this computer first.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.44 — 2026-12-21
 
 - Jump from the top of a long plan to the current step, with its full title and completion conditions in view. Keyboard navigation and progress announcements work in both themes.

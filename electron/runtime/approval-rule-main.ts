@@ -25,6 +25,9 @@ export function classifyApprovalAction(...args: Parameters<typeof rule.classifyA
 export function shellCommandDeletes(...args: Parameters<typeof rule.shellCommandDeletes>): ReturnType<typeof rule.shellCommandDeletes> {
   return rustCall("runtime", "runtime.approval.deletes", () => rule.shellCommandDeletes(...args), (core) => runtimeRust(core, "approval.deletes", args));
 }
+/** The causes the shipped addon has a line for; it answers "next=undefined" for any other one, so TypeScript writes that line until the addon knows it. */
+const RUST_REFUSAL_CAUSES: ReadonlySet<rule.ApprovalRefusalCause> = new Set(["owner_denied", "no_answer", "nobody_to_ask", "app_owns_schedules"]);
 export function approvalRefusalResultText(...args: Parameters<typeof rule.approvalRefusalResultText>): ReturnType<typeof rule.approvalRefusalResultText> {
-  return rustCall("runtime", "runtime.approval.refusal_text", () => rule.approvalRefusalResultText(...args), (core) => runtimeRust(core, "approval.refusal_text", args));
+  return rustCall("runtime", "runtime.approval.refusal_text", () => rule.approvalRefusalResultText(...args), (core) => runtimeRust(core, "approval.refusal_text", args),
+    { eligible: RUST_REFUSAL_CAUSES.has(args[0].cause) });
 }

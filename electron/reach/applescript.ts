@@ -1,3 +1,4 @@
+import { osLauncherEnv } from "../os-launch-env";
 import type { Capability, CapabilityParameter, ExecFn } from "./types";
 
 // Calls a published capability of a macOS app by building the AppleScript for it. This is the one place where values from a caller
@@ -135,7 +136,8 @@ export async function runAppleScript(exec: ExecFn, request: AppleScriptRequest, 
     if (error instanceof AppleScriptRefusal) return { ok: false, code: error.code, message: error.message };
     throw error;
   }
-  const run = await exec("/usr/bin/osascript", ["-e", script], { timeoutMs, maxBytes: 256 * 1024 });
+  // `tell application` starts an app that is not running, and that app gets this environment.
+  const run = await exec("/usr/bin/osascript", ["-e", script], { timeoutMs, maxBytes: 256 * 1024, env: osLauncherEnv("darwin") });
   if (run.timedOut) return { ok: false, code: "timeout", message: "the app did not answer in time" };
   if (run.code !== 0) {
     // -1743 is "not authorized to send Apple events": the Automation permission is missing or was refused.

@@ -12,6 +12,8 @@
  */
 import { buildOneWorkPresentation, type OneWorkCell, type OneWorkEditFile } from "./one-turn-work";
 import type { OneActivityState } from "./one-activity";
+import { diffOfEdits, editChangesOfCall, type EditText } from "./edit-changes";
+import { redactSecrets } from "@shared/secret-patterns";
 
 export type TurnFileKind = "text" | "code" | "table" | "image" | "pdf" | "other";
 export type TurnFileOp = "created" | "edited";
@@ -25,6 +27,10 @@ export interface TurnFile {
   kind: TurnFileKind;
   /** True when `path` is absolute (the folder can be opened and the preview asked). */
   absolute: boolean;
+  /** What the turn's calls changed in it, in call order, when they carried text (lib/edit-changes.ts). */
+  edits?: readonly EditText[];
+  /** Calls that touched it without any text to show. */
+  untold?: number;
 }
 
 const EXT: Record<TurnFileKind, readonly string[]> = {
@@ -62,18 +68,33 @@ function joinPath(base: string, rel: string): string {
   return `${drive}/${parts.join("/")}`;
 }
 
+/** The files one finished edit touched. The cell names one path; the call's own arguments name the rest and carry the text. */
+function touchedFiles(cell: Extract<OneWorkCell, { kind: "edit" }>, args: string | undefined): Array<{ path: string; created: boolean; texts: EditText[] }> {
+  const named = cell.files.map((file: OneWorkEditFile) => ({ path: file.path ?? "", created: file.op === "write", texts: [] as EditText[] }));
+  const calls = editChangesOfCall(args).map((change) => ({ path: change.path, created: change.created ?? false, texts: change.texts }));
+  const [first] = named;
+  const files = calls.length > 1 || !first?.path ? (calls.length ? calls : named) : [{ ...first, texts: calls[0]?.texts ?? [] }];
+  // A diff the cell already holds: the one the tool reported wins over the request.
+  const returned = "diffSource" in cell && cell.diffSource === "result";
+  if (cell.diff && files.length === 1 && (returned || !files[0].texts.length) && !cell.diff.startsWith("*** ")) files[0].texts = [{ diff: cell.diff, returned }];
+  return files;
+}
+
 /** The turn's files in the order they were first touched; one entry per path. Failed or cancelled calls and empty paths are left out. */
-export function turnFilesOfCells(cells: readonly OneWorkCell[], workspacePath: string | null | undefined): TurnFile[] {
+export function turnFilesOfCells(cells: readonly OneWorkCell[], workspacePath: string | null | undefined, argsOf?: ReadonlyMap<string, string | undefined>): TurnFile[] {
   const base = workspacePath && isAbsolutePath(workspacePath) ? slashed(workspacePath).replace(/\/+$/, "") : null;
-  const found = new Map<string, { file: OneWorkEditFile; created: boolean }>();
+  const found = new Map<string, { created: boolean; edits: EditText[]; untold: number }>();
   for (const cell of cells) {
     if (cell.kind !== "edit" || cell.status !== "completed") continue;
-    for (const file of cell.files) {
-      const raw = (file.path ?? "").trim();
+    for (const file of touchedFiles(cell, argsOf?.get(cell.id))) {
+      const raw = file.path.trim();
       if (!raw) continue;
       const full = isAbsolutePath(raw) ? slashed(raw) : base ? joinPath(base, raw) : slashed(raw);
-      const prior = found.get(full);
-      found.set(full, { file: prior?.file ?? file, created: (prior?.created ?? false) || file.op === "write" });
+      const entry = found.get(full) ?? { created: false, edits: [], untold: 0 };
+      entry.created ||= file.created;
+      entry.edits.push(...file.texts);
+      if (!file.texts.length) entry.untold += 1;
+      found.set(full, entry);
     }
   }
   const out: TurnFile[] = [];
@@ -87,6 +108,8 @@ export function turnFilesOfCells(cells: readonly OneWorkCell[], workspacePath: s
       dir: inside ? slashed(dir).slice(base.length + 1) : dir,
       op: entry.created ? "created" : "edited",
       kind: turnFileKind(name),
+      ...(entry.edits.length ? { edits: entry.edits } : {}),
+      ...(entry.untold ? { untold: entry.untold } : {}),
     });
   }
   return out;
@@ -94,9 +117,31 @@ export function turnFilesOfCells(cells: readonly OneWorkCell[], workspacePath: s
 
 /** The files of one answer: its run(s) activity, read through the same typed projection the work block above the answer draws. */
 export function turnFilesOfActivity(states: readonly OneActivityState[], locale: "ko" | "en", workspacePath: string | null | undefined): TurnFile[] {
-  const cells: OneWorkCell[] = [];
-  for (const state of states) cells.push(...buildOneWorkPresentation(state, locale, workspacePath ?? null).cells);
-  return turnFilesOfCells(cells, workspacePath);
+  return mergeTouches(states.map((state) => turnFilesOfCells(
+    buildOneWorkPresentation(state, locale, workspacePath ?? null).cells, workspacePath,
+    new Map(state.items.map((item) => [item.id, item.tool?.args])),
+  )));
+}
+
+/** Runs of one answer: item ids are unique only inside a run, so each run is read alone and the files are joined by path. */
+function mergeTouches(perRun: ReadonlyArray<readonly TurnFile[]>): TurnFile[] {
+  const found = new Map<string, TurnFile>();
+  for (const files of perRun) for (const file of files) {
+    const prior = found.get(file.path);
+    const edits = [...(prior?.edits ?? []), ...(file.edits ?? [])], untold = (prior?.untold ?? 0) + (file.untold ?? 0);
+    found.set(file.path, !prior ? file : {
+      ...prior, op: prior.op === "created" || file.op === "created" ? "created" : "edited",
+      ...(edits.length ? { edits } : {}), ...(untold ? { untold } : {}),
+    });
+  }
+  return [...found.values()];
+}
+
+/** The diff a press on the file opens, or null when its calls carried no text (the press then opens the file). Built on opening, not per frame. */
+export function turnFileDiff(file: Pick<TurnFile, "edits">): { text: string; returned: boolean } | null {
+  if (!file.edits?.length) return null;
+  const { text, returned } = diffOfEdits(file.edits);
+  return text ? { text: redactSecrets(text), returned } : null;
 }
 
 /**
@@ -146,5 +191,5 @@ export function turnFilesCounts(files: readonly Pick<TurnFile, "op">[]): { creat
 
 type Lang = "ko" | "en";
 export const turnFileWords = (lang: Lang) => lang === "ko"
-  ? { created: "생성", edited: "수정", deleted: "삭제됨", more: (n: number) => `외 ${n}개`, head: (n: number) => `파일 ${n}개`, headCount: (c: number, e: number) => [c ? `생성 ${c}` : "", e ? `수정 ${e}` : ""].filter(Boolean).join(" · "), moreRows: (n: number) => `${n}개 더 보기`, preview: "미리보기", folder: "폴더 열기", copy: "경로 복사", collapse: "접기", expand: "펼치기" }
-  : { created: "New", edited: "Edited", deleted: "Deleted", more: (n: number) => `${n} more`, head: (n: number) => `${n} files`, headCount: (c: number, e: number) => [c ? `${c} new` : "", e ? `${e} edited` : ""].filter(Boolean).join(" · "), moreRows: (n: number) => `${n} more`, preview: "Preview", folder: "Show in folder", copy: "Copy path", collapse: "Collapse", expand: "Expand" };
+  ? { created: "생성", edited: "수정", deleted: "삭제됨", more: (n: number) => `외 ${n}개`, head: (n: number) => `파일 ${n}개`, headCount: (c: number, e: number) => [c ? `생성 ${c}` : "", e ? `수정 ${e}` : ""].filter(Boolean).join(" · "), moreRows: (n: number) => `${n}개 더 보기`, preview: "미리보기", changes: "변경 내역", openFile: "파일 열기", untold: (n: number) => `내용이 기록되지 않은 수정이 ${n}건 더 있어요.`, folder: "폴더 열기", copy: "경로 복사", collapse: "접기", expand: "펼치기" }
+  : { created: "New", edited: "Edited", deleted: "Deleted", more: (n: number) => `${n} more`, head: (n: number) => `${n} files`, headCount: (c: number, e: number) => [c ? `${c} new` : "", e ? `${e} edited` : ""].filter(Boolean).join(" · "), moreRows: (n: number) => `${n} more`, preview: "Preview", changes: "Changes", openFile: "Open file", untold: (n: number) => `${n} more ${n === 1 ? "change has" : "changes have"} no recorded text.`, folder: "Show in folder", copy: "Copy path", collapse: "Collapse", expand: "Expand" };

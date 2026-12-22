@@ -3,7 +3,7 @@ import type { AgentModelLine, RuntimeStatus } from "@shared/types";
 import type { AgentWorkspaceDiff, AgentWorkspaceProposal, AgentWorkspaceRevision, AgentWorkspaceSnapshot, AgentWorkspaceChange } from "@shared/agent-workspace";
 import type { DesktopMemoryListEntry } from "@shared/desktop-memory-inspector";
 import { runtimeEngineLabel, runtimeModelDisplayLabel } from "@/components/dashboard/RuntimeModelPicker";
-import { effortOptions } from "@/lib/effort-label";
+import { effortsForModel } from "@/lib/effort-label";
 import { diffLines } from "./line-diff";
 
 /** "11/9" in both languages (the pictures use month/day). */
@@ -34,10 +34,13 @@ export function lineLabels(line: AgentModelLine, runtimes: RuntimeStatus[], loca
   const model = line.model ? (runtime ? runtimeModelDisplayLabel({ ...runtime, model: line.model }, locale) : line.model) : (runtime ? runtimeModelDisplayLabel({ ...runtime, model: undefined }, locale) : engine);
   return { model, engine };
 }
+/** The levels of the line's own model (Codex, Claude and Grok name them per model), else the engine's. */
+export function effortsOfLine(line: Pick<AgentModelLine, "model">, runtime: RuntimeStatus | null, locale: "ko" | "en"): Array<{ id: string; label: string }> {
+  return effortsForModel(runtime, line.model, locale);
+}
 export function effortLabel(line: AgentModelLine, runtimes: RuntimeStatus[], locale: "ko" | "en"): string | null {
   if (!line.effort) return null;
-  const runtime = runtimeForLine(line, runtimes);
-  return effortOptions(runtime?.efforts, locale).find((item) => item.id === line.effort)?.label ?? line.effort;
+  return effortsOfLine(line, runtimeForLine(line, runtimes), locale).find((item) => item.id === line.effort)?.label ?? line.effort;
 }
 
 /** What the machine codes of the model order calls say, in the owner's words. */

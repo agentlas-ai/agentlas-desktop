@@ -24,7 +24,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { userDataPath } from "../runtime-paths";
-import { cliUserHome, inheritedProductHome, personalHomeDir, personalHomeOverride, productHomeRefusedOnThisHost } from "./product-home-identity";
+import { cliUserHome, defaultClaudeConfigDir, inheritedProductHome, personalHomeDir, personalHomeOverride, productHomeRefusedOnThisHost } from "./product-home-identity";
 import { MIRROR_LINK_RECORD, isRecordedMirrorEntry, linkMirrorEntry, mirrorEntryLinked, reconcileMirrorLinks, reportIsolationUnavailable } from "./mirror-link";
 
 /**
@@ -185,9 +185,25 @@ function writeIfChanged(at: string, content: string): void {
   fs.renameSync(tmp, at);
 }
 
+/**
+ * The config folder that names the person's sign-in (its keychain item and its own .claude.json), or "" for Claude's
+ * default item and ~/.claude.json. The default folder counts as "". One exception: a person who sets CLAUDE_CONFIG_DIR to
+ * the default folder and signed in that way has an item named after it (CLI 2.1.354: the item name takes sha256 of the
+ * variable whenever it is set, even to ~/.claude), and the CLI keeps that account in ~/.claude/.claude.json.
+ */
+function claudeSignInDir(env: NodeJS.ProcessEnv): string {
+  if (!personalHomeOverride(env, "CLAUDE_CONFIG_DIR")) return "";
+  const real = realClaudeConfigDir(env);
+  if (real !== defaultClaudeConfigDir(env)) return real;
+  try {
+    const own = JSON.parse(fs.readFileSync(path.join(real, ".claude.json"), "utf8")) as Record<string, unknown> | null;
+    return own?.oauthAccount || own?.primaryApiKey ? real : "";
+  } catch { return ""; }
+}
+
 /** Claude's global config: inside a custom CLAUDE_CONFIG_DIR, else ~/.claude.json next to the default dir. */
 export function personalClaudeGlobalConfigPath(env: NodeJS.ProcessEnv = process.env): string {
-  return env.CLAUDE_CONFIG_DIR ? path.join(realClaudeConfigDir(env), ".claude.json") : path.join(cliUserHome(env), ".claude.json");
+  return path.join(claudeSignInDir(env) || personalHomeDir(env), ".claude.json");
 }
 
 export function syncClaudeProductHome(realDir: string, mirror = claudeProductHomeDir(), options: ClaudeProductHomeOptions = {},
@@ -269,6 +285,12 @@ export const CLAUDE_PRODUCT_RUN_ENV: Readonly<Record<string, string>> = Object.f
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
   CLAUDE_CODE_DISABLE_CRON: "1",
   CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+  // Agentlas borrows the model, not the provider account's tools: connectors come from Agentlas's own registry
+  // (mcp_servers, --strict-mcp-config) and the person's switched-on ~/.claude.json servers (keepMcpServers). The
+  // claude.ai account connectors sit outside both switches and loaded into every product
+  // run. Measured: ~150 deferred tool names plus their instructions, and the set
+  // differed between two identical runs, so the request tail missed the prompt cache each time.
+  ENABLE_CLAUDEAI_MCP_SERVERS: "false",
 });
 
 /*
@@ -337,8 +359,22 @@ function claudeProductHomeEnv(env: NodeJS.ProcessEnv, options: ClaudeProductHome
   const result = syncClaudeProductHome(real, mirror, options, personalClaudeGlobalConfigPath(env));
   if (!("dir" in result)) return withClaudeProductRunEnv(env);
   // A person who runs Claude with their own CLAUDE_CONFIG_DIR keeps its keychain item: name that dir for secure storage.
-  const secure = env.CLAUDE_CONFIG_DIR ? real : "";
+  const secure = claudeSignInDir(env);
   return { ...env, ...CLAUDE_PRODUCT_RUN_ENV, CLAUDE_CONFIG_DIR: result.dir, CLAUDE_SECURESTORAGE_CONFIG_DIR: secure };
+}
+
+/**
+ * The product home as the last run left it, for a question that starts no turn (claude-models.ts). It does not sync: a sync
+ * without the starting run's `keepMcpServers` would take One's switched-on servers out of the shared `.claude.json` while that
+ * run starts. A home that does not exist yet is made the normal way.
+ */
+export function withCurrentClaudeProductHome(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (env.CLAUDE_SECURESTORAGE_CONFIG_DIR !== undefined && !inheritedProductHome(env, "CLAUDE_CONFIG_DIR")) return withClaudeProductRunEnv(env);
+  const real = realClaudeConfigDir(env);
+  if (productHomeRefusedOnThisHost(real)) return withClaudeProductRunEnv(env);
+  const dir = claudeProductHomeDir();
+  if (!fs.existsSync(path.join(dir, "settings.json"))) return withClaudeProductHome(env);
+  return { ...env, ...CLAUDE_PRODUCT_RUN_ENV, CLAUDE_CONFIG_DIR: dir, CLAUDE_SECURESTORAGE_CONFIG_DIR: claudeSignInDir(env) };
 }
 
 /** Claude names a project's session folder after its working directory: every non-alphanumeric becomes "-". */

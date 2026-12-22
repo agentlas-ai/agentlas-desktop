@@ -12,6 +12,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  PROVIDER_ALIASES,
+  decomposeEffortSuffix,
   mergeCatalog,
   resolveForBackend,
   rowsFromModelsDev,
@@ -19,7 +21,9 @@ import {
   type MergedCatalog,
 } from "../../shared/model-catalog";
 import { MODEL_CATALOG_SNAPSHOT } from "../../shared/model-catalog.snapshot";
-import { setContextWindowResolver } from "../../shared/models";
+import { claudeModelName, setContextWindowResolver } from "../../shared/models";
+import type { RuntimeStatus } from "../../shared/types";
+import { effortName } from "./model-efforts";
 import { isPackagedRuntime, userDataPath } from "../runtime-paths";
 
 export const MODELS_DEV_URL = "https://models.dev/api.json";
@@ -80,13 +84,43 @@ function readOverrides(): CatalogModel[] {
   }
 }
 
-/** Runtime discovery pushes what a runtime actually offers (entitlement view). */
-export function registerProbeModels(provider: string, models: readonly string[], extra?: Partial<CatalogModel>): void {
+/** Runtime discovery pushes what a runtime actually offers (entitlement view), with the runtime's own names when it gave them. */
+export function registerProbeModels(provider: string, models: readonly string[], extra?: Partial<CatalogModel>, names?: Readonly<Record<string, string>>): void {
+  // A listing without names (a stale one, an older CLI) does not take back a name this run already heard.
+  const heard = new Map((probeRows.get(provider) ?? []).map((row) => [row.id, row.name]));
   probeRows.set(
     provider,
-    models.map((id) => ({ provider, id, available: true, ...(extra ?? {}) })),
+    models.map((id) => {
+      const name = names?.[id]?.trim() || heard.get(id);
+      return { provider, id, available: true, ...(name ? { name } : {}), ...(extra ?? {}) };
+    }),
   );
   invalidate();
+}
+
+/** The catalog table that holds what this runtime itself listed (registerProbeModels). */
+export function probeCatalogKey(runtime: Pick<RuntimeStatus, "kind" | "backend" | "acpAgentId">): string {
+  return runtime.kind === "acp" ? `acp:${runtime.acpAgentId ?? ""}` : runtime.kind === "byok" ? `byok:${runtime.backend}` : runtime.kind;
+}
+
+/**
+ * A person's name for a model id of this runtime, or null when nobody gives one: the runtime's own, then the version an exact
+ * Claude id carries, then the catalog's. An id that ends in its level is the base model's name with the level ("Gemini 3.5 Pro (High)").
+ */
+export function modelDisplayName(runtime: Pick<RuntimeStatus, "kind" | "backend" | "acpAgentId">, id: string): string | null {
+  const catalog = getModelCatalog();
+  const own = catalog.byProvider.get(probeCatalogKey(runtime).toLowerCase())?.get(id)?.name?.trim();
+  if (own && own !== id) return own;
+  const exact = claudeModelName(id);
+  if (exact) return exact;
+  for (const provider of PROVIDER_ALIASES[runtime.kind] ?? PROVIDER_ALIASES[runtime.backend] ?? []) {
+    const name = catalog.byProvider.get(provider)?.get(id)?.name?.trim();
+    if (name) return name;
+    const parts = decomposeEffortSuffix(catalog, provider, id);
+    const base = parts && (claudeModelName(parts.base.id) ?? parts.base.name?.trim());
+    if (base) return `${base} (${effortName(parts!.effort)})`;
+  }
+  return null;
 }
 
 /** Assemble the merged table (cached until a layer changes). */

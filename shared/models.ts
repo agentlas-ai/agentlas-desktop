@@ -258,7 +258,7 @@ export function runtimeUsesEngineModelSetting(kind: RuntimeKind): boolean {
 // 헤드리스(-p) 한계: Claude Code의 인터랙티브 메뉴에 있는 "빠른 모드"와 `model[1m]`(1M) 변형은
 // CLI 플래그가 없어 옮길 수 없다. 대신 claude는 `--effort`(작업량)를 지원한다.
 /** 보조 표기 키. 라벨은 하드코딩하지 말고 cliModelTagLabel()로 로케일 변환. */
-export type CliModelTag = "legacy" | "preview" | "credits";
+export type CliModelTag = "legacy" | "preview" | "credits" | "newest" | "pinned";
 
 export interface CliModelOption {
   /** CLI 모델 플래그에 전달하는 값. claude는 opus/sonnet/haiku 별칭 또는 풀ID(claude-opus-4-7 등) */
@@ -280,6 +280,8 @@ export interface CliModelOption {
    *   "claude-opus-5[1m]"). 그것을 기록해 보여주면 세대가 바뀌어도 저절로 따라간다.
    */
   resolvedId?: string;
+  /** Set on an exact version of an alias's family (`claude-opus-5-5` -> "opus"): it never moves to a newer one. Absent on the alias itself. */
+  versionOf?: string;
 }
 
 // tag 키 → 로케일별 표시 라벨. IPC로는 키만 넘기고, 렌더러에서 로케일에 맞춰 변환.
@@ -288,6 +290,9 @@ const CLI_MODEL_TAG_LABELS: Record<CliModelTag, { ko: string; en: string }> = {
   preview: { ko: "프리뷰", en: "Preview" },
   // 고르기 **전에** 비용을 말한다. 쓰고 나서 알게 되면 그것은 통보지 선택이 아니다.
   credits: { ko: "크레딧 사용", en: "Uses credits" },
+  // An alias and an exact version can carry the same name ("Opus 5.6"); these two say which one moves.
+  newest: { ko: "항상 최신 버전", en: "Always the newest" },
+  pinned: { ko: "이 버전 고정", en: "This version only" },
 };
 
 /** CLI 모델의 보조 표기(tag)를 로케일 라벨로. tag 없으면 빈 문자열. */
@@ -382,16 +387,62 @@ export function registerDiscoveredCliModels(kind: string, modelIds: readonly str
   DISCOVERED_CLI_MODELS.set(kind, models);
 }
 
+/** The rows a CLI named itself, with its own labels (Claude Code's aliases, claude-models.ts). */
+export function registerListedCliModels(kind: string, models: readonly CliModelOption[]): void {
+  DISCOVERED_CLI_MODELS.set(kind, models.map((model) => ({ ...model })));
+}
+
 /**
  * 별칭 → 실행에서 관측된 실제 모델 id. 키는 `${kind}:${alias}`.
  * 값의 출처는 오직 실행 결과다 — 여기에 손으로 넣는 값은 없다.
  */
 const RESOLVED_CLI_ALIASES = new Map<string, string>();
 
+/**
+ * An exact Claude model id read as words: family, version, release date. `claude-opus-5-6` -> opus 5.6, `claude-opus-4-5-20251101`,
+ * the older `claude-3-7-sonnet-20250219`, a context mark (`[1m]`) and a cloud prefix/suffix (`us.anthropic.…-v1:0`). Null for an alias
+ * or any other id: nothing is guessed. The one place a version name is made; the numbers come from the id alone.
+ */
+export function parseClaudeModelId(id: string | null | undefined): { family: string; version: number[]; dated: boolean } | null {
+  const text = (id ?? "").trim().toLowerCase().replace(/\[[^\]]*\]$/, "").replace(/-v\d+(?::\d+)?$/, "");
+  const body = /(?:^|[./])claude-([a-z0-9-]+)$/.exec(text)?.[1];
+  if (!body) return null;
+  const match = /^([a-z]+)((?:-\d{1,2})+)(-\d{8})?$/.exec(body) ?? null;
+  const older = match ? null : /^((?:\d{1,2}-)+)([a-z]+)(-\d{8})?$/.exec(body);
+  const family = match?.[1] ?? older?.[2];
+  const numbers = (match?.[2] ?? older?.[1])?.split("-").filter(Boolean).map(Number);
+  return family && numbers?.length ? { family, version: numbers, dated: Boolean(match?.[3] ?? older?.[3]) } : null;
+}
+
+/** "Opus 5.6" for an exact Claude id, null for anything else. */
+export function claudeModelName(id: string | null | undefined): string | null {
+  const parsed = parseClaudeModelId(id);
+  return parsed ? `${parsed.family.charAt(0).toUpperCase()}${parsed.family.slice(1)} ${parsed.version.join(".")}` : null;
+}
+
+/** Do two exact ids name one model? A release date or a context mark does not make another version. */
+export function sameClaudeVersion(left: string | null | undefined, right: string | null | undefined): boolean {
+  const a = claudeModelName(left);
+  return a !== null && a === claudeModelName(right);
+}
+
+/**
+ * May `resolvedId` be shown as what `alias` runs? A Claude run can end on another family (the CLI's own fallback model when the
+ * asked one is busy), and an exact id can be answered by a newer version (a retired one): neither says what the alias means.
+ */
+export function cliAliasResolutionFits(kind: string, alias: string, resolvedId: string): boolean {
+  if (kind !== "claude-code" || !alias) return true;
+  if (parseClaudeModelId(alias)) return false;
+  const family = parseClaudeModelId(resolvedId)?.family;
+  const aliases = DISCOVERED_CLI_MODELS.get(kind) ?? CLI_MODELS["claude-code"] ?? [];
+  return !family || family === alias || !aliases.some((option) => option.id === alias);
+}
+
 /** 실행이 알려준 실제 모델을 기록한다. 별칭과 같은 값이면 덧붙일 것이 없다. */
 export function setResolvedCliModelAlias(kind: string, alias: string, resolvedId: string): void {
   const key = `${kind}:${alias}`;
   const value = resolvedId.trim();
+  if (value && !cliAliasResolutionFits(kind, alias, value)) return;
   if (!value || value === alias) {
     RESOLVED_CLI_ALIASES.delete(key);
     return;
@@ -414,7 +465,32 @@ export function cliModels(kind: string): CliModelOption[] {
     const resolved = RESOLVED_CLI_ALIASES.get(`${kind}:${option.id}`);
     if (!resolved) return option;
     annotated = true;
-    return { ...option, resolvedId: resolved };
+    const version = kind === "claude-code" ? claudeModelName(resolved) : null;
+    return { ...option, ...(version ? { label: version } : {}), resolvedId: resolved };
   });
   return annotated ? next : base;
+}
+
+/**
+ * Exact versions a person may pin, by runtime kind. Main fills it from the CLI's own model list, the versions runs reported and the
+ * host-maintained catalog (electron/runtime/claude-models.ts); no version is written in the app.
+ */
+const CLI_EXACT_VERSIONS = new Map<string, CliModelOption[]>();
+
+export function registerCliExactVersions(kind: string, versions: readonly CliModelOption[]): void {
+  CLI_EXACT_VERSIONS.set(kind, versions.map((version) => ({ ...version })));
+}
+
+/**
+ * What a model picker lists: the aliases (each named by the version it runs now) and, after them, the exact versions. An automatic
+ * allocation keeps reading `cliModels` (aliases only), so a longer picker never changes what a planner is offered.
+ */
+export function cliModelChoices(kind: string): CliModelOption[] {
+  const base = cliModels(kind);
+  const exact = (CLI_EXACT_VERSIONS.get(kind) ?? []).filter((version) => !base.some((option) => option.id === version.id));
+  if (exact.length === 0) return base;
+  return [
+    ...base.map((option) => (option.resolvedId && !option.tag ? { ...option, tag: "newest" as const } : option)),
+    ...exact.map((option) => ({ ...option, tag: "pinned" as const })),
+  ];
 }

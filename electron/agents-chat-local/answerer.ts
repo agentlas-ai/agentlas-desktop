@@ -53,8 +53,11 @@ export const FRIEND_ANSWER_CHARS = 4000;
 const CONTEXT_MESSAGES = 30, CONTEXT_BYTES = 24_000;
 /** One answer may take this long. Shorter than the store's lease, so a run is over before another host may take its request. */
 export const FRIEND_RUN_TIMEOUT_MS = 4 * 60_000;
-/** The relay ended this friend's access. Never connect again on its own: the owner adds the friend again. */
-const terminal = (status: number) => status === 401 || status === 403 || status === 410;
+// A held poll or a model call can finish after the owner removed and re-added this brand.
+function currentLink(store: FriendStore, link: FriendLink): boolean {
+  const current = store.link(link.brand);
+  return !!link.token && current?.token === link.token && current.connectionId === link.connectionId;
+}
 
 /** The id an answer is sent under: the same for the same request and member, on every host and after every restart. */
 export function friendAnswerId(requestId: string, memberId: string): string {
@@ -112,7 +115,7 @@ function conversation(messages: Post[], request: Post): FriendRecord[] {
   return out.reverse();
 }
 
-export type FriendAnswerOutcome = "posted" | "kept" | "skipped" | "failed" | "revoked";
+export type FriendAnswerOutcome = "posted" | "kept" | "skipped" | "failed";
 
 const running = new Set<string>();
 
@@ -131,7 +134,7 @@ export async function answerRequest(ports: FriendPorts, link: FriendLink, roomId
     // call and the part ends with the request, as before. It is sent once, when the request fails, not on later reads.
     const fail = async (code: string, first = true): Promise<FriendAnswerOutcome> => {
       ports.store.fail(requestId, memberId, code);
-      ports.store.setError(link.brand, code);
+      ports.store.setError(link, code);
       if (first) await ports.guest({ action: "pass", roomId, replyTo: requestId, code }, token, signal).catch(() => null);
       return "failed";
     };
@@ -140,8 +143,9 @@ export async function answerRequest(ports: FriendPorts, link: FriendLink, roomId
         text: answer, receiptOnly: true }, token, signal).catch(() => null);
       // Unknown delivery: the saved text goes out again, under the same id, at the next check.
       if (!sent || sent.status >= 500 || sent.status === 429) return "kept";
-      if (terminal(sent.status)) { ports.store.unlink(link.brand); return "revoked"; }
-      if (sent.status === 200 && sent.data.ok === true) { ports.store.done(requestId, memberId, "posted"); ports.store.setError(link.brand, null); return "posted"; }
+      // A reply concerns one room seat, never the entire friend. Keep an unconfirmed gateway failure for retry.
+      if ((sent.status === 401 || sent.status === 403) && typeof sent.data.code !== "string") return "kept";
+      if (sent.status === 200 && sent.data.ok === true) { ports.store.done(requestId, memberId, "posted"); ports.store.setError(link, null); return "posted"; }
       // The owner stopped the request, it expired, or it was already answered: nothing more to send.
       ports.store.done(requestId, memberId, "closed");
       return "skipped";
@@ -154,6 +158,7 @@ export async function answerRequest(ports: FriendPorts, link: FriendLink, roomId
       return "skipped";
     }
     const resolved = await ports.runtime.resolve(link.brand, link.model);
+    if (signal.aborted || !currentLink(ports.store, link)) { ports.store.release(requestId, memberId); return "kept"; }
     if (!resolved.ok) return await fail(resolved.code);
     const { target } = resolved;
     const quote = request.followUp && typeof request.followUp.text === "string"
@@ -175,7 +180,7 @@ export async function answerRequest(ports: FriendPorts, link: FriendLink, roomId
     catch { result = { ok: false, code: "run_failed" }; }
     finally { clearTimeout(timer); signal.removeEventListener("abort", stop); }
     // This host is shutting down: give the request back, the next host runs it once more (FRIEND_ANSWER_MAX_RUNS).
-    if (signal.aborted) { ports.store.release(requestId, memberId); return "kept"; }
+    if (signal.aborted || !currentLink(ports.store, link)) { ports.store.release(requestId, memberId); return "kept"; }
     if (limit.signal.aborted) return await fail("timeout");
     if (!result.ok) return await fail(result.code || "run_failed");
     const answer = friendAnswerText(result.text);
@@ -191,19 +196,22 @@ export type FriendCheck = { state: "idle" | "answered" | "revoked" | "unreachabl
 
 /** One check of one friend: read what waits for it and answer each request, one after another. */
 export async function checkFriend(ports: FriendPorts, link: FriendLink, waitMs: number, signal: AbortSignal): Promise<FriendCheck> {
-  if (!link.token) return { state: "idle", outcomes: [] };
+  if (!link.token || !link.connectionId || signal.aborted) return { state: "idle", outcomes: [] };
   const polled = await ports.guest({ action: "poll", waitMs, canForward: false }, link.token, signal).catch(() => null);
-  if (!polled || polled.status >= 500 || polled.status === 429) return { state: "unreachable", outcomes: [] };
-  if (terminal(polled.status)) { ports.store.unlink(link.brand); return { state: "revoked", outcomes: [] }; }
-  if (polled.status !== 200 || !Array.isArray(polled.data.rooms)) return { state: "unreachable", outcomes: [] };
+  if (signal.aborted || !currentLink(ports.store, link)) return { state: "idle", outcomes: [] };
+  // Only a typed friend-level revocation ends polling. A gateway or room failure must not erase the saved connection.
+  if (polled?.status === 401 && polled.data.code === "access_revoked") {
+    const removed = ports.store.unlinkConnection(link.connectionId, link.token);
+    return { state: removed ? "revoked" : "idle", outcomes: [] };
+  }
+  if (polled?.status !== 200 || !Array.isArray(polled.data.rooms)) return { state: "unreachable", outcomes: [] };
   const outcomes: FriendAnswerOutcome[] = [];
   for (const entry of polled.data.rooms as { roomId?: unknown; room?: Page }[]) {
     if (typeof entry?.roomId !== "string" || !entry.room || !Array.isArray(entry.room.requests)) continue;
     for (const request of entry.room.requests as Post[]) {
-      if (signal.aborted) return { state: "answered", outcomes };
+      if (signal.aborted || !currentLink(ports.store, link)) return { state: "answered", outcomes };
       const outcome = await answerRequest(ports, link, entry.roomId, entry.room, request, signal);
       outcomes.push(outcome);
-      if (outcome === "revoked") return { state: "revoked", outcomes };
     }
   }
   return { state: outcomes.length ? "answered" : "idle", outcomes };
