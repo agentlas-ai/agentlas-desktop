@@ -188,8 +188,8 @@ export function modelDiscoveryNotes(runtimes: RuntimeStatus[], ko: boolean): Dis
       key,
       text: noCodexCache
         ? ko
-          ? `${label}: 최신 모델 목록을 확인하지 못했어요. 터미널에서 codex login을 마친 뒤 다시 확인해 주세요.`
-          : `${label}: could not check the current model list. Finish codex login in a terminal, then check again.`
+          ? `${label}: 최신 모델 목록을 확인하지 못했어요. ‘연결과 사용량’에서 로그인한 뒤 새로고침해 주세요.`
+          : `${label}: could not check the current model list. Sign in under Connections and usage, then refresh.`
         : ko
           ? `${label}: 모델 목록을 불러오지 못했어요. 연결 상태와 모델 사용 권한을 확인해 주세요.`
           : `${label}: could not read the model list. Check the connection and model access permissions.`,

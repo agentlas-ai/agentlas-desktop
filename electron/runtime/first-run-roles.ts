@@ -9,7 +9,7 @@
 // 명시적으로 선택한 API 모델 → 쓸 수 있는 Agentlas → 로컬 모델. CLI/API는 같은 풀이다.
 // 오케스트레이터와 워커는 같은 풀을 명시적으로 받는다. 사람이 역할을 한 번이라도 직접
 // 고른 뒤에는(origin "user") 온보딩이 다시 덮지 않는다.
-import { CONNECTABLE_RUNTIMES, agentlasFirstRunModel, agentlasServingReady, firstRunLocalModelReady, type ConnectableRuntime } from "../../shared/runtime-connect";
+import { CONNECTABLE_RUNTIMES, agentlasFirstRunModel, agentlasServingReady, firstRunLocalModel, firstRunLocalModelReady, type ConnectableRuntime } from "../../shared/runtime-connect";
 import { BYOK_BACKENDS_ALL, type ByokBackend } from "../../shared/models";
 import { rememberRuntimeSelection } from "./selection-memory";
 import type { RuntimeSelection, RuntimeStatus } from "../../shared/types";
@@ -57,7 +57,7 @@ export function firstRunRolePool(input: {
   const agentlas = input.list.find((row) => row.kind === "agentlas");
   if (input.agentlasReady && agentlas) return [selectionOf(input.agentlasModel ? { ...agentlas, model: input.agentlasModel } : agentlas)];
   const local = input.list.find(firstRunLocalModelReady);
-  return local ? [selectionOf({ ...local, model: local.model ?? local.availableModels?.[0] ?? null })] : [];
+  return local ? [selectionOf({ ...local, model: firstRunLocalModel(local) })] : [];
 }
 
 export interface FirstRunApiChoice {

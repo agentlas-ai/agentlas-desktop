@@ -33,6 +33,14 @@ function absoluteAsset(path: string | undefined): string | undefined {
   return new URL(path, "https://agentlas.cloud").toString();
 }
 
+/**
+ * The live list answers with the English line only, so on a Korean screen the newer row put English over the Korean line this app carries.
+ * The Korean line is kept while it translates the same English line; a tool whose line changed shows its own.
+ */
+export function withKoreanTagline(live: MarketplaceListing, bundled: MarketplaceListing | undefined): MarketplaceListing {
+  return bundled?.tagline && live.tagline === live.taglineEn && live.taglineEn === bundled.taglineEn ? { ...live, tagline: bundled.tagline } : live;
+}
+
 export interface BundledHubListing extends MarketplaceListing {
   catalogRevision: string;
 }

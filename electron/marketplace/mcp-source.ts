@@ -903,7 +903,8 @@ function marketPublicPluginToListing(
   const slug = cleanString(raw.slug);
   if (!slug) return null;
   const name = cleanString(raw.name, slug);
-  const tagline = cleanString(raw.tagline, "Hub plugin");
+  const taglineEn = cleanString(raw.tagline, "Hub plugin");
+  const tagline = cleanString(raw.taglineKo, taglineEn);
   const developer = cleanString(raw.developer, "Agentlas Hub");
   const detailUrl = cleanString(raw.detailUrl, cleanString(raw.manifestHref, `/api/plugins/${slug}`));
   const install = raw.install && typeof raw.install === "object" ? raw.install as Record<string, unknown> : {};
@@ -913,7 +914,7 @@ function marketPublicPluginToListing(
     name,
     nameEn: name,
     tagline,
-    taglineEn: tagline,
+    taglineEn,
     trustGrade: "A",
     installCount: 0,
     manifestUrl: detailUrl.startsWith("http") ? detailUrl : `https://agentlas.cloud${detailUrl}`,

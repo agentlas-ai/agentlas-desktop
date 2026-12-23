@@ -777,10 +777,11 @@ export function OnboardingChatCore({ plan, settled, onStepDone, onFinish, onDism
       if (api?.runtime?.detect && api.auth?.getSession) {
         const end = busyLine(text().connectChecking);
         try {
-          const rows = await api.runtime.detect(true);
+          const [rows, probes] = await Promise.all([api.runtime.detect(true),
+            Promise.resolve(api.runtime.probeAuth?.(null, true)).catch(() => null)]);
           let signedIn = false;
           try { signedIn = Boolean((await api.auth.getSession())?.signedIn); } catch { /* signed out */ }
-          detection = summarizeDetection(rows, signedIn);
+          detection = summarizeDetection(rows, signedIn, Array.isArray(probes) ? probes : []);
         } catch { detection = null; } finally { end(); }
         check();
       }

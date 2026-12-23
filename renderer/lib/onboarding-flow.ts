@@ -10,6 +10,9 @@
 import { FIRST_RUN_NAME_SUGGESTIONS } from "./first-run-copy";
 import { ONE_NAME_SERVER_MAX, nameFitsServer, nameSaveAllowed, serverNameOf } from "../../shared/one-agent-name";
 import type { AgentMailOffer } from "../../shared/agent-mail-offer";
+import type { ModelDiscoverySummary } from "../../shared/model-discovery";
+import { engineConnection } from "../../shared/runtime-connection";
+import type { RuntimeAuthState } from "../../shared/runtime-connect";
 
 export type Locale = "ko" | "en";
 
@@ -157,19 +160,26 @@ export const ROUTE_INFO: Record<RouteId, { name: string; koName: string; koLabel
 export interface DetectionSummary {
   /** The person is signed in to Agentlas. */
   agentlasSignedIn: boolean;
-  /** Subscription CLIs found on this computer. signedIn=false means the CLI exists but needs a login. */
-  clis: Array<{ id: CliId; signedIn: boolean }>;
+  /** Subscription CLIs found on this computer. signedIn=false means the CLI exists but needs a login; `unverified` = the sign-in could not be read. */
+  clis: Array<{ id: CliId; signedIn: boolean; unverified?: true }>;
 }
 
-/** Fold runtime.detect rows + auth session into what the chat says and offers. */
+/**
+ * Fold runtime.detect rows + the CLIs' own sign-in answers + auth session into what the chat says and offers. A row only says the program is
+ * installed, so "signed in" needs the program's answer (the rule every screen uses, shared/runtime-connection.ts). Read from the row alone, a new
+ * computer with a signed-out Claude heard "signed in", and skipping here left that Claude in charge of the first message.
+ */
 export function summarizeDetection(
-  statuses: ReadonlyArray<{ kind: string; signInRequired?: unknown }>,
+  statuses: ReadonlyArray<{ kind: string; signInRequired?: unknown; modelDiscovery?: ModelDiscoverySummary }>,
   sessionSignedIn: boolean,
+  probes: ReadonlyArray<{ kind: string; state: RuntimeAuthState }> = [],
 ): DetectionSummary {
   const clis: DetectionSummary["clis"] = [];
   for (const id of CLI_ORDER) {
     const row = statuses.find((status) => status.kind === id);
-    if (row) clis.push({ id, signedIn: !row.signInRequired });
+    if (!row) continue;
+    const state = engineConnection({ runtime: row, hasProbe: true, probe: probes.find((probe) => probe.kind === id)?.state });
+    clis.push({ id, signedIn: state === "connected", ...(state === "unverified" ? { unverified: true as const } : {}) });
   }
   return { agentlasSignedIn: sessionSignedIn || statuses.some((status) => status.kind === "agentlas"), clis };
 }
@@ -518,6 +528,7 @@ export interface OnboardingCopy {
   detectFound: (parts: string[]) => string;
   cliSignedIn: (name: string) => string;
   cliNeedsLogin: (name: string) => string;
+  cliUnverified: (name: string) => string;
   agentlasSignedIn: string;
   connectAsk: string;
   connectAskOthers: string;
@@ -633,6 +644,7 @@ const KO: OnboardingCopy = {
   detectFound: (parts) => `찾았어요. ${parts.join(", ")}.`,
   cliSignedIn: (name) => `${name}(로그인됨)`,
   cliNeedsLogin: (name) => `${name}(로그인 필요)`,
+  cliUnverified: (name) => `${name}(로그인은 확인하지 못함)`,
   agentlasSignedIn: "Agentlas 계정에는 이미 로그인돼 있어요.",
   connectAsk: "어떤 AI로 일할까요?",
   connectAskOthers: "그럼 이 중에서 골라 주세요.",
@@ -747,6 +759,7 @@ const EN: OnboardingCopy = {
   detectFound: (parts) => `Found ${parts.join(", ")}.`,
   cliSignedIn: (name) => `${name} (signed in)`,
   cliNeedsLogin: (name) => `${name} (needs sign-in)`,
+  cliUnverified: (name) => `${name} (sign-in not confirmed)`,
   agentlasSignedIn: "You're already signed in to Agentlas.",
   connectAsk: "Which AI should we use?",
   connectAskOthers: "Then pick one of these.",
@@ -850,6 +863,6 @@ export function onboardingCopy(locale: Locale): OnboardingCopy {
 export function describeDetection(locale: Locale, detection: DetectionSummary): string {
   const c = onboardingCopy(locale);
   if (detection.clis.length === 0) return c.detectNone;
-  const parts = detection.clis.map((cli) => (cli.signedIn ? c.cliSignedIn(CLI_INFO[cli.id].name) : c.cliNeedsLogin(CLI_INFO[cli.id].name)));
+  const parts = detection.clis.map((cli) => (cli.signedIn ? c.cliSignedIn : cli.unverified ? c.cliUnverified : c.cliNeedsLogin)(CLI_INFO[cli.id].name));
   return c.detectFound(parts);
 }

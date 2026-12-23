@@ -43,6 +43,21 @@ export function firstRunLocalModelReady(row: {
     && Boolean(row.model || (row.availableModels?.length ?? 0) > 0);
 }
 
+/** Smallest model a first role is given on its own: below this a chat model does not carry tools or a multi-step task. */
+const FIRST_ROLE_MIN_BILLIONS = 3;
+
+/**
+ * The local model the first role starts with when nobody chose one. The first in the list was taken, so a computer with one 0.8B screen-reading model
+ * beside a 30B chat model gave the whole app to the small one. The current pick stays unless its own name says it is that small and another is not.
+ */
+export function firstRunLocalModel(row: { model?: string | null; availableModels?: readonly string[] }): string | null {
+  const billions = (name: string): number | null => { const m = /(?:^|[^0-9a-z.])(\d+(?:\.\d+)?)b(?![a-z0-9])/i.exec(name); return m ? Number(m[1]) : null; };
+  const small = (name: string): boolean => { const size = billions(name); return size !== null && size < FIRST_ROLE_MIN_BILLIONS; };
+  const current = row.model?.trim() || row.availableModels?.[0] || null;
+  if (!current || !small(current)) return current;
+  return row.availableModels?.find((name) => !small(name) && !/embed/i.test(name)) ?? current;
+}
+
 /** 온보딩의 Agentlas 칸이 "사용 가능"을 켜는 조건: 로그인. 무료 계정도 매주 무료 사용분으로 Light 를 쓴다(무료도
  *  Light, 크레딧은 똑같이 차감). 칸과 첫 역할 배정이 같이 읽는다. 다 쓰면 서빙이 크레딧 부족을 알린다. */
 export function agentlasServingReady(credits: { authenticated: boolean; plan?: string; remainingCredits?: number } | null | undefined): boolean {

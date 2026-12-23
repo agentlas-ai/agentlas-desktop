@@ -2,7 +2,7 @@
 //
 // 모든 caller는 `getSource()`를 호출하고 인터페이스만 알면 됨.
 // Agent listings remain live Hub data. Public plugin discovery includes the release-owned catalog snapshot.
-import { listBundledHubPlugins } from "../../shared/bundled-hub-catalog";
+import { listBundledHubPlugins, withKoreanTagline } from "../../shared/bundled-hub-catalog";
 import fs from "node:fs";
 import path from "node:path";
 import { McpSource, PartialHubResultError } from "./mcp-source";
@@ -185,7 +185,7 @@ class HubOnlySource implements MarketplaceSource {
         const newer = remoteRevision && builtinRevision && Date.parse(remoteRevision) > Date.parse(builtinRevision);
         if (builtin && !newer) {
           byIdentity.set(identity, { ...row, ...builtin });
-        } else byIdentity.set(identity, row);
+        } else byIdentity.set(identity, withKoreanTagline(row, builtin));
       }
       const listings = [...byIdentity.values()];
       if (attempt.cacheable && generation === this.searchGeneration) this.searchCache.set(key, { value: listings, at: Date.now() });

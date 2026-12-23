@@ -50,6 +50,7 @@ export const COPY = {
   accountUnknown: ["Account ID unavailable", "계정 ID 확인 불가"],
   signIn: ["Sign in", "로그인"],
   signInAgain: ["Sign in again", "재로그인"],
+  signInNeeded: ["Sign-in needed", "로그인 필요"],
   setUp: ["Set up", "설정"],
   connect: ["Connect", "연결"],
   connecting: ["Connecting…", "연결 중…"],

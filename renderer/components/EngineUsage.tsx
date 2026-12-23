@@ -376,6 +376,8 @@ export function EngineUsage() {
     const kind = e.cliKind ?? e.detectKind;
     return engineConnection({ runtime: runtimeFor(e), hasProbe: Boolean(kind), probe: kind ? runtimeAuth[kind]?.state : undefined, probePending: !authLoaded });
   }
+  /** "Again" is for a sign-in that worked before and then failed in a run; a program that was never signed in says what it needs. */
+  const signInLapsed = (e: EngineDef): boolean => Boolean(runtimeFor(e)?.signInRequired);
   function isConnected(e: EngineDef): boolean {
     // 사용량/오류 영수증은 runtime 설치 증거가 아니다. 오래된 receipt가 Connect를 숨기면 안 된다.
     // Installing an executable does not prove that its account is signed in, nor that the runtime accepts it.
@@ -562,7 +564,7 @@ export function EngineUsage() {
     else if (problem) mid = <span className={s.cstate} data-tone={u?.status === "error" ? "error" : "warn"} title={tipParts.join(" · ")}>{statusText(e, u)}</span>;
     else if (refused) mid = <span className={s.cstate} data-tone="warn" title={pick(ko, COPY.accessRefusedTip)}><IconAlertTriangle size={14} />{pick(ko, COPY.accessRefused)}</span>;
     else if (conn === "checking") mid = <span className={s.cstate} role="status">{pick(ko, COPY.statusChecking)}</span>;
-    else if (installedNotSignedIn) mid = <span className={s.cstate} data-tone="warn"><IconAlertTriangle size={14} />{pick(ko, conn === "unverified" ? COPY.statusUnknown : COPY.signInAgain)}</span>;
+    else if (installedNotSignedIn) mid = <span className={s.cstate} data-tone="warn"><IconAlertTriangle size={14} />{pick(ko, conn === "unverified" ? COPY.statusUnknown : signInLapsed(e) ? COPY.signInAgain : COPY.signInNeeded)}</span>;
     else if (best) {
         // The one meter (R3-G3): the same bar, percent and tones as the sidebar. `usageText` is the row's own words beside it (a window's percent and reset).
       mid = <UsageMeter variant="row" ko={ko} percent={best.usedPercent} label={`${windowLabel(best, ko)} ${ko ? "남은 사용량" : "usage left"}`} detail={usageText(best)} className={s.cmid} numClassName={s.num} title={tipParts.join("\n")} />;

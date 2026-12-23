@@ -67,6 +67,7 @@
 .send{width:44px;height:44px;border:0;border-radius:50%;background:var(--black);color:var(--white);cursor:pointer;display:grid;place-items:center}
 .send:disabled{opacity:.35;cursor:default}
 .skip{height:44px;padding:0 14px;border:0;background:transparent;color:var(--ink-soft);font-size:13px;cursor:pointer;text-decoration:underline}
+.skip:hover:not(:disabled){background:transparent;color:var(--ink)}
 .skip:disabled{opacity:.35;cursor:default;text-decoration:none}
 
 @keyframes fade{from{opacity:0}to{opacity:1}}
