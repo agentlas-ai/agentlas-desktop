@@ -479,6 +479,8 @@ export type McpOAuthAuthorizationInput = {
   preRegisteredClient?: McpOAuthPreRegisteredClient;
   /** Public deployment override; the remote document must identify this exact URL. */
   clientMetadataUrl?: string;
+  /** false: the page is opened on another device (the paired phone), never in this computer's browser. */
+  openBrowser?: boolean;
 };
 export type McpOAuthAuthorizationStatus = {
   status: "waiting" | "exchanging" | "connected" | "failed" | "cancelled" | "unknown";
@@ -712,7 +714,7 @@ async function beginMcpOAuthAuthorization(input: McpOAuthAuthorizationInput): Pr
     cancelWatch?.unref?.();
     const codePromise = waitForAuthorizationCode(callbackServer, state, discovery.issuer, discovery.authorizationResponseIssuerSupported);
     void codePromise.catch(() => {});
-    const browserOpened = openInDefaultBrowser(authorizeUrl.toString());
+    const browserOpened = input.openBrowser === false ? Promise.resolve(false) : openInDefaultBrowser(authorizeUrl.toString());
     attempt.completion = (async () => {
       let failure: unknown = null;
       try {

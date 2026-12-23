@@ -1,6 +1,7 @@
 // Main 프로세스 ↔ Renderer 간 공유 타입.
 // renderer/lib/types.ts에서 re-export.
 import type { AutomationMonitorContract, AutomationPollState } from "./automation-monitor";
+import type { OneDecisionVerdicts } from "./one-decision";
 import type { OneSupervisorAPI } from "./one-supervisor";
 import type { OneWindowAPI } from "./one-window";
 import type { OneHarnessAPI } from "./one-harness";
@@ -5524,7 +5525,7 @@ export interface TextFilePreview {
   content: string;
   truncated: boolean;
   size: number;
-  reason?: "binary" | "too-large" | "not-text-ext" | "missing" | "not-a-file" | "not-read";
+  reason?: "binary" | "too-large" | "not-text-ext" | "missing" | "not-a-file" | "not-read" | "denied";
 }
 
 /** Main-authoritative read scope. Renderer paths never act as their own roots. */
@@ -7293,6 +7294,8 @@ export interface AgentlasIpc {
    */
   judgment: {
     judge: (spec: RendererJudgmentSpec) => Promise<RendererJudgmentVerdict>;
+    /** Risk, readiness and each option's meaning for one question card, in one model call shared with the phone; null when no model answered. */
+    judgeOneDecision: (card: Pick<PendingConfirmation, "question" | "header" | "options">) => Promise<OneDecisionVerdicts | null>;
     judgeSubset: (spec: RendererSubsetJudgmentSpec) => Promise<RendererSubsetJudgmentVerdict>;
   };
   /** T-rex 슬라이드 스튜디오 — 키리스 CLI 이미지 생성(codex image_gen / agy). */

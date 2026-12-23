@@ -92,9 +92,15 @@ function rankedExamples(items: GalleryItem[]): GalleryItem[] {
   const saved = items.filter(item => item.source === "hub" && item.saved).sort(compare);
   const hub = items.filter(item => item.source === "hub" && !item.saved).sort(compare);
   const queues = [local, cloud, saved, hub];
-  const result: GalleryItem[] = [];
-  for (let index = 0; index < 12; index += 1) {
-    for (const queue of queues) if (queue[index] && result.length < 12) result.push(queue[index]);
+  const result: GalleryItem[] = [], shown = new Set<string>();
+  // An agent the person keeps in their Cloud is often on the Hub too: one card for it, from the place nearest to the person (the queues' order).
+  const add = (item: GalleryItem) => {
+    const name = item.nameEn.trim().toLowerCase() || item.name.trim().toLowerCase();
+    if (shown.has(name)) return;
+    shown.add(name); result.push(item);
+  };
+  for (let index = 0; result.length < 12 && queues.some(queue => index < queue.length); index += 1) {
+    for (const queue of queues) if (queue[index] && result.length < 12) add(queue[index]);
   }
   return result;
 }

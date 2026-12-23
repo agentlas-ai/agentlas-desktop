@@ -208,7 +208,6 @@ function menuLabels(locale: MenuLocale) {
     appMenu: "Agentlas",
     newChat: "New Project",
     marketplace: "Agent Hub",
-    installedApps: "Installed Apps",
     globalEnv: "Global Env",
     plugins: "Plugins",
     automations: "Automations",
@@ -235,7 +234,6 @@ function menuLabels(locale: MenuLocale) {
     appMenu: "Agentlas",
     newChat: "새 프로젝트",
     marketplace: "에이전트 허브",
-    installedApps: "설치된 앱",
     globalEnv: "연결 키",
     plugins: "외부 도구",
     automations: "자동화",
@@ -350,11 +348,6 @@ export function buildAppMenu(
           label: L.marketplace,
           accelerator: "CmdOrCtrl+Shift+M",
           click: () => send(getWindow(), "/marketplace"),
-        },
-        {
-          label: L.installedApps,
-          accelerator: "CmdOrCtrl+Shift+L",
-          click: () => send(getWindow(), "/apps"),
         },
         {
           label: L.globalEnv,

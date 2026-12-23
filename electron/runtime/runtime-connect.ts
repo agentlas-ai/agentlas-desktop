@@ -14,6 +14,7 @@ import path from "node:path";
 import { agentRunCwd, killCliTree, spawnCli, waitForCliTreeTermination, withCliPath } from "./exec";
 import { observeCliExecutableIdentity } from "./cli-executable-identity";
 import { probeKimiAuth } from "./kimi-auth";
+import { createPhoneSignIns, type PhoneSignIns } from "./phone-sign-in";
 import { providerIdentity, readCodexAccount, switchCodexAccount } from "./codex-account";
 import {
   augmentedEnv,
@@ -611,6 +612,21 @@ export function createRuntimeConnector(deps: RuntimeConnectDeps) {
 }
 
 /* ── 앱 기본 인스턴스 ─────────────────────── */
+
+/** 짝지은 폰이 시작하는 로그인(phone-sign-in.ts): 창의 연결 팝업과 같은 실행 파일·환경·상태 확인을 쓴다. */
+let phoneSignInsInstance: PhoneSignIns | null = null;
+export function phoneSignIns(): PhoneSignIns {
+  return phoneSignInsInstance ??= createPhoneSignIns({
+    binary: binaryFor,
+    env: augmentedEnv,
+    spawn: spawnCli,
+    probe: (kind) => probeRuntimeAuthCached(kind, true),
+    kill: (child) => killCliTree(child, 250),
+    signedIn: (kind) => (require("./runtime-signed-in") as typeof import("./runtime-signed-in")).refreshRuntimeAfterLogin(kind),
+  });
+}
+/** Quitting the app ends a sign-in that still waits. */
+export function disposePhoneSignIns(): void { phoneSignInsInstance?.disposeAll(); }
 
 let emitter: (snapshot: RuntimeConnectSnapshot) => void = () => undefined;
 export function setRuntimeConnectEmitter(fn: (snapshot: RuntimeConnectSnapshot) => void): void {

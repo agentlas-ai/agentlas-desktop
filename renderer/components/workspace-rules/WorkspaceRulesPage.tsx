@@ -9,7 +9,7 @@ import { PopupAction, PopupFrame } from "../Popup";
 import { rulesCopy, type RulesAction } from "./copy";
 import { IconFileEmpty, IconFileX, IconListCheck, IconRuler } from "./icons";
 import { PickFromEarlier, type PickOutcome } from "./PickFromEarlier";
-import { shouldSendPickNotice, stateLines, type RulesLine, type RulesRefusal } from "./rules-model";
+import { footerWords, shouldSendPickNotice, stateLines, type RulesLine, type RulesRefusal } from "./rules-model";
 import styles from "./WorkspaceRules.module.css";
 
 type Refusal = RulesRefusal;
@@ -188,8 +188,7 @@ export function WorkspaceRulesPage() {
   }
 
   const lines = stateLines(loc, status, refusal);
-  const savedWord = saveState === "saving" ? c.saving : saveState === "dirty" ? c.unsaved : c.saved;
-  const footerLeft = [savedWord, c.local, status.accountLabel].filter(Boolean).join(" · ");
+  const footerLeft = footerWords(loc, saveState, status, text);
   const editable = status.editable;
   return (
     <div className={styles.page} data-workspace-rules="ready" data-file-state={status.fileState} data-switch={status.state}>

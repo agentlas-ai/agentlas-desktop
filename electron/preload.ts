@@ -304,6 +304,7 @@ const api: AgentlasIpc = {
 
   judgment: {
     judge: (spec: RendererJudgmentSpec) => ipcRenderer.invoke("judgment:judge", spec),
+    judgeOneDecision: (card) => ipcRenderer.invoke("judgment:judgeOneDecision", card),
     judgeSubset: (spec: RendererSubsetJudgmentSpec) => ipcRenderer.invoke("judgment:judgeSubset", spec),
   },
   site: {

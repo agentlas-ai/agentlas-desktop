@@ -1,4 +1,5 @@
 "use client";
+import { readerLeftTheEnd } from "@/lib/chat-follow";
 import { WorkFollowupStatus } from "./WorkFollowupStatus";
 import { useAgentAppearance } from "@/lib/agent-appearance";
 import { withoutEmptyCommentShells } from "@/lib/empty-comment-shell";
@@ -457,6 +458,8 @@ export function ChatStream({
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const scrollingToBottomRef = useRef(false);
+  /** Where the last scroll event or the last pin to the end left the list (lib/chat-follow.ts). */
+  const lastTopRef = useRef(0);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [hasOverflow, setHasOverflow] = useState(false);
   const [hasNewContent, setHasNewContent] = useState(false);
@@ -497,6 +500,7 @@ export function ChatStream({
     previousTailRef.current = { id: last?.id, count: messages.length };
     stickToBottomRef.current = true;
     scrollingToBottomRef.current = false;
+    lastTopRef.current = 0;
     setAwayFromBottom(false);
     setHasNewContent(false);
   }, [artifactChatId]);
@@ -579,7 +583,7 @@ export function ChatStream({
     setAwayFromBottom(false);
     setHasNewContent(false);
     const handle = window.requestAnimationFrame(() => {
-      if (stickToBottomRef.current && scrollRef.current === el) el.scrollTop = el.scrollHeight;
+      if (stickToBottomRef.current && scrollRef.current === el) { el.scrollTop = el.scrollHeight; lastTopRef.current = el.scrollTop; }
     });
     return () => window.cancelAnimationFrame(handle);
   }, [messages.length, scrollSignal, historyStart, historyEnd]);
@@ -602,6 +606,13 @@ export function ChatStream({
     setHasOverflow(overflow);
     const atBottom = !hasLaterHistory && distanceFromBottom < 96;
     if (scrollingToBottomRef.current && !atBottom) return;
+    const left = readerLeftTheEnd({ following: stickToBottomRef.current && !hasLaterHistory, atEnd: atBottom, top: el.scrollTop, lastTop: lastTopRef.current });
+    lastTopRef.current = el.scrollTop;
+    if (!atBottom && !left) {
+      el.scrollTop = el.scrollHeight;
+      lastTopRef.current = el.scrollTop;
+      return;
+    }
     scrollingToBottomRef.current = false;
     stickToBottomRef.current = atBottom;
     setAwayFromBottom(!atBottom);
@@ -661,6 +672,7 @@ export function ChatStream({
       // Keep a following reader at the end, but leave explicit history alone.
       if (stickToBottomRef.current && !scrollingToBottomRef.current && !hasLaterHistory) {
         el.scrollTop = el.scrollHeight;
+        lastTopRef.current = el.scrollTop;
       }
       const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
       const overflow = el.scrollHeight - el.clientHeight > 96;

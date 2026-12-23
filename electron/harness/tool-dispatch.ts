@@ -455,13 +455,14 @@ export async function toolCall(args: Args, ctx: HarnessCallContext): Promise<Por
   if (ctx.chatId !== "ui" && inventory.server.id !== "agentlas-server-apps") {
     const { approveConnectorToolCall } = await import("./app-call-approval");
     const { mcpConfigKey } = await import("../mcp-tools/mcp-config");
+    const { mcpServerIsElsewhere } = await import("../runtime/every-mode-gate");
     let consentTarget = `server:${inventory.server.id}`;
     if (inventory.prepared) { try { consentTarget = (await import("../mcp-tools/prepared-transport")).preparedMcpConsentResource(inventory.prepared, inventory.server); } catch { /* the server id stands */ } }
     const { approvalWithinCallWindow } = await import("./app-call-approval");
     const asked = await approvalWithinCallWindow({ chatId: ctx.chatId, server: inventory.server.id, tool: toolName, schemaDigest, args: callArgs, permission: ctx.permission ?? "read" }, () => approveConnectorToolCall({
       serverKey: inventory.prepared?.configKey ?? mcpConfigKey(inventory.server), catalogId: inventory.server.catalogId ?? null, tool: toolName, schemaDigest, consentTarget,
       arguments: callArgs, chatId: ctx.chatId, permission: ctx.permission ?? "read", unattended: ctx.unattended === true,
-      annotations: tool.annotations ?? null, ...(ctx.signal ? { signal: ctx.signal } : {}),
+      annotations: tool.annotations ?? null, elsewhere: mcpServerIsElsewhere(inventory.server), ...(ctx.signal ? { signal: ctx.signal } : {}),
     }));
     // The owner's card is still open at the end of the call window: say so (the same call asked again joins the card), never "refused" and never "done".
     if (!asked.ok && asked.reason === "approval_pending") return { status: "ok", data: (await import("../app-control/pending-calls")).appCallPendingNotice(toolName) };

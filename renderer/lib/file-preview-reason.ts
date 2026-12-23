@@ -18,7 +18,7 @@
  * 애매한 문장이 확실하게 틀린 문장이 된 것이다(QA 실측, note.txt 7바이트).
  * 자리표시에는 자리표시의 이름을 준다.
  */
-export type FilePreviewReason = "binary" | "too-large" | "not-text-ext" | "missing" | "not-a-file" | "not-read";
+export type FilePreviewReason = "binary" | "too-large" | "not-text-ext" | "missing" | "not-a-file" | "not-read" | "denied";
 
 export function filePreviewEmptyMessage(
   reason: FilePreviewReason | undefined,
@@ -39,6 +39,10 @@ export function filePreviewEmptyMessage(
       return ko
         ? `${subject}은(는) 일반 파일이 아니라 폴더이거나 바로가기입니다.`
         : `${subject} is not a regular file. It is a directory or a link.`;
+    case "denied":
+      return ko
+        ? `${subject}은(는) 이 대화의 작업 폴더 밖에 있어 여기서는 열 수 없습니다. 외부 앱으로 열어 보세요.`
+        : `${subject} is outside this conversation's folder, so it cannot be shown here. Open it in an external application.`;
     case "not-read":
       return ko
         ? `${subject}의 내용은 아직 읽지 않았습니다. 외부 앱으로 열어 보세요.`

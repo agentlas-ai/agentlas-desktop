@@ -340,6 +340,7 @@ import { bindAgentScreenScope } from "@/lib/agent-screen-scope";
 import { currentWorkSidebarWidth, WORK_SIDEBAR_WIDTH_EVENT } from "@/lib/work-sidebar-width";
 import { RAIL_COMPOSER_CLEARANCE_VAR, railComposerClearance, railLaysOver } from "@/lib/pane-rail-layout";
 import { DefectReportButton } from "./support/DefectReport";
+import { isOwnerRemedy } from "./support/OwnerRemedyLine";
 import {
   appendChatFileMarker,
   chatFileItem,
@@ -8135,7 +8136,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
             onEndGoal={handleToggleGoal} nextWake={goalNextWakeOf(goalContext)}
             details={<ContinuityStatus chatId={chatId || null} locale={locale === "ko" ? "ko" : "en"} embedded />} />
         : <ContinuityStatus chatId={chatId || null} locale={locale === "ko" ? "ko" : "en"} />}
-      {latestWorkActivityMessage?.failure && latestWorkActivityMessage.failure.code !== "cancelled" && (
+      {latestWorkActivityMessage?.failure && latestWorkActivityMessage.failure.code !== "cancelled" && !isOwnerRemedy(latestWorkActivityMessage.failure.code) && (
         <DefectReportButton key={latestWorkActivityMessage.runId ?? latestWorkActivityMessage.id}
           locale={locale === "ko" ? "ko" : "en"} draft={{
             chatId, runId: latestWorkActivityMessage.runId ?? latestWorkActivityMessage.recoveryForRunId ?? latestWorkActivityMessage.id,

@@ -8,10 +8,10 @@
 // 두 번째 규칙: **모르면 지어내지 말고 묻는다.** 실행 시각을 안 정했으면 시각을 지어내지 않고,
 // 바깥을 바꾸는 단계인지 모르면 읽기로 낮추지 않는다. 자동화는 사람이 없는 동안 돌기 때문에
 // "그럴듯한 기본값"이 그대로 실행된다.
-import type { WorkflowGraph, WorkflowNode, WorkflowEdge } from "./types";
+import type { ScheduleSpec, WorkflowGraph, WorkflowNode, WorkflowEdge } from "./types";
 import { layoutGraph, needsLayout } from "./graph-layout";
 import { CAPABILITIES, CAPABILITY_LABEL, findProvider, providersFor } from "./graph-tool-binding";
-import { humanizeScheduleLabel } from "./schedule-describe";
+import { describeSchedule, humanizeScheduleLabel } from "./schedule-describe";
 import { valueIsReadAsData, type ValueReader } from "./graph-node-protocol";
 import { CONDITION_OPS } from "./graph-condition";
 export { CONDITION_OPS } from "./graph-condition";
@@ -900,7 +900,7 @@ function promptWithHandoffContract(
         ...(step.role?.trim() ? { role: step.role.trim() } : {}),
         ...(step.roleEn?.trim() ? { roleEn: step.roleEn.trim() } : {}),
         ...(step.produces ? { produces: step.produces } : {}),
-        ...(step.consumes?.length ? { consumes: isToolchain ? [...step.consumes] : step.consumes[0] } : {}),
+        ...(step.consumes?.length ? { consumes: isToolchain || step.consumes.length > 1 ? [...step.consumes] : step.consumes[0] } : {}),
         // 도구 요구는 노드가 지고 간다 — 켜기 게이트가 이걸 읽어 연결 여부를 계산한다.
         ...(step.uses?.length
           ? {
@@ -1188,6 +1188,23 @@ export function humanSchedule(schedule: string, locale: "ko" | "en" = "ko"): str
   // 하는데 데스크탑 자동화 화면은 같은 자동화를 `*/20 * * * *` 로 보여줬다.
   // 두 표면이 같은 값을 다르게 말하면 둘 중 하나는 반드시 틀린다.
   return humanizeScheduleLabel(raw, locale);
+}
+
+/**
+ * When an automation runs, in the reader's language. The stored text is a token both languages can read, or a sentence in the language it was
+ * made in (a schedule told in chat, or one with an end date); a sentence is read from the schedule itself, which is what runs.
+ */
+export function automationScheduleWords(automation: { scheduleHuman: string; scheduleSpec?: ScheduleSpec | null }, locale: "ko" | "en"): string {
+  const raw = String(automation.scheduleHuman ?? "").trim();
+  const words = humanSchedule(raw, locale), spec = automation.scheduleSpec;
+  if (!spec || spec.kind === "manual" || words !== raw) return words;
+  if (spec.kind === "once") {
+    const at = humanizeScheduleLabel(`once:${spec.atIso}`, locale);
+    return at.startsWith("once:") ? raw || at : at;
+  }
+  const described = describeSchedule(spec, locale);
+  // A rule neither language can say comes back as the raw line: the sentence the person gave is better.
+  return /^cron /.test(described) ? raw : described;
 }
 
 function scheduleLabel(schedule: string): string {

@@ -155,7 +155,10 @@ function connect() {
           const key = idKey(frame.id);
           // HTTP acceptance alone does not recover an MCP session. Preserve
           // backoff and the outage deadline until initialization succeeds.
-          if ((key === initializeId || swallow.has(key)) && !frame.error && frame.result && typeof frame.result === "object") {
+          // A wire of the protocol without initialize (MCP 2026-07-28) has no such moment: there any real result of the
+          // server is the proof. Else the first cut of a long session started an outage clock that never stopped, and
+          // the next cut after RECONNECT_GIVE_UP_MS ended the tool for good.
+          if ((key === initializeId || swallow.has(key) || !handshake.initialize) && !frame.error && frame.result && typeof frame.result === "object") {
             attempt = 0; firstDropAt = 0;
           }
           if (key === initializeId) {

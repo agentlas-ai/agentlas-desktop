@@ -76,10 +76,12 @@ import {
   browserResolveApproval,
   listPendingBrowserApprovals,
   onBrowserApprovalLifecycle,
+  settlePendingBrowserApprovalsForChat,
   type BrowserApprovalLifecycleEvent,
   type BrowserPermissionDecision,
 } from "../browser/connect";
 import { getDb } from "../store/db";
+import { grantChatAlwaysApproval, isChatAlwaysApproved, revokeChatAlwaysApproval } from "../store/capability-grants";
 import { desktopStoreTransaction, onDesktopStoreChange } from "../store/change-bus";
 import { assertChatRuntimeSelectionTicketCurrent, reserveChatRuntimeSelectionTicket } from "../store/chat-runtime-selection-ticket";
 import { handOffPinnedSelectionToOngoingGoal } from "../long-run/runtime-handoff";
@@ -116,6 +118,20 @@ import { splitMobileMediaParams, type MobileMediaParams } from "../../shared/mob
 import { chatAttachmentPreview } from "../media/attachment-preview";
 import { performOneMobileSuggestionAction } from "../one/mobile-suggestions";
 import { invocationService, invocationEventRequestsDecision } from "../invocation/service";
+import { phoneSignIns } from "../runtime/runtime-connect";
+import { composerMentionsForPhone } from "./composer-mentions";
+import { changeConnectorAccountFromPhone, connectorAccountsForPhone } from "./connector-account";
+import { cancelConnectorSignInFromPhone, connectorSignInFromPhone, returnConnectorSignInFromPhone, startConnectorSignInFromPhone } from "./connector-sign-in";
+import type { PhoneSignIns } from "../runtime/phone-sign-in";
+import { runsOfAnswers, storedToolEvents, turnFileChangesForPhone, turnFilesForPhone, undoTurnFilesFromPhone } from "./turn-files";
+import { createProjectFromPhone, projectFormForPhone, updateProjectFromPhone } from "./project-edit";
+import { automationFormForPhone, createAutomationFromPhone, previewScheduleForPhone, removeAutomationFromPhone, stopAutomationRunFromPhone,
+  updateAutomationFromPhone, type PhoneAutomationFields } from "./automation-edit";
+import { automationDescribe } from "./automation-describe";
+import type { MobileAutomationSchedule } from "../../shared/mobile-automation-edit";
+import { filesOfToolEvents, mergeTurnFiles, type TurnFile } from "../../shared/turn-files";
+import type { MobileTurnFilesPage } from "../../shared/mobile-turn-files";
+import { heldMessagesForPhone, queuedMessagesForPhone, returnHeldMessageToPhone, stopFromPhoneReturningMessages, withdrawQueuedMessageFromPhone } from "./queued-messages";
 import { onOwnerAsk } from "../owner-ask-alerts";
 import { nativeGuiActiveRuntimeSelection, nativeGuiActiveChatIds, onNativeGuiActiveChats, onNativeGuiApprovalRequested, onNativeGuiInvocationEvent, onNativeGuiSettled } from "../invocation/native-gui-events";
 import { readMobileBridgeHistoryPage } from "./history-page";
@@ -202,7 +218,7 @@ import {
   setChatWorkingFolder,
   unarchiveChat,
 } from "../store/chats";
-import { getProject, projectPoolAddsMembers, updateProject } from "../store/projects";
+import { getProject, projectPoolAddsMembers, removeProject, updateProject } from "../store/projects";
 import { phoneApprovalFolder } from "./approval-folder-label";
 import { getFirm } from "../store/firms";
 import {
@@ -422,6 +438,8 @@ export interface AgentlasDesktopMobileBridgeAuthorityOptions {
   /** Main-installed independent sender/original-command service; absent stays unavailable. */
   oneSecure?: () => OneMobileSecureAdapter | null;
   mobilePush?: MobilePushService;
+  /** Tests supply their own; the app uses the one of runtime-connect.ts. */
+  phoneSignIns?: () => PhoneSignIns;
   /** Cancellation remains callable independently of pending intake/receipts. */
   cancelInvocationRun?: (runId: string) => "requested" | "already-requested" | "not-found"
     | Promise<"requested" | "already-requested" | "not-found">;
@@ -500,6 +518,8 @@ function ownerIntakeResult(
 export type MobileBridgeAuthorityHandle = MobileBridgeAuthority & {
   dispose(): void;
   revokePhoneToolsForDevice(deviceId: string): void;
+  /** Pending approvals and questions per conversation (the morning brief counts them, workspace-morning.ts). */
+  attentionByChat(): Promise<ReadonlyMap<string, number>>;
 };
 
 type AuthorityListener = (event: MobileBridgeAuthorityEvent) => void;
@@ -695,8 +715,14 @@ function optionalTurnAgentTargets(params: Record<string, unknown>): Orchestratio
     throw new TypeError("taskForceTargets must contain at most 8 turn-only agents");
   }
   return value.map((item, index) => {
+    if (isRecord(item) && item.entityKind === "team" && item.source === "local") {
+      assertOnlyKeys(item, ["source", "entityKind", "firmId"], `taskForceTargets[${index}]`);
+      const firmId = requiredIdentifier(item, "firmId", RUN_ID_RE);
+      if (!getFirm(firmId)) throw new Error("A turn-only local team is unavailable on this Desktop");
+      return { source: "local", entityKind: "team", firmId };
+    }
     if (!isRecord(item) || item.entityKind !== "agent") {
-      throw new TypeError(`taskForceTargets[${index}] must be an agent`);
+      throw new TypeError(`taskForceTargets[${index}] must be an agent or an installed team`);
     }
     if (item.source === "local") {
       assertOnlyKeys(item, ["source", "entityKind", "agentId"], `taskForceTargets[${index}]`);
@@ -1331,7 +1357,12 @@ function invocationParams(
   }
   if (planMode !== undefined) invocation.planMode = planMode;
   if (goalMode !== undefined) invocation.goalMode = goalMode;
+  // The Work window sends `true` for every turn of a project conversation (the team it has is kept, the project's own hiring limits apply); a phone that says nothing gets the same.
   if (networkMode !== undefined) invocation.sessionRouting = networkMode;
+  else {
+    const chat = getChat(chatId);
+    if (chat?.projectId && chat.originSurface !== "one") invocation.sessionRouting = true;
+  }
   if (appsGenerateMode !== undefined) invocation.appsGenerateMode = appsGenerateMode;
   if (stormbreakerMode !== undefined) invocation.stormbreakerMode = stormbreakerMode;
   if (taskForceTargets !== undefined) invocation.taskForceTargets = taskForceTargets;
@@ -1587,6 +1618,7 @@ async function bindMobileOneTurn(
   };
   if (targets.length === 0) return oneInvocation;
   if (!targets.every((target) => target.source === "local" && target.entityKind === "agent")) {
+    // Remote agents, and teams: One prepares its own helpers, by agent. The phone offers neither there.
     throw new Error("A turn-only remote agent requires an exact prepared Workforce release");
   }
   const task = findCanonicalTaskForChat(invocation.chatId);
@@ -2172,7 +2204,8 @@ function mobileToolSourceUrls(value: unknown): string[] {
 }
 
 /** Main and daemon share one presentation path; these reads never change dispatch. */
-function mobileActiveChatIds(): string[] {
+/** Conversations with a run going on now: this process's and the background service's. */
+export function mobileActiveChatIds(): string[] {
   return [...new Set([...invocationService.activeChatIds(), ...nativeGuiActiveChatIds()])];
 }
 function mobileActiveRuntimeSelection(chatId: string): RuntimeSelection | null {
@@ -2518,6 +2551,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
     return this.workspaceV2Instance ??= createWorkspaceV2({
       hostId: this.options.hostIdentity.hostId,
       attentionByChat: () => this.attentionByChat(),
+      activeChatIds: () => mobileActiveChatIds(),
       changed: () => this.scheduleSnapshotUpdated(),
     });
   }
@@ -3119,6 +3153,36 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         if (!project) throw new MobileBridgeRefusal("project_unavailable", "The selected Desktop project is unavailable");
         return asJsonValue(await this.projectDetailWithFileRefs(project), request.method);
       }
+      // The window's project settings (shared/mobile-project-edit.ts), for the owner's own phone.
+      case "projects.editForm":
+      case "projects.update": {
+        const params = guardedParams(request, ["id", "revision", "name", "goal", "instructions"]);
+        this.assertOwnersPhone(context);
+        const project = getProject(requiredIdentifier(params, "id"));
+        if (!project) throw new MobileBridgeRefusal("project_unavailable", "The selected Desktop project is unavailable");
+        if (request.method === "projects.editForm") return asJsonValue(projectFormForPhone(project), request.method);
+        const saved = updateProjectFromPhone(project, params as { revision?: string; name?: string; goal?: string; instructions?: string });
+        if ("refused" in saved) return asJsonValue(saved, request.method);
+        this.scheduleSnapshotUpdated();
+        return asJsonValue({ project: await this.projectDetailWithFileRefs(saved) }, request.method);
+      }
+      case "projects.create": {
+        const params = guardedParams(request, ["name", "goal", "instructions", "repository"]);
+        this.assertOwnersPhone(context);
+        const made = await createProjectFromPhone(params as { name: string; goal?: string; instructions?: string; repository?: string });
+        if ("refused" in made) return asJsonValue(made, request.method);
+        this.scheduleSnapshotUpdated();
+        return asJsonValue({ project: await this.projectDetailWithFileRefs(made) }, request.method);
+      }
+      case "projects.remove": {
+        const params = guardedParams(request, ["id"]);
+        const id = requiredIdentifier(params, "id");
+        this.assertOwnersPhone(context);
+        // Its conversations move to "No project" and its folder stays (store/projects.ts). Asked again after a lost answer: it is gone.
+        removeProject(id);
+        this.scheduleSnapshotUpdated();
+        return asJsonValue({ removed: id }, request.method);
+      }
       case "projects.filePreview": {
         const params = guardedParams(request, ["projectId", "fileRef"]);
         const projectId = requiredIdentifier(params, "projectId");
@@ -3365,6 +3429,60 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           mobileChatDto(chat),
           request.method,
         );
+      }
+      case "chats.setAlwaysApproval": {
+        // The check under the composer's permission choices, as the window sets it (ipc.ts capability:grantChatAlwaysApproval).
+        const params = guardedParams(request, ["id", "enabled"]);
+        const id = requiredIdentifier(params, "id");
+        requireChat(id);
+        if (requiredBoolean(params, "enabled")) {
+          // Wider than one card. Turning it off is never refused.
+          this.assertOwnersPhone(context);
+          assertOwnerMayWriteRoom(id);
+          assertPersonalAgentHomeWritable(id);
+          grantChatAlwaysApproval(id, "phone");
+          if (!isChatAlwaysApproved(id)) throw new Error("chat_always_approval_not_saved");
+          // The cards already open for this chat pass with it (a payment stays), as they do in the window.
+          settlePendingBrowserApprovalsForChat(id);
+        } else {
+          revokeChatAlwaysApproval(id);
+        }
+        this.scheduleSnapshotUpdated();
+        return asJsonValue(mobileChatDto(requireChat(id)), request.method);
+      }
+      case "chats.turnFiles": {
+        const params = guardedParams(request, ["id", "messageIds"]);
+        const id = requiredIdentifier(params, "id");
+        requireChat(id);
+        const messageIds = [...new Set((params.messageIds as unknown[]).map((messageId) => requiredIdentifier({ messageId }, "messageId")))];
+        const files = await this.answerFiles(id, messageIds);
+        const active = mobileActiveChatIds().includes(id) && !isPersonalOneConversation(id);
+        return asJsonValue({
+          answers: messageIds.flatMap((messageId) => turnFilesForPhone(id, messageId, files.get(messageId) ?? []) ?? []),
+          pending: messageIds.filter((messageId) => (files.has(messageId) ? files.get(messageId) === null : active)),
+        } satisfies MobileTurnFilesPage, request.method);
+      }
+      case "chats.turnFileChanges": {
+        const params = guardedParams(request, ["id", "messageId", "fileId"]);
+        const id = requiredIdentifier(params, "id");
+        requireChat(id);
+        const messageId = requiredIdentifier(params, "messageId");
+        const files = (await this.answerFiles(id, [messageId])).get(messageId);
+        const changes = files && turnFileChangesForPhone(files, requiredIdentifier(params, "fileId"));
+        if (!changes) throw new Error("turn_file_unavailable");
+        return asJsonValue(changes, request.method);
+      }
+      case "chats.undoTurnFiles": {
+        // The owner's Undo under an answer (ipc.ts fs:revertTurnEdits). The phone names the answer; what is written back comes from this computer's record.
+        const params = guardedParams(request, ["id", "messageId"]);
+        const id = requiredIdentifier(params, "id");
+        const messageId = requiredIdentifier(params, "messageId");
+        requireChat(id);
+        this.assertOwnersPhone(context);
+        assertOwnerMayWriteRoom(id);
+        const files = (await this.answerFiles(id, [messageId])).get(messageId);
+        if (!files) throw new Error("turn_file_unavailable");
+        return asJsonValue(await undoTurnFilesFromPhone(id, files), request.method);
       }
       case "chats.setRuntimeSelection": {
         const params = guardedParams(request, ["id", "selection"]);
@@ -3851,6 +3969,12 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         this.scheduleSnapshotUpdated(chatId);
         return asJsonValue({ projectId: null, workingFolderName: null }, request.method);
       }
+      case "composer.mentions": {
+        const params = guardedParams(request, ["chatId"]);
+        const chatId = params.chatId === undefined ? null : requiredIdentifier(params, "chatId");
+        if (chatId) requireChat(chatId);
+        return asJsonValue(await composerMentionsForPhone(chatId), request.method);
+      }
       case "composer.context": {
         const params = guardedParams(request, ["chatId", "projectId"]);
         const draft = "projectId" in params;
@@ -4198,6 +4322,50 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         if (result === "not-found") throw new MobileBridgeRefusal("run_no_longer_active", "Invocation run is no longer active");
         if (result === "requested") this.scheduleSnapshotUpdated();
         return result;
+      }
+      case "invoke.queue": {
+        const params = guardedParams(request, ["chatId"]);
+        const chatId = requiredIdentifier(params, "chatId");
+        requireChat(chatId);
+        return asJsonValue({ items: queuedMessagesForPhone(chatId) }, request.method);
+      }
+      case "invoke.unqueue": {
+        const params = guardedParams(request, ["chatId", "messageId"]);
+        const chatId = requiredIdentifier(params, "chatId");
+        const messageId = requiredIdentifier(params, "messageId");
+        requireChat(chatId);
+        assertOwnerMayWriteRoom(chatId);
+        assertPersonalAgentHomeWritable(chatId);
+        const result = withdrawQueuedMessageFromPhone(chatId, messageId);
+        this.scheduleSnapshotUpdated();
+        return asJsonValue(result, request.method);
+      }
+      case "invoke.held": {
+        const params = guardedParams(request, ["chatId"]);
+        const chatId = requiredIdentifier(params, "chatId");
+        requireChat(chatId);
+        return asJsonValue({ items: heldMessagesForPhone(chatId) }, request.method);
+      }
+      case "invoke.returnHeld": {
+        const params = guardedParams(request, ["chatId", "messageId"]);
+        const chatId = requiredIdentifier(params, "chatId");
+        const messageId = requiredIdentifier(params, "messageId");
+        requireChat(chatId);
+        assertOwnerMayWriteRoom(chatId);
+        assertPersonalAgentHomeWritable(chatId);
+        const result = returnHeldMessageToPhone(chatId, messageId);
+        this.scheduleSnapshotUpdated();
+        return asJsonValue(result, request.method);
+      }
+      case "invoke.stop": {
+        // The phone's Stop with the words it took back, as the window's own Stop answers (ipc.ts chat:stop). invoke.cancel stays for older phones.
+        const params = guardedParams(request, ["chatId", "runId"]);
+        const chatId = requiredIdentifier(params, "chatId");
+        const runId = requiredIdentifier(params, "runId", RUN_ID_RE);
+        const result = await stopFromPhoneReturningMessages(chatId, runId,
+          this.options.cancelInvocationRun ?? ((id) => invocationService.cancel(id)));
+        this.scheduleSnapshotUpdated();
+        return asJsonValue(result, request.method);
       }
       case "invoke.attach": {
         const params = guardedParams(request, ["chatId"]);
@@ -4639,6 +4807,69 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         this.scheduleSnapshotUpdated(id);
         return asJsonValue(projectMobileBridgeAutomation(automation), request.method);
       }
+      // The form of an automation, and saving it (shared/mobile-automation-edit.ts). The instructions are read out and written, so only the
+      // owner's own phone may; Stop needs no more than turning the automation off does.
+      case "automations.editForm": {
+        const params = guardedParams(request, ["id"]);
+        this.assertOwnersPhone(context);
+        return asJsonValue(automationFormForPhone(params.id === null ? null : requiredIdentifier(params, "id")), request.method);
+      }
+      case "automations.previewSchedule": {
+        const params = guardedParams(request, ["id", "schedule"]);
+        return asJsonValue(previewScheduleForPhone(params.id === null ? null : requiredIdentifier(params, "id"), params.schedule as MobileAutomationSchedule), request.method);
+      }
+      case "automations.create":
+      case "automations.update": {
+        const params = guardedParams(request, ["id", "revision", "name", "prompt", "schedule", "target", "projectId"]);
+        this.assertOwnersPhone(context);
+        const saved = request.method === "automations.create"
+          ? await createAutomationFromPhone(params as unknown as Required<PhoneAutomationFields>)
+          : await updateAutomationFromPhone(requiredIdentifier(params, "id"), params as PhoneAutomationFields & { revision?: string });
+        if ("refused" in saved) return asJsonValue(saved, request.method);
+        await this.resyncAutomationTriggers();
+        this.scheduleSnapshotUpdated(saved.id);
+        return asJsonValue({ automation: projectMobileBridgeAutomation(saved) }, request.method);
+      }
+      case "automations.remove": {
+        const params = guardedParams(request, ["id"]);
+        const id = requiredIdentifier(params, "id");
+        this.assertOwnersPhone(context);
+        // Asked again after an answer that was lost: it is gone, which is what was asked for.
+        if (getAutomation(id) && !(await removeAutomationFromPhone(id))) return asJsonValue({ refused: "running" }, request.method);
+        await this.resyncAutomationTriggers();
+        this.scheduleSnapshotUpdated();
+        return asJsonValue({ removed: id }, request.method);
+      }
+      case "automations.stopRun": {
+        const params = guardedParams(request, ["id"]);
+        const id = requiredIdentifier(params, "id");
+        if (!getAutomation(id)) throw new Error(`Automation not found: ${id}`);
+        const stopped = await stopAutomationRunFromPhone(id);
+        this.scheduleSnapshotUpdated(id);
+        return asJsonValue({ id, stopped }, request.method);
+      }
+      // Making an automation from words and changing its steps by a sentence (shared/mobile-automation-describe.ts). It spends the owner's model and
+      // writes an automation, so only the owner's phone; the answer comes at once and the phone asks again while the model works.
+      case "automations.describe.get":
+      case "automations.describe.start":
+      case "automations.describe.answer":
+      case "automations.describe.revise":
+      case "automations.describe.save":
+      case "automations.describe.recover":
+      case "automations.describe.close": {
+        const params = guardedParams(request, ["key", "automationId", "request", "draftId", "step", "answers", "note", "asIs", "actionId"]);
+        this.assertOwnersPhone(context);
+        const drafts = await automationDescribe((id) => { void this.resyncAutomationTriggers(); this.scheduleSnapshotUpdated(id); });
+        const phone = context.deviceId, draftId = params.draftId as string, step = params.step as number;
+        const answer = request.method === "automations.describe.start" ? drafts.start(phone, params as { key: string; automationId: string | null; request: string })
+          : request.method === "automations.describe.get" ? drafts.get(phone, params.draftId as string | null)
+            : request.method === "automations.describe.answer" ? drafts.answer(phone, draftId, step, params.answers as Array<{ id: string; answer: string }>)
+              : request.method === "automations.describe.revise" ? drafts.revise(phone, draftId, step, params.note as string)
+                : request.method === "automations.describe.save" ? drafts.save(phone, draftId, step, params.asIs as boolean)
+                  : request.method === "automations.describe.recover" ? drafts.recover(phone, draftId, step, params.actionId as string)
+                    : drafts.close(phone, draftId);
+        return asJsonValue(answer, request.method);
+      }
       case "automations.setRuntime": {
         // ★모바일에서 자동화 런타임을 바꾸는 액션은 지금까지 없었다 — 채팅
         // 런타임을 바꿔도 다음 무인 실행은 자동화의 별도 칸을 읽는다.
@@ -4731,6 +4962,36 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         );
       }
 
+      // Sign an AI program of this computer in from the phone (shared/mobile-runtime-sign-in.ts): only a real phone paired under the account
+      // this computer belongs to, and not in the cloud computer. The address and the codes only pass through here, like the cloud computer's view.
+      case "runtime.signIn.start": case "runtime.signIn.get": case "runtime.signIn.code": case "runtime.signIn.cancel": {
+        const refusal = this.signInRefusal(context);
+        if (refusal) return { ok: false, code: refusal };
+        const signIns = this.options.phoneSignIns?.() ?? phoneSignIns();
+        const text = (key: string): string => (request.params as Record<string, string>)[key]!;
+        return asJsonValue(request.method === "runtime.signIn.start" ? signIns.start(text("kind"), context.deviceId)
+          : request.method === "runtime.signIn.code" ? signIns.code(text("signInId"), context.deviceId, text("code"))
+          : request.method === "runtime.signIn.cancel" ? signIns.cancel(text("signInId"), context.deviceId)
+          : signIns.get(text("signInId"), context.deviceId), request.method);
+      }
+      // A connected app of this computer, signed in from the phone (shared/mobile-connector-sign-in.ts): the same door, the same rules.
+      case "connectors.signIn.start": case "connectors.signIn.returned": case "connectors.signIn.get": case "connectors.signIn.cancel": {
+        const refusal = this.signInRefusal(context);
+        if (refusal) return { ok: false, code: refusal };
+        const params = request.params as Record<string, string>;
+        return asJsonValue(await (request.method === "connectors.signIn.start" ? startConnectorSignInFromPhone(params.id!, context.deviceId)
+          : request.method === "connectors.signIn.returned" ? returnConnectorSignInFromPhone(params.signInId!, context.deviceId, params.query!)
+          : request.method === "connectors.signIn.cancel" ? cancelConnectorSignInFromPhone(params.signInId!, context.deviceId)
+          : connectorSignInFromPhone(params.signInId!, context.deviceId)), request.method);
+      }
+      // Its sign-out and its removal, as the window's own menu does them: the same door again.
+      case "connectors.accounts": case "connectors.signOut": case "connectors.remove": {
+        const refusal = this.signInRefusal(context);
+        if (refusal) return { ok: false, code: refusal };
+        if (request.method === "connectors.accounts") return asJsonValue(await connectorAccountsForPhone(), request.method);
+        const id = (request.params as { id: string }).id;
+        return asJsonValue(await changeConnectorAccountFromPhone(request.method === "connectors.remove" ? "remove" : "signOut", id), request.method);
+      }
       case "runtime.detect": {
         noParams(request);
         return asJsonValue(projectMobileBridgeRuntimes(await detectRuntimes()), request.method);
@@ -6110,7 +6371,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   }
 
   /** Pending approvals and questions per conversation: the same four sources the snapshot's pending lists read, counted per chat. */
-  private async attentionByChat(): Promise<Map<string, number>> {
+  async attentionByChat(): Promise<Map<string, number>> {
     const counts = new Map<string, number>();
     const add = (chatId: string | null | undefined): void => { if (chatId) counts.set(chatId, (counts.get(chatId) ?? 0) + 1); };
     try { for (const approval of listPendingBrowserApprovals()) add(approval.owner?.chatId); } catch (error) { this.onError(errorOf(error)); }
@@ -6409,6 +6670,51 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       ...projected,
       files: await this.projectFilePreviews.issue(project.id, project.folderPath, projected.files),
     };
+  }
+
+  /** Signing something of this computer in: only a real phone, paired under the account this computer belongs to, and not in the cloud computer. */
+  private signInRefusal(context: MobileBridgeConnectionContext): "sign_in_unavailable" | "not_owner" | null {
+    if (this.options.managedHost === true) return "sign_in_unavailable";
+    assertMobileOneDeviceAuthority(context);
+    try { return this.options.mailAccountGuard?.(context.deviceId) === "ok" ? null : "not_owner"; } catch { return "not_owner"; }
+  }
+
+  /** Something wider than one answer to one card: only a real phone, paired under the account this computer is signed in to. */
+  private assertOwnersPhone(context: MobileBridgeConnectionContext): void {
+    assertMobileOneDeviceAuthority(context);
+    let verdict: string | undefined;
+    try { verdict = this.options.mailAccountGuard?.(context.deviceId); } catch { verdict = "mismatch"; }
+    if (verdict === "ok") return;
+    throw verdict === "signed-out" ? new MobileBridgeRefusal("sign_in_required", "Sign in on the Desktop first")
+      : new MobileBridgeRefusal("account_mismatch", "This phone is paired under another account");
+  }
+
+  /** The files each of these answers of the chat made or changed: null while its run still goes, absent when no run is known to have written it. The personal agent's own conversation tells none. */
+  private async answerFiles(chatId: string, messageIds: readonly string[]): Promise<Map<string, TurnFile[] | null>> {
+    const files = new Map<string, TurnFile[] | null>();
+    if (isPersonalOneConversation(chatId)) return files;
+    for (const [messageId, runIds] of runsOfAnswers(chatId, messageIds)) {
+      const perRun: Array<TurnFile[] | null> = [];
+      for (const runId of runIds) {
+        perRun.push(this.settledRunFiles(chatId, runId));
+        // A run may hold thousands of calls: other work of this process goes between two of them.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      files.set(messageId, perRun.every((run) => run !== null) ? mergeTurnFiles(perRun as TurnFile[][]) : null);
+    }
+    return files;
+  }
+
+  /** The files an ended run of this chat made or changed; null while it runs and for another chat's run. */
+  private settledRunFiles(chatId: string, runId: string): TurnFile[] | null {
+    const receipt = invocationService.receipt(runId);
+    if (!receipt || receipt.chatId !== chatId || !["completed", "failed", "cancelled", "interrupted"].includes(receipt.status)) return null;
+    // The live journal holds whole calls; the stored rows keep the start of each.
+    const replay = invocationService.replay({ chatId, runId, afterOrdinal: 0 }, { includeHostedElsewhere: false });
+    const events = replay.status === "complete"
+      ? replay.events.flatMap((event) => (event.kind === "tool-use" && event.tool ? [{ actor: event.agentId || event.runtimeAgentId || "", ...event.tool, isError: event.tool.isError === true }] : []))
+      : storedToolEvents(chatId, runId);
+    return filesOfToolEvents(events, receipt.status === "completed", resolveChatCwd(chatId));
   }
 
   /** DESKTOP_MOBILE_BRIDGE: Coalesce mutation events into a fresh async projection. */

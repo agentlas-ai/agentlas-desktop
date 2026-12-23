@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.48 — 2026-12-24
+
+- Goals: a step that has not run yet goes before one that repeats, a step planned after a repeating one opens once that one has run, and a step that needs something checked first starts with that check. Before, one goal could repeat the same step for a day while its other steps never started.
+- Goals: after the app is closed and opened again a goal goes on in about 30 seconds instead of 10 minutes, and the next round starts sooner after one that made progress.
+- Work: later messages start faster. What cannot have changed is not prepared again, a question card is judged in one model call, and a large project's index no longer freezes the window.
+- Phone: automations, projects and team calls can be made, changed and stopped from the phone; waiting messages can be seen and taken back; the files an answer changed can be read and undone; AI accounts and connected apps can be signed in or out.
+- Automations: a stopped automation says where, why and what to press as soon as it is opened. Steps show what they do and which inputs they receive, and a new step lands joined after the chosen one.
+- A command that only mentions a word such as "start" is no longer stopped as if it launched a program, and a stopped command is named in a few words instead of in full. Commands for another computer run there as asked.
+- An approval that timed out no longer covers the message box. Coming back to a running conversation shows its newest line. A message about the folder no longer covers the goal line.
+- One's settings can be read and saved again, and the Dashboard keeps the Google account connected on the phone.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.47 — 2026-12-23
 
 - Work: an Undo button under an answer puts back the files that answer edited, in one press. If one of them changed since, nothing is touched and the file is named. A file Claude newly made is removed only while it is unchanged.

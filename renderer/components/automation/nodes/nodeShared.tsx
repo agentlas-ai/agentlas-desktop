@@ -6,6 +6,7 @@ import { Handle, Position } from "@xyflow/react";
 import { IconClock } from "@/components/Icon";
 import { OneAgentPortrait } from "@/components/one/OneAgentPortrait";
 import { useT } from "@/lib/i18n";
+import { branchWords } from "../step-words";
 
 export const NODE_WIDTH = 216;
 
@@ -129,6 +130,7 @@ export function NodeCard(props: {
         cleanup: "cleanup",
         cleanupHint: "Runs once at the end whether the step succeeded or failed",
       };
+  const branch = branchWords(props.type, locale);
   const accent = props.accent ?? NODE_ACCENT[props.type] ?? "var(--muted-deep)";
   const connectable = props.connectable ?? false;
   const runColor = props.runState ? RUN_STATE_COLOR[props.runState] : undefined;
@@ -151,6 +153,12 @@ export function NodeCard(props: {
             ? "var(--neu-raised)"
             : "none",
         padding: "14px 14px 13px",
+        // Steps beside each other are as high as the one with a portrait, so the line between them is straight.
+        minHeight: 68,
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
         fontFamily: "var(--font-body)",
         position: "relative",
         opacity: props.runState === "skipped" ? 0.55 : 1,
@@ -254,7 +262,7 @@ export function NodeCard(props: {
             style={{ ...handleStyle, left: "30%", background: "var(--ok, var(--ok))" }}
             isConnectable={connectable}
           />
-          <span style={branchLabelStyle("30%", "var(--ok, var(--ok))")}>T</span>
+          <span style={branchLabelStyle({ right: "calc(70% + 8px)" })}>{branch.yes}</span>
           <Handle
             id="false"
             type="source"
@@ -262,7 +270,7 @@ export function NodeCard(props: {
             style={{ ...handleStyle, left: "70%", background: "var(--danger, var(--danger))" }}
             isConnectable={connectable}
           />
-          <span style={branchLabelStyle("70%", "var(--danger, var(--danger))")}>F</span>
+          <span style={branchLabelStyle({ left: "calc(70% + 8px)" })}>{branch.no}</span>
         </>
       ) : props.hasOut !== false ? SIDES.map((side) => (
         <Handle
@@ -312,7 +320,6 @@ export function NodeCard(props: {
   );
 }
 
-/** condition 분기 핸들 옆 T/F 라벨. */
 /** 실패·정리 출구의 이름표. 핸들만 있으면 무엇인지 모른다. */
 function outcomeLabelStyle(left: string, color: string): CSSProperties {
   return {
@@ -327,18 +334,8 @@ function outcomeLabelStyle(left: string, color: string): CSSProperties {
   };
 }
 
-function branchLabelStyle(top: string, color: string): CSSProperties {
-  return {
-    position: "absolute",
-    right: -14,
-    top,
-    transform: "translateY(-50%)",
-    fontSize: 8,
-    fontWeight: 700,
-    fontFamily: "var(--font-mono)",
-    color,
-    pointerEvents: "none",
-  };
+function branchLabelStyle(side: CSSProperties): CSSProperties {
+  return { position: "absolute", bottom: -17, ...side, fontSize: 10.5, lineHeight: "14px", fontWeight: 600, whiteSpace: "nowrap", color: "var(--muted-deep)", pointerEvents: "none" };
 }
 
 const handleStyle = {

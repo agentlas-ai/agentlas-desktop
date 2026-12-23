@@ -19,7 +19,7 @@ interface Words {
   placeholder: string; editorLabel: string; sidebarRow: string;
   loading: string; loadFailed: string; retry: string;
   state: {
-    off: LineWords; empty: LineWords; missing: LineWords; unreadable: LineWords;
+    off: LineWords; empty: LineWords; none: LineWords; missing: LineWords; unreadable: LineWords;
     overflow: (n: number) => string; localModels: (kb: string) => LineWords;
   };
   /** `save_failed` and `save_full` are the screen's own: a call that threw, and a save (not a pick) refused as `rules_full` - the text itself is too long to store. */
@@ -44,6 +44,7 @@ const COPY: Record<RulesLocale, Words> = {
     state: {
       off: { title: "아직 에이전트에게 실리지 않아요", body: "저장은 됩니다. 업데이트 정리가 끝나면 실려요." },
       empty: { title: "비어 있어요", body: "에이전트에게 가는 규칙이 없습니다." },
+      none: { title: "아직 적은 규칙이 없어요", body: "위에 적으면 저절로 저장돼요. 파일을 직접 지웠다면, 이어 가던 대화는 예전 규칙을 기억할 수 있어요." },
       missing: { title: "파일이 없어요", body: "앱 밖에서 지웠다면, 이어 가던 대화는 예전 규칙을 기억할 수 있어요.", action: { id: "create", label: "새로 만들기" } },
       unreadable: { title: "파일을 읽을 수 없어요", body: "대화는 규칙 없이 계속됩니다.", action: { id: "clear", label: "비우기" } },
       overflow: (n) => `아래 ${n}줄은 길어서 실리지 않아요`,
@@ -78,6 +79,7 @@ const COPY: Record<RulesLocale, Words> = {
     state: {
       off: { title: "Not given to agents yet", body: "It is saved. Agents get it when the update cleanup finishes." },
       empty: { title: "Empty", body: "No rules go to agents." },
+      none: { title: "No rules yet", body: "Write above and it is saved by itself. If you deleted the file yourself, chats already open may still remember the old rules." },
       missing: { title: "The file is missing", body: "If it was deleted outside the app, chats already open may still remember the old rules.", action: { id: "create", label: "Create" } },
       unreadable: { title: "The file cannot be read", body: "Chats go on without rules.", action: { id: "clear", label: "Clear" } },
       overflow: (n) => `The ${n} ${n === 1 ? "line" : "lines"} below ${n === 1 ? "is" : "are"} too long to be given`,

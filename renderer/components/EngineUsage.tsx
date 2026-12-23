@@ -143,7 +143,7 @@ export function EngineUsage() {
   ));
   const [busy, setBusy] = useState<string | null>(null);
   const [connect, setConnect] = useState<{ spec: RuntimeChipSpec; switchAccount: boolean } | null>(null);
-  const { probes: runtimeAuth, refresh: refreshAuth } = useRuntimeAuth();
+  const { probes: runtimeAuth, loaded: authLoaded, refresh: refreshAuth } = useRuntimeAuth();
   const [accounts, setAccounts] = useState<Partial<Record<AccountRuntime, string | null>>>({});
   const accountRequests = useRef({ "claude-code": 0, codex: 0 });
 
@@ -374,7 +374,7 @@ export function EngineUsage() {
    */
   function connectionOf(e: EngineDef): EngineConnectionState {
     const kind = e.cliKind ?? e.detectKind;
-    return engineConnection({ runtime: runtimeFor(e), hasProbe: Boolean(kind), probe: kind ? runtimeAuth[kind]?.state : undefined });
+    return engineConnection({ runtime: runtimeFor(e), hasProbe: Boolean(kind), probe: kind ? runtimeAuth[kind]?.state : undefined, probePending: !authLoaded });
   }
   function isConnected(e: EngineDef): boolean {
     // 사용량/오류 영수증은 runtime 설치 증거가 아니다. 오래된 receipt가 Connect를 숨기면 안 된다.
@@ -561,6 +561,7 @@ export function EngineUsage() {
     if (connected && isApi) mid = <span className={s.cstate}>{pick(ko, COPY.keyBilled)}</span>;
     else if (problem) mid = <span className={s.cstate} data-tone={u?.status === "error" ? "error" : "warn"} title={tipParts.join(" · ")}>{statusText(e, u)}</span>;
     else if (refused) mid = <span className={s.cstate} data-tone="warn" title={pick(ko, COPY.accessRefusedTip)}><IconAlertTriangle size={14} />{pick(ko, COPY.accessRefused)}</span>;
+    else if (conn === "checking") mid = <span className={s.cstate} role="status">{pick(ko, COPY.statusChecking)}</span>;
     else if (installedNotSignedIn) mid = <span className={s.cstate} data-tone="warn"><IconAlertTriangle size={14} />{pick(ko, conn === "unverified" ? COPY.statusUnknown : COPY.signInAgain)}</span>;
     else if (best) {
         // The one meter (R3-G3): the same bar, percent and tones as the sidebar. `usageText` is the row's own words beside it (a window's percent and reset).
@@ -580,7 +581,7 @@ export function EngineUsage() {
         <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => { if (e.retryProviderId) void retryProviderUsage(e.retryProviderId); else void loadUsage(true); }}>{pick(ko, COPY.retry)}</button>
         {e.auth === "cli" && !switchButton && <button type="button" className={s.cact} disabled={busy === e.id} onClick={() => void connectCli(e)}>{busy === e.id ? pick(ko, COPY.connecting) : pick(ko, COPY.signIn)}</button>}
       </span>
-    ) : !connected || installedNotSignedIn ? (
+    ) : conn === "checking" ? <span /> : !connected || installedNotSignedIn ? (
       <button type="button" className={s.cact} disabled={busy === e.id} onClick={setUpAction}>
         {busy === e.id ? pick(ko, COPY.connecting) : installedNotSignedIn ? pick(ko, COPY.signIn) : pick(ko, COPY.setUp)}
       </button>

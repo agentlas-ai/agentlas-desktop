@@ -28,3 +28,24 @@ export function parseGraphCondition(config: Record<string, unknown>):
   return variable && variable.trim() && (CONDITION_OPS as readonly string[]).includes(op)
     ? { ok: true, variable, op, value } : { ok: false };
 }
+
+/**
+ * Whether what a step made is the value a branch was given. The editor stores what a person typed as text, so a step that made the number
+ * 100 or the value true never equalled "100" or "true", and the flow took the other path without a word.
+ */
+export function sameConditionValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  const plain = (value: unknown): value is string | number | boolean => ["string", "number", "boolean"].includes(typeof value);
+  if (!plain(left) || !plain(right)) return false;
+  const a = String(left).trim(), b = String(right).trim();
+  if (a === b) return true;
+  return a !== "" && b !== "" && (typeof left === "number" || typeof right === "number") && Number(a) === Number(b);
+}
+
+/** Whether a text holds the value, or a list has it. `null`: what the step made cannot hold anything. */
+export function conditionContains(left: unknown, right: unknown): boolean | null {
+  if (Array.isArray(left)) return left.some((item) => sameConditionValue(item, right));
+  const text = (value: unknown): string | null => (typeof value === "string" ? value : typeof value === "number" ? String(value) : null);
+  const whole = text(left), part = text(right);
+  return whole === null || part === null ? null : whole.includes(part);
+}

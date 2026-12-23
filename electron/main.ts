@@ -2451,6 +2451,7 @@ app.whenReady().then(async () => {
     traceUpdaterStartup("startup-window-visible");
     traceStartup("startup-window-visible");
   }
+  let settleRuntimeTrustRecord: Awaited<ReturnType<typeof prepareMacRuntimeResourcesForExecution>>["settleTrustRecord"];
   if (app.isPackaged && process.platform === "darwin" && installIdentity.channel === "official") {
     try {
       const bundlePath = resolveMacAppBundle(process.execPath);
@@ -2461,6 +2462,8 @@ app.whenReady().then(async () => {
         policyPath: path.join(process.resourcesPath, "macos-release-signing-policy.json"),
         // PASS-only; keyed by the exact bundle identity (mac-runtime-trust-cache.ts).
         trustCachePath: userDataPath("security", "mac-runtime-seal-pass.v1.json"),
+        // Recording serves the next launch, so it waits until this window is up (below).
+        deferTrustRecord: true,
         // Same folder the updater uses (updater.ts repairInstalledAppTrust).
         npmRecoveryRoot: userDataPath("updater", "recovery"),
       });
@@ -2470,8 +2473,9 @@ app.whenReady().then(async () => {
           + `${sealed.alreadySealed ? "already sealed" : `${sealed.changedEntries} sealed`}, `
           + `${sealed.repairedGeneratedCaches ? "generated caches repaired" : "clean seal"}, `
           + `${sealed.movedNpmGlobals ? "stray npm packages moved out, " : ""}`
-          + `trust ${sealed.trustCache === "hit" ? "cached PASS for identical bundle" : "full check"})`,
+          + `trust ${sealed.trustCache === "hit" ? "cached PASS for identical bundle" : `full check, ${sealed.fullGates?.runs ?? 0} run(s) ${sealed.fullGates?.ms ?? 0}ms`})`,
       );
+      settleRuntimeTrustRecord = sealed.settleTrustRecord;
     } catch (error) {
       console.error(
         "[runtime-seal] official packaged runtime boundary failed; refusing to start",
@@ -3222,6 +3226,15 @@ app.whenReady().then(async () => {
   else await loadMainRendererIntoWindow();
   backgroundStartPending = false;
   traceStartup("window-loaded");
+  if (settleRuntimeTrustRecord) {
+    const settle = settleRuntimeTrustRecord;
+    setTimeout(() => {
+      if (quitServicesStopPromise || quitCleanupPromise) return;
+      void settle()
+        .then((outcome) => console.info(`[runtime-seal] full check result for the next launch: ${outcome}`))
+        .catch((error) => console.warn("[runtime-seal] full check result was not recorded", error instanceof Error ? error.message : "unknown error"));
+    }, 20_000).unref?.();
+  }
   if (!quitServicesStopPromise && !quitCleanupPromise) startMemoryRevocationCleanup();
   // 누가 어떤 버전을 쓰는지 서버가 알게 한다(1.0.31·32 크래시 때 영향 범위를 셀 수 없었다).
   startInstallBeacon(installIdentity.channel);

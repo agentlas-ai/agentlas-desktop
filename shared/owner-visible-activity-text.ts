@@ -206,8 +206,8 @@ interface FailureSentence { ko: string; en: string }
 interface KnownFailure { match: RegExp; reason: FailureSentence; action: FailureSentence }
 
 const FAILURE_RETRY: FailureSentence = {
-  ko: "[이 노드부터 재실행]을 눌러 다시 시도해 보세요.",
-  en: "Try [Rerun from this node] again.",
+  ko: "[이어서 실행]을 눌러 다시 시도해 보세요.",
+  en: "Try [Continue run] again.",
 };
 const FAILURE_GENERIC_REASON: FailureSentence = {
   ko: "이 단계가 끝까지 진행되지 못했어요.",
@@ -217,14 +217,36 @@ const FAILURE_GENERIC_REASON: FailureSentence = {
 /** 위에서부터 먼저 맞는 항목을 쓴다. 코드는 문장 어디에 박혀 있어도(`NODE_FAILED: 코드`) 찾는다. */
 const KNOWN_FAILURES: readonly KnownFailure[] = [
   {
+    match: /BROWSER_ONLY_PROMPT_TOO_LARGE|(?:cannot fit within|exceed) the \d+-byte model/i,
+    reason: {
+      ko: "이 단계에 넘길 내용이 AI가 한 번에 받을 수 있는 크기보다 컸어요.",
+      en: "This step had more to hand over than the AI can take at once.",
+    },
+    action: {
+      ko: "이 단계의 할 일이나 앞 단계에서 받을 것을 줄인 뒤 [이어서 실행]을 눌러 주세요.",
+      en: "Shorten this step's instructions or what it takes from earlier steps, then choose [Continue run].",
+    },
+  },
+  {
+    match: /transport is already in use/i,
+    reason: {
+      ko: "같은 AI를 다른 작업이 쓰고 있어서 이 단계를 시작하지 못했어요.",
+      en: "Another task was using the same AI, so this step could not start.",
+    },
+    action: {
+      ko: "다른 작업이 끝난 뒤 [이어서 실행]을 눌러 주세요.",
+      en: "Once the other task finishes, choose [Continue run].",
+    },
+  },
+  {
     match: /invocation_chat_owned_by_other_run|invocation_chat_busy_other_host|invocation_chat_busy/i,
     reason: {
       ko: "이 대화를 다른 작업이 쓰고 있어서 이 단계를 시작하지 못했어요.",
       en: "Another task is using this chat, so this step could not start.",
     },
     action: {
-      ko: "다른 작업이 끝난 뒤 [이 노드부터 재실행]을 눌러 주세요.",
-      en: "Once the other task finishes, choose [Rerun from this node].",
+      ko: "다른 작업이 끝난 뒤 [이어서 실행]을 눌러 주세요.",
+      en: "Once the other task finishes, choose [Continue run].",
     },
   },
   {
@@ -267,8 +289,8 @@ const KNOWN_FAILURES: readonly KnownFailure[] = [
       en: "This automation was changed or started again while this run was executing, so this run stopped.",
     },
     action: {
-      ko: "바뀐 설정으로 다음 실행이 이어서 진행돼요. 지금 하려면 [다시 실행]을 눌러 주세요.",
-      en: "The next run continues with the changed settings. To go now, choose [Run again].",
+      ko: "바뀐 설정으로 다음 실행이 이어서 진행돼요. 지금 하려면 [이어서 실행]을 눌러 주세요.",
+      en: "The next run continues with the changed settings. To go now, choose [Continue run].",
     },
   },
   {
@@ -315,6 +337,23 @@ function known(text: string): KnownFailure | undefined {
   return KNOWN_FAILURES.find((entry) => entry.match.test(text));
 }
 
+const NETWORK_WORDS: ReadonlyArray<[match: RegExp, ko: string, en: string]> = [
+  [/^NAME_NOT_RESOLVED|^NAME_RESOLUTION/, "주소를 찾지 못했어요", "the address could not be found"],
+  [/^INTERNET_DISCONNECTED|^NETWORK_CHANGED|^ADDRESS_UNREACHABLE/, "인터넷 연결이 끊겨 있었어요", "the internet connection was down"],
+  [/TIMED_OUT/, "응답이 너무 늦었어요", "it took too long to answer"],
+  [/^CERT_|^SSL_/, "보안 연결을 믿을 수 없었어요", "its secure connection could not be trusted"],
+  [/^CONNECTION_|^EMPTY_RESPONSE|^HTTP2?_/, "사이트가 연결을 받지 않았어요", "the site did not accept the connection"],
+];
+/** `net::ERR_NAME_NOT_RESOLVED at https://…`: the cleaning below took the code out and left "net:: at https://…", the cause gone. */
+function plainNetwork(text: string, locale: OwnerActivityLocale): string {
+  return text.replace(/(?:page\.goto:\s*)?net::ERR_([A-Z0-9_]+)(?:\s+at\s+(\S+))?/g, (_all, code: string, url?: string) => {
+    const words = NETWORK_WORDS.find(([match]) => match.test(code));
+    const site = /^https?:\/\/([^/?#]+)/.exec(url ?? "")?.[1];
+    const said = words ? (locale === "ko" ? words[1] : words[2]) : locale === "ko" ? "페이지를 열지 못했어요" : "the page could not be opened";
+    return site ? `${said} (${site})` : said;
+  });
+}
+
 /** 사용자 언어로 쓴 평문인가: 공백이 있고, `CODE: …` 꼴이 아니며, 한국어 UI면 한글이 있고 영어 UI면 한글이 없다. */
 function isOwnerSentence(text: string, locale: OwnerActivityLocale): boolean {
   if (!/\s/.test(text)) return false;
@@ -334,6 +373,12 @@ function tidySentence(text: string): string {
     .trim();
 }
 
+/** Runs stored before this named buttons no screen has ("Rerun from this node", "Skip"). They are read with the name of the one that exists. */
+function realButtons(text: string): string {
+  return text.replace(/\[이 노드부터 재실행\] 또는 \[건너뛰기\]를 고르세요/g, "[이어서 실행]을 눌러 주세요").replace(/\[이 노드부터 재실행\]/g, "[이어서 실행]")
+    .replace(/\[Rerun from this node\](?: or \[Skip\])?/g, "[Continue run]");
+}
+
 function localized(sentence: FailureSentence, locale: OwnerActivityLocale): string {
   return locale === "ko" ? sentence.ko : sentence.en;
 }
@@ -346,7 +391,7 @@ export function ownerFailureReasonOrNull(raw: string | null | undefined, locale:
   const entry = known(head) ?? (head ? undefined : known(String(code ?? "")));
   if (entry) return localized(entry.reason, locale);
   // `MUTATION_UNVERIFIED: 문장` 처럼 코드가 앞에 붙은 줄은 코드를 떼고 문장만 본다.
-  const body = text.replace(/^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\s*:\s*/, "");
+  const body = plainNetwork(text.replace(/^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\s*:\s*/, ""), locale);
   if (body && isOwnerSentence(body, locale)) return tidySentence(body) || null;
   return null;
 }
@@ -387,7 +432,7 @@ export function ownerFailureNextAction(
   // 아는 코드면 우리 행동 문장이 정본이다 — 실행기가 붙인 일반 안내("사유를 확인하고…")보다 구체적이다.
   if (entry) return localized(entry.action, locale);
   if (text && isOwnerSentence(text, locale)) {
-    const tidy = tidySentence(text);
+    const tidy = tidySentence(realButtons(text));
     if (tidy) return tidy;
   }
   return localized(FAILURE_RETRY, locale);

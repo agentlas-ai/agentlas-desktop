@@ -3,11 +3,20 @@ import { MOBILE_CANONICAL_QUESTION_CONTRACT, validateMobileCanonicalQuestionAnsw
 import type {OneVaultErrorCode} from "./one-vault";
 import type {OneProviderRemoteErrorCode} from "./one-provider-remote";
 import type { MobileBridgeSpecificRefusalCode } from "./mobile-bridge-refusal";
+import { MOBILE_CONNECTOR_ACCOUNT_METHODS, MOBILE_CONNECTOR_ACCOUNT_WRITE_METHODS, MOBILE_CONNECTOR_SIGN_IN_METHODS, validateMobileConnectorSignInParams } from "./mobile-connector-sign-in";
+import { MOBILE_RUNTIME_SIGN_IN_METHODS, validateMobileRuntimeSignInParams } from "./mobile-runtime-sign-in";
+import { MOBILE_ALWAYS_APPROVAL_METHODS } from "./mobile-always-approval";
+import { MOBILE_COMPOSER_MENTION_METHODS } from "./mobile-composer-mentions";
+import { MOBILE_TURN_FILE_ANSWERS, MOBILE_TURN_FILE_METHODS, MOBILE_TURN_FILE_WRITE_METHODS } from "./mobile-turn-files";
+import { MOBILE_AUTOMATION_DESCRIBE_METHODS, MOBILE_AUTOMATION_DESCRIBE_WRITE_METHODS, validateMobileAutomationDescribeParams } from "./mobile-automation-describe";
+import { MOBILE_AUTOMATION_EDIT_METHODS, MOBILE_AUTOMATION_EDIT_WRITE_METHODS, validateMobileAutomationEditParams } from "./mobile-automation-edit";
+import { MOBILE_PROJECT_EDIT_METHODS, MOBILE_PROJECT_EDIT_WRITE_METHODS, validateMobileProjectEditParams } from "./mobile-project-edit";
+import { MOBILE_QUEUED_MESSAGE_METHODS, MOBILE_QUEUED_MESSAGE_WRITE_METHODS } from "./mobile-queued-messages";
 import { MOBILE_GOAL_CONTROL_METHODS, MOBILE_GOAL_CONTROL_WRITE_METHODS, isMobileGoalControlMethod, validateMobileGoalControlParams } from "./mobile-goal-control";
 import type { AgentFace } from "./agent-face";
 import type { OneSurfaceManifestV1 } from "./one-surface";
 import { validateMobileBuildContinuation, validateMobileBuildV2Params } from "./mobile-build-v2";
-import { MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_READ_OPERATIONS, validateMobileWorkspaceV2Args } from "./mobile-workspace-v2";
+import { MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS, MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_READ_OPERATIONS, validateMobileWorkspaceV2Args } from "./mobile-workspace-v2";
 import { supervisorIdentifier, supervisorObject, supervisorText } from "./one-supervisor";
 import type { AgentlasOneTaskProjectionV1 } from "./one-task-projection";
 import type { AutomationRunRecord } from "./types";
@@ -132,6 +141,7 @@ export const MOBILE_BRIDGE_METHODS = [
   "one.org.markRead",
   "projects.get",
   "projects.filePreview",
+  ...MOBILE_PROJECT_EDIT_METHODS,
   "projects.setAgentPool",
   "chats.get",
   "chats.rename",
@@ -139,6 +149,9 @@ export const MOBILE_BRIDGE_METHODS = [
   "chats.unarchive",
   "chats.setContinuousMode",
   "chats.setSwarmMode",
+  ...MOBILE_ALWAYS_APPROVAL_METHODS,
+  ...MOBILE_COMPOSER_MENTION_METHODS,
+  ...MOBILE_TURN_FILE_METHODS,
   "chats.clearContext",
   "chats.setRuntimeSelection",
   "tasks.createProject",
@@ -186,6 +199,7 @@ export const MOBILE_BRIDGE_METHODS = [
   "invoke.steer",
   "invoke.cancel",
   "invoke.attach",
+  ...MOBILE_QUEUED_MESSAGE_METHODS,
   "invoke.activity",
   "invoke.toolPayload",
   "invoke.receipt",
@@ -202,6 +216,8 @@ export const MOBILE_BRIDGE_METHODS = [
   "runtime.resolveToolApproval",
   "automations.get",
   "automations.toggle",
+  ...MOBILE_AUTOMATION_EDIT_METHODS,
+  ...MOBILE_AUTOMATION_DESCRIBE_METHODS,
   "automations.runNow",
   "automations.setRuntime",
   "automations.listRuns",
@@ -261,6 +277,9 @@ export const MOBILE_BRIDGE_METHODS = [
   // Sign in to an assistant site inside the cloud computer's browser (shared/cloud-sign-in.ts). Answered by the managed host only.
   // None of them is a WRITE method on purpose: a write is fingerprinted into the replay ledger, and what the person types is never kept.
   ...MOBILE_CLOUD_SIGN_IN_METHODS,
+  ...MOBILE_RUNTIME_SIGN_IN_METHODS,
+  ...MOBILE_CONNECTOR_SIGN_IN_METHODS,
+  ...MOBILE_CONNECTOR_ACCOUNT_METHODS,
 ] as const;
 
 export type MobileBridgeMethod = (typeof MOBILE_BRIDGE_METHODS)[number];
@@ -360,8 +379,11 @@ export const MOBILE_BRIDGE_WRITE_METHODS: ReadonlySet<MobileBridgeMethod> = new 
   "chats.unarchive",
   "chats.setContinuousMode",
   "chats.setSwarmMode",
+  ...MOBILE_ALWAYS_APPROVAL_METHODS,
+  ...MOBILE_TURN_FILE_WRITE_METHODS,
   "chats.clearContext",
   "chats.setRuntimeSelection",
+  ...MOBILE_PROJECT_EDIT_WRITE_METHODS,
   "projects.setAgentPool",
   "one.org.add",
   "one.org.openMember",
@@ -375,6 +397,8 @@ export const MOBILE_BRIDGE_WRITE_METHODS: ReadonlySet<MobileBridgeMethod> = new 
   "invoke.start",
   "invoke.steer",
   "invoke.cancel",
+  ...MOBILE_QUEUED_MESSAGE_WRITE_METHODS,
+  ...MOBILE_CONNECTOR_ACCOUNT_WRITE_METHODS,
   "one.decision.clarify",
   "one.decision.clarifyAnswer",
   "browser.resolveApproval",
@@ -382,6 +406,8 @@ export const MOBILE_BRIDGE_WRITE_METHODS: ReadonlySet<MobileBridgeMethod> = new 
   "one.dispatch.answerQuestion",
   "runtime.resolveToolApproval",
   "automations.toggle",
+  ...MOBILE_AUTOMATION_EDIT_WRITE_METHODS,
+  ...MOBILE_AUTOMATION_DESCRIBE_WRITE_METHODS,
   "automations.runNow",
   "automations.setRuntime",
   "runtime.setActive",
@@ -488,9 +514,10 @@ export interface MobileBridgeInvokeSteerParams {
   expectedRunId: string;
 }
 
-/** Explicit turn-only sub-agent request. It never changes the chat controller. */
+/** Explicit turn-only sub-agent or team request. It never changes the chat controller. */
 export type MobileBridgeTurnAgentTargetDto =
   | { source: "local"; entityKind: "agent"; agentId: string }
+  | { source: "local"; entityKind: "team"; firmId: string }
   | { source: "cloud" | "hub"; entityKind: "agent"; slug: string };
 
 /** Exact accepted start identity. Any later Task is projected by snapshot.updated. */
@@ -890,6 +917,8 @@ export interface MobileBridgeRuntimeDto {
   credentialUnavailable?: boolean;
   /** Present and true only while this runtime needs the owner to sign in again (`RuntimeStatus.signInRequired`); absent = no such mark (an older computer sends none). The phone does not offer it as a model to pick. */
   signInRequired?: boolean;
+  /** Present and true only beside `signInRequired`, when the owner can sign it in from the phone (shared/mobile-runtime-sign-in.ts). */
+  signInFromPhone?: boolean;
   /** Model id the engine runs when no model is picked (its own settings file, else the model its last run reported). Present only for an engine this computer can name that for; absent = unknown, the phone shows the engine name alone (an older computer sends none). */
   defaultModel?: string;
   /** The same model as this computer's own model chip names it; always sent together with `defaultModel`. */
@@ -1110,6 +1139,8 @@ export interface MobileBridgeChatDto {
   updatedAt: string;
   continuousMode: boolean;
   swarmMode: boolean;
+  /** Approval requests of this chat are allowed without asking (never a payment). Absent when off and on older hosts. */
+  alwaysApproved?: true;
   /** Exact Desktop-owned model pin for this chat; null follows role defaults. */
   runtimeSelection: MobileBridgeRuntimeSelectionDto | null;
   /** Live controller metadata; null clears it, absent supports older hosts. Never a request override. */
@@ -1796,6 +1827,9 @@ export interface MobileBridgeAutomationDto {
   scheduleCron?: string;
   targetType: "agent" | "firm" | "hub";
   targetId: string;
+  /** Who does it, by the name this computer shows; `targetNameEn` when the English one differs. Absent when it is not here any more. */
+  targetName?: string;
+  targetNameEn?: string;
   enabled: boolean;
   createdBy: "user" | "agent";
   createdAt: string;
@@ -2786,11 +2820,20 @@ function validateInvokeOptions(
 function validateTurnAgentTargets(value: unknown): string | null {
   if (value === undefined) return null;
   if (!Array.isArray(value) || value.length > 8) {
-    return "taskForceTargets must contain at most 8 turn-only agent targets";
+    return "taskForceTargets must contain at most 8 turn-only targets";
   }
   for (const target of value) {
+    // An installed team (shared/mobile-team-targets.ts); a team of the Hub or the cloud is not called from the phone.
+    if (isRecord(target) && target.entityKind === "team" && target.source === "local") {
+      if (!hasOnlyKeys(target, ["source", "entityKind", "firmId"])) {
+        return "local taskForceTargets of a team accepts only source, entityKind, and firmId";
+      }
+      const error = requiredString(target, "firmId", 160);
+      if (error) return error;
+      continue;
+    }
     if (!isRecord(target) || target.entityKind !== "agent") {
-      return "taskForceTargets accepts only agent targets";
+      return "taskForceTargets accepts only agent and installed team targets";
     }
     if (target.source === "local") {
       if (!hasOnlyKeys(target, ["source", "entityKind", "agentId"])) {
@@ -2920,6 +2963,11 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
     // the fail-closed default, so project detail was unreachable from Mobile.
     case "projects.get":
       return hasOnlyKeys(params, ["id"]) ? requiredString(params, "id") : `${method} accepts only id`;
+    case "projects.editForm":
+    case "projects.create":
+    case "projects.update":
+    case "projects.remove":
+      return validateMobileProjectEditParams(method, params);
     case "projects.filePreview":
       return hasOnlyKeys(params, ["projectId", "fileRef"])
         ? firstError(
@@ -2943,6 +2991,11 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         && typeof params.dataUrl === "string" && params.dataUrl.length <= 2796230
         && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(params.dataUrl)
         ? null : "one.avatar.set has invalid parameters";
+    case "connectors.signIn.start": case "connectors.signIn.returned": case "connectors.signIn.get": case "connectors.signIn.cancel":
+    case "connectors.accounts": case "connectors.signOut": case "connectors.remove":
+      return validateMobileConnectorSignInParams(method, params);
+    case "runtime.signIn.start": case "runtime.signIn.get": case "runtime.signIn.code": case "runtime.signIn.cancel":
+      return validateMobileRuntimeSignInParams(method, params);
     case "cloudSignIn.start": case "cloudSignIn.frame": case "cloudSignIn.input": case "cloudSignIn.stop":
       return validateCloudSignInParams(method, params);
     case "one.front.get":
@@ -2984,10 +3037,25 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         : "chats.rename accepts only id and title";
     case "chats.setContinuousMode":
     case "chats.setSwarmMode":
+    case "chats.setAlwaysApproval":
       return hasOnlyKeys(params, ["id", "enabled"])
         ? firstError(requiredString(params, "id"), optionalBoolean(params, "enabled"),
             typeof params.enabled === "boolean" ? null : "enabled must be a boolean")
         : `${method} accepts only id and enabled`;
+    case "chats.turnFiles":
+      return hasOnlyKeys(params, ["id", "messageIds"])
+        ? firstError(requiredString(params, "id", 256),
+            Array.isArray(params.messageIds) && params.messageIds.length > 0 && params.messageIds.length <= MOBILE_TURN_FILE_ANSWERS
+              && params.messageIds.every((messageId) => typeof messageId === "string" && messageId.length > 0 && messageId.length <= 256) ? null : `messageIds must name 1 to ${MOBILE_TURN_FILE_ANSWERS} answers`)
+        : `${method} accepts only id and messageIds`;
+    case "chats.turnFileChanges":
+      return hasOnlyKeys(params, ["id", "messageId", "fileId"])
+        ? firstError(requiredString(params, "id", 256), requiredString(params, "messageId", 256), requiredString(params, "fileId", 64))
+        : `${method} accepts only id, messageId and fileId`;
+    case "chats.undoTurnFiles":
+      return hasOnlyKeys(params, ["id", "messageId"])
+        ? firstError(requiredString(params, "id", 256), requiredString(params, "messageId", 256))
+        : `${method} accepts only id and messageId`;
     case "chats.setRuntimeSelection":
       return hasOnlyKeys(params, ["id", "selection"])
         ? firstError(
@@ -3141,9 +3209,11 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return validateMobileFinanceParams(method, params);
     case "workspace2.read":
     case "workspace2.command": {
-      const allowed: readonly string[] = method === "workspace2.read" ? MOBILE_WORKSPACE_V2_READ_OPERATIONS : MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS;
+      const allowed = method === "workspace2.read" ? MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS : MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS;
+      // The refusal names the lists the Rust parser holds, so both parsers answer an unknown name with the same words.
+      const named: readonly string[] = method === "workspace2.read" ? MOBILE_WORKSPACE_V2_READ_OPERATIONS : MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS;
       if (!hasOnlyKeys(params, ["operation", "args"])) return `${method} accepts only operation and args`;
-      if (typeof params.operation !== "string" || !allowed.includes(params.operation)) return `${method} operation must be one of ${allowed.join(", ")}`;
+      if (typeof params.operation !== "string" || !allowed.includes(params.operation)) return `${method} operation must be one of ${named.join(", ")}`;
       return validateMobileWorkspaceV2Args(params.operation, params.args);
     }
     case "build2.list":
@@ -3256,6 +3326,20 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return hasOnlyKeys(params, ["runId"]) ? requiredString(params, "runId", 160) : `${method} accepts only runId`;
     case "invoke.attach":
       return hasOnlyKeys(params, ["chatId"]) ? requiredString(params, "chatId") : "invoke.attach accepts only chatId";
+    case "composer.mentions":
+      return hasOnlyKeys(params, ["chatId"]) ? optionalString(params, "chatId", 256) : "composer.mentions accepts only chatId";
+    case "invoke.queue":
+    case "invoke.held":
+      return hasOnlyKeys(params, ["chatId"]) ? requiredString(params, "chatId", 256) : `${method} accepts only chatId`;
+    case "invoke.unqueue":
+    case "invoke.returnHeld":
+      return hasOnlyKeys(params, ["chatId", "messageId"])
+        ? firstError(requiredString(params, "chatId", 256), requiredString(params, "messageId", 256))
+        : `${method} accepts only chatId and messageId`;
+    case "invoke.stop":
+      return hasOnlyKeys(params, ["chatId", "runId"])
+        ? firstError(requiredString(params, "chatId", 256), requiredString(params, "runId", 160))
+        : "invoke.stop accepts only chatId and runId";
     case "invoke.activity":
       return hasOnlyKeys(params, ["chatId", "runId", "cursor"])
         ? firstError(requiredString(params, "chatId"), requiredString(params, "runId", 160), optionalString(params, "cursor", 1024))
@@ -3378,6 +3462,21 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
     case "automations.get":
     case "automations.runNow":
       return hasOnlyKeys(params, ["id"]) ? requiredString(params, "id") : `${method} accepts only id`;
+    case "automations.editForm":
+    case "automations.previewSchedule":
+    case "automations.create":
+    case "automations.update":
+    case "automations.remove":
+    case "automations.stopRun":
+      return validateMobileAutomationEditParams(method, params);
+    case "automations.describe.get":
+    case "automations.describe.start":
+    case "automations.describe.answer":
+    case "automations.describe.revise":
+    case "automations.describe.save":
+    case "automations.describe.recover":
+    case "automations.describe.close":
+      return validateMobileAutomationDescribeParams(method, params);
     case "automations.setRuntime":
       // runtimeSelection은 null(기본 복귀) 또는 {kind,...} 객체. 세부 형태는
       // 메인의 런타임 카탈로그 확인과 함께 검증해, 잘못된 핀이 저장소에 닿지

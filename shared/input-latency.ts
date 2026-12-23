@@ -51,6 +51,8 @@ const clampMs = (value: unknown): number => {
   const n = typeof value === "number" && Number.isFinite(value) ? value : 0;
   return Math.round(Math.min(MAX_MS, Math.max(0, n)));
 };
+/** A date, not a duration: the ten-minute cap above cut every saved report's time to 600000. */
+const clampAt = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0);
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === "string" && (list as readonly string[]).includes(value);
 
 /** The largest of the three waits names the owner to look at; ties go to the earlier one in the order below. */
@@ -101,7 +103,7 @@ export function sanitizeInputLatencyReport(value: unknown): InputLatencyReport |
   const durationMs = clampMs(v.durationMs);
   if (durationMs < INPUT_LATENCY_THRESHOLD_MS) return null;
   return {
-    at: clampMs(v.at),
+    at: clampAt(v.at),
     event: v.event,
     target,
     durationMs,

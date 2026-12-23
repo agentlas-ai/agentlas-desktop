@@ -13,6 +13,7 @@ import {
   IconCode,
 } from "@/components/Icon";
 import { NodeCard, ConnectServiceBadge, cfgStr } from "./nodeShared";
+import { declaredInputNames } from "@shared/graph-code-vars";
 import { ConditionNode } from "./ConditionNode";
 import { TransformNode } from "./TransformNode";
 
@@ -61,9 +62,9 @@ export interface NodeStrings {
 
 function summaryProduces(data: WorkflowNodeData): string | undefined {
   const produces = cfgStr(data.config, "produces");
-  const consumes = cfgStr(data.config, "consumes");
+  const consumes = declaredInputNames(data.config);
   const parts: string[] = [];
-  if (consumes) parts.push(`${data.strings.consumesLabel} {{${consumes}}}`);
+  if (consumes.length) parts.push(`${data.strings.consumesLabel} ${consumes.map((name) => `{{${name}}}`).join(", ")}`);
   if (produces) parts.push(`${data.strings.producesLabel} {{${produces}}}`);
   return parts.length ? parts.join(" · ") : undefined;
 }

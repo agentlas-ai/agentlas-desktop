@@ -161,14 +161,27 @@ export function projectObservedTaskParticipantInDb(
  *   monotonic (participants are only added, agent_id only filled, last_seen
  *   only advanced), so rows already reconciled cannot produce a new change
  *   while the other inputs are unchanged. A boot therefore reconciles only the
- *   run_events rows added since the last pass, unless tasks, installed agents
- *   or participants changed since then (count + max rowid), the stored rowid
- *   no longer holds the same row, or the rules version moved — then it does
- *   the full pass as before.
+ *   run_events rows added since the last pass.
+ *
+ *   Rules 2: a new Task, agent or participant used to force the full pass
+ *   again, and ordinary use makes one between almost any two starts (2.9 s of
+ *   blocked Main on 597k rows, to yield 865 observations). Those
+ *   changes only need the observations judged again, not the ledger read again,
+ *   so the observations themselves are kept beside the watermark. Rows never
+ *   change their chat, agent or time, so an observation once read stays true;
+ *   one whose chat is gone is dropped. The full pass is left for a store
+ *   without the record, a stored rowid that no longer holds the same row, or a
+ *   new rules version.
  */
-const PARTICIPANT_REPAIR_RULES = 1;
+const PARTICIPANT_REPAIR_RULES = 2;
 const PARTICIPANT_REPAIR_MARK_KEY = "task_participant_repair_watermark";
-type ParticipantRepairMark = { rules: number; inputs: string; rowid: number; id: string };
+/** [chat id, agent identity, last seen] */
+type ParticipantObservation = [string, string, string];
+type ParticipantRepairMark = { rules: number; inputs: string; rowid: number; id: string; seen: ParticipantObservation[] };
+
+function isParticipantObservation(value: unknown): value is ParticipantObservation {
+  return Array.isArray(value) && value.length === 3 && value.every((part) => typeof part === "string");
+}
 
 function participantRepairInputs(db: Database.Database): string {
   const shape = (table: string): string => {
@@ -178,28 +191,42 @@ function participantRepairInputs(db: Database.Database): string {
   return ["tasks", "installed_agents", "task_agent_participants"].map(shape).join("|");
 }
 
+/** The order SQLite's own ORDER BY gave these ASCII ids and ISO times. */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function reconcileTaskParticipantsFromRunEventsInDb(db: Database.Database): number {
   if (!tableExists(db, "run_events")) return 0;
   const canMark = tableExists(db, "meta") && tableExists(db, "tasks")
     && tableExists(db, "installed_agents") && tableExists(db, "task_agent_participants");
   let from = 0;
   let inputsBefore = "";
+  let known: ParticipantObservation[] = [];
+  let sameInputs = false;
   if (canMark) {
     inputsBefore = participantRepairInputs(db);
     try {
       const raw = (db.prepare("SELECT value FROM meta WHERE key = ?").get(PARTICIPANT_REPAIR_MARK_KEY) as { value?: string } | undefined)?.value;
       const mark = raw ? JSON.parse(raw) as Partial<ParticipantRepairMark> : null;
-      if (mark && mark.rules === PARTICIPANT_REPAIR_RULES && mark.inputs === inputsBefore
-        && Number.isSafeInteger(mark.rowid) && (mark.rowid ?? 0) > 0 && typeof mark.id === "string") {
+      if (mark && mark.rules === PARTICIPANT_REPAIR_RULES
+        && Number.isSafeInteger(mark.rowid) && (mark.rowid ?? 0) > 0 && typeof mark.id === "string"
+        && Array.isArray(mark.seen) && mark.seen.every(isParticipantObservation)) {
         const atMark = db.prepare("SELECT id FROM run_events WHERE rowid = ?").get(mark.rowid) as { id: string } | undefined;
-        if (atMark?.id === mark.id) from = mark.rowid!;
+        if (atMark?.id === mark.id) {
+          from = mark.rowid!;
+          known = mark.seen;
+          sameInputs = mark.inputs === inputsBefore;
+        }
       }
     } catch {
       from = 0;
+      known = [];
+      sameInputs = false;
     }
   }
   const top = db.prepare("SELECT rowid AS rowid, id FROM run_events ORDER BY rowid DESC LIMIT 1").get() as { rowid: number; id: string } | undefined;
-  const observations = db
+  const added = db
     .prepare(
       `SELECT chat_id, agent_id, MAX(ts) AS seen_at
        FROM run_events
@@ -208,6 +235,15 @@ export function reconcileTaskParticipantsFromRunEventsInDb(db: Database.Database
        ORDER BY MAX(ts), chat_id, agent_id`,
     )
     .all(from) as Array<{ chat_id: string; agent_id: string; seen_at: string }>;
+  const seen = new Map<string, { chat_id: string; agent_id: string; seen_at: string }>();
+  for (const row of [...known.map(([chat_id, agent_id, seen_at]) => ({ chat_id, agent_id, seen_at })), ...added]) {
+    const key = JSON.stringify([row.chat_id, row.agent_id]);
+    const before = seen.get(key);
+    if (!before || row.seen_at > before.seen_at) seen.set(key, row);
+  }
+  // Nothing but the ledger moved: only what the ledger added can change the projection.
+  const observations = sameInputs ? added : [...seen.values()].sort((a, b) =>
+    compareText(a.seen_at, b.seen_at) || compareText(a.chat_id, b.chat_id) || compareText(a.agent_id, b.agent_id));
   let changes = 0;
   for (const observation of observations) {
     const projected = projectObservedTaskParticipantInDb(db, {
@@ -220,7 +256,14 @@ export function reconcileTaskParticipantsFromRunEventsInDb(db: Database.Database
   if (canMark && top) {
     // Record the inputs as they stand after this pass, so its own writes do
     // not force the next boot into a full scan.
-    const mark: ParticipantRepairMark = { rules: PARTICIPANT_REPAIR_RULES, inputs: participantRepairInputs(db), rowid: top.rowid, id: top.id };
+    const chats = tableExists(db, "chats")
+      ? new Set(db.prepare("SELECT id FROM chats").pluck().all() as string[])
+      : null;
+    const mark: ParticipantRepairMark = {
+      rules: PARTICIPANT_REPAIR_RULES, inputs: participantRepairInputs(db), rowid: top.rowid, id: top.id,
+      seen: [...seen.values()].filter((row) => !chats || chats.has(row.chat_id))
+        .map((row): ParticipantObservation => [row.chat_id, row.agent_id, row.seen_at]),
+    };
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(PARTICIPANT_REPAIR_MARK_KEY, JSON.stringify(mark));
   }
   return changes;

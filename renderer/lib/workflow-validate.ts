@@ -6,6 +6,8 @@
 //       상류에 그 변수를 생산(produces/transform.to)하는 노드가 없으면 빈 값으로 흐른다.
 //
 // 순수 함수 — DOM/IPC 없음. 렌더러 편집기가 결과를 노드별 배지/경고로 그린다.
+import { parseGraphCondition } from "@shared/graph-condition";
+import { producedName } from "@shared/graph-code-vars";
 import type { WorkflowGraph, WorkflowNode } from "./types";
 
 export type WorkflowIssueSeverity = "error" | "warning";
@@ -63,8 +65,8 @@ function consumedVars(node: WorkflowNode): Set<string> {
     for (const value of referencedVars(JSON.stringify(cfg.toolchainCall ?? {}))) set.add(value);
   }
   if (node.type === "condition") {
-    const v = str(cfg, "var");
-    if (v) set.add(v);
+    const condition = parseGraphCondition(cfg);
+    if (condition.ok) set.add(condition.variable.trim());
   }
   if (node.type === "transform") {
     const from = str(cfg, "from");
@@ -75,9 +77,7 @@ function consumedVars(node: WorkflowNode): Set<string> {
 
 /** 이 노드가 생산하는 변수명(produces / transform.to). */
 function producedVar(node: WorkflowNode): string | undefined {
-  const cfg = node.config ?? {};
-  if (node.type === "transform") return str(cfg, "to") ?? str(cfg, "from");
-  return str(cfg, "produces");
+  return producedName(node)?.trim();
 }
 
 /**
@@ -210,7 +210,7 @@ export function validateWorkflow(graph: WorkflowGraph, locale: "ko" | "en" = "ko
         severity: "warning",
         code: "condition-missing-branch",
         nodeId: n.id,
-        message: t(`"${n.label ?? n.type}" 갈림길에 참/거짓 어느 쪽 연결도 없습니다.`, `Condition "${n.label ?? n.type}" has no true/false branch wired.`),
+        message: t(`"${n.label ?? n.type}" 갈림길에서 나가는 연결이 없습니다. ‘맞으면’이나 ‘아니면’에서 다음 단계로 이어 주세요.`, `"${n.label ?? n.type}" leads nowhere. Draw a line from “If so” or “If not” to the next step.`),
       });
     }
     const undeclared = outgoing.filter(
@@ -222,8 +222,8 @@ export function validateWorkflow(graph: WorkflowGraph, locale: "ko" | "en" = "ko
         code: "condition-branch-undeclared",
         nodeId: n.id,
         message: t(
-          `"${n.label ?? n.type}" 갈림길에서 나가는 연결 ${undeclared.length}개가 참/거짓을 정하지 않았습니다. 그 연결을 지우고 참·거짓 출구에서 다시 이어 주세요.`,
-          `Condition "${n.label ?? n.type}" has ${undeclared.length} outgoing connection(s) that do not declare the true or false side. Delete them and reconnect from the true/false outputs.`,
+          `"${n.label ?? n.type}" 갈림길에서 나가는 연결 ${undeclared.length}개가 어느 쪽인지 정해지지 않았습니다. 그 연결을 지우고 ‘맞으면’이나 ‘아니면’에서 다시 이어 주세요.`,
+          `"${n.label ?? n.type}" has ${undeclared.length} line(s) that belong to neither side. Delete them and draw them again from “If so” or “If not”.`,
         ),
       });
     }

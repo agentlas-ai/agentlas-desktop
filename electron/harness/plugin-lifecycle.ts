@@ -99,10 +99,10 @@ export const PLUGIN_LIFECYCLE_HANDLERS: Record<string, (args: Record<string, unk
     if (!ownerCall(ctx)) return ownerDecision("uninstall", installId);
     if (installId.startsWith("connector:")) {
       const serverId = installId.slice("connector:".length);
-      const { getServer, removeServer } = await import("../mcp-tools/registry");
+      const { getServer } = await import("../mcp-tools/registry");
       if (!getServer(serverId)) return refused("not_installed");
       if (ctx.dryRun) return refused("dry_run");
-      removeServer(serverId);
+      await (await import("../mcp-tools/owner-disconnect")).removeServerByOwner(serverId);
       const { appendReceipt } = await import("./capability-ports");
       return ok({ installId, removed: true, receiptId: await appendReceipt({ operationId: "plugin.uninstall", installId, chatId: ctx.chatId, runId: ctx.runId }) });
     }

@@ -70,9 +70,10 @@ export function watchFsPreviewFile(
     approved = resolveFsReadPath(absPath, scope);
   } catch (error) {
     // A transcript can outlive its generated file. That is a recoverable preview state,
-    // not an IPC failure worth surfacing as an Electron handler error. Other access errors
-    // still throw and keep the read boundary fail-closed.
+    // not an IPC failure worth surfacing as an Electron handler error.
     if (isMissingPathError(error)) return unavailableSnapshot(absPath);
+    // A file outside what this conversation may read: nothing is watched and nothing about it is told, as readTextFilePreview answers "denied".
+    if (error instanceof FsAccessDeniedError) return unavailableSnapshot(absPath);
     throw error;
   }
   let stat: fs.Stats;

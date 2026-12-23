@@ -196,6 +196,21 @@ export function compilePresetFields(f: PresetFields, tz: string): ScheduleSpec {
 }
 
 /**
+ * A schedule may carry rules the form has no field for (every Nth week, skipped dates, a last date). A cron the form compiles keeps them, so nobody
+ * loses a rule they did not see. A last date that has already passed is not kept: the new time would never run and the form could not say why.
+ */
+export function keepCronRules(opened: ScheduleSpec | null | undefined, compiled: ScheduleSpec, now: number): ScheduleSpec {
+  if (compiled.kind !== "cron" || opened?.kind !== "cron") return compiled;
+  const until = opened.until && Date.parse(`${opened.until}T23:59:59Z`) + 12 * 3_600_000 > now ? opened.until : null;
+  return {
+    ...compiled,
+    ...(opened.everyWeeks ? { everyWeeks: opened.everyWeeks } : {}),
+    ...(opened.skipDates?.length ? { skipDates: opened.skipDates } : {}),
+    ...(until ? { until } : {}),
+  };
+}
+
+/**
  * 레거시 미러 토큰(scheduleHuman). 토큰 문법이 있는 프리셋만 토큰으로, 나머지는 요약줄과 같은 문장으로.
  * 발사의 진실은 schedule_json 이다 — 이 값은 표시·구버전 폴백용이다.
  */

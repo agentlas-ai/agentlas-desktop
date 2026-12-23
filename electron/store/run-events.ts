@@ -762,7 +762,8 @@ export function scrubLegacyRunEventSecrets(): number {
     // An unreadable watermark only means one full scan.
   }
   const next: RunEventScrubWatermark = { rules: RUN_EVENT_SCRUB_RULES, tables: {} };
-  const scrubTable = (table: "run_events" | "failure_events") => {
+  /** Returns the rowid the table was already scanned to. */
+  const scrubTable = (table: "run_events" | "failure_events"): number => {
     const top = db.prepare(`SELECT rowid AS rowid, id FROM ${table} ORDER BY rowid DESC LIMIT 1`).get() as { rowid: number; id: string } | undefined;
     const mark = stored.tables[table];
     let from = 0;
@@ -830,6 +831,7 @@ export function scrubLegacyRunEventSecrets(): number {
         changed += 1;
       }
     }
+    return from;
   };
   // This is a maintenance write that can run while the daemon is reading the
   // shared WAL. A deferred transaction would read first and then try to
@@ -839,11 +841,12 @@ export function scrubLegacyRunEventSecrets(): number {
   // SELECT so the configured timeout can do its job.
   db.transaction(() => {
     scrubTable("run_events");
-    scrubTable("failure_events");
+    const scannedTo = scrubTable("failure_events");
     // Legacy error columns are independent of payload_json and can contain a
     // provider's masked prefix/suffix even when its payload has no credentials.
-    const errors = db.prepare("SELECT id, error_message FROM failure_events WHERE error_message LIKE '%sk-%'")
-      .all() as Array<{ id: string; error_message: string }>;
+    // Written once with the row, so the same watermark holds for them.
+    const errors = db.prepare("SELECT id, error_message FROM failure_events WHERE rowid > ? AND error_message LIKE '%sk-%'")
+      .all(scannedTo) as Array<{ id: string; error_message: string }>;
     const updateError = db.prepare("UPDATE failure_events SET error_message = ? WHERE id = ?");
     for (const error of errors) {
       const scrubbed = redactRunEventSensitiveText(error.error_message);

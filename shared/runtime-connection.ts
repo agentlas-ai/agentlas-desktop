@@ -15,7 +15,7 @@
 import { discoveryEntitlementRefused, discoverySignInRequired, type ModelDiscoverySummary } from "./model-discovery";
 import type { RuntimeAuthState } from "./runtime-connect";
 
-export type EngineConnectionState = "connected" | "signed-out" | "refused" | "unverified" | "not-installed";
+export type EngineConnectionState = "connected" | "signed-out" | "refused" | "checking" | "unverified" | "not-installed";
 
 export interface EngineConnectionInput {
   /** The runtime row Main detected for this engine; none = not installed (no row). */
@@ -24,6 +24,8 @@ export interface EngineConnectionInput {
   hasProbe: boolean;
   /** The probe's answer; undefined while it has not answered. Only read when `hasProbe`. */
   probe?: RuntimeAuthState;
+  /** The question is still out (no answer yet, and none failed): the row says "checking", never "not confirmed". */
+  probePending?: boolean;
 }
 
 /** The one ACP answer that settles "the account works" without a model list: the handshake completed and the agent simply offers no model choice (acp.ts probeAcpModels). */
@@ -41,7 +43,7 @@ export function engineConnection(input: EngineConnectionInput): EngineConnection
   if (input.hasProbe) {
     if (input.probe === "signed-in") return "connected";
     if (input.probe === "signed-out") return "signed-out";
-    return "unverified";
+    return input.probe === undefined && input.probePending ? "checking" : "unverified";
   }
   if (discovery?.status === "ok") return "connected";
   if (discovery?.status === "unsupported" && discovery.reason === ACP_HANDSHAKE_WITHOUT_MODEL_OPTION) return "connected";

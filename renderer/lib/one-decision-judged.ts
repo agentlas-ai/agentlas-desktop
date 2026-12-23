@@ -7,20 +7,9 @@
 // connect-a-model note.
 
 import { useEffect, useState } from "react";
-import {
-  ONE_DECISION_JUDGE_TIMEOUT_MS,
-  oneDecisionJudgmentTexts,
-  type OneDecisionAuthorityReadiness,
-  type OneDecisionJudgedReaders,
-  type OneDecisionOptionDisposition,
-  type OneDecisionRiskLevel,
-} from "@shared/one-decision";
+import { oneDecisionJudgmentTexts, type OneDecisionJudgedReaders, type OneDecisionVerdicts } from "@shared/one-decision";
 import type { PendingConfirmation } from "@shared/types";
-import { judgeLabelViaBridge } from "@/lib/judgment";
-
-const RISK_LABELS: readonly OneDecisionRiskLevel[] = ["R0", "R1", "R2", "R3", "R4"];
-const DISPOSITION_LABELS: readonly OneDecisionOptionDisposition[] = ["choice", "approve", "reject", "modify"];
-const AUTHORITY_READINESS_LABELS: readonly OneDecisionAuthorityReadiness[] = ["ready", "needs_details"];
+import { ipc } from "@/lib/ipc";
 
 export interface JudgedOneDecisionState {
   /** Peek readers for normalizeOneDecision; empty until a model verdict lands. */
@@ -34,69 +23,32 @@ export function useJudgedOneDecision(
 ): JudgedOneDecisionState {
   const texts = oneDecisionJudgmentTexts(confirmation);
   const key = `${texts.combined}\u0000${texts.options.join("\u0000")}`;
-  const [risk, setRisk] = useState<Record<string, OneDecisionRiskLevel>>({});
-  const [disposition, setDisposition] = useState<Record<string, OneDecisionOptionDisposition>>({});
-  const [authorityReadiness, setAuthorityReadiness] = useState<Record<string, OneDecisionAuthorityReadiness>>({});
-  const [modelUnavailable, setModelUnavailable] = useState(false);
+  const [judged, setJudged] = useState<{ key: string; verdicts: OneDecisionVerdicts | null } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      try {
-        const [riskVerdict, readinessVerdict, dispositionVerdicts] = await Promise.all([
-          judgeLabelViaBridge<OneDecisionRiskLevel>({
-            kind: "one-decision-risk",
-            labels: RISK_LABELS,
-            input: texts.combined,
-            // No verdict → the most careful level (never a word guess).
-            fallback: "R4",
-            timeoutMs: ONE_DECISION_JUDGE_TIMEOUT_MS,
-          }),
-          judgeLabelViaBridge<OneDecisionAuthorityReadiness>({
-            kind: "one-decision-authority-readiness",
-            labels: AUTHORITY_READINESS_LABELS,
-            input: texts.combined,
-            fallback: "needs_details",
-            timeoutMs: ONE_DECISION_JUDGE_TIMEOUT_MS,
-          }),
-          Promise.all(texts.options.map((optionText) =>
-            judgeLabelViaBridge<OneDecisionOptionDisposition>({
-              kind: "one-decision-disposition",
-              labels: DISPOSITION_LABELS,
-              input: optionText,
-              fallback: "choice",
-              timeoutMs: ONE_DECISION_JUDGE_TIMEOUT_MS,
-            }).then((verdict) => ({ optionText, verdict })),
-          )),
-        ]);
-        if (cancelled) return;
-        const nextDisposition: Record<string, OneDecisionOptionDisposition> = {};
-        for (const { optionText, verdict } of dispositionVerdicts) nextDisposition[optionText] = verdict.verdict;
-        setRisk({ [texts.combined]: riskVerdict.verdict });
-        setAuthorityReadiness({ [texts.combined]: readinessVerdict.verdict });
-        setDisposition(nextDisposition);
-        setModelUnavailable(false);
-      } catch {
-        if (cancelled) return;
-        setRisk({});
-        setAuthorityReadiness({});
-        setDisposition({});
-        setModelUnavailable(true);
-      }
+      const verdicts = await ipc()?.judgment?.judgeOneDecision?.({
+        question: confirmation.question, header: confirmation.header, options: confirmation.options,
+      }).catch(() => null) ?? null;
+      if (!cancelled) setJudged({ key, verdicts });
     })();
     return () => {
       cancelled = true;
     };
-    // Re-warm whenever the decision text changes.
+    // Re-judge whenever the decision text changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  // A verdict counts only for the text it was made for.
+  const current = judged?.key === key ? judged : null;
+  const verdicts = current?.verdicts ?? null;
   return {
     readers: {
-      risk: (combined) => risk[combined] ?? null,
-      disposition: (optionText) => disposition[optionText] ?? null,
-      authorityReadiness: (combined) => authorityReadiness[combined] ?? null,
+      risk: (combined) => combined === texts.combined ? verdicts?.risk ?? null : null,
+      disposition: (optionText) => verdicts?.dispositions[texts.options.indexOf(optionText)] ?? null,
+      authorityReadiness: (combined) => combined === texts.combined ? verdicts?.authorityReadiness ?? null : null,
     },
-    modelUnavailable,
+    modelUnavailable: current !== null && verdicts === null,
   };
 }

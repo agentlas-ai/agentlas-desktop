@@ -6775,7 +6775,8 @@ export class InvocationService {
               const notBeforeMs = turnPrediction?.act.kind === "continue" ? turnPrediction.act.notBeforeMs : null;
               transitionLongRun({ runId: current.id, to: "waiting_tool", actorKind: "host", reason: GOAL_CONTINUATION_HOST_WAKE });
               this.scheduleGoalContinuation(current.goalId, record, GOAL_CONTINUATION_HOST_WAKE,
-                notBeforeMs !== null ? { requestedNotBefore: new Date(notBeforeMs).toISOString() } : {});
+                notBeforeMs !== null ? { requestedNotBefore: new Date(notBeforeMs).toISOString() }
+                  : { progressed: turnPrediction?.prediction.decision === "run" && turnPrediction.prediction.streak === 0 });
             } else {
               completionClaim = { claimed: true, goalId: turnGoalId,
                 evidence: "Goal turn ended without a completion claim: verify the durable terminal result against all criteria." };
@@ -7531,7 +7532,7 @@ export class InvocationService {
 
   /** Durable continuation and read-only reconciliation have independent owners. */
   private scheduleGoalContinuation(goalId: string | null | undefined, record: RunRecord, reason: string,
-    options: { requestedNotBefore?: string | null } = {}): void {
+    options: { requestedNotBefore?: string | null; progressed?: boolean } = {}): void {
     const stop = record.controller.signal.reason;
     const ownerStop = record.controller.signal.aborted && stop instanceof Error
       && (stop.message === STOPPED_BY_USER || isOwnerGoalStopCause(stop.message) || Boolean(invocationHostStopCause(stop.message)));
@@ -7589,7 +7590,8 @@ export class InvocationService {
         { sinceCompletedTurn: !nothingStarted && !idleYield && !ownerQuestion });
       const composedNotBefore = composed?.act.kind === "continue" && composed.act.notBeforeMs !== null
         ? new Date(composed.act.notBeforeMs).toISOString() : null;
-      const plan = goalTurnFollowUpPlan({ repeats, requestedNotBefore: options.requestedNotBefore ?? composedNotBefore });
+      const plan = goalTurnFollowUpPlan({ repeats, requestedNotBefore: options.requestedNotBefore ?? composedNotBefore,
+        progressed: options.progressed === true && !idleYield && !nothingStarted });
       // The same move already failed for one machine cause (wake-arbiter.ts, the product rule): the follow-up shows the time
       // the sweep will really start it and carries that cause, instead of a 30 s step the arbiter would only defer again.
       const sameCause = sameCauseWakeHold(run.id, record.chatId);

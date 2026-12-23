@@ -1344,6 +1344,13 @@ export function initStore(options: StoreInitOptions = {}): void {
     }
   }
 
+  // The stale-run check below asks "which runs are still marked running" at every start and every scheduler minute. Without an index
+  // it read the whole table with its checkpoints (9,822 rows, 137 MB: 0.35 s cold) to find none. Only running rows are
+  // in this one; SQLite uses it only for the literal status below, so keep that literal in the statement.
+  if (tableExists(_db, "automation_runs")) {
+    _db.exec("CREATE INDEX IF NOT EXISTS idx_automation_runs_running ON automation_runs(automation_id) WHERE status = 'running'");
+  }
+
   if (options.deferPostContinuityRepairs) {
     _postContinuityRepairsDeferred = true;
   } else {

@@ -80,10 +80,13 @@ export interface OneDecisionViewV1 {
 
 const RISK_ORDER: Record<OneDecisionRiskLevel, number> = { R0: 0, R1: 1, R2: 2, R3: 3, R4: 4 };
 
-/** Judgment-cache kinds shared by the async electron warm pass and synchronous peeks. */
-export const ONE_DECISION_RISK_JUDGMENT_KIND = "one-decision-risk";
-export const ONE_DECISION_DISPOSITION_JUDGMENT_KIND = "one-decision-disposition";
-export const ONE_DECISION_AUTHORITY_READINESS_JUDGMENT_KIND = "one-decision-authority-readiness";
+/** Everything the connected model decides about one card, answered in one call (electron/one/judged-decision.ts). */
+export interface OneDecisionVerdicts {
+  risk: OneDecisionRiskLevel;
+  authorityReadiness: OneDecisionAuthorityReadiness;
+  /** One per option, in the card's order. */
+  dispositions: OneDecisionOptionDisposition[];
+}
 
 /**
  * Synchronous readers of already-judged verdicts. Electron passes peeks into the

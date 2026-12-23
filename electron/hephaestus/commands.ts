@@ -5,7 +5,10 @@
 // 데스크탑 런타임 + 빌더 에이전트 프롬프트로 별도 구동한다 — builder.ts 참조).
 import { runHephaestus, type HephaestusResult, type HephaestusRunOptions } from "./engine";
 import { currentUiLocale } from "../ui-locale";
+import { hephaestusRootDetail, readHephaestusVersion } from "./root";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 
 export type UploadVisibility = "private-link" | "marketplace";
 
@@ -62,10 +65,33 @@ function validateCoreStormbreakerHarness(value: unknown): CoreStormbreakerHarnes
   return harness as unknown as CoreStormbreakerHarness;
 }
 
+/*
+ * The contract is a constant of the installed engine, yet every Goal turn started Python (0.67 s) to read it. It is read
+ * again when the engine that answers, its version or either of the two files the text is made from changes. Only a
+ * validated answer is kept, and an engine whose files cannot be seen is always asked.
+ */
+let keptHarness: { engine: string; harness: CoreStormbreakerHarness } | null = null;
+
+function harnessEngine(): string | null {
+  try {
+    const detail = hephaestusRootDetail();
+    if (!detail) return null;
+    const files = ["networking/stormbreaker_harness.py", "prompt_order.py"].map((name) => {
+      const stat = fs.statSync(path.join(detail.root, "agentlas_cloud", name));
+      return [stat.ino, stat.size, stat.mtimeMs];
+    });
+    return JSON.stringify([fs.realpathSync.native(detail.root), readHephaestusVersion(detail.root), files]);
+  } catch {
+    return null;
+  }
+}
+
 /** Load the one canonical Goal + UltraCode prompt from the installed Agentlas Core. */
 export async function stormbreakerHarness(
   opts: HephaestusRunOptions = {},
 ): Promise<CoreStormbreakerHarness> {
+  const engine = harnessEngine();
+  if (engine && keptHarness?.engine === engine) return { ...keptHarness.harness };
   const result = await runHephaestus("agentlas_cloud", ["stormbreaker", "harness"], {
     timeoutMs: 30_000,
     ...opts,
@@ -75,7 +101,10 @@ export async function stormbreakerHarness(
       result.error || result.stderr.trim() || "Installed Agentlas Core Stormbreaker harness is unavailable.",
     );
   }
-  return validateCoreStormbreakerHarness(result.json);
+  const harness = validateCoreStormbreakerHarness(result.json);
+  // An engine that was replaced while it answered is not remembered under either name.
+  if (engine && harnessEngine() === engine) keptHarness = { engine, harness };
+  return { ...harness };
 }
 
 /** 엔진 argparse 가 '-' 로 시작하는 위치 인자를 플래그로 오해석하는 것을 막는다(인자 인젝션 방어).

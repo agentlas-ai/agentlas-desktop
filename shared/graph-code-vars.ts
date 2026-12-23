@@ -40,3 +40,20 @@ export function codeReferencedVars(code: string | null | undefined): string[] {
   for (const m of text.matchAll(/vars\s*\.\s*([A-Za-z_$][\w$]*)/g)) add(m[1]);
   return out;
 }
+
+/**
+ * The names a step says it takes in (`consumes`). One name is stored as text, several as a list; both are read here and nowhere else.
+ * Reading a list as text looked for one value called "a,b", found none, and an AI step that joins two results was sent neither of them.
+ */
+export function declaredInputNames(config: Record<string, unknown> | null | undefined): string[] {
+  const names = [config?.consumes].flat().flatMap((value) => (typeof value === "string" ? value.split(",") : [])).map((name) => name.trim());
+  return [...new Set(names.filter(Boolean))];
+}
+
+/** The name a step's result is stored under. Reshaping a value writes `to`, or `produces`, or puts the result back where it came from. */
+export function producedName(node: { type: string; config?: Record<string, unknown> | null }): string | null {
+  const names = node.type === "transform" ? [node.config?.to, node.config?.produces, node.config?.from] : [node.config?.produces];
+  // The first one that is written counts, as the runner reads it.
+  const name = names.find((value): value is string => typeof value === "string");
+  return name?.trim() ? name : null;
+}

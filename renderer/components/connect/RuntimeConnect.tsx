@@ -113,19 +113,22 @@ export function connectCopy(ko: boolean) {
 export type ConnectCopy = ReturnType<typeof connectCopy>;
 
 /** 살아 있는 확인 결과 — 앱 시작 캐시를 먼저 읽고, 칩마다 다시 물을 수 있다. */
+/** The last answers of this window. A screen opened again starts from them and asks again behind them: a signed-in AI must not read "not confirmed" while the question is still out. */
+let lastProbes: Partial<Record<ConnectableRuntime, RuntimeAuthProbe>> = {};
+
 export function useRuntimeAuth(force = false) {
-  const [probes, setProbes] = useState<Partial<Record<ConnectableRuntime, RuntimeAuthProbe>>>({});
-  const [loaded, setLoaded] = useState(false);
+  const [probes, setProbes] = useState<Partial<Record<ConnectableRuntime, RuntimeAuthProbe>>>(() => lastProbes);
+  const [loaded, setLoaded] = useState(() => Object.keys(lastProbes).length > 0);
   const refresh = useCallback(async (kind?: ConnectableRuntime, again = true) => {
     const api = ipc();
     if (!api?.runtime.probeAuth) { setLoaded(true); return; }
     if (kind) {
       const one = await api.runtime.probeAuth(kind, again).catch(() => null);
-      if (one) setProbes((prev) => ({ ...prev, [kind]: one }));
+      if (one) { lastProbes = { ...lastProbes, [kind]: one }; setProbes((prev) => ({ ...prev, [kind]: one })); }
       return;
     }
     const all = await api.runtime.probeAuth(null, again).catch(() => null);
-    if (all) setProbes(Object.fromEntries(all.map((p) => [p.kind, p])));
+    if (all) { lastProbes = Object.fromEntries(all.map((p) => [p.kind, p])); setProbes(lastProbes); }
     setLoaded(true);
   }, []);
   useEffect(() => { void refresh(undefined, force); }, [refresh, force]);

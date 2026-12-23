@@ -59,7 +59,8 @@ export function projectThreadRuns(
       const interruptionCause = oneRunInterruptionCause(entry.receipt, ledger);
       return {
         runId: entry.receipt.runId,
-        answerMessageIds: [...new Set(ledger.filter(event => event.runId === entry.receipt.runId && (!event.chatId || event.chatId === entry.receipt.chatId) && !event.agentId && event.kind === "mcp_final")
+        // A teammate's final names its node. `event.agentId` is the agent the row is accounted to, and the main answer has one too.
+        answerMessageIds: [...new Set(ledger.filter(event => event.runId === entry.receipt.runId && (!event.chatId || event.chatId === entry.receipt.chatId) && !event.payload.agentNodeId && event.kind === "mcp_final")
           .map(event => event.payload.durableMessageId).filter((id): id is string => typeof id === "string" && Boolean(id.trim())))],
         startedAt: entry.receipt.startedAt,
         ...(entry.receipt.finishedAt ? { finishedAt: entry.receipt.finishedAt } : {}),

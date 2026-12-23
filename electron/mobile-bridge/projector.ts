@@ -181,6 +181,16 @@ import {
 } from "./sanitize";
 import { chatFileSourceText, cutChatFileText, rewriteChatFilePaths } from "./chat-file-links";
 import { agentDisplayName } from "../../shared/agent-display-name";
+import { phoneSignInOffered } from "../runtime/phone-sign-in";
+import { MOBILE_HELD_MESSAGES_CAPABILITY, MOBILE_QUEUED_MESSAGES_CAPABILITY } from "../../shared/mobile-queued-messages";
+import { MOBILE_PROJECT_EDIT_CAPABILITY } from "../../shared/mobile-project-edit";
+import { MOBILE_AUTOMATION_DESCRIBE_CAPABILITY } from "../../shared/mobile-automation-describe";
+import { MOBILE_AUTOMATION_EDIT_CAPABILITY } from "../../shared/mobile-automation-edit";
+import { MOBILE_TURN_FILES_CAPABILITY } from "../../shared/mobile-turn-files";
+import { MOBILE_TEAM_TARGETS_CAPABILITY } from "../../shared/mobile-team-targets";
+import { MOBILE_COMPOSER_MENTIONS_CAPABILITY } from "../../shared/mobile-composer-mentions";
+import { MOBILE_ALWAYS_APPROVAL_CAPABILITY } from "../../shared/mobile-always-approval";
+import { isChatAlwaysApproved, listAlwaysApprovedChatIds } from "../store/capability-grants";
 import { agentFace, agentFaceSeedName } from "../../shared/agent-face";
 import { faceField, nameEnField, projectAgentFaces, projectAgentNamePairs, type NamePair } from "./agent-faces";
 
@@ -540,6 +550,15 @@ function hostDto(options: MobileBridgeProjectionOptions): MobileBridgeHostDto {
       "chats",
       "chat-stream",
       "steering",
+      MOBILE_QUEUED_MESSAGES_CAPABILITY,
+      MOBILE_HELD_MESSAGES_CAPABILITY,
+      MOBILE_ALWAYS_APPROVAL_CAPABILITY,
+      MOBILE_COMPOSER_MENTIONS_CAPABILITY,
+      MOBILE_TEAM_TARGETS_CAPABILITY,
+      MOBILE_TURN_FILES_CAPABILITY,
+      MOBILE_AUTOMATION_EDIT_CAPABILITY,
+      MOBILE_AUTOMATION_DESCRIBE_CAPABILITY,
+      MOBILE_PROJECT_EDIT_CAPABILITY,
       "composer-modes",
       "attachments",
       // media-carousel unlimited chunked attachments + file previews, phone files for remote Builds, Build mode.
@@ -965,6 +984,7 @@ export function projectMobileBridgeChat(
   chat: Chat,
   active = false,
   activeRuntimeSelection: RuntimeSelection | null = null,
+  alwaysApproved = isChatAlwaysApproved(chat.id),
 ): MobileBridgeChatDto {
   let task: CanonicalTask | null = null;
   try {
@@ -1008,6 +1028,7 @@ export function projectMobileBridgeChat(
     updatedAt: oneDispatchRoomUpdatedAt(chat.id, chat.updatedAt),
     continuousMode: chat.continuousMode,
     swarmMode: chat.swarmMode,
+    ...(alwaysApproved ? { alwaysApproved: true as const } : {}),
     runtimeSelection: chat.runtimeSelection
       ? projectMobileBridgeRuntimeSelection(chat.runtimeSelection)
       : null,
@@ -1034,8 +1055,9 @@ function chatsDto(
   activeChatIds: ReadonlySet<string>,
   selections?: Readonly<Record<string, RuntimeSelection | null>>,
 ): MobileBridgeChatDto[] {
+  const alwaysApproved = new Set(listAlwaysApprovedChatIds());
   return mobileBridgeChatWindow().map((chat) =>
-    projectMobileBridgeChat(chat, activeChatIds.has(chat.id), selections?.[chat.id] ?? null),
+    projectMobileBridgeChat(chat, activeChatIds.has(chat.id), selections?.[chat.id] ?? null, alwaysApproved.has(chat.id)),
   );
 }
 
@@ -1941,6 +1963,17 @@ function scheduleCronExpression(automation: Automation): string | null {
   return describeCronExpression(bare, "en") ? bare : null;
 }
 
+/** An automation's phone row said only the id of who does it, and the phone had nothing else to show in the place of the name. */
+function automationTargetName(automation: Automation): { targetName?: string; targetNameEn?: string } {
+  let pair: NamePair | null | undefined;
+  if (automation.targetType === "hub") pair = { name: automation.targetId, nameEn: automation.targetId };
+  else if (automation.targetType === "agent") pair = projectAgentNamePairs([automation.targetId]).get(automation.targetId);
+  else try { const firm = getFirm(automation.targetId); pair = firm && { name: firm.name, nameEn: firm.nameEn?.trim() || firm.name }; } catch { pair = null; }
+  if (!pair?.name) return {};
+  const targetName = displayText(pair.name, 512), { nameEn } = nameEnField(targetName, displayText(pair.nameEn, 512));
+  return { targetName, ...(nameEn ? { targetNameEn: nameEn } : {}) };
+}
+
 export function projectMobileBridgeAutomation(
   automation: Automation,
 ): MobileBridgeAutomationDto {
@@ -1969,6 +2002,7 @@ export function projectMobileBridgeAutomation(
       : {}),
     targetType: automation.targetType,
     targetId: automation.targetId,
+    ...automationTargetName(automation),
     enabled: automation.enabled,
     createdBy: automation.createdBy,
     createdAt: automation.createdAt,
@@ -2114,7 +2148,7 @@ export function projectMobileBridgeRuntimes(
       : {}),
     // The sign-in mark of the owner's own detect (detect.ts): a runtime that cannot run until the owner signs in again. A fact, no
     // message and no time (nothing the phone has to show beyond "needs sign-in").
-    ...(runtime.signInRequired ? { signInRequired: true } : {}),
+    ...(runtime.signInRequired ? { signInRequired: true, ...(phoneSignInOffered(runtime.kind) ? { signInFromPhone: true } : {}) } : {}),
     ...runtimeDefaultModelFields(runtime),
     model: runtime.model ?? null,
     effort: runtime.effort ?? null,

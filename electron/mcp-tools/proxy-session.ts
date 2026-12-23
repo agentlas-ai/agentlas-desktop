@@ -120,6 +120,23 @@ const REUSE_SAFE_CLIENT_METHODS = new Set([
   "tools/list", "tools/call", "resources/list", "resources/templates/list", "resources/read",
   "prompts/list", "prompts/get", "completion/complete",
 ]);
+/**
+ * MCP 2026-07-28 ("modern") has no initialize: the client asks `server/discover`, and every request carries the protocol
+ * envelope in `_meta`. Two places of this relay must know it. (1) A subscription is named by the id of the client's own
+ * `subscriptions/listen` request, and this relay gives upstream another id, so the name is put back on the way down:
+ * without it Claude Code never recognised the acknowledgement and held the whole turn for its 27 s limit (every one of 14
+ * starts with the Filesystem server; 0.3 s with the name put back). (2) A tool call is admitted without an
+ * initialize, and the relay's own tools/list carries the same envelope.
+ */
+const MODERN_META = "io.modelcontextprotocol/";
+const SUBSCRIPTION_ID = `${MODERN_META}subscriptionId`;
+/** The protocol envelope of a modern client request, or null for a request of the initialize era. */
+function modernEnvelope(frame: Frame): Frame | null {
+  const meta = frame.params?._meta;
+  if (!meta || typeof meta !== "object" || typeof meta[`${MODERN_META}protocolVersion`] !== "string") return null;
+  return Object.fromEntries(["protocolVersion", "clientInfo", "clientCapabilities"].map((key) => MODERN_META + key)
+    .filter((key) => meta[key] !== undefined).map((key) => [key, meta[key]]));
+}
 const idleOwners = new Set<Registration>();
 /** The failed call waits at most this long for the fallback ladder's synchronous rungs. */
 const BROWSER_LADDER_WAIT_MS = 55_000;
@@ -575,6 +592,8 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
   // freshly spawned upstream so the server sees exactly what a new one would.
   let adopted: UpstreamInit | null = null, upstreamInit: UpstreamInit | null = null, reusable = true;
   let swallowInitialized = false, swapping: Promise<void> | null = null;
+  /** The client's protocol envelope while it speaks the modern protocol on this wire (see MODERN_META). */
+  let envelope: Frame | null = null;
   setMaxListeners(0, lifetime.signal); // A lifetime can own any number of concurrent RPC waiters.
   const hostPrefix = `host:${randomUUID()}:`; let hostSequence = 0;
   const native = new Map<string, { id: string | number; method: string; controller?: AbortController; detach?: () => void; sent: boolean; effect?: ReturnType<typeof beginMainMcpEffect>; initParamsKey?: string | null;
@@ -601,7 +620,8 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
     if (closed) return; closed = true; clearInterval(revalidate);
     const invalidScope = cause instanceof PreparedMcpScopeChangedError || cause instanceof McpProxyCwdChangedError;
     if (invalidScope) revokeMcpProxyLaunch(handle);
-    const reason = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : initialized ? "wire_closed" : "closed_before_initialize";
+    const greeted = initialized || envelope !== null; // a modern client never sends an initialize
+    const reason = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : greeted ? "wire_closed" : "closed_before_initialize";
     // An initialized wire that the client ended cleanly is the normal end of an MCP client
     // (a runtime exiting, or agy restarting its MCP clients each step). main.log 2026-09-20..27:
     // 3,210 of 3,370 closes were exactly this, 91% during antigravity runs, up to 424/hour —
@@ -615,7 +635,7 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
       void import("../browser/fallback-ladder-runtime").then(({ noteBrowserBridgeWire }) =>
         noteBrowserBridgeWire("dropped", { chatId: gate.chatId ?? null, handle, inflight: cutBrowserCalls })).catch(() => undefined);
     }
-    if (initialized && reason === "wire_ended") console.debug(line);
+    if (greeted && reason === "wire_ended") console.debug(line);
     else {
       console.warn(line);
       // The service's console is discarded; this line is what an operator can read (see proxy-event-log.ts).
@@ -826,7 +846,7 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
   async function schema(tool: string, signal: AbortSignal): Promise<string> {
     if (!inventoryCache || Date.now() - inventoryCache.at > INVENTORY_TTL_MS) {
       const inventory = await listCompleteToolInventory({ listTools: async (params?: { cursor?: string }) => {
-        const page = await query("tools/list", params ?? {}, signal);
+        const page = await query("tools/list", { ...params, ...(envelope ? { _meta: envelope } : {}) }, signal);
         if (page.error || !page.result || !Array.isArray(page.result.tools)) throw new Error("mcp_proxy_inventory_invalid");
         return page.result;
       } } as Parameters<typeof listCompleteToolInventory>[0], signal);
@@ -848,7 +868,7 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
   async function toolCall(wireId: string, frame: Frame, signal: AbortSignal): Promise<void> {
     try {
       const tool = frame.params?.name, args = frame.params?.arguments ?? {};
-      if (!initialized || typeof tool !== "string" || !tool || !args || typeof args !== "object" || Array.isArray(args)) throw new Error("mcp_proxy_call_invalid");
+      if ((!initialized && !modernEnvelope(frame)) || typeof tool !== "string" || !tool || !args || typeof args !== "object" || Array.isArray(args)) throw new Error("mcp_proxy_call_invalid");
       if(gate.historyRuntimeFence){assertHistoryRuntimeFence(gate.historyRuntimeFence);gate.historyRuntimeFence.assertTool(historyToolInput(frame));}
       if (gate.toolSurface && !gate.toolSurfaceDeferred && !gate.toolSurface.includes(tool)) { deny(wireId, "tool_surface_denied"); return; }
       if (!graphAllows(gate, tool)) { deny(wireId, "plan_denied"); return; }
@@ -942,6 +962,8 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
     if (!frame || typeof frame !== "object" || Array.isArray(frame) || frame.jsonrpc !== "2.0") throw new Error("mcp_proxy_frame_invalid");
     // (read before the parked-upstream branch below: a wire that adopts a parked upstream answers its initialize there)
     if (frame.method === "initialize" && frame.params?.clientInfo?.name === "agentlas-desktop") appOwnWire = true;
+    // A server that refused the modern probe is greeted with initialize next: from then on the wire is an initialize one.
+    if (frame.method === "initialize") envelope = null; else if (frame.id !== undefined) envelope = modernEnvelope(frame) ?? envelope;
     if (adopted) {
       const parked = adopted; adopted = null;
       if (frame.method === "initialize" && (typeof frame.id === "string" || typeof frame.id === "number")
@@ -1002,6 +1024,11 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
     if (appOwnWire && gate.toolSurfaceDeferred) return frame;
     return { ...frame, result: { ...frame.result, tools: frame.result.tools.filter((tool: { name?: unknown }) => typeof tool?.name === "string" && surface.includes(tool.name)) } };
   }
+  /** A subscription's name as the client knows it: the id of its own listen request, not the one this relay sent upstream. */
+  function clientSubscription(frame: Frame, part: "params" | "result"): Frame {
+    const meta = frame[part]?._meta, original = typeof meta?.[SUBSCRIPTION_ID] === "string" ? native.get(meta[SUBSCRIPTION_ID]) : undefined;
+    return original ? { ...frame, [part]: { ...frame[part], _meta: { ...meta, [SUBSCRIPTION_ID]: original.id } } } : frame;
+  }
   function attachUpstream(upstream: Transport): void {
     upstream.onclose = () => { if (transport === upstream) close("upstream_transport_closed", "upstream"); };
     upstream.onerror = (error) => { if (transport === upstream) close(error instanceof Error ? `upstream_transport_error:${error.message}` : "upstream_transport_error", "upstream"); };
@@ -1022,7 +1049,7 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
           if (id) down({ ...frame, params: { ...frame.params, requestId: id } });
         } else {
           if (frame.method === "notifications/tools/list_changed") inventoryCache = null;
-          down(frame);
+          down(clientSubscription(frame, "params"));
         }
         return;
       }
@@ -1044,7 +1071,7 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
         if (upstreamInit || !pending.initParamsKey) reusable = false;
         else upstreamInit = { paramsKey: pending.initParamsKey, result: frame.result };
       }
-      finish(String(frame.id), pending.method === "tools/list" ? surfaceToolList(frame) : frame);
+      finish(String(frame.id), pending.method === "tools/list" ? surfaceToolList(frame) : clientSubscription(frame, "result"));
     };
   }
   async function spawnUpstream(): Promise<void> {

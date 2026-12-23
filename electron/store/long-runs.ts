@@ -1,3 +1,4 @@
+import { GOAL_CONTINUATION_HOST_WAKE } from "./goal-continuation-rows";
 import { managedOneConfigured } from "../managed-one/auth";
 import { normalizeLongRunUsage, readLongRunCostAccounting, type LongRunUsageInput, type LongRunCostAccounting } from "../long-run/budget";
 import { decodeRuntimeEvidence, runtimeEvidencePhase, type RuntimeCorrelation, type RuntimeEvidencePhase } from "../../shared/runtime-evidence";
@@ -782,11 +783,15 @@ export function consecutiveGoalTurnFollowUps(runId: string, reason: string, owne
   return row.n;
 }
 
+/** The step after a turn that moved the plan: long enough for a message the owner just sent to go first, no more. */
+export const GOAL_PROGRESS_FOLLOW_UP_MS = 5_000;
+
 /** When the next follow-up of a Goal turn may start: 30 s doubling per consecutive repeat (6 h cap), never before
  * the time the turn itself asked for (24 h cap). */
-export function goalTurnFollowUpPlan(input: { repeats: number; requestedNotBefore?: string | null; now?: number }): { nextAt: string; requestedBy: "model" | "host" } {
+export function goalTurnFollowUpPlan(input: { repeats: number; requestedNotBefore?: string | null; now?: number; progressed?: boolean }): { nextAt: string; requestedBy: "model" | "host" } {
   const now = input.now ?? Date.now();
-  const backoff = Math.min(6 * 60 * 60_000, 30_000 * 2 ** Math.min(Math.max(input.repeats, 0), 12));
+  const backoff = input.progressed && input.repeats <= 0 ? GOAL_PROGRESS_FOLLOW_UP_MS
+    : Math.min(6 * 60 * 60_000, 30_000 * 2 ** Math.min(Math.max(input.repeats, 0), 12));
   const requested = input.requestedNotBefore ? Date.parse(input.requestedNotBefore) : Number.NaN;
   const asked = Number.isFinite(requested) ? Math.min(requested - now, 24 * 60 * 60_000) : 0;
   return { nextAt: new Date(now + Math.max(backoff, asked)).toISOString(), requestedBy: asked > backoff ? "model" : "host" };
@@ -1027,6 +1032,8 @@ const BLOCKED_GOAL_PROVIDER_STOP_REASONS = ["goal_pass_usage_limited", "goal_pas
  * cap after a single restart (measured 2026-10-03: retryIndex 70 on a 37-cycle Goal, 751 on a spinning one).
  * Carried copies of an existing retry never count either — they re-write the same schedule; so does a retry pulled forward because
  * a relay waits for the Goal's next turn (invocation/parked-relay-delivery.ts): it moves the same retry earlier, it is no failure.
+ * Nor does the follow-up of a turn that ended well with work left (GOAL_CONTINUATION_HOST_WAKE): counted, it made the app closing during
+ * the next turn read as a second failure, and the Goal waited 10 minutes after a restart instead of 30 seconds.
  * The owner's authority being (re)established also starts a fresh count: an adopted grant (run.goal_revision_bound) or
  * a status change the owner made (Resume/Start). Retries before it stood on a host cause that is now gone; counting them
  * put the Yotube Goal's next retry 5 h 20 min out right after 1.3.64 resumed it (2026-10-17: six goal_owner_grant_unrecorded
@@ -1040,7 +1047,7 @@ export function nextBlockedGoalRetrySlot(runId: string, now = Date.now(),
     .get(runId) as { seq: number };
   const prior = getDb().prepare(`SELECT COUNT(*) AS n FROM long_run_events WHERE run_id = ? AND kind = ? AND seq > ? AND occurred_at > ?
     AND json_extract(payload_json, '$.action') = 'retry_scheduled'
-    AND COALESCE(json_extract(payload_json, '$.detail'), '') NOT IN ('host_pause_carried_retry', 'parked_relay_pull_forward', 'runtime_signal_pull_forward')`)
+    AND COALESCE(json_extract(payload_json, '$.detail'), '') NOT IN ('host_pause_carried_retry', 'parked_relay_pull_forward', 'runtime_signal_pull_forward', '${GOAL_CONTINUATION_HOST_WAKE}')`)
     .get(runId, BLOCKED_GOAL_SWEEP_EVENT_KIND, success.seq, since) as { n: number };
   const retryIndex = prior.n;
   const providerStop = retryIndex > 0 && getDb().prepare(`SELECT 1 FROM long_run_events WHERE run_id = ? AND kind = ? AND seq > ? AND occurred_at > ?

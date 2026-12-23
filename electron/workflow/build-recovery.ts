@@ -42,7 +42,7 @@ import type { BrowserSiteRow } from "../store/browser-vault";
 import { getAuthSession } from "../auth";
 import { checkComputerUsePermissions } from "../mac-permissions";
 import { currentUiLocale } from "../ui-locale";
-import { codeReferencedVars } from "../../shared/graph-code-vars";
+import { codeReferencedVars, declaredInputNames } from "../../shared/graph-code-vars";
 import { runtimeSelectionForGraphNode } from "../../shared/graph-runtime-selection";
 import { graphDeclaredToolModes } from "../../shared/automation-tool-policy";
 import { nodeDeclaresOutwardEffect } from "../../shared/graph-node-protocol";
@@ -311,9 +311,8 @@ export function blockedStepFactsFrom(input: {
 }): BlockedStepFacts {
   const node = (input.graph?.nodes ?? []).find((n) => n.id === input.nodeId) ?? null;
   const code = str(node?.config, "code");
-  const consumes = str(node?.config, "consumes");
   const wanted = new Set<string>(codeReferencedVars(code));
-  if (consumes) wanted.add(consumes);
+  for (const name of declaredInputNames(node?.config)) wanted.add(name);
   for (const m of code.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) wanted.add(m[1]);
   return {
     nodeId: input.nodeId,

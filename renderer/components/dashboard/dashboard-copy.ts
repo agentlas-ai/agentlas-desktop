@@ -61,6 +61,8 @@ export const COPY = {
   // A subscription CLI that is not on this computer: the word the first-run chips and Settings use ("Not installed"), so one fact has one name on every screen.
   notInstalled: ["Not installed", "설치 안 됨"],
   statusUnknown: ["Sign-in not confirmed", "로그인 미확인"],
+  // Before the first answer: not a problem and nothing to press.
+  statusChecking: ["Checking…", "확인 중…"],
   // The runtime answered but refused this account (HTTP-style 401/403): it is installed and the account is the problem - never "connected".
   accessRefused: ["Account not authorized", "계정 사용 권한 없음"],
   accessRefusedTip: ["This AI answered that your account may not use it. Check the subscription, then check again.", "이 AI가 이 계정은 쓸 수 없다고 답했어요. 구독을 확인한 뒤 다시 확인해 주세요."],

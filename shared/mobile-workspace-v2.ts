@@ -25,6 +25,25 @@ export const MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS = [
   // XS-1: a conversation that belongs to no project, and the personal agent's character.
   "chat.start", "profile.character",
 ] as const;
+/**
+ * The morning brief (electron/mobile-bridge/workspace-morning.ts): one read (the brief as of now, with its setting) and one command (turn the daily push on or off,
+ * and its time). They are lists of their own because the two above are twinned word for word by the Rust wire table, which refuses a name it does not hold:
+ * a frame that names one of these is parsed by this file only (rust-service.ts parseRequestFrame).
+ */
+export const MOBILE_WORKSPACE_V2_MORNING_READ = "morning" as const;
+export const MOBILE_WORKSPACE_V2_MORNING_COMMAND = "morning.set" as const;
+export const MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS: readonly string[] = [...MOBILE_WORKSPACE_V2_READ_OPERATIONS, MOBILE_WORKSPACE_V2_MORNING_READ];
+export const MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS: readonly string[] = [...MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_MORNING_COMMAND];
+/** True for a decoded request frame the Rust wire table does not know (see above). */
+export function isMobileWorkspaceMorningFrame(decoded: unknown): boolean {
+  const frame = decoded as { method?: unknown; params?: { operation?: unknown } | null } | null;
+  if (!frame || typeof frame !== "object" || (frame.method !== "workspace2.read" && frame.method !== "workspace2.command")) return false;
+  const operation = frame.params && typeof frame.params === "object" ? frame.params.operation : undefined;
+  return operation === MOBILE_WORKSPACE_V2_MORNING_READ || operation === MOBILE_WORKSPACE_V2_MORNING_COMMAND;
+}
+/** A push whose tap opens the morning brief: destination `automation` (every relay and phone knows it) with this fixed id, which no automation has (theirs are uuids). */
+export const WORKSPACE_MORNING_ENTITY_ID = "workspace-morning";
+export const WORKSPACE_MORNING_TIME_RE = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 /** Bounds the Desktop enforces on every answer. A phone never needs more than one page at a time. */
 export const MOBILE_WORKSPACE_V2_LIMITS = {
@@ -126,7 +145,11 @@ export function validateMobileWorkspaceV2Args(operation: string, rawArgs: unknow
     case "chatMembers":
       return first(keys("chatId"), id(args, "chatId"));
     case "chat.start":
+    case "morning":
       return keys();
+    case "morning.set":
+      return first(keys("enabled", "time"), typeof args.enabled === "boolean" ? null : "enabled must be true or false",
+        typeof args.time === "string" && WORKSPACE_MORNING_TIME_RE.test(args.time) ? null : "time must be HH:MM");
     case "profile.character":
       return first(keys("expectedVersion", "characterId"),
         Number.isInteger(args.expectedVersion) && Number(args.expectedVersion) >= 1 && Number(args.expectedVersion) <= Number.MAX_SAFE_INTEGER ? null : "expectedVersion must be the profile version the phone read",
@@ -192,4 +215,36 @@ export interface MobileWorkspaceV2Tree {
   noProject: MobileWorkspaceV2Group;
   /** The Desktop's tree has a row limit: true when older conversations are not counted. */
   truncated: boolean;
+}
+
+/** Why a line is in the brief. The phone words it. */
+export type WorkspaceMorningReason = "question" | "approval" | "failed" | "interrupted" | "cancelled" | "automation" | "finished";
+export interface WorkspaceMorningItem {
+  /** The conversation's id, or the automation's when `kind` is `automation`. */
+  id: string;
+  kind: "solo" | "group" | "work" | "automation";
+  title: string;
+  projectName: string | null;
+  reason: WorkspaceMorningReason;
+  at: string;
+  /** The first words of the last answer, redacted; "" when there are none. */
+  summary: string;
+}
+/** One page: what finished, what stopped, what waits for the owner, and the up to three to start with (`first`: ids of items below, in order). */
+export interface WorkspaceMorning {
+  schemaVersion: typeof MOBILE_WORKSPACE_V2_SCHEMA;
+  ok: true;
+  hostId: string;
+  enabled: boolean;
+  time: string;
+  /** Finished work counts from here (the previous brief, at most three days back). */
+  since: string;
+  madeAt: string;
+  /** When today's was sent; null when it was not (yet). */
+  sentAt: string | null;
+  counts: { waiting: number; stopped: number; finished: number; running: number };
+  first: string[];
+  waiting: WorkspaceMorningItem[];
+  stopped: WorkspaceMorningItem[];
+  finished: WorkspaceMorningItem[];
 }

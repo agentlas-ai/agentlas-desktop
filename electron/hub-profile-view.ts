@@ -32,6 +32,8 @@ async function primeEmbedSession(locale: "ko" | "en"): Promise<void> {
   const tasks: Array<Promise<unknown>> = [
     // 웹은 이 쿠키로 표시 언어를 정한다(p/[slug]/page.tsx의 agentlas.locale).
     store.cookies.set({ url: origin, name: "agentlas.locale", value: locale, sameSite: "lax" }),
+    // The web keeps a stored language only when a person picked it; without this mark it falls back to the browser's language.
+    store.cookies.set({ url: origin, name: "agentlas.locale.by", value: "user", sameSite: "lax" }),
   ];
   if (value) {
     tasks.push(store.cookies.set({
@@ -64,6 +66,9 @@ const EMBED_CSS = `
   .portal-main-column > .portal-topbar { display: none !important; }
   .portal-shell { padding-left: 0 !important; }
   .portal-main-column { padding: 0 !important; }
+  .console-shell .cs-sidebar,
+  .console-shell .cs-backdrop,
+  .console-shell .cs-topbar { display: none !important; }
 `;
 
 /** 임베드를 허용하는 오리진. 이 밖으로 가려는 이동은 기본 브라우저로 넘긴다. */

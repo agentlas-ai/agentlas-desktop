@@ -1,0 +1,5 @@
+/* `button.entry`: the One shell styles bare buttons with `.root button`, which outranks a single class. */
+button.entry.entry{display:flex;flex-direction:column;align-items:flex-start;gap:3px;width:100%;min-height:60px;padding:13px 16px;border:1px solid var(--paper-edge);border-radius:12px;background:var(--paper);color:var(--ink);text-align:left;cursor:pointer}
+button.entry.entry:hover{background:var(--paper-2)}
+.entry strong{font-size:14px;font-weight:600}
+.entry span{color:var(--muted-deep);font-size:12.5px;line-height:1.5}

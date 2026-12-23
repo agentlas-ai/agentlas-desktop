@@ -32,6 +32,10 @@ const LAUNCHERS = new Set([
 const WRAPPERS = new Set(["sudo", "nohup", "exec", "command", "env", "time", "caffeinate", "setsid", "nice", "ionice", "builtin", "xargs"]);
 const INTERPRETERS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "node", "perl", "ruby", "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe"]);
 const SEGMENT_SPLIT = /\n|;|&&|\|\||\||\$\(|`|\(|\)|\{|\}/;
+/** Words a shell puts in front of a command: `for f in *; do open "$f"; done`, `if ! open x; then …`. */
+const SHELL_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!"]);
+/** Commands that only read or print the quoted text they are given: a word in it is never a command. */
+const TEXT_COMMANDS = new Set(["grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "sed", "jq", "echo", "printf", "tr", "cut"]);
 const LAUNCHER_FILE_RE = /\.(?:command|scpt|applescript|workflow|terminal)(?=$|[\s"'`;&|)])/i;
 
 function baseName(token: string): string {
@@ -40,10 +44,80 @@ function baseName(token: string): string {
   return last.toLowerCase();
 }
 
+/** Where the command itself starts in a segment, past keywords, assignments and wrappers. */
+function commandIndex(tokens: readonly string[]): number {
+  let i = 0;
+  while (i < tokens.length && (SHELL_KEYWORDS.has(tokens[i]!) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]!) || WRAPPERS.has(baseName(tokens[i]!))
+    || /^-/.test(tokens[i]!) && i > 0 && WRAPPERS.has(baseName(tokens[i - 1]!)))) i++;
+  return i;
+}
+
+/** The command words between `open` and its `close` parenthesis (nested ones counted), or null when it does not end. */
+function substitutionEnd(text: string, from: number): number | null {
+  let depth = 1;
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === "(") depth++;
+    else if (text[i] === ")" && --depth === 0) return i;
+  }
+  return null;
+}
+
+/** Text that reaches a shell after all: `echo "…" | sh`, `bash <(printf "…")`. */
+const PIPED_TO_SHELL_RE = /\|\s*(?:(?:sudo|env|xargs|nohup)\s+(?:-\S+\s+)*)*(?:\S*\/)?(?:(?:ba|z|da|k|fi)?sh|pwsh|powershell|cmd)(?:\.exe)?\b|<\(/i;
+
+/**
+ * Quoted text given to a command that only reads or prints it is blanked: `grep -E "stop|start" log` was split at the `|`
+ * inside the quotes and refused as the launcher `start`. What the shell itself runs inside
+ * double quotes (`$(…)`, backticks) stays and is read as before. Everything else keeps the plain split, and so does the whole line
+ * when its quotes do not close or its text is piped into a shell.
+ */
+function maskQuotedText(text: string): string {
+  if (!/["']/.test(text) || PIPED_TO_SHELL_RE.test(text)) return text;
+  let out = "", segment = "";
+  const put = (piece: string): void => { out += piece; segment += piece; };
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]!;
+    if (char === "\\") { put(text.slice(i, i + 2)); i++; continue; }
+    // A comment's apostrophe opens nothing.
+    if (char === "#" && (i === 0 || /[\s;]/.test(text[i - 1]!))) {
+      const end = text.indexOf("\n", i);
+      put(text.slice(i, end < 0 ? text.length : end));
+      i = (end < 0 ? text.length : end) - 1;
+      continue;
+    }
+    if (char !== "'" && char !== '"') {
+      out += char;
+      segment = /[\n;&|(){}`]/.test(char) ? "" : segment + char;
+      continue;
+    }
+    let end = i + 1, runs = "";
+    for (; end < text.length && text[end] !== char; end++) {
+      if (char === "'") continue;
+      if (text[end] === "\\") { end++; continue; }
+      const dollar = text[end] === "$" && text[end + 1] === "(";
+      if (!dollar && text[end] !== "`") continue;
+      const close = dollar ? substitutionEnd(text, end + 2) : text.indexOf("`", end + 1);
+      if (close === null || close < 0) return text;
+      runs += `\n${text.slice(end + (dollar ? 2 : 1), close)}\n`;
+      end = close;
+    }
+    if (end >= text.length) return text;
+    const tokens = segment.trim().split(/\s+/).filter(Boolean);
+    const reads = TEXT_COMMANDS.has(baseName(tokens[commandIndex(tokens)] ?? ""));
+    const quoted = text.slice(i, end + 1);
+    out += reads ? `''${runs}` : quoted;
+    // After a substitution the rest of the line is still this command's arguments; the blank line it left must not make it a new one.
+    if (reads && runs) out += "'' ";
+    segment += "''";
+    i = end;
+  }
+  return out;
+}
+
 function scanSegment(segment: string, depth: number): LaunchEscape | null {
   const tokens = segment.trim().split(/\s+/).filter(Boolean);
-  let i = 0;
-  while (i < tokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i]) || WRAPPERS.has(baseName(tokens[i])) || /^-/.test(tokens[i]) && i > 0 && WRAPPERS.has(baseName(tokens[i - 1])))) i++;
+  const i = commandIndex(tokens);
   // 따옴표로 시작하는 조각은 문자열 인자다(`print('open')` 의 'open') — 명령이 아니다.
   if (!tokens[i] || /^["']/.test(tokens[i])) return null;
   const head = baseName(tokens[i]);
@@ -92,7 +166,7 @@ function maskNonShellHeredocs(text: string): string {
 }
 
 export function classifyLaunchEscape(command: string, depth = 0): LaunchEscape | null {
-  const text = maskNonShellHeredocs(String(command ?? ""));
+  const text = maskQuotedText(maskNonShellHeredocs(String(command ?? "")));
   if (!text.trim()) return null;
   for (const segment of text.split(SEGMENT_SPLIT)) {
     const hit = scanSegment(segment, depth);

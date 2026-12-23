@@ -29,13 +29,14 @@ import { BUILTIN_ONE_AGENT_ID } from "../../shared/builtin-agent-ids";
 import { MOBILE_BUILD_V2_COMMANDS } from "../../shared/mobile-build-v2";
 import { isUserFacingProjectAgent } from "../../shared/project-agent-pool";
 import { sanitizeMobileBridgeText } from "./sanitize";
+import { buildWorkspaceMorning, setWorkspaceMorning } from "./workspace-morning";
 import type { AgentWorkspaceMemoryCandidate, AgentWorkspaceProposal, AgentWorkspaceRevision } from "../../shared/agent-workspace";
 import type { AgentFolderState } from "../../shared/agent-root";
 import { agentDisplayName } from "../../shared/agent-display-name";
 import type { AgentFace } from "../../shared/agent-face";
 import { faceField, projectAgentFaces } from "./agent-faces";
 import {
-  MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_LIMITS as LIMITS, MOBILE_WORKSPACE_V2_READ_OPERATIONS, MOBILE_WORKSPACE_V2_SCHEMA,
+  MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_LIMITS as LIMITS, MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS, MOBILE_WORKSPACE_V2_SCHEMA,
   MOBILE_WORKSPACE_V2_SKILL_BODY_BYTES, MOBILE_WORKSPACE_V2_SKILL_PATH_RE,
   validateMobileWorkspaceV2Args,
   type MobileWorkspaceV2Group, type MobileWorkspaceV2Refusal, type MobileWorkspaceV2Row, type MobileWorkspaceV2Tree,
@@ -58,6 +59,8 @@ export interface WorkspaceV2Deps {
   hostId: string;
   /** Pending approvals and questions per conversation, the same sources the snapshot's pending lists read. */
   attentionByChat(): Promise<ReadonlyMap<string, number>>;
+  /** Conversations with a run going on now (the window's and the background service's). Absent: only what the ledger says. */
+  activeChatIds?(): Iterable<string>;
   /** Ask the bridge to publish its existing snapshot-updated notice (the phone re-reads what it shows). */
   changed(): void;
 }
@@ -686,7 +689,7 @@ function setCharacter(deps: WorkspaceV2Deps, args: Json): Json {
  * `build2.<name>`). A name that is not in the list is not offered.
  */
 export function workspaceV2Capability(options: { build?: boolean } = {}): Json {
-  return { schemaVersion: MOBILE_WORKSPACE_V2_SCHEMA, read: [...MOBILE_WORKSPACE_V2_READ_OPERATIONS], command: [...MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS], limits: { ...LIMITS }, ...(options.build ? { build: true, buildCommands: [...MOBILE_BUILD_V2_COMMANDS] } : {}) };
+  return { schemaVersion: MOBILE_WORKSPACE_V2_SCHEMA, read: [...MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS], command: [...MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS], limits: { ...LIMITS }, ...(options.build ? { build: true, buildCommands: [...MOBILE_BUILD_V2_COMMANDS] } : {}) };
 }
 
 export function createWorkspaceV2(deps: WorkspaceV2Deps): {
@@ -700,7 +703,7 @@ export function createWorkspaceV2(deps: WorkspaceV2Deps): {
   };
   return {
     async read(operation, rawArgs) {
-      if (!(MOBILE_WORKSPACE_V2_READ_OPERATIONS as readonly string[]).includes(operation)) throw new TypeError("workspace2.read: unknown operation");
+      if (!MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS.includes(operation)) throw new TypeError("workspace2.read: unknown operation");
       const args = checked(operation, rawArgs);
       switch (operation) {
         case "tree": return readTree(deps, args) as unknown as Json;
@@ -715,15 +718,17 @@ export function createWorkspaceV2(deps: WorkspaceV2Deps): {
         case "projectAllowed": return readProjectAllowed(args);
         case "automationRun": return readAutomationRun(args);
         case "chatMembers": return readChatMembers(args);
+        case "morning": return buildWorkspaceMorning({ hostId: deps.hostId, attention: await deps.attentionByChat(), active: deps.activeChatIds?.() ?? [] }) as unknown as Json;
         default: return readKnowledge(args);
       }
     },
     async command(operation, rawArgs) {
-      if (!(MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS as readonly string[]).includes(operation)) throw new TypeError("workspace2.command: unknown operation");
+      if (!MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS.includes(operation)) throw new TypeError("workspace2.command: unknown operation");
       const args = checked(operation, rawArgs);
       switch (operation) {
         case "skill.decide": return decideSkill(deps, args);
         case "chat.start": return startChat(deps);
+        case "morning.set": return { ok: true, ...setWorkspaceMorning({ enabled: args.enabled === true, time: String(args.time) }) };
         case "profile.character": return setCharacter(deps, args);
         default: return forgetKnowledge(deps, args);
       }

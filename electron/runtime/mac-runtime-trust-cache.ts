@@ -87,20 +87,45 @@ function fileIdentity(file: string): FileIdentity | null {
  * time. The plain-Node gate could not see this.
  */
 export function macBundleTreeDigest(bundleRoot: string): { entries: number; sha256: string } | null {
+  const walk = walkBundleTree(bundleRoot);
+  for (;;) {
+    const step = withoutAsar(() => walk.next());
+    if (step.done) return step.value;
+  }
+}
+
+/** The same digest in slices of about 10 ms, for use while the app is on screen (the whole walk takes 0.1 s and more). */
+export async function macBundleTreeDigestInSlices(bundleRoot: string): Promise<{ entries: number; sha256: string } | null> {
+  const walk = walkBundleTree(bundleRoot);
+  for (;;) {
+    const until = performance.now() + 10;
+    const step = withoutAsar(() => {
+      let next = walk.next();
+      while (!next.done && performance.now() < until) next = walk.next();
+      return next;
+    });
+    if (step.done) return step.value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+/** `process.noAsar` is process-wide, so it is set only while a slice runs, never across an await. */
+function withoutAsar<T>(run: () => T): T {
   const proc = process as NodeJS.Process & { noAsar?: boolean };
   const previousNoAsar = proc.noAsar;
   proc.noAsar = true;
   try {
-    return walkBundleTree(bundleRoot);
+    return run();
   } finally {
     proc.noAsar = previousNoAsar;
   }
 }
 
-function walkBundleTree(bundleRoot: string): { entries: number; sha256: string } | null {
+/** Yields after every folder; the returned digest does not depend on how the walk was sliced. */
+function* walkBundleTree(bundleRoot: string): Generator<void, { entries: number; sha256: string } | null> {
   const hash = createHash("sha256");
   let entries = 0;
-  const visit = (absolute: string, relative: string): boolean => {
+  function* visit(absolute: string, relative: string): Generator<void, boolean> {
     if (++entries > MAX_TREE_ENTRIES) return false;
     const stat = fs.lstatSync(absolute, { bigint: true });
     const type = stat.isSymbolicLink() ? "l" : stat.isDirectory() ? "d" : stat.isFile() ? "f" : "o";
@@ -110,12 +135,13 @@ function walkBundleTree(bundleRoot: string): { entries: number; sha256: string }
     if (type !== "d") return true;
     const names = fs.readdirSync(absolute).sort();
     for (const name of names) {
-      if (!visit(path.join(absolute, name), relative ? `${relative}/${name}` : name)) return false;
+      if (!(yield* visit(path.join(absolute, name), relative ? `${relative}/${name}` : name))) return false;
     }
+    yield;
     return true;
-  };
+  }
   try {
-    if (!visit(bundleRoot, "")) return null;
+    if (!(yield* visit(bundleRoot, ""))) return null;
   } catch {
     return null;
   }
@@ -157,6 +183,8 @@ export async function computeMacBundleIdentity(input: {
   bundlePath: string;
   policyPath: string;
   runCommand?: MacTrustCommandRunner;
+  /** The app is on screen: walk the tree in slices so typing and scrolling never wait for it. */
+  inSlices?: boolean;
 }): Promise<MacBundleIdentity | null> {
   try {
     const bundleRealpath = fs.realpathSync(input.bundlePath);
@@ -180,7 +208,7 @@ export async function computeMacBundleIdentity(input: {
     });
     if (!signed.ok || !signed.cdhash) return null;
     // Walk last so the digest reflects the tree as of the newest read.
-    const tree = macBundleTreeDigest(bundleRealpath);
+    const tree = input.inSlices ? await macBundleTreeDigestInSlices(bundleRealpath) : macBundleTreeDigest(bundleRealpath);
     if (!tree) return null;
     return {
       bundleRealpath,

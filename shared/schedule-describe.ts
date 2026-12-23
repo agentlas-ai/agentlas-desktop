@@ -271,8 +271,9 @@ export function humanizeScheduleLabel(
   // `once:<ISO instant>` is the stored token of a one-time schedule (automation-emitter resolveSchedule); the person reads the moment, not the token.
   const once = /^once:(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:?\d{2}))$/.exec(raw);
   if (once && Number.isFinite(Date.parse(once[1]))) {
-    return new Intl.DateTimeFormat(ko ? "ko-KR" : "en-US", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
-      .format(new Date(once[1]));
+    const at = new Date(once[1]);
+    return new Intl.DateTimeFormat(ko ? "ko-KR" : "en-US", { ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const }), month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
+      .format(at);
   }
   const daily = /^daily-(\d{1,2}):(\d{2})$/.exec(raw);
   if (daily) {

@@ -34,6 +34,8 @@ import {
   pausedDependents,
   pendingRetryAt,
   projectTacticSelection,
+  releasesAfterPass,
+  startsWithPrerequisiteCheck,
   projectGoalPlanReadiness,
   validateGoalShape,
   validateTacticDependencies,
@@ -522,9 +524,11 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
       // Only a narrowing carries information: an unrestricted branch (incl. "legacy_unknown" prerequisites) is the default.
       const held = (["observe", "prepare", "local_write", "external_effect"] as const).filter((kind) => !branch.workClasses.includes(kind));
       if (held.length) snapshot.push(`  Held: ${held.join(", ")} — ${branch.reasonCodes.filter((code) => code !== "prerequisites_legacy_unknown").join(", ") || branch.prerequisiteState}.`);
+      const unchecked = startsWithPrerequisiteCheck(tactic, branch) ? (tactic.prerequisites ?? []).filter((item) => item.state !== "unmet").map((item) => item.id) : [];
+      if (unchecked.length) snapshot.push(`  First check: ${unchecked.join(", ")}. There: go on within the Goal's permissions. Not there: report blocked with what is missing, and do the part that needs none of it.`);
       if (tactic.depends_on?.length && branch.reasonCodes.some(code => code === "dependency_unmet" || code === "dependency_unknown")) {
         const waiting = tactic.depends_on.filter(id => !plan.tactics.some(node =>
-          node.id === id && node.status === "done" && node.evidence?.trim()));
+          node.id === id && (node.status === "done" && node.evidence?.trim() || releasesAfterPass(plan, node))));
         if (waiting.length) snapshot.push(`  Awaiting completion evidence from: ${waiting.join(", ")}.`);
       }
       // Do not tell the model to work elsewhere once this retry is selectable.

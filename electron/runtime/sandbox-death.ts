@@ -88,8 +88,17 @@ export function detectSandboxRefusal(toolResultText: string): SandboxDeathSignal
   return { kind: "refused", exitCode: Number(failed[1]), evidence: refusal[0] };
 }
 
+/**
+ * What a "needs permission" line may name: a short single-line command. A longer one was poured into the conversation whole
+ * (a five-line shell script); the approval card and the step itself show it in full.
+ */
+export function noticeSubject(detail: string | null | undefined): string {
+  const text = String(detail ?? "").trim();
+  return text && text.length <= 60 && !/[\r\n]/.test(text) ? `: ${text}` : "";
+}
+
 export function sandboxDeathNotice(signal: SandboxDeathSignal, command: string | undefined, locale: "ko" | "en" | undefined): { ko: string; en: string; message: string } {
-  const what = command ? `: ${command}` : "";
+  const what = noticeSubject(command);
   if (signal.kind === "refused") {
     const ko = `이 명령이 샌드박스 밖으로 나가려다 거절됐습니다(${signal.evidence})${what}. 이 컴퓨터의 한계가 아니라 이 실행의 권한 경계입니다 — 아래 "전체 액세스로 진행할까요?"에서 허용하면 샌드박스 없이 여기서부터 이어집니다.`;
     const en = `This command tried to go outside the sandbox and was refused (${signal.evidence})${what}. That is this run's permission boundary, not a limit of this computer — allow it in "Continue with full access?" below and it resumes from here without the sandbox.`;
@@ -111,8 +120,8 @@ export function detectSandboxLaunchDenial(toolResultText: string): { launcher: s
 }
 
 export function sandboxLaunchDenialNotice(launcher: string, command: string | undefined, locale: "ko" | "en" | undefined): { ko: string; en: string; message: string } {
-  const what = command ? `: ${command}` : "";
-  const ko = `샌드박스 밖에서 프로세스를 띄우는 명령(${launcher})을 막았습니다${what}. 사용자는 파일 편집까지만 허용했습니다 — 아래 "전체 액세스로 진행할까요?"에서 허용하면 샌드박스 없이 여기서부터 이어집니다.`;
-  const en = `Blocked a command that would start a process outside the sandbox (${launcher})${what}. Only file edits were allowed — allow it in "Continue with full access?" below and it resumes from here without the sandbox.`;
+  const what = noticeSubject(command);
+  const ko = `작업 폴더 밖에서 프로그램을 실행하는 명령(${launcher})이라 멈췄습니다${what}. 지금은 파일 편집까지만 허용되어 있습니다. 아래 "전체 액세스로 진행할까요?"에서 허용하면 여기서부터 이어집니다.`;
+  const en = `Stopped a command that starts a program outside the work folder (${launcher})${what}. Only file edits are allowed right now. Allow it in "Continue with full access?" below and it resumes from here.`;
   return { ko, en, message: locale === "ko" ? ko : en };
 }

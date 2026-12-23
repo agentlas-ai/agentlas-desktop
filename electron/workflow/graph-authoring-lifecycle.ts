@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 /** Ownership of one unsaved Graph authoring request, scoped to its actual window. */
-interface AuthoringSender {
+export interface AuthoringSender {
   id: number;
   isDestroyed(): boolean;
   once(event: "destroyed", listener: () => void): unknown;

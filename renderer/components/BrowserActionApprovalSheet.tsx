@@ -179,8 +179,8 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
       setQueue((current) => current.filter((item) => item.requestId !== req.requestId));
       setExpiredNotice(
         ko
-          ? "승인 시간이 지나 거절로 처리됐습니다. 이번 브라우저 작업은 실행되지 않았습니다."
-          : "Approval timed out and was treated as declined. This browser action was not executed.",
+          ? "답이 없어 이 브라우저 작업은 실행하지 않았습니다."
+          : "No answer came in time, so this browser action was not run.",
       );
     }, remaining);
     return () => {
@@ -191,9 +191,14 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
 
   // The line that says a request ended without an answer stays until the person closes it (or a new request takes the place): a four-second toast
   // was gone before anyone looked, and the card seemed to vanish into "Running" with no word on whether it was allowed or declined.
+  // It is said where the card was: in that conversation's composer slot, above the input. Fixed at the window's bottom it lay over the input box
+  // and its buttons; only a request without a conversation here still uses the window's edge.
+  const noticeChatRef = useRef<string | null>(null);
   useEffect(() => {
-    if (req) setExpiredNotice(null);
-  }, [req]);
+    if (!req) return;
+    setExpiredNotice(null);
+    noticeChatRef.current = usesConversationComposer ? req.owner?.chatId ?? null : null;
+  }, [req, usesConversationComposer]);
 
   const feedbackNode = sendError || noteFailedText ? (
     <div role="alert" data-testid="browser-approval-outcome"
@@ -210,10 +215,12 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
   ) : null;
 
   if (!req) {
+    const inComposer = noticeChatRef.current !== null;
     return expiredNotice || noteFailedText ? (
-      <div className={`baa-expired ${oneRoute ? "one" : ""}`} role="status">
-        {expiredNotice ?? feedbackNode}
-        {expiredNotice ? <button type="button" data-baa-expired-dismiss="true" onClick={() => setExpiredNotice(null)} style={{ marginLeft: 10 }}>{ko ? "확인" : "OK"}</button> : null}
+      <ComposerDecisionPortal enabled={inComposer} chatId={noticeChatRef.current}>
+      <div className={`baa-expired ${oneRoute ? "one" : ""} ${inComposer ? "inline" : ""}`} role="status" data-testid="browser-approval-expired">
+        <span className="baa-expired-text">{expiredNotice ?? feedbackNode}</span>
+        {expiredNotice ? <button type="button" data-baa-expired-dismiss="true" onClick={() => setExpiredNotice(null)}>{ko ? "확인" : "OK"}</button> : null}
         <style jsx>{`
           .baa-expired {
             position: fixed;
@@ -229,6 +236,22 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
             border: 1px solid var(--rd-hair, rgba(255, 255, 255, 0.12));
             box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
             font-size: 12.5px;
+            line-height: 1.45;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+          }
+          .baa-expired-text { flex: 1 1 auto; min-width: 0; }
+          .baa-expired button {
+            flex: none;
+            min-height: 28px;
+            padding: 0 10px;
+            border-radius: 8px;
+            border: 1px solid var(--rd-hair, rgba(0, 0, 0, 0.12));
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
           }
           .baa-expired.one {
             border-color: rgba(40, 48, 39, 0.12);
@@ -236,8 +259,16 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
             color: var(--one-toast-ink);
             box-shadow: 0 12px 36px rgba(28, 35, 27, 0.18);
           }
+          .baa-expired.inline {
+            position: static;
+            transform: none;
+            max-width: none;
+            margin-bottom: 8px;
+            box-shadow: none;
+          }
         `}</style>
       </div>
+      </ComposerDecisionPortal>
     ) : null;
   }
 

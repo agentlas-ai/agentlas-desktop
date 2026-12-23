@@ -1,5 +1,6 @@
 "use client";
 
+import { browserProbeWords, groupBrowserSites } from "@/lib/browser-site-groups";
 import { PopupFrame, PopupFacts } from "@/components/Popup";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -75,7 +76,7 @@ export default function BrowserPage() {
       return probe;
     };
     const initial = await check();
-    if (initial?.state === "signed-in") return { evidence: [initial.evidence, `${initial.latencyMs}ms · ${new Date(initial.checkedAt).toLocaleTimeString()}`] };
+    if (initial?.state === "signed-in") return { evidence: browserProbeWords(initial, ko) };
     update({ step: "setup", note: ko ? "Agentlas 전용 브라우저를 준비하고 있어요." : "Preparing the dedicated Agentlas browser." });
     if (signal.aborted) throw new Error("cancelled");
     const opened = await api.browser.openLogin(connectingSite.site);
@@ -86,12 +87,25 @@ export default function BrowserPage() {
     for (let attempt = 0; attempt < 60; attempt += 1) {
       await waitForConnectPoll(signal);
       const result = await check();
-      if (result?.state === "signed-in") return { evidence: [result.evidence, `${result.latencyMs}ms · ${new Date(result.checkedAt).toLocaleTimeString()}`] };
+      if (result?.state === "signed-in") return { evidence: browserProbeWords(result, ko) };
       update({ step: "login", note: ko ? "열린 브라우저에서 로그인을 마쳐 주세요. 실제 상태를 다시 확인하고 있어요." : "Finish sign-in in the opened browser. Rechecking the live session.", evidence: result ? [result.evidence] : [] });
       if (result?.state === "unverified") throw new Error(`${result.evidence} (${result.reasonCode ?? "probe_unavailable"})`);
     }
     throw new Error(ko ? "제한 시간 안에 로그인을 확인하지 못했어요. (login_timeout)" : "Sign-in was not verified in time. (login_timeout)");
   }, [api, connectingSite, ko]);
+
+  const groups = useMemo(() => groupBrowserSites(sites, probes), [sites, probes]);
+  const siteChip = (site: BrowserSite) => {
+    const probe = probes[site.site];
+    const ready = probe?.state === "signed-in";
+    return <ConnectChip key={site.id} icon={<IconLock size={26} />} name={site.label || site.site} sub={site.site}
+      ready={ready} badge={ready ? (ko ? "연결됨" : "Connected") : probe?.state === "unverified" ? (ko ? "로그인 확인 불가" : "Sign-in unverified") : probe?.state === "signed-out" ? (ko ? "로그인 필요" : "Sign-in needed") : site.session.status === "valid" ? (ko ? "세션 있음 · 확인 필요" : "Session saved · unverified") : (ko ? "로그인 필요" : "Sign-in needed")}
+      badgeTone={ready ? "ok" : undefined} facts={browserProbeWords(probe, ko)}
+      action={{ label: ready ? (ko ? "다시 확인" : "Recheck") : (ko ? "연결" : "Connect"), onClick: () => setConnectingSite(site) }}
+      secondaryActions={[{ label: ko ? "수정" : "Edit", onClick: () => setEditing(site) }, { label: ko ? "삭제" : "Remove", onClick: () => {
+        void api?.browser.deleteSite(site.site).then(() => { setProbes((previous) => { const next = { ...previous }; delete next[site.site]; return next; }); void refresh(); }).catch(() => flash(ko ? "삭제하지 못했어요. 다시 시도해 주세요." : "Could not remove this site. Retry."));
+      } }]} />;
+  };
 
   const logsByDate = useMemo(() => {
     const groups: Record<string, BrowserActionLog[]> = {};
@@ -214,7 +228,7 @@ export default function BrowserPage() {
 
       <nav className="browser-tabs">
         <button className={tab === "sites" ? "on" : ""} onClick={() => setTab("sites")}>
-          {ko ? "사이트" : "Sites"} ({sites.length})
+          {ko ? "사이트" : "Sites"} ({groups.mine.length || sites.length})
         </button>
         <button className={tab === "logs" ? "on" : ""} onClick={() => setTab("logs")}>
           {ko ? "사용 기록" : "Activity log"}
@@ -258,18 +272,14 @@ export default function BrowserPage() {
           )}
           <ChipGrid label={ko ? "사이트 연결" : "Site connections"}>
             <ConnectChip logo="/brand/browser/chrome.png" name="Chrome" sub={ko ? "선택한 로그인 쿠키 가져오기" : "Import selected sign-in cookies"} ready={false} badge={ko ? "선택 후 가져오기" : "Choose before import"} action={{ label: ko ? "연결" : "Connect", onClick: () => setImporting(true) }} />
-            {sites.map((site) => {
-              const probe = probes[site.site];
-              const ready = probe?.state === "signed-in";
-              return <ConnectChip key={site.id} icon={<IconLock size={26} />} name={site.label || site.site} sub={site.site}
-                ready={ready} badge={ready ? (ko ? "연결됨" : "Connected") : probe?.state === "unverified" ? (ko ? "로그인 확인 불가" : "Sign-in unverified") : probe?.state === "signed-out" ? (ko ? "로그인 필요" : "Sign-in needed") : site.session.status === "valid" ? (ko ? "세션 있음 · 확인 필요" : "Session saved · unverified") : (ko ? "로그인 필요" : "Sign-in needed")}
-                badgeTone={ready ? "ok" : undefined} facts={probe ? [probe.evidence, `${probe.latencyMs}ms · ${new Date(probe.checkedAt).toLocaleTimeString()}`] : []}
-                action={{ label: ready ? (ko ? "다시 확인" : "Recheck") : (ko ? "연결" : "Connect"), onClick: () => setConnectingSite(site) }}
-                secondaryActions={[{ label: ko ? "수정" : "Edit", onClick: () => setEditing(site) }, { label: ko ? "삭제" : "Remove", onClick: () => {
-                  void api?.browser.deleteSite(site.site).then(() => { setProbes((previous) => { const next = { ...previous }; delete next[site.site]; return next; }); void refresh(); }).catch(() => flash(ko ? "삭제하지 못했어요. 다시 시도해 주세요." : "Could not remove this site. Retry."));
-                } }]} />;
-            })}
+            {groups.mine.map(siteChip)}
           </ChipGrid>
+          {groups.others.length > 0 && (
+            <details className="browser-other-sites" open={groups.mine.length === 0 ? true : undefined}>
+              <summary>{ko ? `가져올 때 함께 저장된 다른 사이트 ${groups.others.length}개` : `${groups.others.length} other sites saved with the import`}</summary>
+              <ChipGrid label={ko ? "다른 사이트" : "Other sites"}>{groups.others.map(siteChip)}</ChipGrid>
+            </details>
+          )}
         </section>
       )}
 
@@ -508,6 +518,8 @@ export default function BrowserPage() {
           display: grid;
           gap: 12px;
         }
+        .browser-other-sites { margin-top: 18px; }
+        .browser-other-sites > summary { cursor: pointer; padding: 8px 0; margin-bottom: 8px; font-size: 13px; color: var(--muted-deep); }
         .browser-empty {
           padding: 28px;
           text-align: center;

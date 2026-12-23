@@ -59,17 +59,27 @@ export function nativeGraphSuccessNeedsReflection(graph: WorkflowGraph | null | 
     || (node.type === "output" && node.config?.effect === "read"));
 }
 
-/** Editor-only scheduling metadata must not change the historical run digest. */
+/**
+ * Editor-only scheduling metadata must not change the historical run digest.
+ *
+ * The automation's own time is the one that runs. It can be changed outside the steps (the form, the phone, a model's update), and the start step
+ * of a stored graph then still held the old one: the editor shows the time that runs, and saving writes that same time back.
+ */
 export function resolveAutomationGraphForEditing(
-  automation: AutomationGraphSource & Pick<Automation, "scheduleSpec">,
+  automation: AutomationGraphSource & Pick<Automation, "scheduleSpec" | "triggerType">,
 ): WorkflowGraph {
   const graph = resolveAutomationGraph(automation);
-  if (automation.graph?.nodes.length || !automation.scheduleSpec) return graph;
+  const stored = Boolean(automation.graph?.nodes.length);
+  const token = automation.scheduleHuman?.trim() ?? "";
+  if (stored ? (automation.triggerType ?? "schedule") !== "schedule" || (!token && !automation.scheduleSpec) : !automation.scheduleSpec) return graph;
   return {
     ...graph,
-    nodes: graph.nodes.map((node) => node.type === "trigger"
-      ? { ...node, config: { ...node.config, scheduleSpec: automation.scheduleSpec } }
-      : node),
+    nodes: graph.nodes.map((node) => {
+      if (node.type !== "trigger") return node;
+      const { scheduleSpec: _old, ...config } = node.config ?? {};
+      return { ...node, config: { ...config, ...(stored && token ? { schedule: token } : {}),
+        ...(automation.scheduleSpec ? { scheduleSpec: automation.scheduleSpec } : {}) } };
+    }),
   };
 }
 

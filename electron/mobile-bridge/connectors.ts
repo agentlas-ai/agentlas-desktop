@@ -10,8 +10,8 @@
 //     그대로 부른다. 폰 전용 경로를 따로 만들지 않는다.
 // ★ 값은 폰으로 가지 않는다
 //   - 필수 키가 있는 카탈로그 항목은 폰에서 추가하지 않는다(connector_needs_desktop_setup).
-//     키는 Desktop Keychain 에만 들어간다. 원격 로그인(OAuth)도 Desktop 브라우저에서만 끝난다 —
-//     폰은 test 결과의 failureCode("authentication_required")로 "Desktop 에서 로그인"을 안내한다.
+//     키는 Desktop Keychain 에만 들어간다. 원격 로그인(OAuth)은 폰 브라우저에서 승인할 수 있다(connector-sign-in.ts).
+//     그때도 토큰은 Desktop 만 받고 보관한다.
 //   - command/args/url 은 투영하지 않는다(로컬 경로·토큰 URL 이 섞일 수 있다).
 import type { InstalledMcpServer, McpServerStatus, McpToolCatalogEntry } from "../../shared/types";
 import { MCP_TOOL_CATALOG } from "../mcp-tools/catalog";
@@ -182,7 +182,7 @@ function refusal(code: string): Error {
 }
 
 /** A connector the phone may change: present, and not one Agentlas registered for itself. */
-function userConnector(id: string, facts: ConnectorHostFacts): InstalledMcpServer {
+export function phoneConnector(id: string, facts: ConnectorHostFacts = hostFacts()): InstalledMcpServer {
   const server = getServer(id);
   if (!server) throw refusal("connector_not_found");
   if (isHostProvidedConnector(server, facts)) throw refusal("connector_host_provided");
@@ -190,7 +190,7 @@ function userConnector(id: string, facts: ConnectorHostFacts): InstalledMcpServe
 }
 
 export function setMobileConnectorEnabled(id: string, enabled: boolean, facts: ConnectorHostFacts = hostFacts()): MobileConnectorRow {
-  userConnector(id, facts);
+  phoneConnector(id, facts);
   // Off is a revoke, as on the desktop switch (NH29): a session prepared before cannot return when it is switched on.
   const server = setServerConnectionEnabled(id, enabled);
   return projectInstalled(server, new Map(facts.catalog.map((entry) => [entry.id, entry])));
@@ -221,6 +221,6 @@ export function projectConnectorTest(status: McpServerStatus): MobileConnectorTe
 
 
 export async function testMobileConnector(id: string, facts: ConnectorHostFacts = hostFacts()): Promise<MobileConnectorTest> {
-  userConnector(id, facts);
+  phoneConnector(id, facts);
   return projectConnectorTest(await testServerById(id));
 }

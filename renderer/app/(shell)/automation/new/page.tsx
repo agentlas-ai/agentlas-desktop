@@ -310,6 +310,8 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
       // 새로 만들기: 보관해 둔 대상·프로젝트가 지금도 있고 그 사이 아무것도 건드리지 않았을 때만 되돌린다.
       const pending = pendingDraftRef.current;
       pendingDraftRef.current = null;
+      // "Who should do it?" opens on a tab that has something to pick, not on an empty one.
+      if (fm.length === 0) setTargetType((current) => (current !== "firm" ? current : visible.length > 0 ? "agent" : hub.length > 0 ? "hub" : current));
       if (pending && reviewUntouchedRef.current) {
         const targetStillThere = pending.targetId !== "" && (
           pending.targetType === "firm"
@@ -802,7 +804,9 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
           )}
           {targetType === "agent" && (
             agents.length === 0 ? (
-              <Empty>{t("auto.empty_agents")}</Empty>
+              <Empty>{editId && storedRow?.targetType === "agent" && storedRow.targetId
+                ? (locale === "ko" ? "지금 맡고 있는 에이전트가 그대로 실행해요. 바꾸려면 Hub에서 고르세요." : "The agent that already runs this keeps running it. Pick one from Hub only to change it.")
+                : t("auto.empty_agents")}</Empty>
             ) : (
               <Select value={targetId} onChange={(e) => setTargetId(e.target.value)} style={inputStyle}>
                 <option value="" disabled>{locale === "ko" ? "에이전트를 선택하세요" : "Choose an agent"}</option>

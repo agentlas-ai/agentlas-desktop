@@ -82,7 +82,7 @@ export async function approveHostServerCall(input: {
 export async function approveConnectorToolCall(input: {
   serverKey: string; catalogId: string | null; tool: string; schemaDigest: string; consentTarget: string; arguments: unknown;
   chatId: string; permission: "read" | "write" | "full"; unattended: boolean;
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean } | null; signal?: AbortSignal;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean } | null; elsewhere?: boolean; signal?: AbortSignal;
 }): Promise<AppCallApproval> {
   const { mcpToolIsMutating } = await import("../mcp-tools/proxy-server");
   const { bindMainToolConsentResource } = await import("../runtime/tool-consent");
@@ -90,7 +90,7 @@ export async function approveConnectorToolCall(input: {
     runtime: "agentlas-app", sessionKey: `app-call:${input.chatId}`, tool: `mcp__${input.serverKey}__${input.tool}`, kind: "other",
     mutating: mcpToolIsMutating({ catalogId: input.catalogId, toolName: input.tool, args: input.arguments }),
     permission: input.permission, chatId: input.chatId, arguments: input.arguments,
-    catalogId: input.catalogId, annotations: input.annotations ?? null,
+    catalogId: input.catalogId, annotations: input.annotations ?? null, ...(input.elsewhere ? { elsewhere: true } : {}),
     ...(input.unattended ? { unattended: true as const } : {}), ...(input.signal ? { signal: input.signal } : {}),
   };
   // F4: a read-permission run used to skip a call the rule has no class for, on the premise that the gateway tool's own card had already asked. Measured with the real config and the real

@@ -122,7 +122,7 @@ export function ProjectFolderBar({ chatId, onChanged, onOpenPanel, reloadToken }
   const inFolder = !!folder;
 
   return (
-    <div ref={rootRef} style={{ position: "relative", display: "inline-flex" }} aria-busy={busy}>
+    <div ref={rootRef} style={{ position: "relative", display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0, maxWidth: "100%" }} aria-busy={busy}>
       <button
         ref={triggerRef}
         data-project-folder-trigger="true"
@@ -215,8 +215,8 @@ export function ProjectFolderBar({ chatId, onChanged, onOpenPanel, reloadToken }
         <span
           role="alert"
           style={{
-            position: "absolute", left: 0, top: "calc(100% + 4px)", zIndex: 45,
-            width: 300, padding: "6px 8px", borderRadius: 7,
+            // In the row, not over it: as a floating box it hid the goal line and the text under the chip.
+            minWidth: 0, maxWidth: "100%", padding: "4px 8px", borderRadius: 7,
             border: "1px solid color-mix(in srgb, var(--danger) 35%, var(--paper-edge))",
             background: "var(--paper)", color: "var(--danger)", fontSize: 11, lineHeight: 1.35,
           }}

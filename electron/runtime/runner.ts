@@ -864,6 +864,13 @@ export interface RunnerResult {
   toolCalls?: number;
 }
 
+const UNSETTLED_RUNTIME_NAMES: Readonly<Record<string, string>> = {
+  "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity", kimi: "Kimi Code", grok: "Grok", cursor: "Cursor", agentlas: "Agentlas",
+};
+/** The name a person reads. A key-based provider or a host step ("byok", "native-one-cleanup") is an internal word: it is "the connected AI" (the kind stays on `runtimeKind`). */
+const unsettledRuntimeName = (kind: string, locale: "ko" | "en"): string =>
+  (Object.hasOwn(UNSETTLED_RUNTIME_NAMES, kind) ? UNSETTLED_RUNTIME_NAMES[kind] : locale === "ko" ? "연결한 AI" : "the connected AI");
+
 /** No terminal receipt after dispatch is uncertainty, not permission to replay. */
 export const RUNTIME_TURN_UNSETTLED_CODE = "runtime_turn_unsettled";
 /**
@@ -901,13 +908,15 @@ export class RuntimeTurnUnsettledError extends Error {
     const reason = typeof providerReason === "string" ? providerReason.trim().slice(0, 300) : "";
     // A host loop that ended empty before dispatching any tool proved nothing ran (EMPTY_NO_TOOL_RAN_CODES): say that,
     // not "may have acted". The protective code and the no-resend rule stay.
+    const name = unsettledRuntimeName(runtimeKind, locale === "ko" ? "ko" : "en");
+    const lead = reason ? `${name}: ${reason} — ` : "";
     super(noToolRan
       ? (locale === "ko"
-        ? `${reason ? `${runtimeKind}: ${reason} — ` : ""}이 턴에서 실행된 도구가 없어 아무것도 바뀌지 않았습니다. 자동으로 다시 보내지는 않았습니다.`
-        : `${reason ? `${runtimeKind}: ${reason} — ` : ""}No tool ran in this turn, so nothing was changed. It was not sent again automatically.`)
+        ? `${lead}이 턴에서 실행된 도구가 없어 아무것도 바뀌지 않았습니다. 자동으로 다시 보내지는 않았습니다.`
+        : `${lead}No tool ran in this turn, so nothing was changed. It was not sent again automatically.`)
       : locale === "ko"
-      ? `${reason ? `${runtimeKind}: ${reason} — ` : ""}${runtimeKind} 요청을 보낸 뒤 완료 영수증을 받지 못했습니다. 실행 여부가 불확실해 자동 재전송을 멈췄습니다. 작업 기록을 확인한 뒤 이어가세요.`
-      : `${reason ? `${runtimeKind}: ${reason} — ` : ""}${runtimeKind} did not return a terminal receipt after dispatch. Automatic replay stopped because the request may have acted. Review the work history before continuing.`);
+      ? `${lead}${name}의 답이 끝까지 오지 않았습니다. 이미 실행된 일이 있을 수 있어 자동으로 다시 보내지 않았습니다. 작업 기록을 확인한 뒤 이어서 요청해 주세요.`
+      : `${lead}The answer from ${name} did not arrive in full. Something may already have been done, so it was not sent again automatically. Check the work history, then ask to continue.`);
     this.name = "RuntimeTurnUnsettledError";
     if (typeof sessionId === "string" && sessionId.trim() && sessionId.length <= 256) this.sessionId = sessionId;
     if (turnDelivery === "accepted" || turnDelivery === "not-accepted") this.turnDelivery = turnDelivery;

@@ -1472,7 +1472,7 @@ function TaskSidePanelContent({
               if (panelGenerationRef.current !== panelGeneration) return;
               requestChatFileOpen(preview && !preview.reason
                 ? { ...linked.item, size: preview.size, viewer: { ...linked.item.viewer, content: preview.content, truncated: preview.truncated, size: preview.size, available: true, reason: undefined } }
-                : { ...linked.item, viewer: { ...linked.item.viewer, available: false } });
+                : { ...linked.item, viewer: { ...linked.item.viewer, available: false, reason: preview?.reason ?? linked.item.viewer.reason } });
             })
             .catch(() => {
               if (panelGenerationRef.current !== panelGeneration) return;

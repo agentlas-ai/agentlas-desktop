@@ -55,7 +55,7 @@ export interface TextFilePreview {
   truncated: boolean;
   size: number;
   /** 텍스트가 아니라고 판정되면 content=''; reason 필드에 사유 */
-  reason?: "binary" | "too-large" | "not-text-ext" | "missing" | "not-a-file" | "not-read";
+  reason?: "binary" | "too-large" | "not-text-ext" | "missing" | "not-a-file" | "not-read" | "denied";
 }
 
 function missingTextPreview(absPath: string): TextFilePreview {
@@ -218,6 +218,9 @@ export async function readTextFilePreview(absPath: string, scope: FsReadScope): 
     if (error instanceof FsAccessDeniedError && error.message === "The requested path does not exist.") {
       return missingTextPreview(absPath);
     }
+    // A file outside what this conversation may read is an ordinary answer too (an answer can name or edit a file elsewhere): no bytes and no resolved path leave Main,
+    // and the panel can say why instead of an internal error in the log and a pane with no reason.
+    if (error instanceof FsAccessDeniedError) return { ...missingTextPreview(absPath), reason: "denied" };
     throw error;
   }
 }

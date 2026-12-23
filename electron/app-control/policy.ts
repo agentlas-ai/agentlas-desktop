@@ -188,7 +188,7 @@ const EXPLICIT_WRITE_PATHS: ReadonlySet<string> = new Set([
   "document.generate", "document.revise", "experience.cloudReconcile", "externalCliSessions.importFolders", "externalCliSessions.importToProject", "firms.resolveOrg", "fs.openPath",
   "fs.pickDirectory", "fs.saveTextFile", "fs.showItemInFolder", "harness.call", "hephaestus.build", "hephaestus.contractVerify",
   "hephaestus.coreAuthStatus", "hephaestus.localGui", "hephaestus.package", "hephaestus.recover", "hephaestus.runUpdate", "hephaestus.securityScan",
-  "hephaestus.setEngineToggle", "hephaestus.setSupervisor", "hephaestus.stormbreaker", "interview.setMode", "judgment.judge",
+  "hephaestus.setEngineToggle", "hephaestus.setSupervisor", "hephaestus.stormbreaker", "interview.setMode", "judgment.judge", "judgment.judgeOneDecision",
   "judgment.judgeSubset", "launchd.enable", "marketplace.bookmarkAdd", "marketplace.syncBookmarks", "mcpTools.setEnabled", "mcpTools.test",
   "media.copyImage", "media.saveImage", "memoryDreaming.setEnabled", "migration.import", "multimodal.openVideoOutput", "oneActivation.resolveConcern", "oneActivation.resolveMobile",
   "oneActivation.resolveWork", "oneActivation.skip", "oneAttachments.bindToTeam", "oneAttachments.prepare", "oneAutoRecovery.judge",

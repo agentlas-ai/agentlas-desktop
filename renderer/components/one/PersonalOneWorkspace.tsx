@@ -4,6 +4,7 @@ import { AnswerWebSources } from "../AnswerWebSources";
 import { composeMessageReply, displayMessageReply, type MessageReply } from "@/lib/message-reply";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { usePersonalAgentIdentity } from "@/lib/personal-agent-identity";
 import { ipc, ipcEvents, grantForDroppedFile, grantForPastedAttachment, grantForPastedImage } from "@/lib/ipc";
 import { HandoffCard } from "@/components/PluralHandoffCards";
 import { decodeHandoffCard } from "@shared/plural-handoff-card";
@@ -61,6 +62,7 @@ import { PluralConsentPrompts } from "./PluralConsentPrompts";
 import { McpKeyRequestSheet } from "@/components/McpKeyRequestSheet";
 import { bindAgentScreenScope } from "@/lib/agent-screen-scope";
 import { DefectReportButton } from "../support/DefectReport";
+import { OwnerRemedyLine, isOwnerRemedy } from "../support/OwnerRemedyLine";
 import { PersonalOneCapabilities, type PersonalOneCapabilityTab } from "./PersonalOneCapabilities";
 import { OneVoiceInputHelp } from "./OneVoiceInputHelp";
 import { useChatSelectionIntent } from "@/lib/chat-selection-intent";
@@ -158,6 +160,8 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   const [windowError,setWindowError]=useState(false);
   const composerInput=useRef<HTMLTextAreaElement>(null);
   const [snapshot,setSnapshot]=useState<OneSupervisorSnapshot|null>(null);
+  // The name and face the sidebar already knows: this screen must not introduce another agent while its own snapshot is read (6 to 9 s on a busy computer).
+  const savedIdentity=usePersonalAgentIdentity();
   const historyScope=snapshot?.conversationChatId ?? null;
   useChatSelectionIntent(historyScope); // keeps this view registered as the owner of the conversation's pending pick
   const inlineUi=useInlineUiInstances(snapshot?.conversationChatId);
@@ -670,7 +674,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   const openConversationFile=useCallback((reference:LinkedFileArtifact)=>{
     if(snapshot?.conversationChatId)openFile(reference,snapshot.conversationChatId);
   },[openFile,snapshot?.conversationChatId]);
-  const task=snapshot?.tasks.find(item=>item.taskId===selected);const name=snapshot?.displayName||"One";
+  const task=snapshot?.tasks.find(item=>item.taskId===selected);const name=snapshot?.displayName||savedIdentity?.name||"One";
   const panelChatId=file?.chatId ?? browserChatId ?? task?.chatId ?? snapshot?.conversationChatId ?? null;
   useEffect(()=>{
     if(!pendingWebLink || pendingWebLink.chatId!==panelChatId)return;
@@ -688,7 +692,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
       void ipc()?.fs.readTextFile(linked.textPath,{kind:'chat-assets',chatId:file.chatId}).then(preview=>{
         if(!current)return;
         const available=preview&&!['missing','denied','error','not-read'].includes(preview.reason ?? '');
-        requestChatFileOpen({...linked.item,size:preview?.size ?? 0,viewer:{...linked.item.viewer,content:available?preview.content:'',truncated:preview?.truncated ?? false,size:preview?.size ?? 0,available:!!available,reason:available?undefined:'not-read'}});
+        requestChatFileOpen({...linked.item,size:preview?.size ?? 0,viewer:{...linked.item.viewer,content:available?preview.content:'',truncated:preview?.truncated ?? false,size:preview?.size ?? 0,available:!!available,reason:available?undefined:preview?.reason ?? 'not-read'}});
       }).catch(()=>{if(current)requestChatFileOpen({...linked.item,viewer:{...linked.item.viewer,available:false,reason:'not-read'}});});
     }else requestChatFileOpen(linked.item);
     return()=>{current=false;};
@@ -726,14 +730,14 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
   return <div ref={workspaceRoot} className={styles.root} data-personal-one-workspace="true" data-detached={detached} data-layout={viewportWidth>=860?"workbench":"companion"} onDragOver={event=>{if(event.dataTransfer.types.includes("Files")){event.preventDefault();event.dataTransfer.dropEffect="copy";}}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();void pickAttachments(Array.from(event.dataTransfer.files));}}} style={{"--personal-bubble":bubbleHex(snapshot?.bubbleColor)} as CSSProperties}>
     {!detached&&<aside id="personal-one-navigation" className={styles.navigation} data-collapsed={navCollapsed} hidden={navCollapsed||settingsSection!==null} aria-label={copy("One 탐색","One navigation")}>
       <div className="titlebar-drag" style={{height:28}}/><div className={styles.navigationLinks} style={{marginTop:0}}><button type="button" data-personal-back-home="true" onClick={()=>void openMain("/dashboard")}><IconHome size={16}/>{copy("대시보드","Dashboard")}</button></div>
-      <button className={styles.personalEntry} data-personal-one-entry="true" aria-current="page"><OneAgentPortrait label={name} status="quiet" size="small" tone={snapshot?.avatarIcon ?? "character:orange-dino"} revision={snapshot?.profileVersion}/><span className={styles.personalIdentity}><strong>{name}</strong><small>{copy("개인 에이전트","Personal agent")}</small></span></button>
+      <button className={styles.personalEntry} data-personal-one-entry="true" aria-current="page"><OneAgentPortrait label={name} status="quiet" size="small" tone={snapshot?.avatarIcon ?? savedIdentity?.avatarIcon ?? "character:orange-dino"} revision={snapshot?.profileVersion ?? savedIdentity?.revision ?? undefined}/><span className={styles.personalIdentity}><strong>{name}</strong><small>{copy("개인 에이전트","Personal agent")}</small></span></button>
       <div className={styles.navigationLinks}><button type="button" onClick={()=>void openMain("/agents-chat")}><IconUsers size={16}/>Agents Chat!!</button><button onClick={()=>void appearance()}><IconSettings size={16}/>{copy("이름과 말풍선","Name and bubbles")}</button><button onClick={()=>void openMemory()}><IconBrain size={16}/>{copy("메모리","Memory")}</button><button type="button" data-one-capabilities-entry="true" onClick={openCapabilityCatalog}><IconPuzzle size={16}/>{copy("능력","Capabilities")}</button><button onClick={()=>setHistoryOpen(true)}>{copy("개인 에이전트와 지난 대화","Previous conversations with the personal agent")}</button></div>
       <p className={styles.localLabel}>{copy("이 데스크탑에서 실행","Runs on this computer")}</p>
     </aside>}
     <main className={styles.conversation} hidden={settingsSection!==null}>
       <header ref={contextBar} className={`${styles.header} ${detached?"titlebar-drag":""}`} data-personal-one-header="true">
         <div className={`${styles.headerSide} titlebar-nodrag`}>{!detached&&<button type="button" className={styles.iconButton} data-personal-one-nav-toggle="true" aria-label={navCollapsed?copy("사이드바 열기","Open sidebar"):copy("사이드바 접기","Collapse sidebar")} title={navCollapsed?copy("사이드바 열기","Open sidebar"):copy("사이드바 접기","Collapse sidebar")} aria-expanded={!navCollapsed} aria-controls="personal-one-navigation" onClick={toggleNav}><IconSidebar size={18}/></button>}</div>
-        <div className={styles.headerIdentity}><button ref={identityTrigger} type="button" className={`${styles.headerIdentityButton} titlebar-nodrag`} onClick={()=>void openIdentity()} disabled={identityLoading} aria-label={copy("이름과 사진 편집","Edit name and photo")} aria-busy={identityLoading}><span className={styles.headerAvatar} aria-hidden="true"><OneAgentPortrait label={name} status="quiet" size="small" tone={snapshot?.avatarIcon ?? "character:orange-dino"} revision={snapshot?.profileVersion}/></span><span className={styles.headerIdentityName}>{name}</span></button><small role="status">{!snapshot?copy("연결 확인 중","Checking connection"):error?copy("마지막 관측 표시","Last observation"):copy("이 데스크탑에 연결됨","Connected to this computer")}</small></div>
+        <div className={styles.headerIdentity}><button ref={identityTrigger} type="button" className={`${styles.headerIdentityButton} titlebar-nodrag`} onClick={()=>void openIdentity()} disabled={identityLoading} aria-label={copy("이름과 사진 편집","Edit name and photo")} aria-busy={identityLoading}><span className={styles.headerAvatar} aria-hidden="true"><OneAgentPortrait label={name} status="quiet" size="small" tone={snapshot?.avatarIcon ?? savedIdentity?.avatarIcon ?? "character:orange-dino"} revision={snapshot?.profileVersion ?? savedIdentity?.revision ?? undefined}/></span><span className={styles.headerIdentityName}>{name}</span></button><small role="status">{!snapshot?copy("연결 확인 중","Checking connection"):error?copy("마지막 관측 표시","Last observation"):copy("이 데스크탑에 연결됨","Connected to this computer")}</small></div>
         <div className={`${styles.headerSide} titlebar-nodrag`} data-side="end">
           {detached&&<button className={styles.iconButton} type="button" aria-label={copy("항상 위에 두기","Always on top")} aria-pressed={pinned} title={copy("항상 위에 두기","Always on top")} onClick={()=>void togglePinned()}><span aria-hidden="true">⌖</span></button>}
           <button type="button" className={styles.iconButton} aria-label={copy("결과·작업 보기","Show results and work")} aria-expanded={taskDrawerVisible} title={copy("결과·작업 보기","Show results and work")} onClick={()=>{if(taskDrawerVisible)setTasksOpen(false);else showTaskDrawer(drawerTab);setTaskPreviewOnly(Boolean(selected));}}><IconPanelRight size={17}/></button>
@@ -761,7 +765,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
       <IntellectUiActions.Provider value={{prepareFollowup:prepareUiFollowup,disabled:Boolean(activeReply||attachmentBusy)}}>
       <div ref={transcript} className={styles.transcript} data-personal-one-transcript="true" style={{overflowAnchor:"none"}} onWheel={handleHistoryWheel} onTouchStart={event=>{if(!(event.target as Element).closest("button"))freezeHistory();}} onPointerDown={event=>{if(event.target===event.currentTarget)freezeHistory();}} onScroll={event=>handleHistoryScroll(event.currentTarget)} aria-live="polite">
         <div className={styles.thread}>
-          {!snapshot?.messages.length&&!pendingMessages.length&&<div className={styles.empty}><h2>{copy("무엇을 함께 할까요?","What shall we work on?")}</h2></div>}
+          {!snapshot?.messages.length&&!pendingMessages.length&&<div className={styles.empty}>{snapshot||error?<h2>{copy("무엇을 함께 할까요?","What shall we work on?")}</h2>:<p role="status">{copy("지난 대화를 불러오고 있어요…","Loading your conversation…")}</p>}</div>}
           {historyStart>0&&<button type="button" style={historyButtonStyle} data-personal-one-history="earlier" onClick={()=>revealHistory("earlier")}>{copy("이전 대화 24개 보기","Show 24 earlier turns")}</button>}
           {groups.length>24&&<button type="button" style={historyButtonStyle} data-personal-one-history="collapse" onClick={latestHistory}>{copy("최근 대화로 접기","Fold to recent turns")}</button>}
           {(()=>{
@@ -812,7 +816,8 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
             {delegated.map(delegation)}
             {/* Owner 2026-10-04: while One answers, three dots without an activity log. */}
             {typing&&<div className={styles.typing} role="status" aria-label={copy("답하는 중","Answering")}><span/><span/><span/></div>}
-            {failed&&turn&&<DefectReportButton key={turn.runId} locale={ko?"ko":"en"} draft={{
+            {failed&&turn?.endCode&&isOwnerRemedy(turn.endCode)&&<OwnerRemedyLine code={turn.endCode} locale={ko?"ko":"en"}/>}
+            {failed&&turn&&!isOwnerRemedy(turn.endCode)&&<DefectReportButton key={turn.runId} locale={ko?"ko":"en"} draft={{
               chatId:snapshot?.conversationChatId,runId:turn.runId,failureCode:"one_supervisor_reply_failed",category:"other",
               title:"[Supervisor] Reply failed",summary:"The Supervisor reply failed before normal completion.",
               steps:["Send a message to Supervisor","The reply state became failed"],
@@ -921,7 +926,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
         <p>{copy("이 Work 업무의 실행 모델","Execution model for this Work task")}</p>
         {taskDrawerVisible&&drawerTab==="tasks"&&<OneRuntimeChips chatId={null} locale={ko?"ko":"en"} disabled={workPending||!snapshot} draftSelection={{value:workRuntime,onChange:setWorkRuntime}} />}
       </div>
-      <label>{copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")}<Select aria-label={copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")} value={budgetId} onChange={event=>setBudgetId(event.target.value)}><option value="">{copy("제한 없이 관측만 (기본)","Unrestricted observation (default)")}</option>{budgets.items.filter(item=>item.limitUsd!==null).map(item=><option key={item.budgetId} value={item.budgetId}>{personalOneBudgetName(item,ko?"ko":"en")}</option>)}{budgetSelectionUnconfirmed&&<option value={budgetId}>{copy("선택 예산 확인 필요","Selected budget needs review")}</option>}</Select></label>
+      <label>{copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")}<Select aria-label={copy("이 Work 업무에 사용할 실행 예산","Execution budget for this Work task")} value={budgetId} onChange={event=>setBudgetId(event.target.value)}><option value="">{copy("한도 없이 비용만 기록 (기본)","No limit, only record costs (default)")}</option>{budgets.items.filter(item=>item.limitUsd!==null).map(item=><option key={item.budgetId} value={item.budgetId}>{personalOneBudgetName(item,ko?"ko":"en")}</option>)}{budgetSelectionUnconfirmed&&<option value={budgetId}>{copy("선택 예산 확인 필요","Selected budget needs review")}</option>}</Select></label>
       <p className={styles.feedback}>{budgetSelectionUnconfirmed?copy("선택한 예산의 최신 정책을 확인하지 못했습니다. 예산 관측을 확인하거나 기본 관측으로 직접 변경해 주세요.","The selected budget policy is unconfirmed. Review budget observations or explicitly choose the default observation mode."):budgetId?copy("이 업무의 후속 실행도 같은 예산에서 예약합니다. 공급자의 실제 청구 상한을 보장하지 않습니다.","Follow-up runs reserve from the same task budget. Actual provider charges are not capped."):copy("예산을 선택하지 않으면 제한 없이 관측합니다. 실제 청구가 미확정일 수 있습니다.","Without a selected budget, execution is unrestricted observation. Actual billing may remain unconfirmed.")}</p>
       <button type="button" onClick={()=>openSettings("budgets")}>{copy("예산 설정과 비용 관측","Budget settings and billing observations")}</button>
       <button disabled={workPending||!snapshot||!work.trim()||budgetSelectionUnconfirmed} onClick={()=>void startWork()}>{copy("Work 시작","Start Work")}</button>
@@ -969,7 +974,7 @@ export function PersonalOneWorkspace({ detached = false }: { detached?: boolean 
         <div hidden={settingsSection!=="memory"}>    <OneMemorySheet key={settingsIdentity} embedded open active={settingsSection==="memory"} state={memory} locale={ko?"ko":"en"} useOnceTarget={null} onClose={closeSettings} onStateChange={value=>{if(settingsOwnerEpoch===settingsEpoch.current)setMemory(value);}} onUseOnceReady={()=>{}}/></div>
         <div hidden={settingsSection!=="budgets"}>{budgetsVisited&&<PersonalOneBudget key={`budget-${settingsIdentity}`} embedded open active={settingsSection==="budgets"} isOwnerCurrent={()=>settingsOwnerEpoch===settingsEpoch.current} ownerScope={budgetOwnerScope} oneId={snapshot?.oneId} locale={ko?"ko":"en"} items={budgets.items} unconfirmed={budgets.unconfirmed} onRefresh={budgets.refresh} onClose={closeSettings}/>}</div>
         <div hidden={settingsSection!=="monitoring"}>{checkinsVisited&&<PersonalOneCheckins key={`checkins-${settingsIdentity}`} embedded open active={settingsSection==="monitoring"} isOwnerCurrent={()=>settingsOwnerEpoch===settingsEpoch.current} ownerScope={budgetOwnerScope} oneId={snapshot?.oneId} locale={ko?"ko":"en"} onClose={closeSettings} onRefresh={()=>void sync()}/>}</div>
-        <div hidden={settingsSection!=="security"}>{securityVisited&&<OneBottomSheet embedded open onClose={closeSettings} closeLabel={copy("닫기","Close")} ariaLabel={copy("보안과 연결 관리","Security and connections")} title={copy("보안과 연결 관리","Security and connections")} size="compact"><OneSecurityFeatures/></OneBottomSheet>}
+        <div hidden={settingsSection!=="security"}>{securityVisited&&<OneBottomSheet embedded open onClose={closeSettings} closeLabel={copy("닫기","Close")} ariaLabel={copy("보안과 연결 관리","Security and connections")} title={copy("보안과 연결 관리","Security and connections")} size="compact"><OneSecurityFeatures locale={ko?"ko":"en"}/></OneBottomSheet>}
 </div>
         <div hidden={settingsSection!=="identity"}>{identityLoading&&<p role="status">{copy("프로필을 불러오는 중입니다.","Loading profile.")}</p>}{identityError&&<p role="alert">{copy("프로필을 열지 못했습니다. 다시 눌러 주세요.","Could not open the profile. Please try again.")}</p>}{identityProfile&&<OneIdentityEditor key={settingsIdentity} open embedded active={settingsSection==="identity"} identityOnly isOwnerCurrent={()=>settingsOwnerEpoch===settingsEpoch.current} locale={ko?"ko":"en"} editOne={{oneId:identityProfile.oneId,displayName:identityProfile.displayName,role:identityProfile.role,profileContext:identityProfile.profileContext,avatarIcon:identityProfile.avatarIcon ?? "character:orange-dino",expectedVersion:identityProfile.version}} onClose={()=>{if(settingsOwnerEpoch===settingsEpoch.current)closeIdentity();}} onCreated={()=>{}} onAddExisting={()=>{}} onSavedOne={async()=>{if(settingsOwnerEpoch===settingsEpoch.current)await sync();}}/>}</div>
         {capabilitiesModal&&<OneCapabilitiesModal key={`catalog-${settingsIdentity}`} embedded open active={settingsSection==="capabilities"} locale={ko?"ko":"en"} onClose={closeSettings}/>}

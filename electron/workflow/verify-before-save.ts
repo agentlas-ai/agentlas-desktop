@@ -21,7 +21,7 @@
  * ★바깥을 바꾸는 단계는 돌리지 않는다 — 만들다가 메일이 나가면 안 된다.
  */
 
-import { codeReferencedVars } from "../../shared/graph-code-vars";
+import { codeReferencedVars, declaredInputNames } from "../../shared/graph-code-vars";
 import { runtimeSelectionForGraphNode } from "../../shared/graph-runtime-selection";
 import type { RuntimeSelection, WorkflowGraph, WorkflowNode } from "../../shared/types";
 import { currentUiLocale } from "../ui-locale";
@@ -117,7 +117,7 @@ function snapshotOf(vars: Record<string, unknown>): Record<string, unknown> {
 
 /** 이 단계가 그 이름의 값을 읽는가 — consumes · vars.get · {{이름}} 어느 모양이든. */
 function stepReads(node: WorkflowNode, name: string): boolean {
-  if (str(node.config, "consumes") === name) return true;
+  if (declaredInputNames(node.config).includes(name)) return true;
   const code = str(node.config, "code");
   if (!code) return false;
   if (codeReferencedVars(code).includes(name)) return true;

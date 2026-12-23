@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ipc } from "@/lib/ipc";
 import { useT, pickLocalized } from "@/lib/i18n";
-import { visibleAgents } from "@/lib/agent-visibility";
+import { visibleAgents, withCurrentTarget } from "@/lib/agent-visibility";
 import type {
   WorkflowNode,
   ScheduleSpec,
@@ -16,10 +16,11 @@ import type {
   RuntimeStatus,
 } from "@/lib/types";
 import { ScheduleBuilder } from "./ScheduleBuilder";
-import { NODE_ACCENT } from "./nodes/nodeShared";
+import { branchSetting, CONDITION_WORDS, patternReads, PICK_OUT, RESHAPE_WORDS, stepTypeWords, type StepResult } from "./step-words";
 import { IconClose } from "@/components/Icon";
 import { defaultNodeEffect } from "@/lib/graph-node-effect";
 import { Select } from "@/components/Select";
+import { declaredInputNames } from "@shared/graph-code-vars";
 
 /**
  * 레거시 스케줄 토큰("cron:…", "daily-HH:MM", "weekday-HH:MM", "weekly-<dow>-HH:MM",
@@ -107,6 +108,7 @@ export function NodeConfigPanel({
   onClose,
   timezone,
   automationId,
+  results,
 }: {
   node: WorkflowNode;
   /** config 부분 갱신(머지). 부모가 그래프 노드에 반영 + dirty 표시. */
@@ -119,6 +121,8 @@ export function NodeConfigPanel({
   timezone?: string | null;
   /** 지금 편집 중인 자동화 — 자기 자신을 부를 후보에서 빼기 위해 필요하다. */
   automationId?: string;
+  /** What the other steps hand over. */
+  results: readonly StepResult[];
 }) {
   const { t, locale } = useT();
   // 예시→채점표 역생성 상태
@@ -126,6 +130,7 @@ export function NodeConfigPanel({
   const [exampleBusy, setExampleBusy] = useState(false);
   const [exampleError, setExampleError] = useState("");
   const [agents, setAgents] = useState<InstalledAgent[]>([]);
+  const [listed, setListed] = useState(false);
   const [firms, setFirms] = useState<InstalledFirm[]>([]);
   const [hubAgents, setHubAgents] = useState<MarketplaceListing[]>([]);
   const [tools, setTools] = useState<McpToolCatalogEntry[]>([]);
@@ -143,17 +148,19 @@ export function NodeConfigPanel({
     if (!api) return;
     void (async () => {
       const [ag, fm, tl, rt, hub] = await Promise.all([
-        api.team.list(),
-        api.firms.list(),
-        api.mcpTools.listCatalog(),
-        api.runtime.detect(),
+        // One list that cannot be read leaves the others: all of them used to stay empty.
+        api.team.list().catch(() => []),
+        api.firms.list().catch(() => []),
+        api.mcpTools.listCatalog().catch(() => []),
+        api.runtime.detect().catch(() => []),
         api.marketplace.search("").catch(() => []),
       ]);
-      setAgents(visibleAgents(ag));
+      setAgents(ag);
       setFirms(fm);
       setTools(tl);
       setRuntimes(rt);
       setHubAgents(hub);
+      setListed(true);
       setToolchainAssets(await api.toolchains.listAssets().catch(() => []));
       const list = await api.automations.list().catch(() => []);
       setCallableGraphs(
@@ -165,7 +172,15 @@ export function NodeConfigPanel({
   }, [automationId]);
 
   const cfg = node.config ?? {};
-  const s = (k: string): string => (typeof cfg[k] === "string" ? (cfg[k] as string) : "");
+  // A number is a setting too: read as text only, the retry count and both limits looked empty, and a typed one vanished.
+  const s = (k: string): string => (typeof cfg[k] === "string" || typeof cfg[k] === "number" ? String(cfg[k]) : "");
+  // The step's own agent stays in the list even when it is not one a person would newly pick: every built automation runs on a built-in one.
+  const pickable = withCurrentTarget(visibleAgents(agents), agents, s("targetType") || "agent", s("ref"));
+  const branch = branchSetting(cfg);
+  const patchBranch = (part: { var?: string; op?: string; value?: string }): void => onPatch({ var: branch.variable, op: branch.op, value: branch.value, ...part, expression: undefined });
+  const reshape = s("mode").trim().toLowerCase() in RESHAPE_WORDS ? s("mode").trim().toLowerCase() : "identity";
+  const targetKnown = !s("ref") || pickable.some((a) => a.id === s("ref")) || firmMatch(firms, s("ref"))
+    || hubAgents.some((a) => a.slug === s("ref") && a.callable === true && Boolean(a.packageHash));
 
   // trigger 노드의 기존 spec — scheduleSpec 우선, 없으면 레거시 토큰(config.schedule)에서 복원.
   const triggerSpec = useMemo<ScheduleSpec | null>(() => {
@@ -185,27 +200,18 @@ export function NodeConfigPanel({
         background: "var(--paper)",
         overflowY: "auto",
         padding: 16,
+        // A column never asks for more than the panel has; at 300px the right edge of every field was cut off.
+        gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span
-          style={{
-            fontSize: 10,
-            fontFamily: "var(--font-mono)",
-            textTransform: "uppercase",
-            letterSpacing: 0.6,
-            color: NODE_ACCENT[node.type] ?? "var(--muted-deep)",
-            flex: 1,
-          }}
-        >
-          {t("auto.cfg.title")} · {node.type}
-        </span>
-        <button onClick={onClose} aria-label={t("common.close")} style={{ color: "var(--muted-deep)", padding: 2 }}>
+        <span style={{ fontSize: 11.5, fontWeight: 650, color: "var(--muted-deep)", flex: 1 }}>{stepTypeWords(node.type, locale)}</span>
+        <button onClick={onClose} aria-label={t("common.close")} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 28, minHeight: 28, color: "var(--muted-deep)" }}>
           <IconClose size={14} />
         </button>
       </div>
 
-      <Field label={t("auto.cfg.label")}>
+      <Field label={bi(locale, "단계 이름", "Step name")}>
         <input value={node.label ?? ""} onChange={(e) => onLabel(e.target.value)} style={inp} />
       </Field>
 
@@ -224,7 +230,7 @@ export function NodeConfigPanel({
 
       {node.type === "agent" && (
         <>
-          <Field label={t("auto.cfg.ref")}>
+          <Field label={bi(locale, "맡을 에이전트", "Done by")}>
             <Select
               value={s("ref")}
               onChange={(e) => {
@@ -244,6 +250,7 @@ export function NodeConfigPanel({
               style={inp}
             >
               <option value="">—</option>
+              {targetKnown ? null : <option value={s("ref")}>{listed ? bi(locale, "지금 정해진 에이전트 (설치되어 있지 않음)", "The one set now (not installed)") : bi(locale, "불러오는 중…", "Loading…")}</option>}
               <optgroup label={t("auto.target.firm")}>
                 {firms.map((f) => (
                   <option key={f.id} value={f.id}>
@@ -252,7 +259,7 @@ export function NodeConfigPanel({
                 ))}
               </optgroup>
               <optgroup label={t("auto.target.agent")}>
-                {agents.map((a) => (
+                {pickable.map((a) => (
                   <option key={a.id} value={a.id}>
                     {pickLocalized(a, locale).name}
                   </option>
@@ -267,10 +274,19 @@ export function NodeConfigPanel({
               </optgroup>
             </Select>
           </Field>
-          <Field label={t("auto.cfg.prompt")}>
-            <textarea value={s("prompt")} onChange={(e) => onPatch({ prompt: e.target.value })} rows={3} style={{ ...inp, resize: "vertical", fontFamily: "var(--font-body)" }} />
-          </Field>
-          <Field label={t("auto.cfg.runtime")}>
+        </>
+      )}
+
+      {/* A sending step runs on its instruction as an AI task does; without this field it could be placed and never told what to send. */}
+      {(node.type === "agent" || node.type === "action") && (
+        <Field label={bi(locale, "할 일", "What to do")}>
+          <textarea value={s("prompt")} onChange={(e) => onPatch({ prompt: e.target.value })} rows={3} style={{ ...inp, resize: "vertical", fontFamily: "var(--font-body)" }} />
+        </Field>
+      )}
+
+      {node.type === "agent" && (
+        <>
+          <Field label={bi(locale, "AI 엔진", "AI engine")}>
             <Select value={s("runtime")} onChange={(e) => onPatch({ runtime: e.target.value })} style={inp}>
               <option value="">{t("auto.cfg.runtime.default")}</option>
               {dedupeRuntimes(runtimes).map((r) => (
@@ -367,18 +383,13 @@ export function NodeConfigPanel({
         <>
           {/* 검증은 **다른 노드가** 만든 것을 기준으로 판정한다. 만든 노드가 자기를
               채점하면 그건 판정이 아니라 자기 채점이다. */}
-          <Field label={t("auto.cfg.eval_subject")}>
-            <input
-              value={s("subject")}
-              onChange={(e) => onPatch({ subject: e.target.value })}
-              placeholder="draft"
-              style={{ ...inp, fontFamily: "var(--font-mono)" }}
-            />
+          <Field group label={t("auto.cfg.eval_subject")}>
+            <ResultPicker results={results} value={s("subject") ? [s("subject")] : []} onChange={(names) => onPatch({ subject: names.at(-1) ?? "" })} placeholder="draft" locale={locale} />
           </Field>
           {/* ★채점표 — 항목별 yes/no. 한 문장 기준 하나는 "뭘 고쳐야 하는지"를 말하지
               못한다(항목을 주면 재시도 성공 31%→98% 실측). must=있어야 한다,
               mustNot=하면 안 된다(판정자의 후한 버릇·꼼수 통과 방지). */}
-          <Field label={t("auto.cfg.eval_items")}>
+          <Field group label={t("auto.cfg.eval_items")}>
             {(Array.isArray(node.config?.items) ? (node.config.items as Array<{ text?: string; kind?: string }>) : []).map((item, index, list) => (
               <div key={index} style={{ display: "flex", gap: 6, marginBottom: 6 }}>
                 <Select
@@ -479,15 +490,10 @@ export function NodeConfigPanel({
               style={{ ...inp, resize: "vertical", fontFamily: "var(--font-body)" }}
             />
           </Field>
-          <Field label={t("auto.cfg.eval_evidence")}>
+          <Field group label={t("auto.cfg.eval_evidence")}>
             {/* ★사실 확인형 검증("값이 실제와 일치하나")은 대상만 보고 판정 못 한다 —
                 재조회 단계가 만든 값 이름을 적으면 판정이 그 근거와 대조한다. */}
-            <input
-              value={s("evidence")}
-              onChange={(e) => onPatch({ evidence: e.target.value })}
-              placeholder="real_price"
-              style={{ ...inp, fontFamily: "var(--font-mono)" }}
-            />
+            <ResultPicker results={results} value={s("evidence") ? [s("evidence")] : []} onChange={(names) => onPatch({ evidence: names.at(-1) ?? "" })} placeholder="real_price" locale={locale} />
             <div style={{ fontSize: 11, color: "var(--muted-deep)", marginTop: 4 }}>
               {t("auto.cfg.eval_evidence_hint")}
             </div>
@@ -538,31 +544,20 @@ export function NodeConfigPanel({
 
       {node.type === "condition" && (
         <>
-          {/* 구조화 조건 — 러너 evalCondition이 var/op/value를 읽는다(설계 §5 P2). true/false 핸들로 분기. */}
-          <Field label={t("auto.cfg.cond_var")}>
-            <input value={s("var")} onChange={(e) => onPatch({ var: e.target.value })} placeholder="price" style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+          {/* Read the way the runner reads it, and written back whole: an older one-line condition showed as empty here, and changing one part of it did nothing. */}
+          <Field group label={bi(locale, "무엇을 보고 나눌까요", "Decide by")}>
+            <ResultPicker results={results} value={branch.variable ? [branch.variable] : []} onChange={(names) => patchBranch({ var: names.at(-1) ?? "" })} placeholder="price" locale={locale} />
+            {branch.unread ? <div style={hint}>{bi(locale, "지금 적힌 조건을 읽을 수 없어요. 다시 골라 주세요: ", "The condition set now cannot be read. Choose it again: ")}{branch.unread}</div> : null}
           </Field>
-          <Field label={t("auto.cfg.cond_op")}>
-            <Select value={s("op") || "truthy"} onChange={(e) => onPatch({ op: e.target.value })} style={inp}>
-              <option value="truthy">truthy</option>
-              <option value="falsy">falsy</option>
-              <option value="eq">= (eq)</option>
-              <option value="ne">≠ (ne)</option>
-              <option value="gt">&gt; (gt)</option>
-              <option value="gte">≥ (gte)</option>
-              <option value="lt">&lt; (lt)</option>
-              <option value="lte">≤ (lte)</option>
-              <option value="contains">contains</option>
+          <Field label={bi(locale, "언제 ‘맞으면’ 쪽으로 갈까요", "Take the “If so” path when it")}>
+            <Select value={branch.op} onChange={(e) => patchBranch({ op: e.target.value })} style={inp}>
+              {Object.entries(CONDITION_WORDS).map(([op, words]) => <option key={op} value={op}>{bi(locale, ...words)}</option>)}
             </Select>
           </Field>
-          {s("op") !== "truthy" && s("op") !== "falsy" && s("op") !== "" ? (
-            <Field label={t("auto.cfg.cond_value")}>
-              <input
-                value={cfg.value != null ? String(cfg.value) : ""}
-                onChange={(e) => onPatch({ value: e.target.value })}
-                placeholder="100"
-                style={{ ...inp, fontFamily: "var(--font-mono)" }}
-              />
+          {branch.op !== "truthy" && branch.op !== "falsy" ? (
+            <Field label={bi(locale, "비교할 값", "Compared with")}>
+              <input value={branch.value} onChange={(e) => patchBranch({ value: e.target.value })} placeholder="100" style={inp} />
+              {["gt", "gte", "lt", "lte"].includes(branch.op) && !Number.isFinite(Number(branch.value.trim() || NaN)) ? <div style={hint}>{bi(locale, "크기를 비교하려면 숫자를 적어 주세요.", "Enter a number to compare sizes.")}</div> : null}
             </Field>
           ) : null}
         </>
@@ -570,44 +565,48 @@ export function NodeConfigPanel({
 
       {node.type === "transform" && (
         <>
-          {/* 변수 reshape — 러너 applyTransform이 from/to/mode/template/pattern을 읽는다(설계 §5 P2). */}
-          <Field label={t("auto.cfg.tf_from")}>
-            <input value={s("from")} onChange={(e) => onPatch({ from: e.target.value })} placeholder="summary" style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+          <Field group label={bi(locale, "받을 것", "Uses")}>
+            <ResultPicker results={results} value={s("from") ? [s("from")] : []} onChange={(names) => onPatch({ from: names.at(-1) ?? "" })} placeholder="summary" locale={locale} />
           </Field>
-          <Field label={t("auto.cfg.tf_to")}>
-            <input value={s("to")} onChange={(e) => onPatch({ to: e.target.value })} placeholder="digest" style={{ ...inp, fontFamily: "var(--font-mono)" }} />
-          </Field>
-          <Field label={t("auto.cfg.tf_mode")}>
-            <Select value={s("mode") || "identity"} onChange={(e) => onPatch({ mode: e.target.value })} style={inp}>
-              <option value="identity">identity</option>
-              <option value="format">format</option>
-              <option value="json">json</option>
-              <option value="extract">extract</option>
+          <Field label={bi(locale, "다듬는 방법", "How")}>
+            <Select value={reshape} onChange={(e) => onPatch({ mode: e.target.value })} style={inp}>
+              {Object.entries(RESHAPE_WORDS).map(([mode, words]) => <option key={mode} value={mode}>{bi(locale, ...words)}</option>)}
             </Select>
           </Field>
-          {s("mode") === "format" ? (
-            <Field label={t("auto.cfg.tf_template")}>
-              <input value={s("template")} onChange={(e) => onPatch({ template: e.target.value })} placeholder="Digest: {{summary}}" style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+          {reshape === "format" ? (
+            <Field label={bi(locale, "글 틀", "Text")}>
+              <textarea value={s("template")} onChange={(e) => onPatch({ template: e.target.value })} rows={3} placeholder={bi(locale, "예: 이번 주 매출은 {{summary}}입니다.", "e.g. This week's sales: {{summary}}")} style={{ ...inp, resize: "vertical" }} />
+              <div style={hint}>{bi(locale, "앞 단계 결과는 {{이름}}으로 끼워 넣어요.", "Insert an earlier result with {{name}}.")}</div>
             </Field>
           ) : null}
-          {s("mode") === "extract" ? (
-            <Field label={t("auto.cfg.tf_pattern")}>
-              <input value={s("pattern")} onChange={(e) => onPatch({ pattern: e.target.value })} placeholder="\\$([0-9.]+)" style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+          {reshape === "extract" ? (
+            <Field group label={bi(locale, "무엇을 뽑을까요", "What to pick out")}>
+              <span style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                {PICK_OUT.map((choice) => <Chip key={choice.pattern} on={s("pattern") === choice.pattern} onClick={() => onPatch({ pattern: choice.pattern })}>{bi(locale, ...choice.words)}</Chip>)}
+              </span>
+              <input value={s("pattern")} onChange={(e) => onPatch({ pattern: e.target.value })} aria-label={bi(locale, "직접 적기 (정규식)", "Your own (a regular expression)")} placeholder={bi(locale, "직접 적기 (정규식)", "Your own (a regular expression)")} style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+              {patternReads(s("pattern")) ? null : <div role="alert" style={{ ...hint, color: "var(--red-deep, var(--danger))" }}>{bi(locale, "이 식은 읽을 수 없어요. 이대로 두면 받은 값을 그대로 넘깁니다.", "This expression cannot be read. Left like this, the value is passed on unchanged.")}</div>}
             </Field>
           ) : null}
+          <Field label={bi(locale, "결과 이름", "Name of the result")}>
+            <input value={s("to") || s("produces")} onChange={(e) => onPatch({ to: e.target.value || undefined, produces: undefined })} placeholder={s("from") || "digest"} style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+            <div style={hint}>{bi(locale, "비워 두면 받은 값을 다듬은 값으로 바꿔 놓아요.", "Left empty, the value it took is replaced by the reshaped one.")}</div>
+          </Field>
         </>
       )}
 
       {node.type !== "trigger" && node.type !== "condition" && node.type !== "transform" && (
         <>
-          <Field label={t("auto.cfg.consumes")}>
-            <input value={s("consumes")} onChange={(e) => onPatch({ consumes: e.target.value })} placeholder="summary" style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+          <Field group label={bi(locale, "앞 단계에서 받을 것", "Takes from earlier steps")}>
+            {/* One name stays text and several are a list: the shape the runner and older automations already use. */}
+            <ResultPicker several results={results} value={declaredInputNames(cfg)} onChange={(names) => onPatch({ consumes: names.length > 1 ? names : names[0] ?? "" })} placeholder="summary" locale={locale} />
           </Field>
-          <Field label={t("auto.cfg.produces")}>
+          <Field label={bi(locale, "결과 이름", "Name of the result")}>
             <input value={s("produces")} onChange={(e) => onPatch({ produces: e.target.value })} placeholder="result" style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+            <div style={hint}>{bi(locale, "다음 단계가 이 이름으로 받아 써요.", "Later steps take the result by this name.")}</div>
           </Field>
           {s("produces") ? (
-            <Field label={t("auto.cfg.reducer")}>
+            <Field label={bi(locale, "같은 이름의 결과가 또 나오면", "When the same name is made again")}>
               <Select value={s("reducer") || "overwrite"} onChange={(e) => onPatch({ reducer: e.target.value })} style={inp}>
                 <option value="overwrite">{t("auto.cfg.reducer_overwrite")}</option>
                 <option value="append">{t("auto.cfg.reducer_append")}</option>
@@ -653,17 +652,13 @@ export function NodeConfigPanel({
               </div>
             </Field>
           ) : null}
-          <Field label={bi(locale, "실패하면 다시 시도", "Retry on failure")}>
-            <input
-              type="number" min={0} max={5}
-              value={s("retries")}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                onPatch({ retries: Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n) : undefined });
-              }}
-              placeholder="0"
-              style={inp}
-            />
+          <Field label={bi(locale, "실패하면", "If it fails")}>
+            {/* The runner starts a step at most twice, so the choice is whether it does, not a number up to five. */}
+            <Select value={s("retries") === "" ? "" : Number(s("retries")) > 0 ? "1" : "0"} onChange={(e) => onPatch({ retries: e.target.value === "" ? undefined : Number(e.target.value) })} style={inp}>
+              <option value="">{bi(locale, "잠깐의 문제일 때만 한 번 더 (기본)", "Try once more for a passing problem (default)")}</option>
+              <option value="1">{bi(locale, "어떤 이유든 한 번 더", "Try once more, whatever the reason")}</option>
+              <option value="0">{bi(locale, "다시 하지 않기", "Do not try again")}</option>
+            </Select>
           </Field>
           <Field label={t("auto.cfg.timeout")}>
             <input
@@ -675,7 +670,7 @@ export function NodeConfigPanel({
               style={inp}
             />
           </Field>
-          <Field label={t("auto.cfg.max_tokens")}>
+          <Field label={bi(locale, "AI 사용량 상한 (토큰)", "AI usage limit (tokens)")}>
             <input
               type="number"
               min={1}
@@ -692,7 +687,7 @@ export function NodeConfigPanel({
           캔버스의 "말로 고치기"(architect)가 이 주석을 그 단계에 대한 지시로 읽는다.
           코드 노드는 자기 설명 칸(note)을 위에서 이미 그렸으므로 중복해 그리지 않는다. */}
       {node.type !== "code" && (
-        <Field label={t("auto.cfg.note")}>
+        <Field label={bi(locale, "AI에게 남기는 메모", "Note for the AI")}>
           <textarea
             value={s("note")}
             onChange={(e) => onPatch({ note: e.target.value })}
@@ -717,7 +712,7 @@ export function NodeConfigPanel({
           cursor: "pointer",
         }}
       >
-        {t("auto.flow.delete_node")}
+        {bi(locale, "이 단계 지우기", "Delete this step")}
       </button>
     </aside>
   );
@@ -746,12 +741,56 @@ function dedupeRuntimes(runtimes: RuntimeStatus[]): string[] {
  *   `<label>` 로 감싸면 id 를 만들지 않아도 브라우저가 둘을 묶는다(암시적 연결).
  *   `<div>` 를 `<label>` 로 바꾸기만 하면 보이는 모양은 그대로다.
  */
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, group, children }: { label: string; group?: boolean; children: React.ReactNode }) {
+  const name = <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "var(--ink-soft)", marginBottom: 5 }}>{label}</span>;
+  // A label passes a press on to the first control inside it, so a field that holds buttons is a named group instead.
+  return group ? <div role="group" aria-label={label}>{name}{children}</div> : <label style={{ display: "block" }}>{name}{children}</label>;
+}
+
+const hint: React.CSSProperties = { fontSize: 11, color: "var(--muted-deep)", marginTop: 4 };
+
+function Chip({ on, onClick, title, testId, children }: { on: boolean; onClick: () => void; title?: string; testId?: string; children: string }) {
   return (
-    <label style={{ display: "block" }}>
-      <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "var(--ink-soft)", marginBottom: 5 }}>{label}</span>
-      {children}
-    </label>
+    <button type="button" aria-pressed={on} title={title} data-testid={testId} onClick={onClick}
+      style={{ minHeight: 28, padding: "4px 10px", borderRadius: 999, fontSize: 12, cursor: "pointer", border: `1px solid ${on ? "var(--ink)" : "var(--paper-edge)"}`, background: on ? "var(--fill-1)" : "var(--paper)", color: on ? "var(--ink)" : "var(--ink-soft)", fontWeight: on ? 600 : 400 }}>
+      {on ? "✓ " : ""}{children}
+    </button>
+  );
+}
+
+/**
+ * Picks what a step takes in by the step that makes it. The stored names stay visible and editable below, for a value that comes from outside the steps.
+ */
+function ResultPicker({ results, value, onChange, several, placeholder, locale }: {
+  results: readonly StepResult[];
+  value: string[];
+  onChange: (names: string[]) => void;
+  several?: boolean;
+  placeholder: string;
+  locale: "ko" | "en";
+}) {
+  const names = value.map((name) => name.trim()).filter(Boolean);
+  const offered = results.filter((result) => result.earlier || names.includes(result.name));
+  const typed = (text: string): string[] => (several ? declaredInputNames({ consumes: text }) : [text.trim()].filter(Boolean));
+  const [draft, setDraft] = useState(names.join(", "));
+  // The field keeps "a, " while a second name is being typed; any other change comes from outside and replaces it.
+  if (typed(draft).join() !== names.join()) setDraft(names.join(", "));
+  return (
+    <>
+      {offered.length ? (
+        <span role="group" aria-label={bi(locale, "앞 단계의 결과", "Results of other steps")} style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+          {offered.map((result) => {
+            const on = names.includes(result.name);
+            return (
+              <Chip key={result.name} on={on} title={result.name} testId={`step-input-${result.name}`}
+                onClick={() => onChange(on ? names.filter((name) => name !== result.name) : several ? [...names, result.name] : [result.name])}>{result.step}</Chip>
+            );
+          })}
+        </span>
+      ) : null}
+      <input value={draft} onChange={(e) => { setDraft(e.target.value); onChange(typed(e.target.value)); }} placeholder={placeholder}
+        aria-label={bi(locale, several ? "결과 이름 (쉼표로 나눔)" : "결과 이름", several ? "Result names, separated by commas" : "Result name")} style={{ ...inp, fontFamily: "var(--font-mono)" }} />
+    </>
   );
 }
 

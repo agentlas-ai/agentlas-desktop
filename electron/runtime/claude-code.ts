@@ -52,7 +52,7 @@ import {
 import { memoryDeathCause } from "./child-death";
 import { containsMcpStartupTransportFatal } from "./mcp-startup-fatal";
 import { detectApprovalRequired } from "./runtime-refusal";
-import { detectSandboxDeath, detectSandboxLaunchDenial, sandboxDeathNotice, sandboxLaunchDenialNotice } from "./sandbox-death";
+import { detectSandboxDeath, detectSandboxLaunchDenial, noticeSubject, sandboxDeathNotice, sandboxLaunchDenialNotice } from "./sandbox-death";
 import { armCliStagingFolder, watchCliStagingFolder } from "./cli-staging-leftovers";
 import { osSchedulerGateHook, shellDeleteGateHook, writeSandboxLaunchGuardHook } from "./write-sandbox-launch-guard";
 import { SHELL_GATE_CONTROL_ENV, SHELL_GATE_HANDLE_ENV, openShellDeleteGate, shellDeleteGateHandle } from "./shell-delete-gate";
@@ -2209,7 +2209,7 @@ const runClaudeTurn = async (
       // A path is shown by the card itself; in this line it only reaches the phone as the mask "[local-path]".
       // An MCP tool id (mcp__<server>__<tool>) is said as its tool words ("hephaestus network status"), never the raw id.
       const shown = what0 ? (/^mcp__.+?__(.+)$/.exec(what0)?.[1]?.replace(/_+/g, " ").trim() || what0) : what0;
-      const what = shown && !path.isAbsolute(shown) && !/^[A-Za-z]:[\\/]/.test(shown) ? `: ${shown}` : "";
+      const what = shown && !path.isAbsolute(shown) && !/^[A-Za-z]:[\\/]/.test(shown) ? noticeSubject(shown) : "";
       // "자동으로 거부됐다"는 문장은 사람에게 '끝났다'로 읽힌다(페르소나 루프 라운드 1: 배너가 떠 있었는데도 실패로 기록).
       // 다음 행동 — 아래 승인 배너에서 허용 — 을 문장 안에 넣는다.
       const ko = alreadyDeclined ? `권한이 없어 이 단계는 하지 않았습니다${what}.`

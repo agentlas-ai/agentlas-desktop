@@ -20,7 +20,7 @@ import { withAutomationNodeAccounting, withAutomationRunAccounting } from "../lo
 import { isHostPreflightTool, couldHaveChangedTheOutsideWorld } from "../../shared/tool-activity";
 import { isAgentlasBrowserToolName, isReadOnlyGraphBrowserObservation } from "../../shared/graph-browser-observation";
 import { findGraphContradictions } from "../../shared/graph-contradictions";
-import { parseGraphCondition } from "../../shared/graph-condition";
+import { conditionContains, parseGraphCondition, sameConditionValue } from "../../shared/graph-condition";
 import { getDb } from "../store/db";
 import type {
   Automation,
@@ -123,7 +123,7 @@ import {
   type ValueReader,
 } from "../../shared/graph-node-protocol";
 // 코드가 읽는 값의 판별은 이 정본 하나뿐이다(`vars.get("x")` 눈먼 지점의 수리).
-import { codeReferencedVars as codeReferencedVarsSync } from "../../shared/graph-code-vars";
+import { codeReferencedVars as codeReferencedVarsSync, declaredInputNames, producedName } from "../../shared/graph-code-vars";
 import { currentUiLocale } from "../ui-locale";
 import { plainNodeFailureReason } from "../../shared/owner-visible-activity-text";
 
@@ -1276,13 +1276,7 @@ export type EvalReworkDecision =
   | { disposition: "stop"; reasonCode: EvalReworkStopReason };
 
 /** The variable a step writes. A transform writes `to` (falling back as applyTransform does). */
-function graphNodeProducedVar(node: WorkflowNode): string | null {
-  const config = node.config ?? {};
-  const produced = node.type === "transform"
-    ? str(config, "to") ?? str(config, "produces") ?? str(config, "from")
-    : str(config, "produces");
-  return produced && produced.trim() ? produced : null;
-}
+const graphNodeProducedVar: (node: WorkflowNode) => string | null = producedName;
 
 /**
  * Which steps a failed check judges, and whether running them again is replay-safe.
@@ -2005,9 +1999,9 @@ function evalCondition(node: WorkflowNode, vars: Record<string, unknown>): Condi
     case "falsy":
       return { ok: true, value: !left };
     case "eq":
-      return { ok: true, value: left === right };
+      return { ok: true, value: sameConditionValue(left, right) };
     case "ne":
-      return { ok: true, value: left !== right };
+      return { ok: true, value: !sameConditionValue(left, right) };
     case "gt":
     case "gte":
     case "lt":
@@ -2029,7 +2023,8 @@ function evalCondition(node: WorkflowNode, vars: Record<string, unknown>): Condi
       return { ok: true, value: op === "gt" ? l > r : op === "gte" ? l >= r : op === "lt" ? l < r : l <= r };
     }
     case "contains": {
-      if (typeof left !== "string" || typeof right !== "string") {
+      const held = conditionContains(left, right);
+      if (held === null) {
         return unresolved(
           L(
             `조건 노드 "${label}"의 포함 비교는 문자열끼리만 가능합니다(좌: ${typeof left}, 우: ${typeof right}).`,
@@ -2041,7 +2036,7 @@ function evalCondition(node: WorkflowNode, vars: Record<string, unknown>): Condi
           ),
         );
       }
-      return { ok: true, value: left.includes(right) };
+      return { ok: true, value: held };
     }
     default:
       return unresolved(
@@ -2210,6 +2205,10 @@ function applyTransform(node: WorkflowNode, vars: Record<string, unknown>): Grap
           vars[to] = m ? (m[1] ?? m[0]) : "";
         } catch {
           vars[to] = source;
+          return {
+            code: "TRANSFORM_NODE_UNCONFIGURED",
+            reason: L(`"${label}"에서 뽑을 모양을 읽을 수 없어 값을 그대로 넘겼습니다.`, `"${label}" has a pattern that cannot be read, so the value was passed on unchanged.`),
+          };
         }
       } else {
         vars[to] = source;
@@ -2291,7 +2290,7 @@ export async function runGraph(
   if (unpinnedHubTargets.length > 0) {
     for (const row of unpinnedHubTargets) admissionDiagnostics.set(row.nodeId, {
       code: "automation_hub_version_pin_required", reason: L("이 단계가 쓸 Hub 패키지의 버전이 정해지지 않았어요.", "The Hub package version is unresolved for this node."),
-      nextAction: L("다른 단계는 계속 진행돼요. 이 패키지를 확인한 뒤 [이 노드부터 재실행]을 눌러 주세요.", "Other branches continue. Check this package, then choose [Rerun from this node]."),
+      nextAction: L("다른 단계는 계속 진행돼요. 이 패키지를 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Other branches continue. Check this package, then choose [Continue run]."),
     });
   }
   const graphDigest = graphExecutionDigest(automation, graph);
@@ -2309,7 +2308,7 @@ export async function runGraph(
     onUnreadablePriorEvidence: () => {
       for (const node of graph.nodes.filter(nodeCouldHaveActedOutside)) historicalEffectNotes.set(node.id, {
         code: "MUTATION_UNVERIFIED", reason: L("앞선 요청이 이 단계에서 실제로 반영됐는지 아직 확인되지 않았어요.", "An earlier request's effect for this step remains unconfirmed."),
-        nextAction: L("실제로 반영됐는지 확인한 뒤 [이 노드부터 재실행] 또는 [건너뛰기]를 고르세요.", "Check whether it actually took effect, then choose [Rerun from this node] or [Skip]."),
+        nextAction: L("실제로 반영됐는지 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Check whether it actually took effect, then choose [Continue run]."),
       });
     },
   } : undefined;
@@ -2352,13 +2351,13 @@ export async function runGraph(
       if (!belongsToCurrentOccurrence(held)) {
         historicalEffectNotes.set(node.nodeId, { code: "MUTATION_UNVERIFIED",
           reason: L("앞선 요청이 이 단계에서 실제로 반영됐는지 아직 확인되지 않았어요.", "An earlier request's effect for this step remains unconfirmed."),
-          nextAction: L("실제로 반영됐는지 확인한 뒤 [이 노드부터 재실행] 또는 [건너뛰기]를 고르세요.", "Check whether it actually took effect, then choose [Rerun from this node] or [Skip].") });
+          nextAction: L("실제로 반영됐는지 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Check whether it actually took effect, then choose [Continue run].") });
         continue;
       }
       historicalMcpSources.set(node.nodeId, [...historicalMcpSources.get(node.nodeId) ?? [], held]);
       admissionDiagnostics.set(node.nodeId, {
         code: "MUTATION_UNVERIFIED", reason: L("앞선 요청이 이 단계에서 실제로 반영됐는지 아직 확인되지 않았어요.", "An earlier request's effect for this step remains unconfirmed."),
-        nextAction: L("실제로 반영됐는지 확인한 뒤 [이 노드부터 재실행] 또는 [건너뛰기]를 고르세요.", "Check whether it actually took effect, then choose [Rerun from this node] or [Skip]."),
+        nextAction: L("실제로 반영됐는지 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Check whether it actually took effect, then choose [Continue run]."),
       });
     }
   }
@@ -2379,7 +2378,7 @@ export async function runGraph(
     if (unknownEffects || held.size === 0) for (const id of effectNodeIds) held.add(id);
     for (const nodeId of held) if (graphNodeIds.has(nodeId)) admissionDiagnostics.set(nodeId, {
       code: "RESUME_CONFLICT", reason,
-      nextAction: L("다른 단계는 계속 진행돼요. 로그인이나 반영 여부를 확인한 뒤 [이 노드부터 재실행]을 눌러 주세요.", "Other nodes continue. Check the login or what was applied, then choose [Rerun from this node]."),
+      nextAction: L("다른 단계는 계속 진행돼요. 로그인이나 반영 여부를 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Other nodes continue. Check the login or what was applied, then choose [Continue run]."),
     });
   };
   if (hasGraphLoginWait(automation.id) && !originalWaitingSource) quarantineLoginSource("Login checkpoint is invalid.", true);
@@ -2387,7 +2386,7 @@ export async function runGraph(
       || !graphLoginWaitReady((waitingSource.checkpoint as GraphCheckpoint).loginWaits))) {
     for (const nodeId of Object.keys((waitingSource.checkpoint as GraphCheckpoint).loginWaits)) admissionDiagnostics.set(nodeId, {
       code: "browser_login_required", reason: L("이 단계에 필요한 로그인이 아직 되어 있지 않아요.", "The login this step needs is not done yet."),
-      nextAction: L("다른 단계는 계속 진행돼요. 로그인을 마친 뒤 [이 노드부터 재실행]을 눌러 주세요.", "Other branches continue. Finish the login, then choose [Rerun from this node]."),
+      nextAction: L("다른 단계는 계속 진행돼요. 로그인을 마친 뒤 [이어서 실행]을 눌러 주세요.", "Other branches continue. Finish the login, then choose [Continue run]."),
     });
   }
   if (waitingSource && (opts.fresh === true || waitingSource.graphDigest !== graphDigest
@@ -2510,7 +2509,7 @@ export async function runGraph(
       if (!checkpoint && completedEffectFromSnapshot) {
         for (const nodeId of effectNodeIds) admissionDiagnostics.set(nodeId, {
           code: "automation_partial_reconciliation_required", reason: L("이전 실행이 바깥에 한 작업의 결과 기록이 없어 이어갈 수 없어요.", "The earlier run left no record of its outside change, so it cannot continue from there."),
-          nextAction: L("다른 단계는 계속 진행돼요. 실제로 반영됐는지 확인한 뒤 [이 노드부터 재실행]을 눌러 주세요.", "Other branches continue. Check whether it took effect, then choose [Rerun from this node]."),
+          nextAction: L("다른 단계는 계속 진행돼요. 실제로 반영됐는지 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Other branches continue. Check whether it took effect, then choose [Continue run]."),
         });
       }
       if (checkpoint) {
@@ -2542,7 +2541,7 @@ export async function runGraph(
           const held = [...new Set([...checkpoint.inFlightNodeIds, ...checkpoint.ambiguousNodeIds])];
           for (const nodeId of held) admissionDiagnostics.set(nodeId, {
             code: "MUTATION_UNVERIFIED", reason: L("지난 시도가 바깥에 무언가를 반영했는지 확인되지 않았어요.", "It is unconfirmed whether the previous attempt changed anything outside."),
-            nextAction: L("다른 단계는 계속 진행돼요. 실제로 반영됐는지 확인한 뒤 [이 노드부터 재실행] 또는 [건너뛰기]를 고르세요.", "Other branches continue. Check whether it took effect, then choose [Rerun from this node] or [Skip]."),
+            nextAction: L("다른 단계는 계속 진행돼요. 실제로 반영됐는지 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Other branches continue. Check whether it took effect, then choose [Continue run]."),
           });
           checkpoint.ambiguousNodeIds = held;
           checkpoint.inFlightNodeIds = [];
@@ -3192,8 +3191,8 @@ export async function runGraph(
           `${runTokensUsed.toLocaleString()} of ${runTokenCap.toLocaleString()} have been used, and the largest node so far used up to ${maxObservedNodeTokens.toLocaleString()} tokens in one run.`,
         ),
         nextAction: L(
-          "상한을 올린 뒤 [이 노드부터 재실행]하거나, 앞 단계에서 넘기는 내용을 줄이세요.",
-          "Raise the cap and use [Rerun from this node], or reduce what earlier steps pass along.",
+          "상한을 올린 뒤 [이어서 실행]하거나, 앞 단계에서 넘기는 내용을 줄이세요.",
+          "Raise the cap and use [Continue run], or reduce what earlier steps pass along.",
         ),
       };
     }
@@ -4649,12 +4648,11 @@ export async function runGraph(
           return;
         }
         // 이 단계가 읽는 값만 스크립트에 넘긴다 — 전체 변수 백을 주면 소음이 섞인다.
-        const consumeKey = str(node.config, "consumes");
         // ★참조 판별은 공용 함수 하나뿐 — 여기서 정규식을 다시 쓰면 `vars.get("x")`를
         //   못 읽던 그 결함이 되살아난다(shared/graph-code-vars.ts의 배경 참고).
         const { codeReferencedVars } = await import("../../shared/graph-code-vars");
         const referenced = new Set<string>(codeReferencedVars(codeText));
-        if (consumeKey) referenced.add(consumeKey);
+        for (const name of declaredInputNames(node.config)) referenced.add(name);
         const codeVars: Record<string, unknown> = {};
         for (const name of referenced) if (name in vars) codeVars[name] = vars[name];
 
@@ -5159,8 +5157,7 @@ export async function runGraph(
          */
         let consumedBlock = "";
         {
-          const declared = String(node.config?.consumes ?? "").trim();
-          const names = declared ? [declared] : [];
+          const names = declaredInputNames(node.config);
           const lines: string[] = [];
           for (const name of names) {
             if (!name || !(name in vars)) continue;
@@ -6296,8 +6293,8 @@ export async function runGraph(
                   `Node "${node.label || node.id}" was stopped because it did not finish within the ${Math.round(nodeDeadlineMs / 1000)}s time limit.`,
                 ),
                 nextAction: L(
-                  "이 노드의 제한 시간을 늘리거나, 작업을 더 작은 노드로 나눈 뒤 [이 노드부터 재실행]하세요.",
-                  "Raise this node's time limit, or split the task into smaller nodes, then [Rerun from this node].",
+                  "이 노드의 제한 시간을 늘리거나, 작업을 더 작은 노드로 나눈 뒤 [이어서 실행]하세요.",
+                  "Raise this node's time limit, or split the task into smaller nodes, then [Continue run].",
                 ),
               }
             : ambiguous
@@ -6319,8 +6316,8 @@ export async function runGraph(
                 // The stored reason is read by Hope, the phone and the run history: no internal code, a tool's own answer kept (the raw message stays in the failure event below).
                 reason: plainNodeFailureReason(rawMessage, currentUiLocale() === "ko" ? "ko" : "en"),
                 nextAction: L(
-                  "사유를 확인하고 [이 노드부터 재실행]하거나, 노드 설정을 고친 뒤 다시 실행하세요.",
-                  "Check the reason and [Rerun from this node], or fix the node's settings and run again.",
+                  "사유를 확인하고 [이어서 실행]하거나, 노드 설정을 고친 뒤 다시 실행하세요.",
+                  "Check the reason and [Continue run], or fix the node's settings and run again.",
                 ),
               });
           nodeFailures[node.id] = failure;
@@ -6387,7 +6384,7 @@ export async function runGraph(
             if (receipt.status === "uncertain" && !checkpoint!.ambiguousNodeIds.includes(node.id)) checkpoint!.ambiguousNodeIds.push(node.id);
             failGraphNode(node, { code: receipt.status === "uncertain" ? "MUTATION_UNVERIFIED" : "TOOLCHAIN_CALL_FAILED",
               reason: receipt.error ?? L("이 단계의 도구 묶음이 올바른 결과 없이 끝났어요.", "This step's toolchain ended without a valid result."),
-              nextAction: L("도구 묶음 설정을 확인한 뒤 [이 노드부터 재실행]을 눌러 주세요.", "Check the toolchain settings, then choose [Rerun from this node].") });
+              nextAction: L("도구 묶음 설정을 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Check the toolchain settings, then choose [Continue run].") });
             return;
           }
           if (!Object.hasOwn(receipt, "result")) throw new Error("toolchain_result_missing");
@@ -6410,7 +6407,7 @@ export async function runGraph(
             payload: { message: (error instanceof Error ? error.message : String(error)).slice(0, 600) } });
           failGraphNode(node, { code: "TOOLCHAIN_CALL_FAILED",
             reason: plainNodeFailureReason(error instanceof Error ? error.message : String(error), currentUiLocale() === "ko" ? "ko" : "en"),
-            nextAction: L("이 단계의 도구 묶음 설정을 확인한 뒤 [이 노드부터 재실행]을 눌러 주세요.", "Check this step's toolchain settings, then choose [Rerun from this node].") });
+            nextAction: L("이 단계의 도구 묶음 설정을 확인한 뒤 [이어서 실행]을 눌러 주세요.", "Check this step's toolchain settings, then choose [Continue run].") });
         }
         return;
       }
@@ -6787,7 +6784,7 @@ export async function runGraph(
             payload: { message: (unexpected instanceof Error ? unexpected.message : String(unexpected)).slice(0, 600) } });
           failGraphNode(node, graphFailureOf(unexpected) ?? { code: uncertain ? "MUTATION_UNVERIFIED" : timedOut ? "NODE_TIMEOUT" : "NODE_FAILED",
             reason: plainNodeFailureReason(unexpected instanceof Error ? unexpected.message : String(unexpected), currentUiLocale() === "ko" ? "ko" : "en"),
-            nextAction: L("다른 단계는 계속 진행돼요. [이 노드부터 재실행]을 눌러 다시 시도해 보세요.", "Other branches continue. Try [Rerun from this node] again.") });
+            nextAction: L("다른 단계는 계속 진행돼요. [이어서 실행]을 눌러 다시 시도해 보세요.", "Other branches continue. Try [Continue run] again.") });
           if (timedOut) backgroundCheckNodes.add(node.id);
         }).finally(() => {
           clearTimeout(timer);

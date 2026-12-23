@@ -12,6 +12,7 @@ import {
   PROJECT_MEMORY_DIR,
 } from "../architecture/manifest";
 import { runHephaestus, type HephaestusResult } from "../hephaestus/engine";
+import { copyDatabaseSnapshot, databaseStamp } from "./db-snapshot";
 import { coreVerifyFailureDetail } from "./verify-detail";
 import { ensureProjectMemory, refreshProjectSitemap } from "../memory/project-files";
 import { readDiscoveredProjectPmTextFiles } from "../memory/project-artifacts";
@@ -142,6 +143,7 @@ export type ProjectOntologyQueryReason =
   | "empty_query"
   | "not_ready"
   | "query_failed"
+  | "stale_index"
   | "invalid_response"
   | "no_results";
 
@@ -205,6 +207,7 @@ interface CoreQueryPayload {
   chunks?: unknown;
   relation_edges?: unknown;
   search?: unknown;
+  vector_adapter?: unknown;
 }
 
 interface JsonReadResult<T> {
@@ -1500,17 +1503,13 @@ async function createReadOnlyOntologySnapshot(sourceDbPath: string): Promise<{
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agentlas-ontology-query-"));
   fs.chmodSync(directory, 0o700);
   const dbPath = path.join(directory, ONTOLOGY_DB_FILE);
-  let source: Database.Database | null = null;
   try {
-    source = new Database(sourceDbPath, { readonly: true, fileMustExist: true });
-    await source.backup(dbPath);
+    await copyDatabaseSnapshot(sourceDbPath, dbPath);
     fs.chmodSync(dbPath, 0o600);
     return { directory, dbPath };
   } catch (error) {
     fs.rmSync(directory, { recursive: true, force: true });
     throw error;
-  } finally {
-    source?.close();
   }
 }
 
@@ -1828,6 +1827,33 @@ export function formatProjectOntologyQueryPayload(
   return { context, resultCount: chunkLines.length, relationCount: relationLines.length };
 }
 
+/*
+ * Core's search always returns its best five passages, however far they are from the question, and this lookup runs on
+ * every message: in projects with many documents "thanks" or "go on" put 4,000-6,000 characters of unrelated text in
+ * front of the model. A passage is given only when it shares a word with the message AND is near it in meaning.
+ * Set on one project and checked on three more: there small talk that still brings text went from 150 to
+ * 24 of 150, and 90 of 128 right documents are kept (0.45: 10 and 62; 0.35: 43 and 109). The scale belongs to the bundled model; another adapter's scores pass as before.
+ */
+const MIN_MEANING_SCORE = 0.4;
+
+function relevantPassages(payload: CoreQueryPayload): CoreQueryPayload {
+  const adapter = asRecord(payload.vector_adapter);
+  if (!Array.isArray(payload.chunks) || !String(adapter?.name ?? "").startsWith("model2vec")) return payload;
+  return { ...payload, chunks: payload.chunks.filter((value) => {
+    const chunk = asRecord(value);
+    return typeof chunk?.full_text_score === "number" && chunk.full_text_score > 0
+      && typeof chunk.vector_score === "number" && chunk.vector_score >= MIN_MEANING_SCORE;
+  }) };
+}
+
+/*
+ * Core answers no question at all while any registered source differs from what was ingested. That verdict is about the
+ * index, not the question, so the same DB is not copied and asked again on every message (0.6 s and more each): a
+ * changed DB is asked at once, an unchanged one after an hour (a source may have been put back).
+ */
+const STALE_INDEX_RECHECK_MS = 60 * 60_000;
+const staleIndexes = new Map<string, { stamp: string; until: number }>();
+
 /**
  * Project ontology for ordinary chats that have an activated working folder
  * but no explicit Desktop Project row. This is the common path in real use;
@@ -1864,6 +1890,10 @@ export async function queryWorkingFolderOntologyContext(
   } catch (error) {
     return empty("not_ready", `Working-folder ontology read-only lookup failed: ${cleanText((error as Error).message, 800)}`);
   }
+  const stamp = databaseStamp(runtime.dbPath);
+  const stale = staleIndexes.get(runtime.dbPath);
+  if (stale && stale.stamp === stamp && Date.now() < stale.until) return empty("stale_index");
+  staleIndexes.delete(runtime.dbPath);
   const limit = boundedInteger(options.limit, DEFAULT_QUERY_LIMIT, 1, MAX_QUERY_LIMIT);
   const timeoutMs = boundedInteger(options.timeoutMs, DEFAULT_QUERY_TIMEOUT_MS, 250, MAX_QUERY_TIMEOUT_MS);
   const maxContextChars = boundedInteger(
@@ -1894,6 +1924,11 @@ export async function queryWorkingFolderOntologyContext(
   } finally {
     if (snapshotDirectory) fs.rmSync(snapshotDirectory, { recursive: true, force: true });
   }
+  if (asRecord(result.json)?.status === "stale_index") {
+    // The stamp from before the copy: a DB written since then is asked again on the next message.
+    if (stamp) staleIndexes.set(runtime.dbPath, { stamp, until: Date.now() + STALE_INDEX_RECHECK_MS });
+    return empty("stale_index");
+  }
   if (!result.ok) return empty("query_failed", resultError(result, "Working-folder ontology query"));
   if (!asRecord(result.json)) {
     return empty("invalid_response", "Working-folder ontology query returned no valid JSON object.");
@@ -1902,7 +1937,7 @@ export async function queryWorkingFolderOntologyContext(
   if (search?.record_memory !== false) {
     return empty("invalid_response", "Working-folder ontology query did not confirm read-only mode.");
   }
-  const formatted = formatProjectOntologyQueryPayload(result.json as CoreQueryPayload, maxContextChars);
+  const formatted = formatProjectOntologyQueryPayload(relevantPassages(result.json as CoreQueryPayload), maxContextChars);
   if (!formatted.context) return empty("no_results");
   return {
     used: true,

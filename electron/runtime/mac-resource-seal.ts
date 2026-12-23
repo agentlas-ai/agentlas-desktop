@@ -26,7 +26,22 @@ export type MacRuntimeSealResult = {
   movedNpmGlobals?: boolean;
   /** "hit": a PASS for this exact bundle identity was reused; the full gate did not run. */
   trustCache?: "hit" | "miss" | "disabled";
+  /** How often and how long the full gate ran before this returned (log line only). */
+  fullGates?: { runs: number; ms: number };
+  /**
+   * Present after a miss with `deferTrustRecord`: records the PASS once the app is on screen.
+   * See settleMacRuntimeTrustRecord.
+   */
+  settleTrustRecord?: () => Promise<MacRuntimeTrustRecordOutcome>;
 };
+
+export type MacRuntimeTrustRecordOutcome =
+  /** Nothing moved since the gate at start-up. */
+  | "recorded"
+  /** Files had moved; a further full gate passed over a tree that then stayed still. */
+  | "recorded-after-recheck"
+  /** Not recorded: the next launch runs the full gate. */
+  | "unstable" | "identity-unavailable" | "recheck-failed";
 
 export type MacRuntimeSealInput = {
   bundlePath: string;
@@ -37,6 +52,11 @@ export type MacRuntimeSealInput = {
    * full gate (tests, non-startup callers).
    */
   trustCachePath?: string;
+  /**
+   * Leave recording the PASS to the returned `settleTrustRecord` instead of doing it before this
+   * returns. Start-up uses it: the record only serves the NEXT launch.
+   */
+  deferTrustRecord?: boolean;
   /**
    * Where npm packages found inside the bundled Node are moved (the updater's recovery folder under
    * userData). Absent = no npm repair, and such a bundle is refused as before.
@@ -261,6 +281,53 @@ function trustFailure(stage: string, category: string): Error {
 }
 
 /**
+ * An update leaves both runtime roots owner-writable (0755); a sealed install has them at 0555.
+ * Only a hint for the order of work: the seal itself inspects every entry.
+ */
+function runtimeRootsLookUnsealed(resourcesPath: string): boolean {
+  return SEALED_RUNTIME_NAMES.every((name) => {
+    try {
+      return (fs.lstatSync(path.join(resourcesPath, name)).mode & 0o222) !== 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Record a PASS for the next launch, after this one is on screen.
+ *
+ * Right after an update macOS touches files of the new bundle while the full gate runs: on 2.0.46,
+ * 2,491 files got a new ctime within that second, with the same content time and mode. The PASS was
+ * then dropped (the tree had moved), so the launch after every update paid the full gate again.
+ * The rule stays: a PASS is recorded only for a tree that was identical before and after a full
+ * gate. When it moved, the full gate simply runs again here, where nobody waits for it.
+ */
+async function settleMacRuntimeTrustRecord(input: {
+  cachePath: string;
+  before: MacBundleIdentity | null;
+  identityOf: () => Promise<MacBundleIdentity | null>;
+  inspect: () => ReturnType<typeof inspectMacInstalledAppTrust>;
+}): Promise<MacRuntimeTrustRecordOutcome> {
+  let before = input.before;
+  let rechecked = false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const now = await input.identityOf();
+    if (!now) return "identity-unavailable";
+    if (before && sameMacBundleIdentity(before, now)) {
+      if (!recordMacRuntimeTrustPass(input.cachePath, now)) return "identity-unavailable";
+      return rechecked ? "recorded-after-recheck" : "recorded";
+    }
+    if (attempt === 2) break;
+    const trust = await input.inspect();
+    if (!trust.ok) return "recheck-failed";
+    rechecked = true;
+    before = now;
+  }
+  return "unstable";
+}
+
+/**
  * The updater ZIP stays owner-writable so Squirrel can clear quarantine. At
  * the first official packaged launch (and idempotently thereafter), validate
  * the exact app lineage, repair only verified generated Python caches, then
@@ -297,10 +364,15 @@ export async function prepareMacRuntimeResourcesForExecution(
   const inspectTrust = input.inspectTrust ?? inspectMacInstalledAppTrust;
   const computeIdentity = input.computeIdentity ?? computeMacBundleIdentity;
   const cachePath = input.trustCachePath;
-  const identityOf = () => computeIdentity({ bundlePath: realBundle, policyPath: input.policyPath });
+  const identityOf = (inSlices = false) =>
+    computeIdentity({ bundlePath: realBundle, policyPath: input.policyPath, inSlices });
 
+  // Identity of the tree as it is now, while nothing has touched it since; null = not known.
+  let fresh: MacBundleIdentity | null = null;
+  let sealedBeforeGate = 0;
   if (cachePath) {
     const current = await identityOf();
+    fresh = current;
     if (current && macRuntimeTrustCacheHit(cachePath, current)) {
       // Identity already equals a recorded PASS (which includes every entry's
       // mode), so sealing is expected to change nothing. If it does change
@@ -310,20 +382,46 @@ export async function prepareMacRuntimeResourcesForExecution(
       if (sealed.changedEntries === 0) {
         return { ...sealed, alreadySealed: true, repairedGeneratedCaches: false, trustCache: "hit" };
       }
+      fresh = null;
     }
     // Never leave an old PASS on disk while the full gate decides.
     clearMacRuntimeTrustCache(cachePath);
+    // First launch after an update: seal before the gate, so ONE full gate covers the final, sealed
+    // tree. Gate, seal, gate again cost about 1.2 s more on every update. Only for a bundle whose
+    // signature already names our app and team (`current`), and only modes change. No runtime
+    // starts before the gate below has passed, as before. A tree the seal refuses is left to the gate.
+    if (current && runtimeRootsLookUnsealed(realResources)) {
+      fresh = null;
+      try {
+        sealedBeforeGate = sealMacRuntimeResourcesForExecution(realResources).changedEntries;
+      } catch {
+        // The full gate and the seal after it report what is wrong, in the order they always did.
+      }
+    }
   }
 
   // Identity captured right before the LAST full gate that ran. It is cached
   // only if nothing moved between that snapshot and the end of sealing.
   let identityBeforeLastGate: MacBundleIdentity | null = null;
+  const fullGates = { runs: 0, ms: 0 };
+  const inspect = () => inspectTrust({ bundlePath: realBundle, policyPath: input.policyPath });
   const gate = async () => {
-    if (cachePath) identityBeforeLastGate = await identityOf();
-    return inspectTrust({ bundlePath: realBundle, policyPath: input.policyPath });
+    if (cachePath) {
+      // Deferred: without a known identity the settle step starts from its own snapshot.
+      identityBeforeLastGate = fresh ?? (input.deferTrustRecord ? null : await identityOf());
+      fresh = null;
+    }
+    const startedAt = performance.now();
+    const trust = await inspect();
+    fullGates.runs += 1;
+    fullGates.ms += Math.round(performance.now() - startedAt);
+    return trust;
   };
+  const settleTrustRecord = cachePath && input.deferTrustRecord
+    ? () => settleMacRuntimeTrustRecord({ cachePath, before: identityBeforeLastGate, identityOf: () => identityOf(true), inspect })
+    : undefined;
   const remember = async (): Promise<void> => {
-    if (!cachePath || !identityBeforeLastGate) return;
+    if (!cachePath || !identityBeforeLastGate || settleTrustRecord) return;
     const after = await identityOf();
     if (after && sameMacBundleIdentity(identityBeforeLastGate, after)) recordMacRuntimeTrustPass(cachePath, after);
   };
@@ -363,7 +461,10 @@ export async function prepareMacRuntimeResourcesForExecution(
     await remember();
     return {
       ...sealed,
-      alreadySealed: true,
+      changedEntries: sealedBeforeGate,
+      alreadySealed: sealedBeforeGate === 0,
+      fullGates,
+      settleTrustRecord,
       repairedGeneratedCaches,
       movedNpmGlobals,
       trustCache: cachePath ? "miss" : "disabled",
@@ -375,7 +476,10 @@ export async function prepareMacRuntimeResourcesForExecution(
   await remember();
   return {
     ...sealed,
+    changedEntries: sealed.changedEntries + sealedBeforeGate,
     alreadySealed: false,
+    fullGates,
+    settleTrustRecord,
     repairedGeneratedCaches,
     movedNpmGlobals,
     trustCache: cachePath ? "miss" : "disabled",

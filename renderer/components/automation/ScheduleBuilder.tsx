@@ -12,6 +12,7 @@ import {
   hostTimeZone,
   hydrateSchedule,
   intNoteText,
+  keepCronRules,
   localInputToMs,
   monthlySkipDay,
   readIntDraft,
@@ -166,13 +167,8 @@ export function ScheduleBuilder({
     const compiled: ScheduleSpec = mode === "cron"
       ? { kind: "cron", expr: cronExpr.trim(), tz: zone }
       : compilePresetFields({ preset, time, dows, day: dayField.value, everyMin: everyField.value, aligned }, zone);
-    // The schedule that was opened may carry "every Nth week" / "skipped dates" (made by an agent, or by an earlier edit): the form has no field for them, so a cron it
-    // compiles keeps them (their words are in the summary line below), and the person never loses a rule they did not see.
-    const opened = initialValueRef.current;
-    if (compiled.kind === "cron" && opened && opened.kind === "cron" && (opened.everyWeeks || opened.skipDates?.length)) {
-      return { ...compiled, ...(opened.everyWeeks ? { everyWeeks: opened.everyWeeks } : {}), ...(opened.skipDates?.length ? { skipDates: opened.skipDates } : {}) };
-    }
-    return compiled;
+    // Rules of the opened schedule that the form has no field for stay (shared/schedule-form keepCronRules); their words are in the summary line below.
+    return keepCronRules(initialValueRef.current, compiled, Date.now());
   }, [mode, onceAt, cronExpr, tz, hostTz, preset, time, dows, dayField.value, everyField.value, aligned]);
   const specKey = JSON.stringify(spec);
 

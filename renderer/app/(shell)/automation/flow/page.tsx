@@ -12,7 +12,10 @@ import { confirmPopup } from "@/lib/popup";
 import { useAppUiPreference } from "@/lib/app-ui-preferences";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "@/lib/navigation";
-import { humanSchedule } from "@shared/graph-blueprint";
+import { automationScheduleWords } from "@shared/graph-blueprint";
+import { CANVAS_DECISION_CODES } from "@shared/automation-attention";
+import { withFacingSides } from "@shared/graph-edge-sides";
+import { insertStep, startingConfig, stepToFollow } from "@shared/graph-insert-step";
 import { ownerFailureText, ownerFailureReasonOrNull } from "@shared/owner-visible-activity-text";
 import { retryQuietly, isTransientIpcError, QUIET_LOAD_DELAYS_MS, QUIET_READBACK_DELAYS_MS, QUIET_WRITE_DELAYS_MS } from "@shared/quiet-retry";
 import { resolveAutomationGraphForEditing } from "@shared/automation-graph-definition";
@@ -50,9 +53,11 @@ import { layoutGraph, needsLayout } from "@shared/graph-layout";
 import { validateWorkflow, type WorkflowIssue } from "@/lib/workflow-validate";
 import { workflowNodeTypes, type NodeStrings, type WorkflowNodeData } from "@/components/automation/nodes";
 import { LoadingEstimate } from "@/components/LoadingEstimate";
-import { NODE_ACCENT } from "@/components/automation/nodes/nodeShared";
 import { NodePalette, type PaletteNodeSeed } from "@/components/automation/NodePalette";
+import { AutomationOverview } from "@/components/automation/AutomationOverview";
 import { NodeConfigPanel } from "@/components/automation/NodeConfigPanel";
+import { StepDetails } from "@/components/automation/StepDetails";
+import { lineWords, stepResults, stepTypeWords } from "@/components/automation/step-words";
 import { RunHistoryPanel } from "@/components/automation/RunHistoryPanel";
 import { AutomationSessionPanel } from "@/components/automation/AutomationSessionPanel";
 import {
@@ -144,6 +149,24 @@ type PendingRunSnapshotRead = {
  */
 const FIT_VIEW = { padding: 0.16, maxZoom: 1, minZoom: 0.62 } as const;
 
+/** In a narrow window the details lie over the canvas: the cards are fitted into the part that stays visible. */
+const LINE_LOOK = {
+  type: "smoothstep" as const,
+  pathOptions: { borderRadius: 8 },
+  animated: false,
+  style: { stroke: "var(--muted-deep)", strokeWidth: 1.4 },
+  labelStyle: { fontSize: 10.5, fontWeight: 600, fill: "var(--muted-deep)" },
+  labelBgStyle: { fill: "var(--paper)" },
+};
+
+function fitBesideDetails(): Parameters<ReturnType<typeof useReactFlow>["fitView"]>[0] {
+  const canvas = document.querySelector(".automation-flow-react")?.getBoundingClientRect();
+  const details = document.querySelector(".automation-inspector-column")?.getBoundingClientRect();
+  const covered = canvas && details ? Math.round(canvas.right - details.left) : 0;
+  if (!canvas || covered <= 0 || covered > canvas.width - 200) return { ...FIT_VIEW };
+  return { maxZoom: FIT_VIEW.maxZoom, minZoom: 0.5, padding: { top: 0.16, bottom: 0.16, left: "16px", right: `${covered + 16}px` } };
+}
+
 export default function AutomationFlowWrapper() {
   return (
     <Suspense fallback={null}>
@@ -227,23 +250,26 @@ function AutomationFlowPage() {
   const seq = useRef(0);
 
   // 패널을 접었는데 그래프가 원래 자리에 그대로 있으면 넓어진 캔버스가 빈 여백으로 보인다.
-  // 폭이 바뀐 다음 프레임에 다시 맞춘다.
+  // 캔버스가 새 폭을 잰 뒤에 맞춘다. 바로 다음 프레임은 아직 옛 폭이라, 상세를 열면 카드가 그 밑으로 들어갔다.
   const { fitView } = useReactFlow();
   // 팔레트로 노드를 추가한 직후 한 번만 fitView — 커밋·측정이 끝난 뒤에 돈다.
   const pendingFitRef = useRef(false);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      try {
-        fitView({ ...FIT_VIEW });
-      } catch {
-        // 캔버스가 아직 준비되지 않았으면 다음 상호작용에서 맞춰진다.
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [fitView, leftOpen, rightOpen]);
+  const [attentionSlot, setAttentionSlot] = useState<HTMLElement | null>(null);
 
   const [rfNodes, setRfNodes, onNodesChangeBase] = useNodesState<Node<WorkflowNodeData>>([]);
   const [rfEdges, setRfEdges, onEdgesChangeBase] = useEdgesState<Edge>([]);
+  const drawn = rfNodes.length > 0;
+  useEffect(() => {
+    if (!drawn) return;
+    const timer = window.setTimeout(() => {
+      try {
+        fitView(fitBesideDetails());
+      } catch {
+        // 캔버스가 아직 준비되지 않았으면 다음 상호작용에서 맞춰진다.
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [fitView, leftOpen, rightOpen, drawn]);
   // 노드 id → 라이브 실행 상태(설계 §5 P2). 라이브 채널 이벤트 + latestRun 하이드레이트로 채움.
   const [runStates, setRunStates] = useState<Record<string, WorkflowNodeRunState>>({});
   const [runAggregateStatus, setRunAggregateStatus] = useState<WorkflowRunSnapshot["status"] | null>(null);
@@ -485,7 +511,7 @@ function AutomationFlowPage() {
   /* 사람이 결정해야 끝나는 실패의 수 — 상세 탭이 이 숫자로 스스로 부른다.
      승인 대기를 사용자가 찾아 헤매지 않게 하는 유일한 신호다. */
   const decisionCount = Object.values(nodeFailures).filter((f) =>
-    f.code === "EVAL_STUCK" || f.code === "CODE_DEPENDENCY_MISSING").length
+    CANVAS_DECISION_CODES.has(f.code)).length
     + (inputPrompt !== null ? 1 : 0);
   const hasActionCards = decisionCount > 0;
   useEffect(() => {
@@ -597,7 +623,8 @@ function AutomationFlowPage() {
         type: n.type,
         position: n.position ?? { x: 0, y: 0 },
         data: {
-          label: n.label,
+          // The two steps of an automation without its own graph carry fixed English names: the card says them in the reader's language.
+          label: isSynthesized ? undefined : n.label,
           config: n.config,
           strings: nodeStrings,
           connectable: editing,
@@ -633,15 +660,9 @@ function AutomationFlowPage() {
         //   같이 사라지고, 잘 돌던 그래프가 그때부터 LOOP_BOUND_UNDECLARED로 거절된다
         //   (실측: 자연어로 만든 반복 그래프를 캔버스에서 열었다 저장하기만 해도 죽었다).
         data: typeof e.maxIterations === "number" ? { maxIterations: e.maxIterations } : undefined,
-        label: e.sourceHandle && !/^out-[tblr]$/.test(e.sourceHandle) ? e.sourceHandle : undefined,
         // ★선은 직각으로 꺾인다 — 대각선 베지어는 노드 사이를
         //   가로질러 스파게티가 된다. 꺾인 선은 위→아래 배치와 함께 회로도처럼 읽힌다.
-        type: "smoothstep",
-        pathOptions: { borderRadius: 8 },
-        animated: false,
-        style: { stroke: "var(--muted-deep)", strokeWidth: 1.4 },
-        labelStyle: { fontFamily: "var(--font-mono)", fontSize: 10, fill: "var(--muted-deep)" },
-        labelBgStyle: { fill: "var(--paper)" },
+        ...LINE_LOOK,
       })),
     );
     setDirty(false);
@@ -843,11 +864,7 @@ function AutomationFlowPage() {
           {
             ...conn,
             id: `e-${conn.source}-${conn.target}-${Date.now()}`,
-            // condition 노드의 true/false 핸들에서 그으면 라벨도 동기화(표시용). 진실원본은
-            // 네이티브 sourceHandle 필드(...conn에 포함)이며 저장 시 그걸 우선 읽는다.
-            ...(conn.sourceHandle ? { label: conn.sourceHandle } : {}),
-            type: "smoothstep",
-            style: { stroke: "var(--muted-deep)", strokeWidth: 1.4 },
+            ...LINE_LOOK,
           },
           eds,
         ),
@@ -877,8 +894,7 @@ function AutomationFlowPage() {
         id: e.id,
         source: e.source,
         target: e.target,
-        // 조건 분기는 React Flow 네이티브 sourceHandle 필드가 진실원본(새로 그린 엣지). 없으면
-        // 라벨로 폴백(과거에 로드된 엣지). 둘 다 없으면 무조건 엣지.
+        // 조건 분기는 sourceHandle 이 진실원본이다. 없으면 무조건 엣지.
         //
         // ★`out-t|b|l|r`는 **화면이 어느 면에 붙였나**일 뿐이라 그래프에 저장하지 않는다.
         //   커널이 아는 sourceHandle은 true/false/error/always뿐이고, 화면 좌표가 그 자리에
@@ -886,9 +902,7 @@ function AutomationFlowPage() {
         //   (EDGE_CONDITION_UNRESOLVED). 배치는 화면 것, 배선 의미는 그래프 것이다.
         ...(e.sourceHandle && !/^out-[tblr]$/.test(e.sourceHandle)
           ? { sourceHandle: e.sourceHandle }
-          : typeof e.label === "string" && e.label && !/^out-[tblr]$/.test(e.label)
-            ? { sourceHandle: e.label }
-            : {}),
+          : {}),
         // ★상한은 캔버스가 만들지도 지우지도 않는다 — 있으면 그대로 되돌려 놓는다.
         ...(typeof (e.data as { maxIterations?: unknown } | undefined)?.maxIterations === "number"
           ? { maxIterations: (e.data as { maxIterations: number }).maxIterations }
@@ -901,7 +915,7 @@ function AutomationFlowPage() {
     if (!pendingFitRef.current) return;
     pendingFitRef.current = false;
     // 측정이 끝난 다음 프레임에 — 안 그러면 새 노드 크기를 모른 채 계산한다.
-    const id = window.setTimeout(() => fitView({ ...FIT_VIEW, duration: 150 }), 30);
+    const id = window.setTimeout(() => fitView({ ...fitBesideDetails(), duration: 150 }), 30);
     return () => window.clearTimeout(id);
   }, [rfNodes.length, fitView]);
 
@@ -954,6 +968,10 @@ function AutomationFlowPage() {
     if (!id) return "";
     return automation?.graph?.nodes.find((n) => n.id === id)?.label || id;
   }, [runStates, automation?.graph]);
+  const stoppedLabel = useMemo(() => {
+    const id = Object.keys(nodeFailures)[0] ?? Object.entries(runStates).find(([, st]) => st === "failed")?.[0];
+    return (id && automation?.graph?.nodes.find((n) => n.id === id)?.label) || "";
+  }, [nodeFailures, runStates, automation?.graph]);
   const totalNodes = automation?.graph?.nodes.length ?? 0;
   const doneNodes = Object.values(runStates).filter((st) => st === "done").length;
   const progress = automationRunProgress(doneNodes, totalNodes);
@@ -978,6 +996,9 @@ function AutomationFlowPage() {
       label: rf.data.label,
     };
   }, [selectedNodeId, rfNodes]);
+  /** What the other steps hand over, by the name it is stored under: the chosen step says and picks its inputs with these. */
+  const otherResults = useMemo(() => stepResults(rfNodes.map((n) => ({ id: n.id, type: n.type as WorkflowNode["type"], label: n.data.label, config: n.data.config })), rfEdges, selectedNodeId, locale),
+    [rfNodes, rfEdges, selectedNodeId, locale]);
 
   /**
    * 되돌아가는 연결인가 — 트리거에서 오는 순서상 **뒤에서 앞으로** 가는 연결이다.
@@ -1012,6 +1033,9 @@ function AutomationFlowPage() {
     return back;
   }, [rfEdges, rfNodes]);
 
+  /** The canvas draws these; `rfEdges` stays what is edited and saved. */
+  const drawnEdges = useMemo(() => withFacingSides(rfNodes, rfEdges.map((edge) => ({ ...edge, label: lineWords({ sourceHandle: edge.sourceHandle, maxIterations: (edge.data as { maxIterations?: number } | undefined)?.maxIterations }, locale) })), backEdgeIds),
+    [rfNodes, rfEdges, backEdgeIds, locale]);
   const selectedEdge = useMemo(
     () => (selectedEdgeId ? rfEdges.find((e) => e.id === selectedEdgeId) ?? null : null),
     [selectedEdgeId, rfEdges],
@@ -1025,22 +1049,27 @@ function AutomationFlowPage() {
     setDirty(true);
   }, [selectedEdgeId]);
 
+  const placedSteps = (): Array<{ id: string; type: string; position: { x: number; y: number }; config: Record<string, unknown> }> =>
+    rfNodes.map((n) => ({ id: n.id, type: String(n.type), position: n.position, config: n.data.config ?? {} }));
+
   function addPaletteNode(seed: PaletteNodeSeed) {
     const nid = `n${seq.current++}-${Date.now()}`;
-    // 결정적 배치: 기존 노드 오른쪽 끝 + 한 칸, y는 계단형으로 흩뿌려 겹침 방지.
-    const maxX = rfNodes.reduce((m, n) => Math.max(m, n.position.x), 0);
-    const y = 120 + (rfNodes.length % 3) * 90;
+    // The new step goes right after the chosen one (or at the end), already joined, and the steps below make room.
+    const steps = placedSteps(), place = insertStep(steps, rfEdges, { id: nid, type: seed.type }, selectedNodeId, backEdgeIds);
+    const before = steps.find((step) => step.id === place.after) ?? null;
     setRfNodes((nodes) => [
-      ...nodes,
+      ...nodes.map((n) => (place.moved.has(n.id) ? { ...n, position: place.moved.get(n.id)! } : n)),
       {
         id: nid,
         type: seed.type,
-        position: { x: maxX + 280, y },
-        data: { label: seed.label, config: seed.config, strings: nodeStrings, connectable: true },
+        position: place.position,
+        data: { label: seed.label, config: { ...startingConfig(seed.type, before, steps), ...seed.config }, strings: nodeStrings, connectable: true },
         draggable: true,
         selectable: true,
       },
     ]);
+    setRfEdges((edges) => [...edges.filter((e) => !place.removed.includes(e.id)),
+      ...place.added.map((line, i) => ({ ...LINE_LOOK, ...line, sourceHandle: line.sourceHandle ?? (line.source === nid && (seed.type === "condition" || seed.type === "eval") ? "true" : "out-b"), targetHandle: "in-t", id: `e-${nid}-${i}` }))]);
     // ★새 노드가 화면 밖(오른쪽 패널 아래)에 떨어지면 사람은 "안 생겼다"로 읽고,
     //   이어 그리려던 선은 패널에 먹힌다(게이트 실측). 놓자마자 보이게 당겨 온다.
     //   rAF는 React 커밋보다 먼저 돌 수 있어 — 노드 수 변화를 보는 효과가 맞춘다.
@@ -1096,13 +1125,8 @@ function AutomationFlowPage() {
         id: e.id,
         source: e.source,
         target: e.target,
-        // 조건 분기는 React Flow 네이티브 sourceHandle 필드가 진실원본(새로 그린 엣지). 없으면
-        // 라벨로 폴백(과거에 로드된 엣지). 둘 다 없으면 무조건 엣지.
-        ...(e.sourceHandle
-          ? { sourceHandle: e.sourceHandle }
-          : typeof e.label === "string" && e.label
-            ? { sourceHandle: e.label }
-            : {}),
+        // The exit a line leaves from is what is saved; the words on it are only drawn.
+        ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
         // ★상한은 캔버스가 만들지도 지우지도 않는다 — 있으면 그대로 되돌려 놓는다.
         ...(typeof (e.data as { maxIterations?: unknown } | undefined)?.maxIterations === "number"
           ? { maxIterations: (e.data as { maxIterations: number }).maxIterations }
@@ -1910,7 +1934,7 @@ function AutomationFlowPage() {
         //   `Pillow`라는 걸 알 이유가 없다(실측: PIL·sklearn 둘 다 죽었다).
         const depMissing = failure.code === "CODE_DEPENDENCY_MISSING";
         // 버튼 없는 실패는 카드가 아니라 로그 줄이다.
-        if (!evalStuck && !depMissing) return null;
+        if (!CANVAS_DECISION_CODES.has(failure.code)) return null;
         return (
           <div
             key={failedNodeId}
@@ -2013,8 +2037,11 @@ function AutomationFlowPage() {
           </div>
           {/* 결정이 필요한 것이 있으면 이 열의 맨 위에 온다 — 노드 설정보다 먼저 읽혀야 한다. */}
           {decisionCards}
+          <div ref={setAttentionSlot} />
           {editing && paletteOpen ? (
-            <NodePalette onAdd={addPaletteNode} onClose={() => setPaletteOpen(false)} />
+            <NodePalette onAdd={addPaletteNode} onClose={() => setPaletteOpen(false)} hasStart={rfNodes.some((n) => n.type === "trigger")}
+              after={(() => { const step = stepToFollow(placedSteps(), rfEdges, selectedNodeId, backEdgeIds); return step ? rfNodes.find((n) => n.id === step.id)?.data.label || stepTypeWords(step.type, locale) : null; })()}
+              own={automation && (automation.targetType === "agent" || automation.targetType === "firm" || automation.targetType === "hub") && automation.targetId ? { ref: automation.targetId, targetType: automation.targetType, ...(automation.targetVersion ? { targetVersion: automation.targetVersion } : {}) } : null} />
           ) : editing && selectedEdge ? (
             <LoopBoundPanel
               isBackEdge={backEdgeIds.has(selectedEdge.id)}
@@ -2030,16 +2057,20 @@ function AutomationFlowPage() {
               locale={locale}
             />
           ) : editing && selectedNode ? (
-            <NodeConfigPanel node={selectedNode} onPatch={patchSelected} onLabel={labelSelected} onDelete={deleteSelected} onClose={() => setSelectedNodeId(null)} timezone={automation?.timezone ?? null} automationId={automation?.id} />
+            <NodeConfigPanel node={selectedNode} onPatch={patchSelected} onLabel={labelSelected} onDelete={deleteSelected} onClose={() => setSelectedNodeId(null)} timezone={automation?.timezone ?? null} automationId={automation?.id} results={otherResults} />
           ) : selectedNode ? (
-            <NodeInspector node={selectedNode} onClose={() => setSelectedNodeId(null)} t={t} />
+            <StepDetails node={selectedNode} when={automationScheduleWords(automation, locale)} results={otherResults} locale={locale} onClose={() => setSelectedNodeId(null)} />
           ) : (
-            <div className="automation-node-empty" data-one-content-slot />
+            <AutomationOverview automation={automation} when={automationScheduleWords(automation, locale)} locale={locale} onStep={setSelectedNodeId}
+              steps={rfNodes.map((n) => ({ id: n.id, name: n.data.label || stepTypeWords(String(n.type), locale) }))} />
           )}
           <RunHistoryPanel
             automation={automation}
             locale={locale}
             compact
+            attentionSlot={attentionSlot}
+            quiet={editing}
+            onShowStep={(nodeId) => { setSelectedEdgeId(null); setSelectedNodeId(nodeId); }}
           />
         </>
   );
@@ -2070,7 +2101,7 @@ return (
               사람 말로 바꿀 줄 아는데 이 자리만 안 쓰고 있었다(실사용 실측).
               nowrap이 없으면 "Hourly, on the / hour"로 접혀 헤더 높이가 흔들린다. */}
           <div style={{ fontSize: 11, color: "var(--muted-deep)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {humanSchedule(automation.scheduleHuman, locale)}
+            {automationScheduleWords(automation, locale)}
             <span data-testid="automation-runtime-chip" aria-label={runtimePresentation.detail} title={`${runtimePresentation.label} · ${runtimePresentation.detail}`} style={{ display:"inline-flex", marginLeft:8, verticalAlign:"middle" }}><IconCpu size={13}/></span>
           </div>
         </div>
@@ -2078,7 +2109,7 @@ return (
 
         <div className="automation-flow-header-actions">
           {editing ? <>
-            <GraphControl label={t("auto.flow.add_node")} icon={<IconPlus size={17}/>} onClick={() => { setPaletteOpen(v=>!v); setRightOpen(true); }}/>
+            <GraphControl label={locale === "en" ? "Add step" : "단계 추가"} icon={<IconPlus size={17}/>} onClick={() => { setPaletteOpen(v=>!v); setRightOpen(true); }}/>
             <GraphControl label={locale === "en" ? "Auto layout" : "자동 정렬"} icon={<IconLayers size={17}/>} onClick={autoLayoutCanvas}/>
             <GraphControl primary label={t("auto.flow.save")} icon={<IconCheck size={17}/>} onClick={()=>void save()} disabled={saving || !dirty || errorCount>0}/>
             <GraphControl label={t("common.cancel")} icon={<IconClose size={17}/>} onClick={()=>{setEditing(false);setPaletteOpen(false);void load();}}/>
@@ -2157,7 +2188,7 @@ return (
         >
           <span className="automation-run-status-dot" aria-hidden="true" />
           <span className="automation-run-status-text" title={runStartedAt ? new Date(runStartedAt).toLocaleString(locale === "en" ? "en-US" : "ko-KR") : undefined}>
-            {liveRunning ? (locale === "en" ? "Running" : "실행 중") : stopped ? (locale === "en" ? "Stopped" : "중단") : !automation.enabled ? (locale === "en" ? "Paused" : "정지") : (locale === "en" ? "Waiting" : "대기")}
+            {liveRunning ? (locale === "en" ? "Running" : "실행 중") : stopped ? (stoppedLabel ? (locale === "en" ? `Stopped at “${stoppedLabel}”` : `‘${stoppedLabel}’ 단계에서 멈췄어요`) : locale === "en" ? "Stopped" : "멈췄어요") : !automation.enabled ? (locale === "en" ? "Paused" : "정지") : (locale === "en" ? "Waiting" : "대기")}
           </span>
           {doneNodes > 0 ? (
             <span
@@ -2178,11 +2209,10 @@ return (
             <button
               type="button"
               data-testid="status-open-details"
-              aria-label={locale === "en" ? "Open run details" : "실행 상세 열기"}
               className="automation-run-status-action"
               onClick={() => setRightOpen(true)}
             >
-              <IconPanelRight size={14}/>
+              {locale === "en" ? "See why" : "이유 보기"}
             </button>
           ) : null}
         </div>
@@ -2311,7 +2341,7 @@ return (
           <ReactFlow
             className="automation-flow-react"
             nodes={rfNodes}
-            edges={rfEdges}
+            edges={drawnEdges}
             nodeTypes={workflowNodeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
@@ -2774,81 +2804,6 @@ function LoopBoundPanel({
   );
 }
 
-type TFn = ReturnType<typeof useT>["t"];
-
-function NodeInspector({ node, onClose, t }: { node: WorkflowNode; onClose: () => void; t: TFn }) {
-  const entries = Object.entries(node.config ?? {});
-  return (
-    <aside
-      className="titlebar-nodrag automation-embedded-panel"
-      style={{ background: "var(--paper)", overflowY: "auto", padding: 16 }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <span
-          style={{
-            fontSize: 10,
-            fontFamily: "var(--font-mono)",
-            textTransform: "uppercase",
-            letterSpacing: 0.6,
-            color: NODE_ACCENT[node.type] ?? "var(--muted-deep)",
-            flex: 1,
-          }}
-        >
-          {node.type}
-        </span>
-        {/* 피츠: 실측 18×18 이라 조준해야 눌렸다. 보이는 글리프는 그대로, 히트만 28×28. */}
-        <button
-          onClick={onClose}
-          aria-label={t("common.close")}
-          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 28, minHeight: 28, color: "var(--muted-deep)" }}
-        >
-          ×
-        </button>
-      </div>
-      <div style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)", marginBottom: 16 }}>{node.label || node.type}</div>
-      {entries.length === 0 ? (
-        <div style={{ fontSize: 12, color: "var(--muted-deep)" }}>{t("auto.flow.no_config")}</div>
-      ) : (
-        <dl style={{ margin: 0, display: "flex", flexDirection: "column", gap: 12 }}>
-          {entries.map(([key, value]) => (
-            <div key={key}>
-              <dt
-                style={{
-                  fontSize: 10,
-                  fontFamily: "var(--font-mono)",
-                  textTransform: "uppercase",
-                  letterSpacing: 0.6,
-                  color: "var(--muted-deep)",
-                  marginBottom: 4,
-                }}
-              >
-                {key}
-              </dt>
-              <dd style={{ margin: 0 }}>
-                <pre
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    overflowWrap: "anywhere",
-                    fontFamily: typeof value === "string" ? "var(--font-body)" : "var(--font-mono)",
-                    fontSize: 12,
-                    background: "var(--paper-2)",
-                    border: "1px solid var(--paper-edge)",
-                    borderRadius: "var(--radius-sm)",
-                    padding: 8,
-                    margin: 0,
-                    color: "var(--ink)",
-                  }}
-                >
-                  {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
-                </pre>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </aside>
-  );
-}
 
 const noticeBox: React.CSSProperties = {
   border: "1px solid var(--paper-edge)",

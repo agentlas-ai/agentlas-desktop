@@ -15,3 +15,9 @@ export function automationRunNeedsAttention(
   if (!run) return false;
   return automationRunPresentation(run).requiresAttention;
 }
+
+/**
+ * Failures the flow canvas draws a card of its own for, because only the person can settle them there. Every other stop is told by the run
+ * card. One list for both: a kind that each left to the other ("a value is missing") was told nowhere.
+ */
+export const CANVAS_DECISION_CODES: ReadonlySet<string> = new Set(["EVAL_STUCK", "CODE_DEPENDENCY_MISSING"]);

@@ -355,21 +355,24 @@ export function buildAntigravityPrompt(req: RunnerRequest, maxPromptBytes = AGY_
   }
   if (req.history.length === 0) return compose();
   const historyBytes = effectiveMaxBytes - protectedBytes - 2; // two separating newlines
-  if (historyBytes <= 0) {
-    throw new Error(`BROWSER_ONLY_PROMPT_TOO_LARGE: protected prompt requires ${protectedBytes} UTF-8 bytes; effective model/argv budget is ${effectiveMaxBytes}`);
-  }
+  // What was said before is the one part a turn can do without. It used to fail the turn when it could not be folded small enough, and as
+  // it only grows, an automation stopped at the same step every time (21 runs in a row).
+  const withoutHistory = (): string => {
+    const told = compose("[Earlier conversation could not be included: no room. Check the current state before repeating anything that acts outside.]");
+    return Buffer.byteLength(told, "utf8") <= effectiveMaxBytes ? told : compose();
+  };
+  if (historyBytes <= 0) return withoutHistory();
   // renderConversationContext reserves 40% of its supplied window for the
   // current/system turn. UTF-8 bytes conservatively bound text-token cost.
+  // Steps down a fifth at a time and takes the first size that fits. Subtracting the excess overshot to zero for a conversation about twice the
+  // limit, and a history that cannot be folded into nothing comes back whole: it never fitted.
   let contextWindow = Math.min(modelWindow, Math.floor(historyBytes / 0.6));
-  for (let attempt = 0; attempt < 12; attempt += 1) {
-    const block = renderConversationContext(req.history, req.locale, contextWindow).block;
-    const prompt = compose(block);
-    const bytes = Buffer.byteLength(prompt, "utf8");
-    if (bytes <= effectiveMaxBytes) return prompt;
-    const excess = bytes - effectiveMaxBytes;
-    contextWindow = Math.max(0, contextWindow - Math.ceil((excess + 256) / 0.6));
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const prompt = compose(renderConversationContext(req.history, req.locale, contextWindow).block);
+    if (Buffer.byteLength(prompt, "utf8") <= effectiveMaxBytes) return prompt;
+    contextWindow = Math.floor(contextWindow * 0.8);
   }
-  throw new Error(`BROWSER_ONLY_PROMPT_TOO_LARGE: history cannot fit within the ${effectiveMaxBytes}-byte model/argv boundary`);
+  return withoutHistory();
 }
 
 // Kept as a local alias for callers that are not concerned with the prompt's

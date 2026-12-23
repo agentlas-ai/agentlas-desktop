@@ -267,6 +267,8 @@ export interface AgentlasMobileBridgeServerOptions {
   onError?: (error: Error) => void;
   /** A paired non-bootstrap phone completed the authenticated ready snapshot. */
   onPairedDeviceReady?: (deviceId: string) => void;
+  /** The last live connection of such a phone ended. */
+  onPairedDeviceGone?: (deviceId: string) => void;
 }
 
 export interface AgentlasMobileBridgeServerAddress {
@@ -439,6 +441,7 @@ export class AgentlasMobileBridgeServer {
   private readonly relayPairingInfo?: () => { endpoint: string; secret: string } | null;
   private readonly onError: (error: Error) => void;
   private readonly onPairedDeviceReady?: (deviceId: string) => void;
+  private readonly onPairedDeviceGone?: (deviceId: string) => void;
   private readonly onePhoneOwners = new WeakMap<ConnectionState,OneMobileSocketOwner>();
   private readonly clients = new Set<ConnectionState>();
   private readonly longJobs = new Map<string, LongJob>();
@@ -485,6 +488,7 @@ export class AgentlasMobileBridgeServer {
     this.relayPairingInfo = options.relayPairingInfo;
     this.onError = options.onError ?? ((error) => console.error("[mobile-bridge]", error.message));
     this.onPairedDeviceReady = options.onPairedDeviceReady;
+    this.onPairedDeviceGone = options.onPairedDeviceGone;
     this.webSocketServer = new WebSocketServer({
       noServer: true,
       maxPayload: MOBILE_BRIDGE_MAX_MESSAGE_BYTES,
@@ -1713,6 +1717,9 @@ export class AgentlasMobileBridgeServer {
 
   private dropClient(state: ConnectionState): void {
     if (!this.clients.delete(state)) return;
+    if (state.initialized && !state.context.devBootstrap && !this.connectedDeviceIds().includes(state.context.deviceId)) {
+      try { this.onPairedDeviceGone?.(state.context.deviceId); } catch { /* observer only */ }
+    }
     try { this.onePhoneOwners.get(state)?.closed(state.context); } catch { /* owner keeps sticky cleanup uncertainty */ }
     try {
       this.authority.connectionClosed?.(state.context);

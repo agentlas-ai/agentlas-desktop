@@ -149,8 +149,10 @@ function LibraryMcpsView({ passiveEntry, initialPlugin, initialConnect }: { pass
     if (window.location.hash === "#custom") { setType("connector"); setRoute({ kind: "custom" }); }
   }, []);
 
+  const inventoryRead = useRef(0);
   const refresh = useCallback(async (probeStatus = !passiveEntry) => {
     const api = ipc();
+    const read = ++inventoryRead.current;
     if (!api) { setLoadFailed(true); setLoaded(true); return; }
     /*
      * ★못 읽었는데 화면은 "아직 연결한 도구가 없습니다" 를 그렸다 (읽기 실패 실측
@@ -158,17 +160,21 @@ function LibraryMcpsView({ passiveEntry, initialPlugin, initialConnect }: { pass
      */
     let loadedRows;
     try {
-      loadedRows = await readMcpManagementInventory(api.mcpTools, probeStatus);
+      loadedRows = await readMcpManagementInventory(api.mcpTools, probeStatus, (rows) => {
+        // An older read that ends after a newer one began says nothing about now.
+        if (read !== inventoryRead.current) return;
+        setLoadFailed(false);
+        setInstalled(rows);
+        setLoaded(true);
+      });
     } catch {
+      if (read !== inventoryRead.current) return;
       setLoadFailed(true);
       setLoaded(true);
       return;
     }
-    const [i, s] = loadedRows;
-    setLoadFailed(false);
-    setInstalled(i);
-    if (s) setStatuses(Object.fromEntries(s.map((status) => [status.id, status])));
-    setLoaded(true);
+    const checked = loadedRows[1];
+    if (checked && read === inventoryRead.current) setStatuses(Object.fromEntries(checked.map((status) => [status.id, status])));
   }, [passiveEntry]);
 
   const refreshCatalog = useCallback(async () => {
@@ -492,7 +498,7 @@ function LibraryMcpsView({ passiveEntry, initialPlugin, initialConnect }: { pass
     key: listing.slug, icon: <ToolLogo slug={listing.slug} name={listing.nameEn || listing.name} frame={frame} brandColor={listing.brandColor} brandMap={brandMap} />,
     name: listingName(listing, ko), description: listingTagline(listing, ko), maker: listing.developer || listing.ownerName,
     category: categoryLabel(listing.category, ko),
-    installed: hub.installedKnown && pluginInstalled(listing), onOpen: () => openPlugin(listing.slug),
+    installed: pluginInstalled(listing), onOpen: () => openPlugin(listing.slug),
   });
   const connectorCard = (entry: McpToolCatalogEntry): CardItem => {
     const server = visible.find((row) => row.catalogId === entry.id);

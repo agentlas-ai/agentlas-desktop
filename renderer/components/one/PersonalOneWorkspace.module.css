@@ -271,7 +271,8 @@
 .appearance input,.appearance select{width:100%;min-height:44px;border:1px solid var(--paper-edge-strong);border-radius:12px;background:var(--paper);color:var(--ink);font:inherit;padding:10px}
 .appearance input:focus-visible,.appearance select:focus-visible{outline:none}
 .saveAppearance:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.saveAppearance{border:0;border-radius:22px;background:var(--black);color:var(--white);font:inherit;padding:10px 22px;cursor:pointer;min-height:44px}
+/* `.root button` above sets color:inherit with a higher specificity, which drew this label black on black. */
+.root .saveAppearance{border:0;border-radius:22px;background:var(--black);color:var(--white);font:inherit;padding:10px 22px;cursor:pointer;min-height:44px}
 .saveAppearance:disabled{opacity:.5;cursor:default}
 .bubbleChoices{border:0;padding:0;margin:0;min-width:0}.bubbleChoices legend{font-size:12px;color:var(--ink-soft);margin-bottom:9px}.bubbleChoices>div{display:flex;gap:10px;flex-wrap:wrap}.bubbleChoices button{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;border:2px solid transparent;color:var(--white);cursor:pointer}.bubbleChoices button[aria-checked=true]{outline:2px solid var(--ink-soft);outline-offset:3px}
 .historyItem{display:flex;gap:10px;align-items:center;min-height:52px;border:1px solid var(--paper-edge);border-radius:12px;background:var(--popup-control-bg);color:var(--ink);padding:10px;text-align:left}.historyItem>span{min-width:0;flex:1;font-size:13px}.historyItem small{display:block;color:var(--muted-deep);font-size:11px;margin-top:4px}

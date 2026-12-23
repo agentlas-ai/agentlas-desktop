@@ -3,10 +3,11 @@
 // (1) 무엇이 멈췄는지 실제 사유와 (2) 사용자가 지금 누를 수 있는 행동을 함께 준다.
 // 사유도 행동도 없는 "확인이 필요해요"는 사용자를 막다른 길에 세운다.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import styles from "./GraphWorkspace.module.css";
 import { IconArchive } from "@/components/Icon";
 import { automationRunPresentation } from "@shared/automation-run-presentation";
-import { automationRunNeedsAttention } from "@shared/automation-attention";
+import { automationRunNeedsAttention, CANVAS_DECISION_CODES } from "@shared/automation-attention";
 import { confirmPopup } from "@/lib/popup";
 import { ipc } from "@/lib/ipc";
 import { subscribeStoreChanges } from "@/lib/store-change-bus";
@@ -14,8 +15,9 @@ import { navigate } from "@/lib/navigation";
 import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { askAutomationSession } from "@/components/automation/AutomationSessionPanel";
 import { DefectReportButton } from "@/components/support/DefectReport";
-import { ownerFailureReasonOrNull } from "@shared/owner-visible-activity-text";
+import { ownerFailureNextAction, ownerFailureReasonOrNull, ownerFailureText } from "@shared/owner-visible-activity-text";
 import { IconAlertTriangle, IconClose } from "@/components/Icon";
+import { RunStopCard } from "@/components/automation/RunStopCard";
 import {
   runtimeBackendForSelection,
   runtimeEngineLabel,
@@ -41,6 +43,11 @@ interface RunHistoryPanelProps {
   automation: Automation;
   locale: "ko" | "en";
   compact?: boolean;
+  /** Where a run that needs the person is told. Without it the card stands above the history. */
+  attentionSlot?: HTMLElement | null;
+  /** The person is changing the flow: a stopped run waits until they are done. */
+  quiet?: boolean;
+  onShowStep?: (nodeId: string) => void;
 }
 
 /** A run in flight moves node by node with no announcement (updateGraphRunNode writes without one): read it every 5 s. */
@@ -73,7 +80,7 @@ type TerminalCloseReceipt = AutomationGraphTerminalCloseReceipt;
 type TerminalCloseCandidate = AutomationGraphTerminalCloseCandidate;
 type TerminalCloseInput = AutomationGraphTerminalCloseInput;
 
-export function RunHistoryPanel({ automation, locale, compact = false }: RunHistoryPanelProps) {
+export function RunHistoryPanel({ automation, locale, compact = false, attentionSlot, quiet = false, onShowStep }: RunHistoryPanelProps) {
   const ko = locale === "ko";
   const [runs, setRuns] = useState<AutomationRunRecord[]>([]);
   const [latest, setLatest] = useState<WorkflowRunSnapshot | null>(null);
@@ -337,9 +344,8 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
   //   [로그인 창 열기]·[실행 환경 복구]가 절대 나타나지 않았다.
   //   (승인 게이트는 사용자 이사회 결정 으로 폐지 — APPROVAL_* 는 더 이상 나오지 않는다.
   //    EVAL_STUCK·NODE_INPUT_MISSING 은 승인이 아니라 진짜 입력/판정 요구라 남는다.)
-  const DECISION_CODES = new Set(["EVAL_STUCK", "NODE_INPUT_MISSING"]);
   const failureCodes = Object.values(latest?.nodeFailures ?? {}).map((f) => f?.code).filter(Boolean);
-  const canvasOwnsDecision = failureCodes.length > 0 && failureCodes.every((code) => DECISION_CODES.has(code));
+  const canvasOwnsDecision = failureCodes.length > 0 && failureCodes.every((code) => CANVAS_DECISION_CODES.has(code));
   // 최신 스냅샷의 error도, 사용자가 그보다 뒤에 요구를 닫았다면 다시 올리지 않는다 —
   // 닫기가 blockingRun만 끄고 이 절이 카드를 되살리면 닫기 버튼은 거짓말이 된다.
   // (run_history의 id와 스냅샷 runId는 다른 체계라 id로는 이을 수 없다 — 시각으로 잇는다.
@@ -384,9 +390,8 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
   // 미확정 부작용이 남아 있으면 백엔드가 재실행을 즉시 거부한다(중복 게시 방지).
   // 눌리는 버튼을 두면 "눌러도 아무 일이 없다"가 된다.
   // 모델이 이미 제안한 동작은 우리 버튼과 중복이다 — actionId 로 판별한다.
-  const fixOptionIds = new Set((fixPlan?.options ?? []).map((option) => option.actionId));
-  const hasRetryOption = fixOptionIds.has("retry_run");
-  const hasSessionOption = fixOptionIds.has("ask_in_session");
+  // Continuing and asking the AI are always on the card, in the same place: a suggestion that arrives later must not move a button under the pointer.
+  const repairs = (fixPlan?.options ?? []).filter((option) => option.actionId !== "retry_run" && option.kind !== "ask_in_session");
   /* 승인 게이트 폐지 — 이 패널은 더 이상 승인을 묻지도,
      승인 대기를 감지하지도 않는다. 재실행을 막는 것은 부작용 미확정(reconciliation)뿐이다. */
   const rerunBlocked = Boolean(reconciliation);
@@ -462,7 +467,10 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
    *  세션 패널이 없는 화면(자동화 상세)에서는 플로우 화면으로 이동해 그대로 이어진다. */
   function continueInSession() {
     // 대화에 넘길 때도 내부 판정 코드는 뗀다 — 사용자가 자기 말로 읽을 수 있어야 한다.
-    const reason = stripReasonCode(blockingRun?.error ?? regularAttentions[0]?.lastError ?? "");
+    const recorded = stripReasonCode(blockingRun?.error ?? regularAttentions[0]?.lastError ?? "");
+    const failed = Object.entries(latest?.nodeFailures ?? {})[0];
+    const at = failed && automation.graph?.nodes.find((node) => node.id === failed[0])?.label;
+    const reason = [at ? (ko ? `멈춘 단계: ${at}` : `Stopped at: ${at}`) : "", failed?.[1].reason ?? "", recorded].filter((part, index, all) => part && all.indexOf(part) === index).join("\n");
     const prompt = ko
       ? `이 자동화의 마지막 실행이 끝까지 완료되지 않았어요.\n\n기록된 사유:\n${reason || "(사유 기록 없음)"}\n\n원인을 확인하고, 지금 할 수 있는 조치를 알려준 뒤 가능하면 이어서 해결해 주세요.`
       : `The last run of this automation did not complete.\n\nRecorded reason:\n${reason || "(no reason recorded)"}\n\nDiagnose it, tell me what I can do now, and continue from here if you can.`;
@@ -832,135 +840,28 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
     }
   }
 
-  return (
+  // Where it stopped and why, from the run's own record of its steps.
+  const [stoppedId, stoppedWhy] = Object.entries(latest?.nodeFailures ?? {})[0] ?? [];
+  const stoppedStep = stoppedId ? automation.graph?.nodes.find((node) => node.id === stoppedId) : undefined;
+  const told = stoppedWhy && latest?.status === "error" ? ownerFailureText(stoppedWhy, locale) : null;
+  const fallback = blockingRun ? plainRun(blockingRun, ko) : plainOutcome("error", ko);
+  // "Try again" is what the button says; only a step to take first is worth a line.
+  const firstDo = told && told.nextAction !== ownerFailureNextAction(null, locale) ? told.nextAction : undefined;
+  const stopCard = needsHelp && !visibleReconciliation && visibleRegularAttentions.length === 0;
+  const attention = quiet ? null : (
     <>
-    {latest?.status === "error" && <DefectReportButton key={latest.runId} locale={locale} draft={{
-      runId: latest.runId, failureCode: "graph_run_failed", category: "other",
-      title: "[Graph] Run failed", summary: current.detail || "The graph run ended with an error.",
-      steps: ["Run the automation graph", "The graph run status became error"],
-    }} />}
-    <details className={styles.history} data-testid="run-history-disclosure"><summary aria-label={ko ? "실행 기록" : "Run history"} title={ko ? "실행 기록" : "Run history"}><IconArchive size={16}/></summary><section className="automation-run-panel titlebar-nodrag" data-compact={compact ? "true" : "false"}>
-      <div className="automation-run-head">
-        <div>
-          <div className="automation-run-kicker">{ko ? "자동화" : "Automation"}</div>
-          <strong>{current.title}</strong>
-        </div>
-        <span>{needsHelp ? (ko ? "확인 필요" : "Needs review") : ko ? "실행 기록" : "Run history"}</span>
-      </div>
-
-      {latest ? (
-        <div className="automation-run-snapshot" data-status={latest.status}>
-          <span>{formatDateTime(latest.startedAt, ko)}</span>
-          <span>{current.detail}</span>
-          <span
-            data-testid="run-runtime-fact"
-            data-runtime-fact-state={runtimeFactLabels.length > 0 ? "recorded" : "unrecorded"}
-            title={runtimeFactLabels.length > 0
-              ? (ko ? "실행 기록에 남은 실제 연결" : "Actual connection recorded in the run history")
-              : (ko ? "이전 실행에는 실제 연결 기록이 없습니다" : "This run has no recorded actual connection")}
-          >
-            {runtimeFactLabels.length > 0
-              ? (ko ? `실제 연결 ${runtimeFactLabels.join(" · ")}` : `Actual connection ${runtimeFactLabels.join(" · ")}`)
-              : (ko ? "실제 연결 기록 없음(이전 실행)" : "Actual connection not recorded (legacy run)")}
-          </span>
-          {/* ★이 실행이 쓴 토큰. 커널은 처음부터 세고 있었는데 읽는 곳이 없어 화면이 몰랐다 —
-              매일 도는 자동화가 얼마를 쓰는지 모른 채 켜 두게 된다. 금액은 모델마다 달라
-              지어내지 않고, 세어 둔 숫자만 그대로 보여준다. */}
-          {typeof latest.tokensUsed === "number" && latest.tokensUsed > 0 ? (
-            <span data-testid="run-tokens">
-              {ko ? `토큰 ${latest.tokensUsed.toLocaleString()}` : `${latest.tokensUsed.toLocaleString()} tokens`}
-            </span>
-          ) : null}
-        </div>
-      ) : (
-        <div className="automation-run-empty">{ko ? "아직 실행 기록이 없어요." : "No runs yet."}</div>
-      )}
-
-      {/* 확인 필요 — 무슨 일인지 평이한 말로 먼저, 기록 원문은 접어서. 사용자가 읽고
-          바로 무엇을 할지 알 수 없는 문장을 카드 본문에 그대로 싣지 않는다. */}
-      {needsHelp ? (
-        <section className="automation-reconcile-card" role="status">
-          <button type="button" className="automation-alert-close" aria-label={ko ? "확인 요청 닫기" : "Dismiss attention request"} disabled={dismissingAttention} onClick={() => void dismissCurrentAttention()} data-testid="dismiss-automation-attention"><IconClose size={14} /></button>
-          <div className="automation-reconcile-head">
-            <div>
-              <div className="automation-reconcile-eyebrow"><IconAlertTriangle size={12} /><span>{ko ? "확인이 필요해요" : "Needs attention"}</span></div>
-              <strong>{blockingRun ? plainRun(blockingRun, ko).title : plainOutcome("error", ko).title}</strong>
-            </div>
-          </div>
-          {/* 이 칸은 모델의 재서술이 아니라 이번 실행 원장을 그대로 따른다. 모델이
-              이전 실행을 설명하면 우측 상태칩과 대화 스토리가 서로 다른 사건을 가리킨다. */}
-          <p>{blockingRun ? plainRun(blockingRun, ko).body : plainOutcome("error", ko).body}</p>
-          {fixPlan?.question ? <p className="automation-fix-question">{fixPlan.question}</p> : null}
-          {/* 모델 제안과 우리 버튼이 같은 동작이면 하나만 남긴다(아래 주석 참조). */}
-          <div className="automation-reconcile-actions">
-            {/* 실행 가능한 조치 — 로그인 창 열기, macOS 설정 열기, 실행 환경 복구처럼
-                누르면 진짜로 그 일이 일어나는 버튼만 나온다. */}
-            {(fixPlan?.options ?? []).map((option) => (
-              <button
-                key={option.actionId}
-                type="button"
-                data-confirm={option.requiresConfirmation ? "true" : "false"}
-                disabled={fixBusy !== null}
-                onClick={() => void applyFix(option)}
-              >
-                {fixBusy === option.actionId ? (ko ? "진행 중…" : "Working…") : option.label}
-              </button>
-            ))}
-            {/* ★모델이 같은 동작을 이미 제안했으면 우리 버튼은 빼야 한다.
-                실측(2026-08-09 녹화): fixPlan 이 retry_run·ask_in_session 을 고르면
-                이 카드에 버튼이 5개가 뜨는데 그중 4개가 2쌍의 중복이었다.
-                힉의 법칙 — 선택지가 늘수록 결정 시간이 늘고, 같은 일을 하는 두 버튼은
-                선택지가 아니라 의심거리다. 문맥에 맞는 라벨을 가진 모델 옵션을 남긴다. */}
-            {!hasSessionOption ? (
-              <button type="button" onClick={continueInSession}>
-                {ko ? "대화에서 이어서 해결" : "Continue in the session"}
-              </button>
-            ) : null}
-            {!hasRetryOption ? (
-            <button
-              type="button"
-              onClick={() => void rerun()}
-              disabled={rerunning || freshRerunning || rerunBlocked}
-              title={rerunBlocked
-                ? (ko
-                    ? "아래에서 각 단계가 실제로 실행됐는지 먼저 확정해 주세요. 그 전에 다시 실행하면 같은 동작이 두 번 일어날 수 있어 막아 둡니다."
-                    : "Confirm below whether each step actually ran. Until then a rerun could repeat the same action, so it is blocked.")
-                : undefined}
-            >
-              {rerunning ? (ko ? "이어 실행 중…" : "Continuing…") : ko ? "이어서 실행" : "Continue run"}
-            </button>
-            ) : null}
-            <button
-              type="button"
-              data-testid="fresh-run"
-              onClick={() => void startFresh()}
-              disabled={rerunning || freshRerunning || rerunBlocked}
-              title={rerunBlocked
-                ? (ko
-                    ? "외부 동작이 실제로 끝났는지 먼저 확정해 주세요. 확인 전에는 처음부터 새 실행도 막아 둡니다."
-                    : "Confirm whether the external action finished first. A fresh run is blocked until then.")
-                : (ko
-                    ? "이전 체크포인트를 이어가지 않고 첫 단계부터 별도 실행합니다."
-                    : "Start a separate run from the first step instead of resuming the earlier checkpoint.")}
-            >
-              {freshRerunning ? (ko ? "새 실행 중…" : "Starting fresh…") : ko ? "처음부터 새 실행" : "Start a fresh run"}
-            </button>
-          </div>
-          {rerunBlocked ? (
-            <p className="automation-fix-result">
-              {ko
-                ? "아래에서 실제 실행 여부를 확정하기 전에는 다시 실행할 수 없어요 — 같은 동작이 두 번 일어나는 걸 막기 위해서예요."
-                : "A rerun is held until you confirm below what actually ran. This prevents the same action from happening twice."}
-            </p>
-          ) : null}
-          {fixMessage ? <p className="automation-fix-result" role="status">{fixMessage}</p> : null}
-          {rawReason ? (
-            <details className="automation-raw-record">
-              <summary>{ko ? "기록 원문 보기" : "Show the raw record"}</summary>
-              <p>{rawReason}</p>
-            </details>
-          ) : null}
-        </section>
+      {stopCard ? (
+        <RunStopCard ko={ko}
+          title={told ? (stoppedStep?.label ? (ko ? `‘${stoppedStep.label}’ 단계에서 멈췄어요` : `Stopped at “${stoppedStep.label}”`) : ko ? "실행이 멈췄어요" : "The run stopped") : fallback.title}
+          reason={told?.reason ?? fallback.body} next={firstDo}
+          when={formatDateTime(told ? latest?.startedAt : blockingRun?.ranAt ?? latest?.startedAt, ko)}
+          keptSteps={told ? Object.values(latest?.nodeStates ?? {}).filter((state) => state === "done").length : 0}
+          busy={rerunning ? "continue" : freshRerunning ? "fresh" : fixBusy} blocked={rerunBlocked}
+          options={repairs} question={fixPlan?.question} note={[fixMessage, message].filter(Boolean).join(" ")}
+          raw={[stoppedWhy?.code, stoppedWhy?.reason, rawReason].filter((part, at, all) => part && all.indexOf(part) === at).join("\n")}
+          onContinue={() => void rerun()} onAsk={continueInSession} onFresh={() => void startFresh()} onFix={(option) => void applyFix(option)}
+          onShowStep={stoppedStep && onShowStep ? () => onShowStep(stoppedStep.id) : undefined}
+          onDismiss={() => void dismissCurrentAttention()} dismissing={dismissingAttention} />
       ) : null}
 
       {/* 외부 동작의 완료 여부가 불확실한 실행 — 사람이 직접 확정해야 재개된다. */}
@@ -1101,6 +1002,91 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
         </section>
       ) : null}
 
+      {recoveryError ? (
+        <div className="automation-run-message" role="alert">
+          <button type="button" className="automation-alert-close" aria-label={ko ? "오류 닫기" : "Dismiss error"} onClick={() => setRecoveryError("")}><IconClose size={14} /></button>
+          {recoveryError}
+          {/*
+            ★거절에는 **푸는 길**이 함께 있어야 한다. 실측 2026-08-20 (캠페인 E3):
+              실행이 실패한 뒤 채팅으로 그래프를 고쳤더니 재조정이 거부됐고, 화면은
+              "이전 그래프를 복원하거나 새 자동화로 분리하라"고만 말했다. 커널에는
+              나갈 문이 있었는데 화면에 없어서, 고친 그래프로는 영원히 못 돌렸다.
+              그래프가 **실제로 바뀐 경우에만** 응하므로 이중 실행을 열지 않는다.
+          */}
+          {/graph_drift|워크플로우가 실패 후 변경|workflow changed after/.test(recoveryError) ? (
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                data-testid="forget-failed-run"
+                disabled={forgetting}
+                onClick={() => void forgetFailedRun()}
+                style={{
+                  borderRadius: 999, border: "1px solid var(--paper-edge)", padding: "6px 12px",
+                  fontSize: 12.5, background: "var(--paper)", color: "var(--ink)",
+                  cursor: forgetting ? "default" : "pointer",
+                }}
+              >
+                {forgetting
+                  ? (ko ? "정리하는 중…" : "Clearing…")
+                  : (ko ? "이전 실패는 잊고 새 그래프로 처음부터" : "Forget the earlier failure and start fresh")}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {message && !stopCard ? (
+        <div className="automation-run-message" role="status">
+          {message}
+        </div>
+      ) : null}
+    </>
+  );
+
+  return (
+    <>
+    {attentionSlot ? createPortal(attention, attentionSlot) : attention}
+    {latest?.status === "error" && <DefectReportButton key={latest.runId} locale={locale} draft={{
+      runId: latest.runId, failureCode: "graph_run_failed", category: "other",
+      title: "[Graph] Run failed", summary: current.detail || "The graph run ended with an error.",
+      steps: ["Run the automation graph", "The graph run status became error"],
+    }} />}
+    <details className={styles.history} data-testid="run-history-disclosure"><summary aria-label={ko ? "실행 기록" : "Run history"} title={ko ? "실행 기록" : "Run history"}><IconArchive size={16}/><span>{ko ? "실행 기록" : "Run history"}</span></summary><section className="automation-run-panel titlebar-nodrag" data-compact={compact ? "true" : "false"}>
+      <div className="automation-run-head">
+        <div>
+          <div className="automation-run-kicker">{ko ? "자동화" : "Automation"}</div>
+          <strong>{current.title}</strong>
+        </div>
+        <span>{needsHelp ? (ko ? "확인 필요" : "Needs review") : ko ? "실행 기록" : "Run history"}</span>
+      </div>
+
+      {latest ? (
+        <div className="automation-run-snapshot" data-status={latest.status}>
+          <span>{formatDateTime(latest.startedAt, ko)}</span>
+          <span>{current.detail}</span>
+          <span
+            data-testid="run-runtime-fact"
+            data-runtime-fact-state={runtimeFactLabels.length > 0 ? "recorded" : "unrecorded"}
+            title={runtimeFactLabels.length > 0
+              ? (ko ? "실행 기록에 남은 실제 연결" : "Actual connection recorded in the run history")
+              : (ko ? "이전 실행에는 실제 연결 기록이 없습니다" : "This run has no recorded actual connection")}
+          >
+            {runtimeFactLabels.length > 0
+              ? (ko ? `실제 연결 ${runtimeFactLabels.join(" · ")}` : `Actual connection ${runtimeFactLabels.join(" · ")}`)
+              : (ko ? "실제 연결 기록 없음(이전 실행)" : "Actual connection not recorded (legacy run)")}
+          </span>
+          {/* ★이 실행이 쓴 토큰. 커널은 처음부터 세고 있었는데 읽는 곳이 없어 화면이 몰랐다 —
+              매일 도는 자동화가 얼마를 쓰는지 모른 채 켜 두게 된다. 금액은 모델마다 달라
+              지어내지 않고, 세어 둔 숫자만 그대로 보여준다. */}
+          {typeof latest.tokensUsed === "number" && latest.tokensUsed > 0 ? (
+            <span data-testid="run-tokens">
+              {ko ? `토큰 ${latest.tokensUsed.toLocaleString()}` : `${latest.tokensUsed.toLocaleString()} tokens`}
+            </span>
+          ) : null}
+        </div>
+      ) : (
+        <div className="automation-run-empty">{ko ? "아직 실행 기록이 없어요." : "No runs yet."}</div>
+      )}
+
       <div className="automation-run-list">
         {runs.length === 0 ? (
           <div className="automation-run-empty">{ko ? "실행 기록이 없습니다." : "No runs yet."}</div>
@@ -1154,43 +1140,6 @@ export function RunHistoryPanel({ automation, locale, compact = false }: RunHist
         )}
       </div>
 
-      {recoveryError ? (
-        <div className="automation-run-message" role="alert">
-          <button type="button" className="automation-alert-close" aria-label={ko ? "오류 닫기" : "Dismiss error"} onClick={() => setRecoveryError("")}><IconClose size={14} /></button>
-          {recoveryError}
-          {/*
-            ★거절에는 **푸는 길**이 함께 있어야 한다. 실측 2026-08-20 (캠페인 E3):
-              실행이 실패한 뒤 채팅으로 그래프를 고쳤더니 재조정이 거부됐고, 화면은
-              "이전 그래프를 복원하거나 새 자동화로 분리하라"고만 말했다. 커널에는
-              나갈 문이 있었는데 화면에 없어서, 고친 그래프로는 영원히 못 돌렸다.
-              그래프가 **실제로 바뀐 경우에만** 응하므로 이중 실행을 열지 않는다.
-          */}
-          {/graph_drift|워크플로우가 실패 후 변경|workflow changed after/.test(recoveryError) ? (
-            <div style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                data-testid="forget-failed-run"
-                disabled={forgetting}
-                onClick={() => void forgetFailedRun()}
-                style={{
-                  borderRadius: 999, border: "1px solid var(--paper-edge)", padding: "6px 12px",
-                  fontSize: 12.5, background: "var(--paper)", color: "var(--ink)",
-                  cursor: forgetting ? "default" : "pointer",
-                }}
-              >
-                {forgetting
-                  ? (ko ? "정리하는 중…" : "Clearing…")
-                  : (ko ? "이전 실패는 잊고 새 그래프로 처음부터" : "Forget the earlier failure and start fresh")}
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {message ? (
-        <div className="automation-run-message" role="status">
-          {message}
-        </div>
-      ) : null}
     </section></details>
     </>
   );

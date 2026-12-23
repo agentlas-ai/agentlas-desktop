@@ -77,9 +77,11 @@ export function usePluginCatalog(options?: { enabled?: boolean }): PluginCatalog
   const refresh = useCallback(async () => {
     if (!enabled) return { catalog: false, installed: false, sites: false };
     if (!api) { setLoaded(true); setLoadError("bridge_unavailable"); return { catalog: false, installed: false, sites: false }; }
-    const [catalogResult, installedResult, sitesResult] = await Promise.allSettled([
-      api.marketplace.search(""), api.mcpTools.listInstalled(), api.browser.listSites(),
-    ]);
+    // What this computer has is shown as soon as it is read: it does not wait for the Hub, which is a network request.
+    const readInstalled = api.mcpTools.listInstalled().then((rows) => { setInstalled(rows ?? []); setInstalledKnown(true); },
+      (error: unknown) => { setInstalledKnown(false); throw error; });
+    const readSites = api.browser.listSites().then((rows) => { setLinkedSites(rows ?? []); });
+    const [catalogResult, installedResult, sitesResult] = await Promise.allSettled([api.marketplace.search(""), readInstalled, readSites]);
     if (catalogResult.status === "fulfilled") {
       const merged = new Map<string, MarketplaceListing>(listBundledHubPlugins().map((row) => [row.slug, row]));
       for (const row of (Array.isArray(catalogResult.value) ? catalogResult.value : []).filter(isPluginListing)) {
@@ -93,13 +95,6 @@ export function usePluginCatalog(options?: { enabled?: boolean }): PluginCatalog
     } else {
       setLoadError(catalogResult.reason instanceof Error ? catalogResult.reason.message : "catalog_read_failed");
     }
-    if (installedResult.status === "fulfilled") {
-      setInstalled(installedResult.value ?? []);
-      setInstalledKnown(true);
-    } else {
-      setInstalledKnown(false);
-    }
-    if (sitesResult.status === "fulfilled") setLinkedSites(sitesResult.value ?? []);
     setLoaded(true);
     return { catalog: catalogResult.status === "fulfilled", installed: installedResult.status === "fulfilled", sites: sitesResult.status === "fulfilled" };
   }, [api, enabled]);

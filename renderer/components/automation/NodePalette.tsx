@@ -16,6 +16,7 @@ import type {
 } from "@/lib/types";
 import {
   IconBolt,
+  IconClose,
   IconBuilding,
   IconWand,
   IconRoute,
@@ -25,6 +26,7 @@ import {
   IconCode,
 } from "@/components/Icon";
 import { navigate } from "@/lib/navigation";
+import { stepTypeHint, stepTypeWords } from "./step-words";
 import { requiredExecutionPermission } from "@shared/graph-node-protocol";
 import { GRAPH_BLOCK_UI } from "@shared/graph-vocabulary.generated";
 
@@ -43,25 +45,28 @@ const FLOW_ICONS: Record<string, React.ReactNode> = {
   output: <IconArrowUp size={13} />,
   code: <IconCode size={13} />,
 };
-const FLOW_ITEMS = (Object.entries(GRAPH_BLOCK_UI) as Array<[
-  WorkflowNodeType, { section: string; placeable: boolean },
-]>)
-  .filter(([, ui]) => ui.section === "flow" && ui.placeable)
-  .map(([kind]) => ({
-    type: kind,
-    // 파생 키의 실재는 게이트(test-graph-canvas-parity)가 검사한다 — 타입 유니온은
-    // 전 종류의 키를 만들 수 있어 없는 키(triggerHint 등)까지 포함하므로 여기서 좁힌다.
-    labelKey: `auto.node.${kind}` as never,
-    hintKey: `auto.node.${kind}Hint` as never,
-    icon: FLOW_ICONS[kind] ?? <IconWand size={13} />,
-  }));
+const FLOW_TYPES = (Object.entries(GRAPH_BLOCK_UI) as Array<[WorkflowNodeType, { section: string; placeable: boolean }]>)
+  .filter(([, ui]) => ui.section === "flow" && ui.placeable).map(([kind]) => kind);
+/** Agents and services shown before a person asks for all of them. */
+const FIRST_SHOWN = 6;
 
 // ★예전의 `notify | file-write | hep-call` 선택지는 없앴다 — 그 값을 읽는 코드가 제품에
 //   하나도 없었다. 대신 **일반 action 항목 하나**를 둔다: 무엇을 할지는 지시문(prompt)에
-//   쓰고, 바깥을 바꾸는 노드답게 승인이 잠긴 채(ask) 놓인다.
+//   쓴다.
 
-export function NodePalette({ onAdd, onClose }: { onAdd: (seed: PaletteNodeSeed) => void; onClose: () => void }) {
+export function NodePalette({ onAdd, onClose, after, own, hasStart }: {
+  onAdd: (seed: PaletteNodeSeed) => void;
+  onClose: () => void;
+  /** The name of the step the new one goes after. */
+  after: string | null;
+  /** The agent this automation already runs on. */
+  own: { ref: string; targetType: "agent" | "firm" | "hub"; targetVersion?: string } | null;
+  hasStart: boolean;
+}) {
   const { t, locale } = useT();
+  const L = (ko: string, en: string): string => (locale === "ko" ? ko : en);
+  const [find, setFind] = useState("");
+  const [allAgents, setAllAgents] = useState(false);
   const [agents, setAgents] = useState<InstalledAgent[]>([]);
   const [firms, setFirms] = useState<InstalledFirm[]>([]);
   const [hubAgents, setHubAgents] = useState<MarketplaceListing[]>([]);
@@ -73,9 +78,10 @@ export function NodePalette({ onAdd, onClose }: { onAdd: (seed: PaletteNodeSeed)
     if (!api) return;
     void (async () => {
       const [ag, fm, tl, hub] = await Promise.all([
-        api.team.list(),
-        api.firms.list(),
-        api.mcpTools.listCatalog(),
+        // One list that cannot be read leaves the others.
+        api.team.list().catch(() => []),
+        api.firms.list().catch(() => []),
+        api.mcpTools.listCatalog().catch(() => []),
         api.marketplace.search("").catch(() => []),
       ]);
       setToolchains(await api.toolchains.listAssets().catch(() => []));
@@ -100,9 +106,28 @@ export function NodePalette({ onAdd, onClose }: { onAdd: (seed: PaletteNodeSeed)
     [agents, firms, hubAgents, locale],
   );
 
+  const wanted = find.trim().toLocaleLowerCase();
+  const matches = (...words: Array<string | undefined>): boolean => !wanted || words.some((word) => word?.toLocaleLowerCase().includes(wanted));
+  const steps: Array<{ key: string; type: WorkflowNodeType; icon: React.ReactNode; label: string; hint?: string; config: Record<string, unknown> }> = [
+    ...(hasStart ? [] : [{ key: "trigger", type: "trigger" as const, icon: <IconBolt size={13} />, label: stepTypeWords("trigger", locale), hint: stepTypeHint("trigger", locale), config: { schedule: "daily-09:00" } }]),
+    ...(own ? [{ key: "agent", type: "agent" as const, icon: <IconSparkles size={13} />, label: stepTypeWords("agent", locale), hint: L("할 일을 말로 적으면 이 자동화의 AI가 해요", "Say what to do and this automation's AI does it"), config: { ...own } }] : []),
+    { key: "action", type: "action", icon: <IconArrowUp size={13} />, label: stepTypeWords("action", locale), hint: stepTypeHint("action", locale), config: { effect: "mutation", ...(own ?? {}) } },
+    ...FLOW_TYPES.map((type) => ({ key: type, type, icon: FLOW_ICONS[type] ?? <IconWand size={13} />, label: stepTypeWords(type, locale), hint: stepTypeHint(type, locale), config: {} })),
+  ];
+  const stepsShown = steps.filter((step) => matches(step.label, step.hint));
+  const agentsFound = agentSeeds.filter((agent) => matches(agent.label));
+  const agentsShown = wanted || allAgents ? agentsFound : agentsFound.slice(0, FIRST_SHOWN);
+  const saved = toolchains.flatMap((asset) => {
+    const release = asset.status === "callable" && asset.stableVersion != null ? asset.versions.find((version) => version.version === asset.stableVersion && version.validation.state === "passed") : undefined;
+    return release && matches(asset.name, release.contract.description) ? [{ asset, release }] : [];
+  });
+  const services = tools.filter((tool) => matches(tool.name, tool.nameEn, tool.id));
+  const nothing = !stepsShown.length && !agentsShown.length && !saved.length && !services.length;
+
   return (
     <aside
       className="titlebar-nodrag automation-embedded-panel automation-node-palette"
+      data-testid="automation-add-step"
       style={{
         background: "var(--paper)",
         overflowY: "auto",
@@ -112,117 +137,72 @@ export function NodePalette({ onAdd, onClose }: { onAdd: (seed: PaletteNodeSeed)
         gap: 14,
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <strong style={{ fontSize: 13, flex: 1 }}>{t("auto.flow.palette")}</strong>
-        <button onClick={onClose} style={{ fontSize: 18, lineHeight: 1, color: "var(--muted-deep)", padding: "0 4px" }} aria-label={t("common.close")}>
-          ×
-        </button>
+      <div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <strong style={{ fontSize: 14, flex: 1 }}>{L("단계 추가", "Add a step")}</strong>
+          <button type="button" onClick={onClose} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, color: "var(--muted-deep)" }} aria-label={t("common.close")}><IconClose size={14} /></button>
+        </div>
+        {after ? <p style={{ fontSize: 12, color: "var(--muted-deep)", margin: "2px 0 0", lineHeight: 1.5 }}>{L(`‘${after}’ 다음에 이어서 넣어요.`, `Goes right after “${after}”.`)}</p> : null}
       </div>
-      <p style={{ fontSize: 11, color: "var(--muted-deep)", margin: 0, lineHeight: 1.5 }}>{t("auto.palette.hint")}</p>
+      <input type="search" autoFocus value={find} onChange={(event) => setFind(event.target.value)} aria-label={L("단계 찾기", "Find a step")} placeholder={L("단계, 에이전트, 서비스 찾기", "Find a step, agent or service")}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); if (find) setFind(""); else onClose(); } }}
+        style={{ width: "100%", padding: "8px 10px", border: "1px solid var(--paper-edge)", borderRadius: "var(--radius-md)", background: "var(--paper)", color: "var(--ink)", fontSize: 13 }} />
+      {nothing ? <p role="status" style={{ fontSize: 12.5, color: "var(--muted-deep)", margin: 0 }}>{L(`‘${find.trim()}’와 맞는 것이 없어요.`, `Nothing matches “${find.trim()}”.`)}</p> : null}
 
-      <Section title={t("auto.palette.section.triggers")}>
-        <Item
-          icon={<IconBolt size={13} />}
-          label={t("auto.node.trigger")}
-          onClick={() => onAdd({ type: "trigger", config: { schedule: "daily-09:00" }, label: t("auto.node.trigger") })}
-        />
-      </Section>
+      {stepsShown.length ? <Section title={L("기본 단계", "Basic steps")}>
+        {stepsShown.map((step) => <Item key={step.key} icon={step.icon} label={step.label} hint={step.hint} onClick={() => onAdd({ type: step.type, config: step.config, label: step.label })} />)}
+      </Section> : null}
 
-      {/* ★흐름 블록(코드·판정·조건·반복)을 에이전트 목록 **위**에 둔다.
-          에이전트는 수십 개까지 늘어나는 목록이고 흐름 블록은 고정 5개인데, 아래에
-          있으면 "코드 단계 하나 넣기"에 에이전트 20개를 스크롤해 지나야 한다
-          (실사용 실측 2026-08-06: 실제 앱에서 코드 항목이 화면에 아예 안 보였다). */}
-      <Section title={t("auto.palette.section.flow")}>
-        {FLOW_ITEMS.map((it) => (
-          <Item
-            key={it.type}
-            icon={it.icon}
-            label={t(it.labelKey)}
-            {...("hintKey" in it && it.hintKey ? { hint: t(it.hintKey) } : {})}
-            onClick={() => onAdd({ type: it.type, config: {}, label: t(it.labelKey) })}
-          />
-        ))}
-      </Section>
-      <Section title={locale === "ko" ? "툴체인 자산" : "Toolchain assets"}>
-        {toolchains.filter((asset) => asset.status === "callable" && asset.stableVersion != null).map((asset) => {
-          const release = asset.versions.find((version) => version.version === asset.stableVersion && version.validation.state === "passed");
-          if (!release) return null;
-          return <Item key={asset.id} icon={<IconCode size={13}/>} label={`${asset.name} · v${release.version} · ${asset.id.slice(-8)}`} hint={release.contract.description} onClick={() => onAdd({ type: "toolchain_call", label: asset.name, config: { toolchainCall: { toolchainId: asset.id, version: release.version, args: release.contract.examples[0]?.input ?? {} }, produces: "toolchainResult", effect: requiredExecutionPermission(release.implementation.snapshot.graph) === "write" ? "mutation" : "read" } })}/>;
-        })}
-        {!toolchains.some((asset) => asset.status === "callable" && asset.stableVersion != null) && <p style={{ fontSize:11, color:"var(--muted-deep)", margin:0 }}>{locale === "ko" ? "호출 가능한 자산을 먼저 검증하세요." : "Validate a callable asset first."}</p>}
-        <button type="button" style={{ fontSize:11, textAlign:"left" }} onClick={() => navigate("/library/toolchains")}>{locale === "ko" ? "툴체인 관리 열기" : "Manage toolchains"}</button>
-      </Section>
-      <Section title={t("auto.palette.section.agents")}>
-        {agentSeeds.map((a) => (
+      {agentsShown.length ? <Section title={L("다른 에이전트에게 맡기기", "Give it to another agent")}>
+        {agentsShown.map((a) => (
           <Item
             key={`${a.targetType}:${a.ref}`}
             icon={a.targetType === "firm" ? <IconBuilding size={13} /> : <IconSparkles size={13} />}
             label={a.label}
-            onClick={() => onAdd({
-              type: "agent",
-              config: {
-                ref: a.ref,
-                targetType: a.targetType,
-                ...(a.targetVersion ? { targetVersion: a.targetVersion } : {}),
-              },
-              label: a.label,
-            })}
+            onClick={() => onAdd({ type: "agent", config: { ref: a.ref, targetType: a.targetType, ...(a.targetVersion ? { targetVersion: a.targetVersion } : {}) }, label: a.label })}
           />
         ))}
-      </Section>
+        {agentsFound.length > agentsShown.length ? <button type="button" onClick={() => setAllAgents(true)} style={more}>{L(`모두 보기 (${agentsFound.length})`, `Show all (${agentsFound.length})`)}</button> : null}
+      </Section> : null}
 
-      <Section title={t("auto.palette.section.tools")}>
-        {tools.map((tool) => (
+      {services.length ? <Section title={L("AI가 쓸 서비스", "Services for the AI")} note={L("고르면 AI가 하는 일 옆에 붙어요.", "It is attached to an AI task.")}>
+        {services.map((tool) => (
           <Item
             key={tool.id}
             icon={<IconWand size={13} />}
             label={locale === "ko" ? tool.name : tool.nameEn}
-            onClick={() =>
-              onAdd({
-                type: "tool",
-                config: {
-                  catalog: tool.id,
-                  needsCredential: (tool.envRequirements ?? []).some((e) => e.required),
-                },
-                label: `${t("auto.node.tool")}: ${tool.id}`,
-              })
-            }
+            onClick={() => onAdd({ type: "tool", config: { catalog: tool.id, needsCredential: (tool.envRequirements ?? []).some((e) => e.required) }, label: locale === "ko" ? tool.name : tool.nameEn })}
           />
         ))}
-      </Section>
+      </Section> : null}
 
-      <Section title={t("auto.palette.section.actions")}>
-        <Item
-          icon={<IconArrowUp size={13} />}
-          label={t("auto.node.action")}
-          hint={t("auto.node.actionHint")}
-          onClick={() => onAdd({
-            type: "action" as WorkflowNodeType,
-            // 바깥을 바꾸는 노드는 잠긴 채 태어난다 — 기본을 낮추는 것은 사람이 따로 결정할 일.
-            config: { effect: "mutation", approval: "ask" },
-            label: t("auto.node.action"),
-          })}
-        />
-      </Section>
-
+      {saved.length || !wanted ? <Section title={L("저장된 도구", "Saved tools")}>
+        {saved.map(({ asset, release }) => (
+          <Item key={asset.id} icon={<IconCode size={13} />} label={asset.name} hint={release.contract.description} title={`v${release.version} · ${asset.id}`}
+            onClick={() => onAdd({ type: "toolchain_call", label: asset.name, config: { toolchainCall: { toolchainId: asset.id, version: release.version, args: release.contract.examples[0]?.input ?? {} }, produces: "toolchainResult", effect: requiredExecutionPermission(release.implementation.snapshot.graph) === "write" ? "mutation" : "read" } })} />
+        ))}
+        {saved.length ? null : <p style={{ fontSize: 12, color: "var(--muted-deep)", margin: 0 }}>{L("아직 쓸 수 있는 도구가 없어요.", "No tool is ready to use yet.")}</p>}
+        <button type="button" style={more} onClick={() => navigate("/library/toolchains")}>{L("저장된 도구 관리", "Manage saved tools")}</button>
+      </Section> : null}
     </aside>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+const more: React.CSSProperties = { justifySelf: "start", minHeight: 28, padding: "4px 6px", marginLeft: -2, borderRadius: 8, fontSize: 12, color: "var(--ink-soft)", textDecoration: "underline", textUnderlineOffset: 3, textAlign: "left", cursor: "pointer" };
+
+function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
   return (
     <div>
       <div
         style={{
-          fontSize: 10,
-          fontFamily: "var(--font-mono)",
-          textTransform: "uppercase",
-          letterSpacing: 0.6,
+          fontSize: 11.5,
+          fontWeight: 650,
           color: "var(--muted-deep)",
           marginBottom: 6,
         }}
       >
         {title}
+        {note ? <span style={{ display: "block", fontSize: 11, fontWeight: 400, marginTop: 1 }}>{note}</span> : null}
       </div>
       {/* 하단 전폭 패널에서는 세로로 한 줄씩 쌓지 않는다 — 넓은 폭을 열로 쓴다.
           좁아지면 자동으로 한 열로 돌아온다(고정 열 수 금지). */}
@@ -231,11 +211,13 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Item({ icon, label, hint, onClick }: {
-  icon: React.ReactNode; label: string; hint?: string; onClick: () => void;
+function Item({ icon, label, hint, title, onClick }: {
+  icon: React.ReactNode; label: string; hint?: string; title?: string; onClick: () => void;
 }) {
   return (
     <button
+      type="button"
+      title={title}
       onClick={onClick}
       style={{
         display: "flex",
@@ -257,7 +239,7 @@ function Item({ icon, label, hint, onClick }: {
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
         {/* 처음 보는 종류는 이름만으로 무엇인지 알 수 없다 — 한 줄로 말해 준다. */}
         {hint ? (
-          <span style={{ fontSize: 10.5, color: "var(--muted-deep)", lineHeight: 1.35, whiteSpace: "normal" }}>
+          <span style={{ fontSize: 11, color: "var(--muted-deep)", lineHeight: 1.4, whiteSpace: "normal" }}>
             {hint}
           </span>
         ) : null}

@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ipc } from "@/lib/ipc";
-import { humanSchedule } from "@shared/graph-blueprint";
+import { automationScheduleWords } from "@shared/graph-blueprint";
 import type { Automation, AutomationRunRecord } from "@/lib/types";
 import { enabledScheduleWithoutNextRun, isEndedOneShot } from "@/lib/automation-schedule-state";
 import { IconTrash } from "@/components/Icon";
@@ -126,7 +126,7 @@ export function OneAutomationTable({
                       </Link>
                     : "—"}
                 </td>
-                <td style={{ ...cell, color: "var(--muted-deep)" }}>{humanSchedule(a.scheduleHuman, ko ? "ko" : "en")}</td>
+                <td style={{ ...cell, color: "var(--muted-deep)" }}>{automationScheduleWords(a, ko ? "ko" : "en")}</td>
                 <td style={{ ...cell, color: run?.status === "error" ? "#c0392b" : "var(--muted-deep)" }}>{lastRunLabel(run, ko)}</td>
                 <td style={{ ...cell, color: "var(--muted-deep)" }}>{nextRunLabel(a, ko)}</td>
                 <td style={{ ...cell, textAlign: "right", whiteSpace: "nowrap" }}>

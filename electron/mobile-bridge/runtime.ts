@@ -17,7 +17,10 @@ import {
 } from "../../shared/mobile-bridge";
 import path from "node:path";
 import { createDesktopMobileBridgeBuildActions } from "./cloud-actions";
-import { createMobileBridgeAuthority, durableMobileApprovalState, observeMobilePushNotices, oneMessagePreviewForPhone, type MobileBridgeAuthorityHandle } from "./authority";
+import { currentUiLocale } from "../ui-locale";
+import { namedPhones } from "./phone-names";
+import { buildWorkspaceMorning, isWorkspaceMorningNotice, startWorkspaceMorningScheduler, workspaceMorningBody, workspaceMorningNoticeCurrent } from "./workspace-morning";
+import { createMobileBridgeAuthority, durableMobileApprovalState, mobileActiveChatIds, observeMobilePushNotices, oneMessagePreviewForPhone, type MobileBridgeAuthorityHandle } from "./authority";
 import {
   MobileBridgePairingManager,
   createMobileBridgePairingPayload,
@@ -152,6 +155,7 @@ let lifecycleTail: Promise<void> = Promise.resolve();
 export type MobileBridgeStateChangeReason =
   | MobileBridgePairingChangeReason
   | "device-ready"
+  | "device-gone"
   | "runtime-started"
   | "runtime-stopped"
   | "runtime-rebinding"
@@ -349,12 +353,20 @@ async function startBridgeInternal(
       },
       // A queued approval is announced again only while its card still waits; a store error keeps it queued.
       revalidate: (notice) => {
+        if (isWorkspaceMorningNotice(notice)) { try { return workspaceMorningNoticeCurrent(notice); } catch { return "keep"; } }
         if (notice.category !== "approval") return true;
         const state = durableMobileApprovalState(notice.dedupeKey.slice(`tool-approval:${notice.hostId}:`.length), notice.entityId);
         return state === "pending" ? true : state === "gone" ? false : "keep";
       },
       // A queued personal One answer keeps only its message id; the text is rebuilt from the saved message (gone: not sent).
       resolveBody: (notice) => {
+        // A queued morning brief says what is true now (the pending approvals are counted when the page opens); nothing left to say: not sent.
+        if (isWorkspaceMorningNotice(notice)) {
+          try {
+            const body = workspaceMorningBody(buildWorkspaceMorning({ hostId: notice.hostId, attention: new Map(), active: mobileActiveChatIds() }), currentUiLocale());
+            return body ? { body } : null;
+          } catch { return {}; }
+        }
         if (notice.category !== "oneMessage" || !notice.messageId) return {};
         const preview = oneMessagePreviewForPhone(notice.messageId);
         return preview === "unknown" ? {} : preview;
@@ -431,6 +443,7 @@ async function startBridgeInternal(
       tls: tls.serverOptions,
       relayPairingInfo: () => relay?.pairingInfo() ?? null,
       onPairedDeviceReady: () => emitMobileBridgeStateChange("device-ready"),
+      onPairedDeviceGone: () => emitMobileBridgeStateChange("device-gone"),
       onError: (error) => console.error("[mobile-bridge]", error.message),
     });
     const address = await server.start();
@@ -530,6 +543,14 @@ async function startBridgeInternal(
       stopPushObserver = observeMobilePushNotices(identity.hostId, (notice, stillCurrent) => {
         void service.dispatch(notice, stillCurrent).catch(() => console.warn("[mobile-push] dispatch unavailable"));
       });
+      // The daily morning brief (off until the owner turns it on from the phone); it ends with the notices above.
+      const morning = startWorkspaceMorningScheduler({
+        hostId: identity.hostId, attention: () => authority.attentionByChat(), active: () => mobileActiveChatIds(), locale: () => currentUiLocale(),
+        signedIn: () => options.hostAuthority ? options.hostAuthority.sessionActive() : Boolean(getSessionCookieHeader()),
+        send: (notice, stillCurrent) => { void service.dispatch(notice, stillCurrent).catch(() => console.warn("[mobile-push] dispatch unavailable")); },
+      });
+      const stopNotices = stopPushObserver;
+      stopPushObserver = () => { stopNotices(); morning.stop(); };
     }
     { const stopPush = stopPushObserver; stopPushObserver = () => { stopPush(); stopPlaces(); }; }   // one stop for both observers (the place link ends with the bridge)
     running = { authority, pairing, accountPairing, server, relay, push, stopPushObserver, manifest };
@@ -688,7 +709,7 @@ export async function issueMobileBridgePairing(origin: MobileBridgePairingOrigin
 }
 
 export function listMobileBridgeDevices(): MobileBridgeDeviceSummary[] {
-  return running?.pairing.listDevices() ?? [];
+  return running ? namedPhones(running.pairing.listDevices(), running.server.connectedDeviceIds(), currentUiLocale()) : [];
 }
 
 export function revokeMobileBridgeDevice(deviceId: string): { ok: boolean } {

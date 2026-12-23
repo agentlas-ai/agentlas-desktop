@@ -632,10 +632,25 @@ function model2VecHybridEmbedding(text: string, descriptor: ModelDescriptor): Lo
   };
 }
 
+/*
+ * The same text under the same model always has the same vector, and every message asked for the same ones again: the
+ * project's own notes, cut into 22 pieces, took 185 ms on the app thread before each message. Keyed by the
+ * text's hash, so no text is held; the least recently used vector goes first.
+ */
+const RECENT_EMBEDDINGS_MAX = 1_024;
+const recentEmbeddings = new Map<string, LocalMemoryEmbedding>();
+
 /** Auto-select verified local Model2Vec, with explicit hash-96 degraded fallback. */
 export function autoLocalEmbedding(text: string): LocalMemoryEmbedding {
   const descriptor = verifiedModelDescriptor();
-  return descriptor ? model2VecHybridEmbedding(text, descriptor) : localHashingEmbedding(text);
+  if (!descriptor) return localHashingEmbedding(text);
+  const key = `${descriptor.adapter}:${descriptor.modelSha256}:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+  const embedding = recentEmbeddings.get(key) ?? model2VecHybridEmbedding(text, descriptor);
+  recentEmbeddings.delete(key);
+  recentEmbeddings.set(key, embedding);
+  if (recentEmbeddings.size > RECENT_EMBEDDINGS_MAX) recentEmbeddings.delete(recentEmbeddings.keys().next().value!);
+  // A caller owns what it gets: changing it never changes the next caller's vector.
+  return { ...embedding, vector: [...embedding.vector] };
 }
 
 /**

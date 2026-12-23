@@ -777,14 +777,29 @@ export function resourceRetryDue(tactic: LiveTactic, nowMs: number): boolean {
 }
 
 export function canPredictTactic(tactic: LiveTactic, branch: PlanBranchReadiness | undefined, nowMs: number): boolean {
-  // A missing tool or self-hold can leave a finite task ready for a new plan.
-  // Never infer permission from a refusal, uncertain outcome or conflicting wait.
+  // A missing tool, a refusal or a self-hold can leave a finite task ready for a new plan.
+  // After a refusal the ladder's "replan" asks for a different way (the refused call stays refused, its guidance says so); leaving the
+  // task out instead meant a routine repeat was named every round and the task never came back.
+  // Never infer readiness from an uncertain outcome or conflicting wait.
   const g = tactic.guidance;
   const replan = tactic.kind === "one_off" && tactic.failures > 0 && g?.move === "replan"
-    && (g.cause === "tool_missing" || g.cause === "self_hold")
+    && (g.cause === "tool_missing" || g.cause === "tool_refused" || g.cause === "self_hold")
     && g.at === null && g.boundary === null && tactic.deferredUntil === null;
-  return tactic.status === "active" && (!g || replan || resourceRetryDue(tactic, nowMs)) && branch?.workClasses.length === 4
-    && (branch.prerequisiteState === "met" || branch.prerequisiteSource === "legacy_unknown");
+  return tactic.status === "active" && (!g || replan || resourceRetryDue(tactic, nowMs)) && (startsWithPrerequisiteCheck(tactic, branch)
+    || branch?.workClasses.length === 4 && (branch.prerequisiteState === "met" || branch.prerequisiteSource === "legacy_unknown"));
+}
+
+/**
+ * A task whose only open point is a prerequisite nobody has looked at yet (a phone to test with, access to another product).
+ * No other step looks at it, so looking is this task's own first move: it is startable, and only the work the prerequisite blocks stays
+ * held. Without this such a task lost to every routine repeat for good (a goal ran 34 repeats while its benchmark and its test
+ * phase had 0 runs). A prerequisite that blocks preparation or local work, an unmet one, or any other reason keeps the task waiting.
+ */
+export function startsWithPrerequisiteCheck(tactic: LiveTactic, branch: PlanBranchReadiness | undefined): boolean {
+  return !!branch?.inspectable && branch.prerequisiteSource === "declared"
+    && branch.reasonCodes.length > 0
+    && branch.reasonCodes.every(code => code === "prerequisite_unknown" || code === "prerequisite_evidence_unverified")
+    && (["observe", "prepare", "local_write"] as const).every(kind => branch.workClasses.includes(kind));
 }
 
 // Recheck an existing result without dispatching the original action again.
@@ -792,6 +807,15 @@ export function canPredictTactic(tactic: LiveTactic, branch: PlanBranchReadiness
 export function canRestoreEvidence(t: LiveTactic, branch: PlanBranchReadiness | undefined): boolean {
   return t.status === "done" && !t.evidence?.trim() && !t.guidance && !t.deferredUntil
     && !!branch && branch.reasonCodes.every(code => code === "node_done" || code === "prerequisites_legacy_unknown");
+}
+
+/**
+ * A recurring task in a mission tree never becomes "done", so a step planned after it would wait for good (a release step that followed four
+ * "fix and repeat" steps could never open). One pass with evidence opens it; the later step still proves its own done_when.
+ * A repeat that is blocked or waiting right now holds it again.
+ */
+export function releasesAfterPass(plan: Pick<LiveGoalPlan, "shape">, tactic: LiveTactic): boolean {
+  return plan.shape === "mission_tree" && tactic.status === "active" && recurringPassOrder(tactic) > 0 && !tactic.guidance && !tactic.deferredUntil;
 }
 
 /** Preserve legacy ordering until each branch has reported once under the new policy. */
@@ -868,7 +892,7 @@ export function projectTacticSelection(plan: LiveGoalPlan, input: { nowMs: numbe
   // Without a prediction prefer the branch unblocking more immediate work.
   const priority = new Map<string, number>();
   if (plan.shape === "mission_tree") {
-    const done = new Set(plan.tactics.filter(t => t.status === "done" && t.evidence?.trim()).map(t => t.id));
+    const done = new Set(plan.tactics.filter(t => t.status === "done" && t.evidence?.trim() || releasesAfterPass(plan, t)).map(t => t.id));
     for (const child of ordered) {
       const branch = byId.get(child.id)!;
       if (branch.reasonCodes.some(reason => reason !== "dependency_unmet")) continue;
@@ -878,8 +902,8 @@ export function projectTacticSelection(plan: LiveGoalPlan, input: { nowMs: numbe
       priority.set(id, (priority.get(id) ?? 0) + 1);
     }
   }
-  // Only an eligible hint can request an immediate repeat. A recurring pass
-  // never releases a dependency, so it cannot earn an unblock bonus.
+  // Only an eligible hint can request an immediate repeat. A repeat
+  // cannot earn an unblock bonus.
   // Count dependents for the unblock bonus above, but never dispatch them
   // beside their input in a different strategy. Keep transitive checks too.
   const available = ordered.filter(t => !pending.has(t.id));
@@ -895,7 +919,8 @@ export function projectTacticSelection(plan: LiveGoalPlan, input: { nowMs: numbe
       ? Date.parse(t.deferredUntil) : null;
     const repeatOrder = dueAt !== null ? 3 : 4;
     return [t.id, {
-      width: branch.workClasses.length,
+      // A task that opens with its own prerequisite check is as startable as a ready one (`met` still puts the ready one first).
+      width: eligible && startsWithPrerequisiteCheck(t, branch) ? 4 : branch.workClasses.length,
       retryAt: pendingRetryAt(t, input.nowMs) ?? 0,
       // Honor eligible hints, then fresh work, finite replanning and finally repeat checks.
       order: !eligible ? 5 : t.id === plan.predictedTacticId ? 0 : lastPass ? repeatOrder : t.guidance?.move === "replan" ? 2 : 1,
@@ -1062,7 +1087,7 @@ function evaluateGoalPlan(plan: LiveGoalPlan, input: { nowMs: number; observatio
     const node = byId.get(id);
     let result: Dependency;
     if (!node || !hasTacticFields(node) || graphInvalid(id) || node.status === "retired") result = { state: "unknown", refs: [] };
-    else if (node.status !== "done") result = { state: "unmet", refs: [] };
+    else if (node.status !== "done" && !releasesAfterPass(plan, node)) result = { state: "unmet", refs: [] };
     else if (!node.evidence?.trim()) result = { state: "unknown", refs: [] };
     else {
       const parents = (node.depends_on ?? []).map(dependency);

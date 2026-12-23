@@ -12,6 +12,7 @@ import { ToolLogo } from "@/components/plugins/ToolLogo";
 import { connectionState } from "@/components/plugins/toolsModel";
 import { useT } from "@/lib/i18n";
 import { ipc } from "@/lib/ipc";
+import { afterGoogleReturn, onReturnToGoogleConnections } from "@/lib/google-connections-return";
 import type { BrowserSite } from "@/lib/types";
 import type { BrowserSessionProbeResult } from "@shared/browser-session-probe";
 import {
@@ -132,10 +133,10 @@ export function QuickConnect() {
     if (gmailConsent && dialog && !dialog.open) dialog.showModal();
   }, [gmailConsent]);
 
-  const reloadGoogle = useCallback(async () => {
+  const reloadGoogle = useCallback(async (returning = false) => {
     const request = ++googleRead.current;
-    const result = await window.agentlasGoogleConnections?.read().catch(() => null);
-    if (googleRead.current === request) setGoogle(result ?? unavailable);
+    const result = await window.agentlasGoogleConnections?.read().catch(() => null) ?? unavailable;
+    if (googleRead.current === request) setGoogle((before) => returning ? afterGoogleReturn(before, result) : result);
   }, []);
 
   const reloadCatalog = useCallback(async () => {
@@ -207,6 +208,7 @@ export function QuickConnect() {
       void reloadGitHub();
     };
     window.addEventListener("focus", onFocus);
+    const stopReturn = onReturnToGoogleConnections(window, () => void reloadGoogle(true));
     void reloadGoogle();
     void reloadGitHub();
     void reloadCatalog();
@@ -216,6 +218,7 @@ export function QuickConnect() {
       githubRead.current = {};
       stop?.();
       stopAuth?.();
+      stopReturn();
       window.removeEventListener("focus", onFocus);
     };
   }, [reloadGoogle, reloadGitHub, reloadCatalog]);

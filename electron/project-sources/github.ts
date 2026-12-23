@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+// Types only: the background service copies a repository for the phone through this file and has no electron to load.
 import type { BrowserWindow } from "electron";
-import { dialog } from "electron";
 import type { ProjectSourceConnectResult } from "../../shared/types";
 import { grantPath } from "../fs/access";
 
@@ -14,7 +14,9 @@ interface GithubConnectOptions {
   /** Main-only verification seams. Renderer IPC never supplies these values. */
   ghExecutable?: string;
   timeoutMs?: Partial<Record<"version" | "authStatus" | "authLogin" | "clone", number>>;
-  selectDestination?: () => Promise<{ canceled: boolean; filePaths: string[] }>;
+  selectDestination?: (repositoryName: string) => Promise<{ canceled: boolean; filePaths: string[] }>;
+  /** false: nobody is at this computer, so a missing GitHub sign-in is answered instead of opened. */
+  signIn?: boolean;
   issueGrant?: typeof grantPath;
 }
 
@@ -139,7 +141,7 @@ export async function connectGithubProject(
     return { status: "action_required", capability: "github_client" };
   }
   if (!await gh(executable, ["auth", "status", "--hostname", "github.com"], timeout.authStatus)) {
-    const signedIn = await gh(executable, [
+    const signedIn = options.signIn !== false && await gh(executable, [
       "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--clipboard",
     ], timeout.authLogin, true);
     if (!signedIn || !await gh(
@@ -150,8 +152,8 @@ export async function connectGithubProject(
   }
 
   const choice = options.selectDestination
-    ? await options.selectDestination()
-    : await dialog.showOpenDialog(parent ?? undefined!, {
+    ? await options.selectDestination(repository.name)
+    : await (await import("electron")).dialog.showOpenDialog(parent ?? undefined!, {
       title: "Choose where to clone the project",
       properties: ["openDirectory", "createDirectory"],
     });

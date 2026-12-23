@@ -25,7 +25,7 @@ export type RevertRefusal =
   | "changed"
   /** The changed text occurs more than once, so the place cannot be told. */
   | "ambiguous"
-  /** An edit only removed text or carried no text, so there is nothing to find. */
+  /** An edit only removed text, carried no text, or its record masks what was there (a key, a password). */
   | "untold"
   | "missing"
   | "not-text"
@@ -64,12 +64,16 @@ export function hunksOfDiff(diff: string): Hunk[] {
   return hunks;
 }
 
+/** A record masks keys and passwords. Putting the masked text back would write the mask over the real value, so such an edit cannot be undone. */
+const MASK = /\[redacted(?:-[a-z-]+)?\]/i;
+
 function hunksOf(edit: RevertEditText): Hunk[] | null {
+  let hunks: Hunk[];
   if ("diff" in edit) {
-    const hunks = hunksOfDiff(edit.diff);
-    return hunks.length ? hunks : null;
-  }
-  return edit.before === edit.after ? [] : [{ before: edit.before, after: edit.after }];
+    hunks = hunksOfDiff(edit.diff);
+    if (!hunks.length) return null;
+  } else hunks = edit.before === edit.after ? [] : [{ before: edit.before, after: edit.after }];
+  return hunks.some((hunk) => MASK.test(hunk.before)) ? null : hunks;
 }
 
 function occurrences(haystack: string, needle: string): number {

@@ -18,7 +18,8 @@ import { absolutePythonPathEntries, safeModuleArgs } from "./safe-python-launch"
 import { resolveBareCommand } from "../runtime/safe-executable";
 import { survivingHiddenSpawn } from "../runtime/windows-hidden-detach";
 import { resolveManagedNodeRuntimeAsync } from "../runtime/managed-node";
-import { withPythonCacheBoundary, withPythonRuntimeBoundary } from "../runtime/python-cache";
+import { scheduleBytecodeWarm } from "../runtime/python-bytecode-warm";
+import { pythonCachePrefix, withPythonCacheBoundary, withPythonRuntimeBoundary } from "../runtime/python-cache";
 import { systemNetworkChildEnv } from "../net/system-network-core";
 import { optionalElectronAppPath } from "../runtime-paths";
 import { agentlasHomeEnvForChildren } from "../agents/home";
@@ -353,6 +354,8 @@ export async function resolveHephaestusStdioLaunch(
   const py = await resolveHephaestusPython({ signal: options?.signal, cacheResult: options?.cachePythonResult });
   if (options?.signal?.aborted || !py) return null;
   const pythonArgs = safeModuleArgs(runtimeRoot, module, args, isPyLauncher(py.python) ? ["-3"] : []);
+  scheduleBytecodeWarm({ python: py.python, pythonArgs: isPyLauncher(py.python) ? ["-3"] : [], root: runtimeRoot, prefix: pythonCachePrefix() },
+    () => concretePythonCandidate("python3", withCliPath({ ...process.env })));
   // Let the embedded OS runtime's resident judge use this desktop's connected
   // local model (Ollama / LM Studio / MLX). Absent for CLI / networked BYOK — the
   // OS side then reports the honest "connect a model" outcome, never a keyword.

@@ -923,7 +923,11 @@ export function updateAutomationGraph(
       schedule: string;
       schedule_json: string | null;
     };
-    if (hasSpec && specJson !== row.schedule_json) {
+    // Only a time this save changed in the trigger step counts. The time can also be changed outside the steps (the form, the phone, a model's
+    // update): those write the row alone, and saving any other step used to bring the old time back.
+    const priorCfg = existing.graph?.nodes.find((n) => n.type === "trigger")?.config;
+    const same = !!priorCfg && JSON.stringify([priorCfg.scheduleSpec ?? null, priorCfg.schedule ?? null]) === JSON.stringify([cfg.scheduleSpec ?? null, cfg.schedule ?? null]);
+    if (same) { /* the row's time stands */ } else if (hasSpec && specJson !== row.schedule_json) {
       updateAutomation(id, { scheduleJson: specJson, ...(token ? { scheduleHuman: token } : {}) });
     } else if (!hasSpec && token && token !== row.schedule) {
       // 스펙 없이 레거시 토큰만 바뀐 경우(합성 그래프 편집 등) — 토큰을 진실로 삼고 stale spec 제거.

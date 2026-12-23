@@ -133,7 +133,6 @@ export function MenuBridge() {
     { label: ko ? "설정" : "Settings", keys: [modifier, ","], icon: <IconSettings size={18} /> },
     { label: ko ? "메시지 보내기" : "Send message", keys: [modifier, enter], icon: <IconChat size={18} /> },
     { label: "Agent Hub", keys: [shift, modifier, "M"], icon: <IconStore size={18} /> },
-    { label: ko ? "앱" : "Apps", keys: [shift, modifier, "L"], icon: <IconApps size={18} /> },
     { label: ko ? "팝업 닫기" : "Close popup", keys: ["Esc"], icon: <IconClose size={18} /> },
   ];
   return shortcutsOpen ? <PopupFrame title={ko ? "단축키" : "Shortcuts"} icon={<IconApps size={20} />}

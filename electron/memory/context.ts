@@ -1160,6 +1160,18 @@ export async function buildMemoryContext(
       await ensureSitemap(projectPath, sourceSignature, options.signal);
       if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
     }
+    // The slice is another process's work: it runs while this one reads and ranks the notes below, and joins in its place.
+    const pendingSlice = buildProjectContextSlice(projectPath, options.taskPrompt, {
+      // A writable turn refreshed above with the same source signature. Reusing
+      // it avoids repeating the full Git/status/stat signature in one prompt.
+      refresh: false,
+      signal: options.signal,
+      sourceSignature,
+    });
+    pendingSlice.catch(() => undefined);
+    // Reading and ranking hold this thread: let the process start first.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
     const sitemap = summarizeSitemap(projectPath);
     if (sitemap) {
       sections.push(sitemap);
@@ -1176,13 +1188,7 @@ export async function buildMemoryContext(
       sections.push(codeMap);
       injected.push({ source: "code_map", text: codeMap });
     }
-    const contextSlice = await buildProjectContextSlice(projectPath, options.taskPrompt, {
-      // A writable turn refreshed above with the same source signature. Reusing
-      // it avoids repeating the full Git/status/stat signature in one prompt.
-      refresh: false,
-      signal: options.signal,
-      sourceSignature,
-    });
+    const contextSlice = await pendingSlice;
     if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
     if (contextSlice) {
       sections.push(contextSlice);

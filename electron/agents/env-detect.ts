@@ -91,6 +91,8 @@ function readSmallText(file: string): string {
 function isEnvKeyCandidate(key: string): boolean {
   if (!key || SAFE_IGNORES.has(key)) return false;
   if (key.startsWith("npm_")) return false;
+  // git's own process variables (GIT_INDEX_FILE, GIT_DIR, GIT_AUTHOR_NAME) are set by a command line, never saved as a key; GIT_TOKEN and GIT_PASSWORD are keys.
+  if (key.startsWith("GIT_") && !/(?:TOKEN|PASSWORD|SECRET|KEY)$/.test(key)) return false;
   if (key.length < 4 || key.length > 96) return false;
   return /^[A-Z][A-Z0-9_]+$/.test(key);
 }
