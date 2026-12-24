@@ -24,6 +24,7 @@ import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { AcpSessionPool, type AcpSessionLease } from "./acp-session-pool";
+import { refuseClaudeCliRequest } from "./claude-cli-requests";
 import { detachedSpawnOpts, killCliTree, spawnCli, markRunChildResident, trackRunChild, waitForCliTreeTermination } from "./exec";
 import { ensureChildCloseAfterExit } from "./runner";
 
@@ -159,6 +160,7 @@ export function openClaudeResidentSession(opts: {
       if (ev.type === "system" && ev.subtype === "init" && Array.isArray(ev.capabilities)) {
         session.capabilities = new Set((ev.capabilities as unknown[]).filter((item): item is string => typeof item === "string"));
       }
+      if (ev.type === "control_request" && !session.active) { refuseClaudeCliRequest(session, ev); return; }
       try {
         session.active?.onEvent(ev);
       } catch {

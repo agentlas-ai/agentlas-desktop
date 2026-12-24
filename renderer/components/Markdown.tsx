@@ -1046,7 +1046,10 @@ function inline(
   onOpenLinkedFile?: (a: LinkedFileArtifact) => void,
   mediaBasePaths: string[] = [],
   bareLinks?: ReadonlyMap<string, string> | null,
+  /** Inside **bold** or *italic*: code, emphasis, links and math are drawn; a file name stays a name (the picture is not embedded). */
+  nested = false,
 ): React.ReactNode {
+  const within = (part: string): React.ReactNode => inline(part, onOpenMedia, onOpenLinkedFile, mediaBasePaths, bareLinks, true);
   // 토큰화 — `code` > **bold** > *italic* > [text](url) 순서대로 처리
   const out: React.ReactNode[] = [];
   let remaining = text;
@@ -1097,7 +1100,7 @@ function inline(
         regex: /^`([^`]+)`/,
         render: (m) => {
           const codeText = m[1].trim();
-          if (isImageLikePath(codeText)) {
+          if (!nested && isImageLikePath(codeText)) {
             return renderInlineImage(key++, codeText, imageNameFromSrc(codeText, mediaBasePaths), mediaBasePaths);
           }
           return (
@@ -1118,18 +1121,20 @@ function inline(
         },
       },
       {
-        regex: /^\*\*([^*]+)\*\*/,
+        // Bold holds code, links and *italic* ("**`calc.py:1`: wrong average**"); a ` with no partner is an ordinary character. The alternatives never overlap: no backtracking.
+        regex: /^\*\*((?:`[^`]+`|`(?![^`]+`)|[^*`]|\*(?!\*(?!\*)))+?)\*\*/,
         render: (m) => (
           <strong key={key++} style={{ fontWeight: 700 }}>
-            {m[1]}
+            {within(m[1])}
           </strong>
         ),
       },
       {
-        regex: /^\*([^*]+)\*/,
+        // "3 * 4 * 5" is arithmetic: an emphasis star touches its text on the inside.
+        regex: /^\*(?![\s*])((?:`[^`]+`|`(?![^`]+`)|[^*`])+?)(?<!\s)\*/,
         render: (m) => (
           <em key={key++} style={{ fontStyle: "italic" }}>
-            {m[1]}
+            {within(m[1])}
           </em>
         ),
       },
@@ -1149,9 +1154,11 @@ function inline(
       },
     ];
 
+  // The first two draw a picture.
+  const active = nested ? matchers.slice(2) : matchers;
   while (remaining.length > 0) {
     let matched = false;
-    for (const { regex, render } of matchers) {
+    for (const { regex, render } of active) {
       const m = remaining.match(regex);
       if (m) {
         out.push(render(m));

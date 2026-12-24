@@ -3,6 +3,7 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import type { Ref, TextareaHTMLAttributes } from "react";
 import { decideComposerEnter, decideComposerWrite, isHangulComposition } from "../../lib/one-composer-ime";
+import { noteComposing } from "../../lib/composing";
 
 export type OneComposerValue = string | ((current: string) => string);
 
@@ -183,6 +184,7 @@ export const OneComposerInput = memo(forwardRef<OneComposerInputHandle, OneCompo
       // missed (the textarea was re-mounted or lost focus mid-composition). A stuck flag would swallow every Enter.
       if (!(event.nativeEvent as InputEvent).isComposing) composing.current = false;
       publish(event.currentTarget.value, false);
+      if (event.currentTarget.value) noteComposing(null);
     }}
     onCompositionStart={() => { composing.current = true; }}
     onCompositionUpdate={event => { compositionText.current = event.data ?? ""; }}

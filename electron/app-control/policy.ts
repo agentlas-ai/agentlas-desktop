@@ -53,6 +53,8 @@ const DENIED: Array<[RegExp, string, AppControlEffect]> = [
   // The first-run chat's own repair helper: a model call the onboarding chat makes for its own install repair card. It is not a
   // tool for One (a model call spends the weekly free allowance and carries no owner turn), so a call by name is refused.
   [/^runtime\.adviseCliRepair$/, "the first-run chat's own repair helper; it is not an operation One calls", "write"],
+  // Says that a person began to type, so that the next message's helpers are started early. No one types in an app-control call.
+  [/^chats\.composing$/, "the message box's own signal that a person is typing; it is not an operation One calls", "write"],
   // The owner's standing permission to apply learning changes without reading the diff. An agent switching it on for itself would
   // be self-escalation (the review grant exists so no tool can approve a diff), so it is the owner's own switch only.
   [/^agentWorkspace\.setAutoEvolution$/, "applying learning changes without the owner reading the diff is the owner's own switch", "consent"],

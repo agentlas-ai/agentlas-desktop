@@ -67,7 +67,14 @@ export const MOBILE_BRIDGE_SPECIFIC_REFUSAL_CODES = [
   "chat_file_changed",
   /** Desktop is already sending this phone a file (or four phones' files); the phone queues and tries again. */
   "chat_file_busy",
-
+  /** Turning an automation on: its saved time cannot be read as one. Change the time first. */
+  "automation_schedule_unreadable",
+  /** The connector is gone from this Desktop, is Agentlas' own, or needs a key typed on the Desktop first. */
+  "connector_not_found",
+  "connector_host_provided",
+  "connector_needs_desktop_setup",
+  /** The question or approval was answered on the computer, replaced by a newer one, or its run ended: nothing is left to answer. */
+  "approval_no_longer_pending",
 ] as const;
 export type MobileBridgeSpecificRefusalCode = (typeof MOBILE_BRIDGE_SPECIFIC_REFUSAL_CODES)[number];
 
@@ -82,10 +89,27 @@ export class MobileBridgeRefusal extends Error {
   }
 }
 
-/** The typed refusal of a thrown value, or null. Only an instance thrown by the authority counts: a plain `.code` never does. */
+/**
+ * Causes the Desktop's own stores throw as a plain `.code`, which the phone read as "Desktop rejected the request" with no reason (turning an
+ * automation on, a connector switch, the personal agent's picture while signed out). A closed list with fixed text: any other `.code`, and
+ * the thrown message itself, never cross to the phone.
+ */
+const STORE_REFUSALS: Readonly<Partial<Record<MobileBridgeSpecificRefusalCode, string>>> = {
+  automation_schedule_unreadable: "The automation's saved time cannot be read. Change the time, then turn it on.",
+  connector_not_found: "This connector is no longer on the Desktop.",
+  connector_host_provided: "This connector belongs to Agentlas and is not changed from the phone.",
+  connector_needs_desktop_setup: "This connector needs a key entered on the Desktop first.",
+  sign_in_required: "Sign in to Agentlas on the Desktop first.",
+  account_mismatch: "The Desktop is signed in to a different account.",
+};
+
+/** The typed refusal of a thrown value, or null: an instance thrown by the authority, or one of the store causes above. */
 export function mobileBridgeSpecificRefusal(error: unknown): { code: MobileBridgeSpecificRefusalCode; message: string } | null {
-  if (!(error instanceof MobileBridgeRefusal) || !CODES.has(error.code)) return null;
-  return { code: error.code, message: error.message };
+  if (error instanceof MobileBridgeRefusal) return CODES.has(error.code) ? { code: error.code, message: error.message } : null;
+  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
+  if (typeof code !== "string" || !Object.hasOwn(STORE_REFUSALS, code)) return null;
+  const known = code as MobileBridgeSpecificRefusalCode;
+  return { code: known, message: STORE_REFUSALS[known]! };
 }
 
 /**

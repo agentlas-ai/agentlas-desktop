@@ -2628,6 +2628,11 @@ app.whenReady().then(async () => {
   // so the next registration threw app_runtime_shutdown_in_progress and startup "failed". Starting
   // services now would only run them past cleanup: stop here, close what we opened, let Quit finish.
   if (quitCleanupPromise) throw new StartupAbandonedForQuit();
+  // AI programs a killed app left at work are ended while the app starts; nothing is resumed before that (runtime/spawn-registry.ts).
+  const leftoversEnded = developmentEffectsSuppressed() ? Promise.resolve() : import("./runtime/spawn-registry")
+    .then(({ endRunChildrenLeftByDeadHosts }) => endRunChildrenLeftByDeadHosts())
+    .then((ended) => { if (ended.asked || ended.unproven) console.info("[invocation] AI programs left by a killed app", ended); })
+    .catch((error) => console.error("[invocation] AI programs left by a killed app could not be ended", error));
   const longRunStartup = developmentEffectsSuppressed() ? null : initializeAppRuntimeCoordinator({ liveDaemonBootId: startupLiveDaemonBootId });
   if (developmentEffectsSuppressed()) {
     invocationService.beginAppShutdown();
@@ -3590,6 +3595,7 @@ app.whenReady().then(async () => {
   // ready. Recovering immediately after SQLite open would convert a healthy
   // queued turn into a permanent failed row merely because auth/plugins had
   // not finished restoring yet.
+  await leftoversEnded;
   try {
     const preflightSteers = recoverRendererPreflightSteers();
     if (preflightSteers.examined || preflightSteers.parentBound || preflightSteers.orphaned

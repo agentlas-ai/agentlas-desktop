@@ -62,10 +62,22 @@ const LOGIN_ENTRY = new Map([
   ["github.com", signInUrlFor("github.com")],
 ]);
 
-function approvalTimeoutMs(): number {
+/**
+ * How long a run stands still for an unanswered script card, and how long the card itself stays. A person who is there answers fast (420 answers
+ * on the owner's machine: half within 4 s, 96 % within 20 s); the 103 that nobody answered each held the whole run for the full 120 s.
+ */
+const UNANSWERED_HOLD_MS = 20_000;
+/** Another card of the same run is already left unanswered: nobody is there just now, and each new card only gets a moment. */
+const NOBODY_THERE_HOLD_MS = 3_000;
+const KEPT_CARD_MS = 10 * 60_000;
+
+function configuredApprovalTimeoutMs(): number | null {
   const configured = Number(process.env.AGENTLAS_BROWSER_APPROVAL_TIMEOUT_MS);
-  return Number.isFinite(configured) && configured >= 10 ? configured : DEFAULT_APPROVAL_TIMEOUT_MS;
+  return Number.isFinite(configured) && configured >= 10 ? configured : null;
 }
+function approvalTimeoutMs(): number { return configuredApprovalTimeoutMs() ?? DEFAULT_APPROVAL_TIMEOUT_MS; }
+/** A deadline somebody set bounds every wait here too. */
+function shortened(ms: number): number { return Math.min(ms, configuredApprovalTimeoutMs() ?? ms); }
 
 // ── 상태 ───────────────────────────────────────────────────────
 export interface BrowserStatus {
@@ -368,8 +380,16 @@ export interface BrowserApprovalOptions {
   permission?: "read" | "write" | "full";
   /** Main-authored run policy; never accepted from an approval request body. */
   unattended?: boolean;
+  /**
+   * The run may go on while this card stays (script cards only). `run` names the live run grant, `exact` the very call: page, tool and
+   * arguments. A late yes counts once, for that call in that run; `signal` ends the card and the yes with the run.
+   */
+  keep?: { run: string; exact: string; signal: AbortSignal;
+    /** Called when a card is opened with this grant; what it returns is called when that card ends (the grant is watched that long). */
+    retain?: () => (() => void) };
 }
-export type BrowserApprovalResult = "approved" | "denied" | "cancelled" | "expired" | "required";
+/** "unanswered": the card is still there, the run goes on without the action. */
+export type BrowserApprovalResult = "approved" | "denied" | "cancelled" | "expired" | "required" | "unanswered";
 
 interface PendingApproval {
   resolve: (v: BrowserPermissionDecision | "timeout" | "cancelled") => void;
@@ -549,6 +569,8 @@ export async function browserRequestApproval(
     return "required";
   }
 
+  if (options.keep && req.actionType === "unsafe-code") return askAndKeep(site, req, options, options.keep);
+
   const requestId = randomUUID();
   const timeoutMs = approvalTimeoutMs();
   let abortListener: (() => void) | null = null;
@@ -641,6 +663,105 @@ export async function browserRequestApproval(
     approval: decision,
   });
   return approved ? "approved" : "denied";
+}
+
+interface KeptCard {
+  run: string;
+  requestId: string;
+  /** Calls of the run that stand still for this card right now. */
+  waiting: Set<(answer: BrowserApprovalResult) => void>;
+  /** At least one call went on without an answer. */
+  left: boolean;
+  /** A yes that came after the run went on; the same call uses it up. */
+  allowedOnce: boolean;
+  end: () => void;
+}
+const keptCards = new Map<string, KeptCard>();
+
+/**
+ * A script card the run does not stand still for. Everything before it (stored decisions, "always allow", full access, unattended runs) is
+ * decided as for any other card. Only an answer of the person runs the script: silence never does, and neither does a yes for another call,
+ * another page or another run.
+ */
+async function askAndKeep(
+  site: string, req: BrowserApprovalRequest, options: BrowserApprovalOptions, keep: NonNullable<BrowserApprovalOptions["keep"]>,
+): Promise<BrowserApprovalResult> {
+  const log = (result: string, approval: string): void => logBrowserAction({ site, action: req.actionType, target: req.target, result, approval });
+  if (keep.signal.aborted) { log("cancelled", "caller-cancelled"); return "cancelled"; }
+  const key = JSON.stringify([keep.run, site, req.actionType, keep.exact]);
+  let card = keptCards.get(key);
+  if (card?.allowedOnce) { card.end(); log("approved", "once-late"); return "approved"; }
+  // Asked again for the same card, the AI has done the rest: it stands still for the full time once more, so an answer that took longer still counts.
+  const nobodyThere = !card?.left && [...keptCards.values()].some((other) => other.run === keep.run && other.left && !other.allowedOnce);
+  card ??= openKeptCard(key, site, req, options, keep, log);
+  const kept = card;
+  return waitingForPerson(new Promise<BrowserApprovalResult>((resolve) => {
+    const done = (answer: BrowserApprovalResult): void => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", stopped);
+      kept.waiting.delete(done);
+      resolve(answer);
+    };
+    const timer = setTimeout(() => { kept.left = true; log("denied", "unanswered"); done("unanswered"); },
+      shortened(nobodyThere ? NOBODY_THERE_HOLD_MS : UNANSWERED_HOLD_MS));
+    // The call itself was stopped. A card no call has left behind goes with it, as before.
+    const stopped = (): void => { log("cancelled", "caller-cancelled"); done("cancelled"); if (!kept.left && kept.waiting.size === 0) kept.end(); };
+    kept.waiting.add(done);
+    options.signal?.addEventListener("abort", stopped, { once: true });
+    if (options.signal?.aborted) stopped();
+  }), options.signal);
+}
+
+function openKeptCard(
+  key: string, site: string, req: BrowserApprovalRequest, options: BrowserApprovalOptions, keep: NonNullable<BrowserApprovalOptions["keep"]>,
+  log: (result: string, approval: string) => void,
+): KeptCard {
+  const requestId = randomUUID(), createdAt = Date.now(), lastsMs = shortened(KEPT_CARD_MS), release = keep.retain?.();
+  const request: BrowserApprovalLifecycleRequest = {
+    requestId, owner: options.owner ?? null, site, actionType: req.actionType, summary: req.summary, target: req.target ?? null,
+    createdAt, expiresAt: createdAt + lastsMs, allowAlways: true,
+  };
+  const close = (status: "cancelled" | "expired"): void => {
+    if (!pendingApprovals.delete(requestId)) return;
+    emitToRenderer(APPROVAL_CHANNEL, { ...request, expiresAt: 0 });
+    emitApprovalLifecycle({ status, requestId });
+  };
+  const answerAll = (answer: BrowserApprovalResult): void => { for (const done of [...card.waiting]) done(answer); };
+  const card: KeptCard = { run: keep.run, requestId, waiting: new Set(), left: false, allowedOnce: false, end: () => {
+    clearTimeout(timer);
+    keep.signal.removeEventListener("abort", runEnded);
+    if (keptCards.get(key) === card) keptCards.delete(key);
+    close("cancelled");
+    release?.();
+  } };
+  const runEnded = (): void => { answerAll("cancelled"); card.end(); };
+  // The end of the card's time also ends an unused late yes.
+  const timer = setTimeout(() => {
+    if (pendingApprovals.has(requestId)) { log("denied", "timeout"); answerAll("expired"); close("expired"); }
+    card.end();
+  }, lastsMs);
+  pendingApprovals.set(requestId, { timer, request, resolve: (decision) => {
+    // browserResolveApproval and "always allow" have already taken the card off the screen.
+    if (decision === "timeout" || decision === "cancelled") { answerAll(decision === "timeout" ? "expired" : "cancelled"); card.end(); return; }
+    setBrowserPermission(site, req.actionType, decision);
+    const approved = decision !== "deny";
+    log(approved ? "approved" : "denied", decision);
+    const someoneWaits = card.waiting.size > 0;
+    answerAll(approved ? "approved" : "denied");
+    if (approved && decision === "once" && !someoneWaits) {
+      // browserResolveApproval stopped the shared clock: the late yes gets the rest of the card's time.
+      card.allowedOnce = true;
+      const rest = setTimeout(() => card.end(), Math.max(0, createdAt + lastsMs - Date.now()));
+      rest.unref?.();
+      return;
+    }
+    card.end();
+  } });
+  keptCards.set(key, card);
+  keep.signal.addEventListener("abort", runEnded, { once: true });
+  emitToRenderer(APPROVAL_CHANNEL, request);
+  emitApprovalLifecycle({ status: "pending", ...request });
+  return card;
 }
 
 /**

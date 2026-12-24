@@ -8,7 +8,8 @@ import { collectCurrentExecutionProofs } from "./execution-proof";
 import { ensureCriterionProofContracts, ensureNodeProofContracts, admissibleCriterionProofRefs, successfulToolEventRefs, criterionProofRuntimeSelection, GOAL_VERIFICATION_MODEL_TIMEOUT_MS,
   type CriterionProofContract, type NodeProofContract } from "./criterion-proof";
 import { readGoalPlan } from "../store/goal-plans";
-import { hostFileObservationStillHolds, namedFiles, recordHostFileObservations } from "./host-file-observation";
+import { FILE_TEXT_BUDGET, hostFileObservationStillHolds, namedFiles, recordHostFileObservations, SMALL_FILE_TEXT_BUDGET } from "./host-file-observation";
+import { runsOnThisMachine } from "./proof-kinds-ahead";
 import { decompositionLeaves, rollUpDecomposition, type DecompositionLeaf } from "../../shared/goal-rollup";
 import { withVerificationAccounting } from "./accounting-context";
 import { createVerificationSession, goalVerificationReasonCode, TRANSIENT_GOAL_VERIFICATION_REASON_CODES } from "./verification-effects";
@@ -772,7 +773,7 @@ export function exactRunAssistantResult(chatId: string, runId: string): {
 
 /**
  * The Goal's own conversation, read from the host ledger: every reply this Goal's controller invocations delivered in
- * its chat (same revision, exact mcp_final -> durable message) and the owner's messages since the Goal's original
+ * its chat (same revision, exact host tie to its durable message), the current invocation's earlier passes included, and the owner's messages since the Goal's original
  * request. For a reply-type deliverable the delivered reply IS the result, so each earlier reply is a citable
  * `chat-message:` reference (the same ref kind the current run's reply already has; verificationReferencesResolve
  * accepts it because the run belongs to this Goal revision). Owner messages are context only, never a ref.
@@ -782,6 +783,19 @@ export function exactRunAssistantResult(chatId: string, runId: string): {
  * no admissible host evidence (the question lived in an earlier invocation), verification stayed inconclusive, the
  * retry turn found nothing to do and the Goal cycled ask -> block -> sweep resume -> ask without ever completing.
  */
+/**
+ * Every answer one invocation delivered for this Goal, oldest first. A controller that answers pass by pass inside one invocation saves
+ * each answer as a message of its own, but only the last one is the invocation's `mcp_final`; the host ties every one of them to the
+ * invocation as it is saved (goal_result_presentation). Read from that tie only, never from time or text.
+ */
+function goalRepliesOfInvocation(chatId: string, goalId: string, runId: string): Array<{ id: string; text: string; createdAt: string }> {
+  return getDb().prepare(`SELECT m.id, m.text, m.created_at AS createdAt FROM chat_messages m WHERE m.chat_id = ? AND m.role = 'assistant'
+      AND m.id IN (SELECT json_extract(e.payload_json, '$.messageId') FROM run_events e WHERE e.run_id = ? AND e.chat_id = ?
+        AND e.kind = 'goal_result_presentation' AND json_extract(e.payload_json, '$.goalId') = ? AND json_extract(e.payload_json, '$.runId') = e.run_id)
+    ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`)
+    .all(chatId, runId, chatId, goalId, GOAL_CONVERSATION_MAX_ENTRIES + 1).reverse() as Array<{ id: string; text: string; createdAt: string }>;
+}
+
 export type GoalConversationEntry = { ref: string | null; role: "assistant" | "owner"; createdAt: string; text: string };
 const GOAL_CONVERSATION_MAX_ENTRIES = 12;
 export function goalConversationExchange(chatId: string, goalBinding: { goalId: string; revision: number },
@@ -794,11 +808,17 @@ export function goalConversationExchange(chatId: string, goalBinding: { goalId: 
   const replies: GoalConversationEntry[] = [];
   for (const { id } of runs) {
     if (replies.length >= GOAL_CONVERSATION_MAX_ENTRIES) break;
-    if (id === currentRunId || !invocationMatchesGoalRevision(id, goalBinding.goalId, goalBinding.revision)) continue;
+    if (!invocationMatchesGoalRevision(id, goalBinding.goalId, goalBinding.revision)) continue;
     const prior = getInvocationRunReceipt(id);
     if (prior?.status !== "completed" || prior.chatId !== chatId) continue;
-    const reply = exactRunAssistantResult(chatId, id);
-    if (reply?.text.trim()) replies.push({ ref: `chat-message:${reply.id}`, role: "assistant", createdAt: reply.createdAt, text: reply.text });
+    const final = exactRunAssistantResult(chatId, id);
+    const delivered = goalRepliesOfInvocation(chatId, goalBinding.goalId, id);
+    if (final && !delivered.some((reply) => reply.id === final.id)) delivered.push(final);
+    for (const reply of delivered.reverse()) {
+      // The current invocation's last answer is the claim itself (durableAssistantResult), not an earlier reply.
+      if ((id === currentRunId && reply.id === final?.id) || !reply.text.trim()) continue;
+      replies.push({ ref: `chat-message:${reply.id}`, role: "assistant", createdAt: reply.createdAt, text: reply.text });
+    }
   }
   const entries: GoalConversationEntry[] = replies.reverse();
   const origin = getChatGoalRevision(goalBinding.goalId)?.originalRequest?.messageId;
@@ -1346,7 +1366,8 @@ export async function verifyGoalCompletionClaim(input: {
     // The host reads the files the goal's own conditions name — proof no longer depends on which tool wrote them.
     const hostFileObservations = needsFileProof && fileProofInput && run.rootChatId
       ? recordHostFileObservations({ longRunId: run.id, chatId: run.rootChatId, verifierAttemptId: attempt.attemptId,
-          texts: [...effectiveAcceptanceCriteria(run.acceptanceCriteria), ...leaves.map(leaf => leaf.text)] }) : [];
+          texts: [...effectiveAcceptanceCriteria(run.acceptanceCriteria), ...leaves.map(leaf => leaf.text)],
+          textBudget: runsOnThisMachine(criterionProofRuntimeSelection(input.goalId, input.invocationRunId!).kind) ? SMALL_FILE_TEXT_BUDGET : FILE_TEXT_BUDGET }) : [];
     const fileProofs = [...toolFileProofs, ...hostFileObservations.flatMap(observation => (observation.inRunWindow
       ? (["read", "write", "edit"] as const) : (["read"] as const)).map(action => ({ ref: observation.ref,
         relativePath: observation.relativePath, action, sha256: observation.sha256, bytes: observation.bytes })))];
@@ -1417,7 +1438,7 @@ export async function verifyGoalCompletionClaim(input: {
           { id: "goal.verifier.user.file-observations", revision: 1, stability: "task-context", changeTriggers: ["task", "goal-revision", "checkpoint"], order: 20,
             text: `CURRENT HOST FILE OBSERVATIONS (action is immutable): ${JSON.stringify(toolFileProofs)}\n` },
           { id: "goal.verifier.user.host-read-files", revision: 1, stability: "task-context", changeTriggers: ["task", "goal-revision", "checkpoint"], order: 30,
-            text: `FILES THE HOST READ ITSELF (named by the goal's conditions; inRunWindow = changed during this goal's run, so it counts as this goal's write/edit; preview = the file's leading text for content checks; cite the ref): ${JSON.stringify(hostFileObservations.map(({ ref, relativePath, bytes, sha256, mtime, inRunWindow, preview }) => ({ ref, relativePath, bytes, sha256, mtime, inRunWindow, preview })))}\n` },
+            text: `FILES THE HOST READ ITSELF (named by the goal's conditions; inRunWindow = changed during this goal's run, so it counts as this goal's write/edit; preview = the file's text for content checks, whole unless previewOmitted says how many characters of its middle are left out; cite the ref): ${JSON.stringify(hostFileObservations.map(({ ref, relativePath, bytes, sha256, mtime, inRunWindow, preview, previewOmitted }) => ({ ref, relativePath, bytes, sha256, mtime, inRunWindow, preview, previewOmitted })))}\n` },
           ...observationParts,
           { id: "goal.verifier.user.allowed-refs", revision: 2, stability: "turn-context", changeTriggers: ["checkpoint"], order: -10, text: allowedRefsText },
           { id: "goal.verifier.user.pinned-contracts", revision: 1, stability: "final-boundary", changeTriggers: ["release", "task", "goal-revision", "permission", "checkpoint"], order: 0,

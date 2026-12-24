@@ -3,6 +3,8 @@
 // The renderer may name a target path, but it never names the root that makes
 // that target readable. Roots come from either an opaque picker/drop grant or
 // main-owned state (the chat working folder and app-generated asset folders).
+// One file outside those is shown in a conversation: one its own runs wrote (authored-files.ts, scope chat-assets). Undo writes, so it keeps to the
+// working folder (chat-workspace).
 import { CHAT_FILE_STORE_MAX_BYTES } from "../../shared/one-attachments";
 import { app } from "electron";
 import { randomUUID } from "node:crypto";
@@ -11,6 +13,7 @@ import path from "node:path";
 import type { FsPathGrant, FsReadScope } from "../../shared/types";
 import { getDb } from "../store/db";
 import { captureArtifactsRoot } from "../media/capture-artifacts";
+import { writtenByConversation } from "./authored-files";
 import { userDataPath, userDataDir } from "../runtime-paths";
 
 type GrantMode = "tree" | "file";
@@ -518,7 +521,8 @@ export function resolveFsReadPath(absPath: string, scope: FsReadScope): string {
     throw new FsAccessDeniedError("Symbolic links are not readable through the renderer bridge.");
   }
   const realTarget = realpathExisting(requested);
-  if (!realTarget || !rulesForScope(scope).some((rule) => ruleAllows(realTarget, rule))) {
+  if (!realTarget || !(rulesForScope(scope).some((rule) => ruleAllows(realTarget, rule))
+    || (scope?.kind === "chat-assets" && writtenByConversation(scope.chatId, requested, realTarget)))) {
     throw new FsAccessDeniedError();
   }
   return realTarget;

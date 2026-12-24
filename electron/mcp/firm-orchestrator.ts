@@ -1153,7 +1153,7 @@ async function runNodeTurn(p: FirmRunParams, turn: NodeTurn): Promise<{
           permission: nodePermission,
           restrictedReadBoundary: p.restrictedReadBoundary,
           agentAppMode: p.req.agentAppMode,
-        });
+        }, { checkBehind: true });
         if (v.activated) activePath = workingFolder;
       } catch {
         // ignore

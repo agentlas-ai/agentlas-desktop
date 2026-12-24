@@ -818,6 +818,34 @@ export function releasesAfterPass(plan: Pick<LiveGoalPlan, "shape">, tactic: Liv
   return plan.shape === "mission_tree" && tactic.status === "active" && recurringPassOrder(tactic) > 0 && !tactic.guidance && !tactic.deferredUntil;
 }
 
+/**
+ * Every step of a mission tree has run and left evidence: one-off steps are done, repeats have passed at least once and none is blocked, waiting
+ * or paused. Then the acceptance criteria decide, not another round of repeats. Without this such a goal could only go round (a release
+ * step would run again and again) and never reached its final check. A plan that works toward numbers (key results, actions per day)
+ * repeats on purpose until they are met, so it is never covered here. Nor is one whose repeats run up to a date the owner named ("answer the
+ * comments every day for two weeks"): one round of them is not the two weeks.
+ */
+export function missionCovered(plan: LiveGoalPlan, pending: ReadonlyMap<string, LiveTactic | undefined>): boolean {
+  if (plan.shape !== "mission_tree" || (plan.mission?.key_results ?? []).length) return false;
+  const live = plan.tactics.filter(t => t.status !== "retired");
+  const strategies = plan.strategies.filter(s => s.status !== "retired");
+  if (!live.length || strategies.some(s => s.ownerPaused || s.actions_per_day)) return false;
+  if (plan.deadline_at && live.some(t => t.kind === "recurring")) return false;
+  return live.every(t => !t.ownerPaused && !pending.has(t.id) && (t.status === "done" ? !!t.evidence?.trim() : releasesAfterPass(plan, t)));
+}
+
+/**
+ * The steps that count as confirmed, one number for every place that shows it (the goal panel, the goal line over the message box, the phone):
+ * done with evidence, or a repeat that has passed at least once and is not blocked or paused; in both cases not waiting for the result of another
+ * step. A repeat never becomes "done", so counting that word alone left a goal with repeats short of its end for good.
+ */
+export function confirmedTacticIds(plan: LiveGoalPlan, pending: ReadonlyMap<string, LiveTactic | undefined>): Set<string> {
+  const paused = new Set(plan.strategies.filter(s => s.ownerPaused).map(s => s.id));
+  const waiting = pausedDependents(plan);
+  return new Set(plan.tactics.filter(t => t.status !== "retired" && !pending.has(t.id) && (t.status === "done" ? !!t.evidence?.trim()
+    : !t.ownerPaused && !waiting.has(t.id) && !(t.strategy_id && paused.has(t.strategy_id)) && releasesAfterPass(plan, t))).map(t => t.id));
+}
+
 /** Preserve legacy ordering until each branch has reported once under the new policy. */
 export function recurringPassOrder(tactic: LiveTactic): number {
   if (tactic.kind !== "recurring" || !tactic.evidence?.trim() || tactic.runs <= 0) return 0;
@@ -1423,4 +1451,6 @@ export interface GoalPlanView {
     current?: number | null; state?: string | null }> } | null;
   strategies: Array<{ id: string; hypothesis: string; status: string; tactics: Array<{ id: string; description: string; status: string }> }>;
   tactics: Array<{ id: string; description: string; status: string }>;
+  /** How many of the tactics count as confirmed (confirmedTacticIds). Absent in a view an older host made. */
+  confirmed?: number;
 }

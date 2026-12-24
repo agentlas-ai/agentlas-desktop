@@ -2976,7 +2976,7 @@ async function guardOwnedBrowser(browserPid, ownerPid) {
  * 그래서 파일이 자기 계약 번호와 writer를 들고 다닌다. 더 높은 계약과 같은 계약의 다른
  * writer는 보존한다. 같은 Desktop 계약은 현재 설치 앱의 런타임 경로로 다시 결합한다.
  */
-export const BROWSER_CDP_LAUNCHER_CONTRACT = 24;
+export const BROWSER_CDP_LAUNCHER_CONTRACT = 25;
 export const BROWSER_CDP_LAUNCHER_WRITER = "agentlas-desktop";
 
 const UNIFIED_CUA_BOOTSTRAP_SOURCE = String.raw`
@@ -3102,6 +3102,79 @@ function installBrowserLeafHooks(tools) {
   };
   return true;
 }
+// Before a picture the library waits for the page's web fonts, with no limit of its own. A font server that never answers held the
+// call to the action timeout and no picture came at all (defect 101). Only that one wait is bounded here: 3.3 s, just over the 3 s
+// Chrome keeps text invisible for a missing font, so the picture shows the fallback text a person sees. The same page is not waited
+// for twice. A page whose fonts are there loses no time.
+const BROWSER_FONT_WAIT_MS = 3300;
+const BROWSER_FONT_WAIT_AGAIN_MS = 300;
+function installBoundedFontWait(core) {
+  const page = core?.server?.Page?.prototype;
+  const backend = core?.tools?.BrowserBackend?.prototype;
+  if (typeof page?.mainFrame !== 'function' || typeof backend?.callTool !== 'function') return false;
+  const calls = new AsyncLocalStorage();
+  const waitedInVain = new WeakMap();
+  const patchedFrames = new WeakSet();
+  const patchFrame = (frame) => {
+    const proto = frame && Object.getPrototypeOf(frame);
+    if (!proto || patchedFrames.has(proto) || typeof proto.nonStallingEvaluateInExistingContext !== 'function') return;
+    patchedFrames.add(proto);
+    const evaluate = proto.nonStallingEvaluateInExistingContext;
+    proto.nonStallingEvaluateInExistingContext = function (expression, world) {
+      const ready = evaluate.call(this, expression, world);
+      if (expression !== 'document.fonts.ready') return ready;
+      const documentId = this._currentDocument?.documentId;
+      const again = documentId !== undefined && waitedInVain.get(this) === documentId;
+      const call = calls.getStore();
+      let timer;
+      const limit = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          waitedInVain.set(this, documentId);
+          if (call) call.fontsMissing = true;
+          resolve(undefined);
+        }, again ? BROWSER_FONT_WAIT_AGAIN_MS : BROWSER_FONT_WAIT_MS);
+      });
+      return Promise.race([Promise.resolve(ready).finally(() => clearTimeout(timer)), limit]);
+    };
+  };
+  const mainFrame = page.mainFrame;
+  page.mainFrame = function () {
+    const frame = mainFrame.call(this);
+    patchFrame(frame);
+    return frame;
+  };
+  const callTool = backend.callTool;
+  backend.callTool = function (name, args, signal) {
+    const call = { fontsMissing: false };
+    return calls.run(call, async () => {
+      const result = await callTool.call(this, name, args, signal);
+      if (!call.fontsMissing || !Array.isArray(result?.content)) return result;
+      return { ...result, content: [...result.content, { type: 'text',
+        text: 'Note: some web fonts of this page had not arrived when the picture was taken, so their text may be drawn in a fallback font. This is how the page looks while the font server does not answer.' }] };
+    });
+  };
+  return true;
+}
+// Pin the complete upstream implementation, including handlers/serialization,
+// not just method names. A dependency change requires a fresh contract audit.
+function auditedBrowserCore(bundledRequire) {
+  const bundle = bundledRequire.resolve('playwright-core/lib/coreBundle');
+  const digest = createHash('sha256').update(fs.readFileSync(bundle)).digest('hex');
+  return digest === 'be2e09efef3017b4eaa76f0cb5289f66c4ea57833f94319b17c1c2f184987ad7'
+    ? bundledRequire('playwright-core/lib/coreBundle') : null;
+}
+function runBundledBrowserMcp(bundledRequire) {
+  process.argv = [process.execPath, PLAYWRIGHT_MCP_CLI, ...process.argv.slice(3)];
+  bundledRequire(PLAYWRIGHT_MCP_CLI);
+}
+// The dedicated Chrome (no native lease): the stock tool program with only the bounded font wait.
+function runDedicatedBrowserMcp() {
+  const bundledRequire = createRequire(PLAYWRIGHT_MCP_CLI);
+  let installed = false;
+  try { installed = installBoundedFontWait(auditedBrowserCore(bundledRequire)); } catch { /* The stock wait stays. */ }
+  if (!installed) log('browser-font-wait-unavailable');
+  runBundledBrowserMcp(bundledRequire);
+}
 function runNativeBrowserMcp() {
   // This mode is used only after the outer native launcher acquires its lease.
   const endpointIndex = process.argv.indexOf('--cdp-endpoint');
@@ -3116,12 +3189,10 @@ function runNativeBrowserMcp() {
   const bundledRequire = createRequire(PLAYWRIGHT_MCP_CLI);
   let installed = false;
   try {
-    const bundle = bundledRequire.resolve('playwright-core/lib/coreBundle');
-    // Pin the complete upstream implementation, including handlers/serialization,
-    // not just method names. A dependency change requires a fresh contract audit.
-    const digest = createHash('sha256').update(fs.readFileSync(bundle)).digest('hex');
-    if (digest === 'be2e09efef3017b4eaa76f0cb5289f66c4ea57833f94319b17c1c2f184987ad7') {
-      const core = bundledRequire('playwright-core/lib/coreBundle');
+    const core = auditedBrowserCore(bundledRequire);
+    if (core) {
+      // Before the leaf hooks, so that they stay the outermost authors of the completion evidence.
+      if (!installBoundedFontWait(core)) log('browser-font-wait-unavailable');
       installed = installBrowserLeafHooks(core.tools);
       // The leased guest runs on this machine, but a CDP endpoint is treated as remote, so
       // setInputFiles sent files as base64 and refused anything over 50 MB. A 104 MB YouTube
@@ -3136,8 +3207,7 @@ function runNativeBrowserMcp() {
     }
   } catch { /* Retain tools, but emit no completion evidence on incompatibility. */ }
   if (!installed) log('browser-leaf-hooks-unavailable');
-  process.argv = [process.execPath, PLAYWRIGHT_MCP_CLI, ...process.argv.slice(3)];
-  bundledRequire(PLAYWRIGHT_MCP_CLI);
+  runBundledBrowserMcp(bundledRequire);
 }
 `;
 
@@ -3476,10 +3546,11 @@ function browserApprovalFailure(denied) {
   const refused = /^approval-refused:([a-z][a-z0-9_]{2,63}):([\s\S]*)$/.exec(String(denied));
   if (refused) return { code: refused[1], content: [{ type: 'text', text: refused[2] || ('REFUSED: ' + refused[1] + '. The action was not executed.') }], isError: true,
     _meta: { agentlasToolDispatch: 'not-dispatched', agentlasFailureCode: refused[1] } };
-              const code = denied === 'approval-expired' ? 'approval_expired'
+              const code = denied === 'approval-expired' || denied === 'approval-unanswered' ? 'approval_expired'
                 : denied === 'approval-cancelled' ? 'cancelled'
                 : denied === 'approval-required' || denied === 'approval-unavailable' || denied === 'unverified-site' ? 'approval_required' : 'approval_declined';
-              const message = code === 'approval_expired' ? 'APPROVAL_EXPIRED: The approval deadline elapsed without a decision. The action was not executed; the user did not decline it.'
+              const message = denied === 'approval-unanswered' ? 'APPROVAL_EXPIRED: Nobody has answered this approval yet, so the action was not executed; the user did not decline it. The approval card stays open while this run goes on, for up to 10 minutes, and closes when you finish. Continue with work that does not need it, or look at the page without a script (browser_snapshot, browser_find, browser_take_screenshot need no approval). To run it, call the same tool on the same page with exactly the same arguments again: if the user has approved it by then, it runs at once. Do that once before you finish, not in a loop. If it is still unanswered, finish and say plainly that this step was not run because nobody approved it in time. The card is gone by then, so do not tell the user to press it: offer to ask again when they reply.'
+                : code === 'approval_expired' ? 'APPROVAL_EXPIRED: The approval deadline elapsed without a decision. The action was not executed; the user did not decline it.'
                 : code === 'cancelled' ? 'CANCELLED: This browser approval request was cancelled. The action was not executed.'
                 : denied === 'approval-required' ? 'APPROVAL_REQUIRED: This unattended run needs an explicit browser approval. The action was not executed. Continue in an interactive chat to approve it.'
                 // The two causes behind one code are told apart, because the right next step differs: the approval service is not running (retrying cannot help
@@ -3490,7 +3561,13 @@ function browserApprovalFailure(denied) {
                 : 'DENIED: The user declined this ' + denied + ' browser action. The action was not executed. Do not say approval is still pending and do not retry it in this run.';
   return { code, content: [{ type: 'text', text: message }], isError: true };
 }
-function requestApproval(site, actionType, summary, signal) {
+// The very call a person is asked about: the page (without its fragment), the tool and every argument, in a fixed order of names.
+function exactCall(name, args, pageUrl) {
+  const ordered = (value) => Array.isArray(value) ? value.map(ordered)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered(value[key])])) : value;
+  return createHash('sha256').update(JSON.stringify([name, String(pageUrl || '').split('#')[0], ordered(args || {})])).digest('hex');
+}
+function requestApproval(site, actionType, summary, signal, exact) {
   const autonomy = process.env.AGENTLAS_BROWSER_AUTONOMY || 'gated';
   // Main resolves the opaque run authority even for Full access. Full returns
   // immediately without a UI checkpoint, but a revoked run cannot keep using
@@ -3513,12 +3590,12 @@ function requestApproval(site, actionType, summary, signal) {
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
     const info = readApprovalInfo();
     if (!info || !info.port) { log('no approver (app not running); autonomy=' + autonomy + ' action=' + actionType); return finish('unavailable'); }
-    const payload = JSON.stringify({ site, actionType, summary, authority: process.env.AGENTLAS_BROWSER_APPROVAL_AUTHORITY });
+    const payload = JSON.stringify({ site, actionType, summary, authority: process.env.AGENTLAS_BROWSER_APPROVAL_AUTHORITY, ...(exact ? { exact } : {}) });
     req = http.request({ host: '127.0.0.1', port: info.port, path: '/approve', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), 'authorization': 'Bearer ' + info.token }, timeout: 125000 }, (res) => {
       let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => { try { const answer = JSON.parse(b); const decision = answer.decision;
         // Main refused the action itself (typed, e.g. the per-item publish record): the code and Main's message reach the tool result.
         if (decision === 'refused' && typeof answer.code === 'string' && /^[a-z][a-z0-9_]{2,63}$/.test(answer.code)) { finish('refused:' + answer.code + ':' + String(answer.message || '').replace(/[\u0000-\u001f]+/g, ' ').slice(0, 600)); return; }
-        finish(['approved', 'denied', 'expired', 'cancelled', 'required'].includes(decision) ? decision : 'unavailable'); } catch (e) { finish('unavailable'); } });
+        finish(['approved', 'denied', 'expired', 'cancelled', 'required', 'unanswered'].includes(decision) ? decision : 'unavailable'); } catch (e) { finish('unavailable'); } });
     });
     req.on('error', () => finish(signal && signal.aborted ? 'cancelled' : 'unavailable'));
     req.on('timeout', () => { finish('expired'); req.destroy(); });
@@ -3649,7 +3726,7 @@ async function main() {
   }
   const OUTPUT_DIR = path.join(os.homedir(), '.agentlas', 'captures', 'browser');
   const child = spawn(process.execPath, [
-    ...(nativeLeaseEndpoint ? [fileURLToPath(import.meta.url), '--agentlas-browser-mcp'] : [PLAYWRIGHT_MCP_CLI]),
+    fileURLToPath(import.meta.url), nativeLeaseEndpoint ? '--agentlas-browser-mcp' : '--agentlas-browser-mcp-dedicated',
     '--cdp-endpoint', nativeLeaseEndpoint || 'http://127.0.0.1:' + PORT,
     '--output-dir', OUTPUT_DIR,
     '--output-max-size', '268435456',
@@ -3867,7 +3944,7 @@ async function main() {
     const detail = actionType === 'unsafe-code'
       ? String(args.function || args.expression || args.code || args.filename || name)
       : (args.element || args.url || args.key || name) + (name === 'browser_click' && !declaredClickEffect(args) ? ' (no effect declared)' : '');
-    const decision = await requestApproval(site, actionType, actionType + ': ' + detail, signal);
+    const decision = await requestApproval(site, actionType, actionType + ': ' + detail, signal, actionType === 'unsafe-code' ? exactCall(name, args, contextUrl) : undefined);
     return decision === 'approved' ? null : (decision === 'denied' ? actionType : 'approval-' + decision);
   };
 
@@ -4295,6 +4372,8 @@ async function main() {
 }
 if (process.argv[2] === '--agentlas-browser-mcp') {
   runNativeBrowserMcp();
+} else if (process.argv[2] === '--agentlas-browser-mcp-dedicated') {
+  runDedicatedBrowserMcp();
 } else if (process.argv[2] === '--agentlas-cdp-reap') {
   reapIdleBrowser().then(
     () => process.exit(0),

@@ -11,6 +11,7 @@ import {
   buildFileTree, clearBuildAvatar, folderIdentityKey, closeSession, escapesOfBuild, folderOfBuild, headRecordOf, listBuilds, listChanges, noteAgentCreated, openBuild, openDraft,
   openForAgent, purgeBuildsOfAgent, readBuildFileOf, removeBuild, setBuildAvatar, setBuildName, sweepBuilds, undoFile, type AgentPort, type WorkbenchEnv,
 } from "./build-workbench";
+import { previewOutcome } from "./preview-reply";
 import { createBuildFilesSignal, type BuildFilesSignal, type BuildFileSignalEvent } from "./build-files-signal";
 import { previewClose, previewMessages, previewRestart, previewSend, type PreviewPorts, type PreviewRunRequest } from "./build-preview";
 import { setBuildAgentCreatedListener } from "./build-workbench-hooks";
@@ -231,7 +232,7 @@ export const previewPorts = async (e: WorkbenchEnv, runtimeOverride: unknown, st
         signal: request.signal,
         locale: currentUiLocale(),
       } as Parameters<typeof runObservedRunnerAs>[3], { onPartial: request.onPartial, onStatus: () => undefined } as Parameters<typeof runObservedRunnerAs>[4], active.kind);
-      return { text: result.text, failure: result.failure ? (result.failure.providerCode ?? result.failure.kind ?? "failed") : null };
+      return previewOutcome(result, currentUiLocale());
     } finally {
       try { fs.rmSync(memoryRoot, { recursive: true, force: true }); } catch { /* a temp folder of ours; the OS clears it */ }
     }

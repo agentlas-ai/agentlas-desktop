@@ -318,6 +318,7 @@ import {
   projectMobileBridgeRuntimeRolePool,
   projectMobileBridgeRuntimeSelection,
   projectMobileBridgeRuntimes,
+  loadMobileBridgeSlowFields,
   projectMobileBridgeSnapshot,
   onInitialProjectionLateSettled,
 } from "./projector";
@@ -1049,7 +1050,7 @@ function validateCurrentMobileDecisionAnswer(
     && candidate.sourceMessageId === expected.decisionId
   );
   if (!pending || isPendingConfirmationSnoozed(pending, Date.now())) {
-    throw new Error("Decision is stale, snoozed, or no longer pending");
+    throw new MobileBridgeRefusal("approval_no_longer_pending", "This question or approval was already answered or has ended.");
   }
   const reply = invocation.userPrompt ?? "";
   if (
@@ -2237,7 +2238,9 @@ export function projectMobileBridgeInvocationEvent(
     // Project it to the existing value-free thinking beat until the mobile
     // contract grows the same typed boundary; never leak a free-form status.
     kind: event.kind === "plan" && context?.planChecklist ? "plan"
-      : event.kind === "mcp-key-request" || event.kind === "lifecycle" || event.kind === "plan" ? "thinking" : event.kind,
+      : event.kind === "mcp-key-request" || event.kind === "lifecycle" || event.kind === "plan"
+        // "Can't reach the model service; trying again": the phone shows a status sentence on a thinking beat and drops one on a tool row.
+        || event.activity?.code === "provider_retry" ? "thinking" : event.kind,
   };
   if (event.runtimeSelection && event.runtimeSelection.role !== "worker"
     && !event.agentId && (!event.modelRole || event.modelRole === "orchestrator")) {
@@ -3969,6 +3972,14 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         this.scheduleSnapshotUpdated(chatId);
         return asJsonValue({ projectId: null, workingFolderName: null }, request.method);
       }
+      case "chats.composing": {
+        const params = guardedParams(request, ["chatId"]);
+        const chatId = params.chatId === undefined ? null : requiredIdentifier(params, "chatId");
+        if (chatId) requireChat(chatId);
+        // Only a head start: the phone is answered at once, and the message goes the same way without it.
+        void import("../runtime/person-is-writing").then(({ personIsWriting }) => personIsWriting(chatId)).catch(() => undefined);
+        return asJsonValue({ noted: true }, request.method);
+      }
       case "composer.mentions": {
         const params = guardedParams(request, ["chatId"]);
         const chatId = params.chatId === undefined ? null : requiredIdentifier(params, "chatId");
@@ -4510,7 +4521,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         const pending = listPendingConfirmations().find((candidate) =>
           candidate.chatId === chatId && candidate.sourceMessageId === decisionId);
         if (!pending || isPendingConfirmationSnoozed(pending, Date.now())) {
-          throw new Error("Decision is no longer pending");
+          throw new MobileBridgeRefusal("approval_no_longer_pending", "This question or approval was already answered or has ended.");
         }
         const status = retryPrejudgeOneDecision(pending);
         if (status === "ready") this.scheduleSnapshotUpdated();
@@ -4543,7 +4554,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
         const pending = listPendingConfirmations().find((candidate) =>
           candidate.chatId === chatId && candidate.sourceMessageId === decisionId);
         if (!pending || isPendingConfirmationSnoozed(pending, Date.now())) {
-          throw new Error("Decision is no longer pending");
+          throw new MobileBridgeRefusal("approval_no_longer_pending", "This question or approval was already answered or has ended.");
         }
         const runId = oneDecisionClarificationRunId(
           this.options.hostIdentity.hostId, chatId, taskId, taskVersion, decisionId, clarification,
@@ -4637,7 +4648,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           chatId: note === undefined ? null : listPendingBrowserApprovals().find(pending => pending.requestId === requestId)?.owner?.chatId ?? null,
           resolve: () => browserResolveApproval(requestId, decision),
         });
-        if (!result.ok) throw new Error("Browser approval is no longer pending");
+        if (!result.ok) throw new MobileBridgeRefusal("approval_no_longer_pending", "This question or approval was already answered or has ended.");
         this.scheduleSnapshotUpdated();
         return asJsonValue(result, request.method);
       }
@@ -6385,6 +6396,9 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
   }
 
   private async projectSnapshot(forceUsageRefresh = false): Promise<MobileBridgeSnapshot> {
+    // Everything that is waited for comes first; what is going on now is read after it, in one go.
+    const slowFields = await loadMobileBridgeSlowFields(forceUsageRefresh);
+    const userRequests = await listRuntimeAskUserRequests();
     const activeChatIds = mobileActiveChatIds();
     const pendingBrowserApprovals = listPendingBrowserApprovals().map((approval) =>
       this.projectBrowserApproval(approval));
@@ -6423,13 +6437,14 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
           ...(phoneScopeDto((approval as { scope?: ScopeStamp }).scope) ? { scope: phoneScopeDto((approval as { scope?: ScopeStamp }).scope) } : {}),
         };
       });
-    const pendingUserInputs: MobileBridgeUserInputDto[] = (await listRuntimeAskUserRequests())
+    const pendingUserInputs: MobileBridgeUserInputDto[] = userRequests
       .flatMap((request) => {
         // Only a live canonical chat-bound request is a Mobile surface. Generic
         // Desktop prompts stay local, and an expired row never becomes a card.
         const chat=request.chatId?getChat(request.chatId):null;
         if (!request.chatId || !chat || chat.archivedAt || request.expiresAt <= Date.now()) return [];
-        const question = boundedRedactedText(request.question, 1_200);
+        // An older phone drops a question with a field it does not know: the address stands in the text.
+        const question = boundedRedactedText(request.link ? `${request.question}\n\n${request.link}` : request.question, 1_200);
         if (!question) return [];
         const options = request.options.flatMap((option) => {
           const label = boundedRedactedText(option.label, 200);
@@ -6464,7 +6479,7 @@ export class AgentlasDesktopMobileBridgeAuthority implements MobileBridgeAuthori
       pendingToolApprovals,
       expiredToolApprovalIds: listRecentlyExpiredToolApprovalIds(),
       pendingUserInputs,
-      forceUsageRefresh,
+      slowFields,
     });
   }
 

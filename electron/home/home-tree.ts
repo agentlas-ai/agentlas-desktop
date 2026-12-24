@@ -6,6 +6,7 @@ import {
   HOME_LINE_PREVIEW_LIMIT,
   HOME_TREE_ID_LIMIT,
   HOME_TREE_ROW_LIMIT,
+  type HomeArchivedRow,
   type HomeLine,
   type HomeLineFace,
   type HomeRowsByIdsResult,
@@ -44,9 +45,10 @@ interface RawRow {
   task_title: string | null;
   tf_members: string | null;
   tf_id: string | null;
+  archived_at?: string;
 }
 
-function select(s: Schema, extraWhere: string, order: boolean, limit: number, now: number): { sql: string; params: unknown[] } {
+function select(s: Schema, extraWhere: string, order: boolean, limit: number, now: number, archived = false): { sql: string; params: unknown[] } {
   const has = (name: string) => s.chatColumns.has(name);
   const taskPick = (column: "id" | "title" | "updated_at") => homeTaskPick(s, column);
   // "Recent" is when the last VISIBLE line appeared (rule store/chats.ts listRecentOneChats), not chats.updated_at:
@@ -58,19 +60,19 @@ function select(s: Schema, extraWhere: string, order: boolean, limit: number, no
   const originIsOne = has("origin_surface") ? "c.origin_surface = 'one'" : "0=1";
   const activity = `CASE WHEN ${originIsOne} THEN COALESCE(${lastLine}, c.created_at) ELSE COALESCE(${taskPick("updated_at")}, ${lastLine}, c.created_at) END`;
   // The list conditions are the workspace rules' own (workspace-rules/scope.ts): one definition for the list and for "which conversation is this".
-  const { where, params } = homeListWhere(s, now);
+  const { where, params } = homeListWhere(s, now, archived);
   if (extraWhere) where.push(extraWhere);
   const joins = homeListJoins(s, has);
   return {
     sql: `SELECT c.id, c.project_id, c.title, c.agent_id, ${has("origin_surface") ? "c.origin_surface" : "NULL"} AS origin_surface,
         ${has("seat_kind") ? "c.seat_kind" : "NULL"} AS seat_kind, ${activity} AS activity_at,
         ${taskPick("id")} AS task_id, ${taskPick("title")} AS task_title,
-        ${s.taskforces ? "tf.member_agent_ids_json" : "NULL"} AS tf_members, ${s.taskforces ? "tf.id" : "NULL"} AS tf_id
+        ${s.taskforces ? "tf.member_agent_ids_json" : "NULL"} AS tf_members, ${s.taskforces ? "tf.id" : "NULL"} AS tf_id${archived ? ", c.archived_at" : ""}
       FROM chats c
       ${joins.seat}
       ${joins.taskforce}
       WHERE ${where.join("\n        AND ")}
-      ${order ? "ORDER BY activity_at DESC, c.id" : ""}
+      ${order ? `ORDER BY ${archived ? "c.archived_at" : "activity_at"} DESC, c.id` : ""}
       LIMIT ${Math.max(1, Math.floor(limit))}`,
     params,
   };
@@ -146,7 +148,21 @@ export function homeTree(db: Database.Database, now = Date.now()): HomeTreeSnaps
   const { sql, params } = select(s, "", true, HOME_TREE_ROW_LIMIT + 1, now);
   const raw = db.prepare(sql).all(...params) as RawRow[];
   const truncated = raw.length > HOME_TREE_ROW_LIMIT;
-  return { rows: toRows(db, s, truncated ? raw.slice(0, HOME_TREE_ROW_LIMIT) : raw), truncated };
+  return { rows: toRows(db, s, truncated ? raw.slice(0, HOME_TREE_ROW_LIMIT) : raw), truncated, archived: homeArchivedCount(db, s, now) };
+}
+
+function homeArchivedCount(db: Database.Database, s: Schema, now: number): number {
+  const { sql, params } = select(s, "", false, HOME_TREE_ROW_LIMIT, now, true);
+  return (db.prepare(`SELECT COUNT(*) AS n FROM (${sql})`).get(...params) as { n: number }).n;
+}
+
+/** The archived conversations, last archived first. What the list leaves out for another reason than being archived is left out here too. */
+export function homeArchived(db: Database.Database, now = Date.now()): HomeArchivedRow[] {
+  const s = homeListSchemaOf(db, now);
+  if (!s.chatColumns.size) return [];
+  const { sql, params } = select(s, "", true, HOME_TREE_ROW_LIMIT, now, true);
+  const raw = db.prepare(sql).all(...params) as RawRow[];
+  return toRows(db, s, raw).map((row, index) => ({ ...row, archivedAt: raw[index]!.archived_at! }));
 }
 
 function cleanIds(input: unknown): string[] {

@@ -1757,7 +1757,9 @@ async function appOperationPaths(query: string): Promise<string[]> {
     const english = (await import("./search-rank")).englishAppTerms(query);
     // Words only: this decides whether the app entries join a harness search at all; a meaning neighbour would add them to
     // unrelated requests ("안녕하세요 오늘 날씨 어때"). app.operations itself ranks a Hangul request by meaning too.
-    const found = await (await import("../app-control/service")).appControlOperations({ query: english ? `${query} ${english}`.slice(0, 200) : query, limit: 8, meaning: false }) as { operations?: Array<{ operation?: unknown }> };
+    const found = await (await import("../app-control/service")).appControlOperations({ query: english ? `${query} ${english}`.slice(0, 200) : query, limit: 8, meaning: false },
+      // Every search of a turn that runs while the app window is closed (from the phone, on a schedule) waited 6-12 s here for it to open.
+      { waitForWindow: false }) as { operations?: Array<{ operation?: unknown }> };
     return (found.operations ?? []).flatMap((row) => typeof row.operation === "string" ? [row.operation] : []);
   } catch { return []; }
 }

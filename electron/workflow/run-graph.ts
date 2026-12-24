@@ -34,7 +34,7 @@ import type {
 } from "../../shared/types";
 import { isRuntimeKind as isSharedRuntimeKind } from "../../shared/runtime-kinds";
 import { runtimeSelectionForGraphNode } from "../../shared/graph-runtime-selection";
-import { resolveAutomationToolMode } from "../../shared/automation-tool-policy";
+import { graphDeclaredToolMode, resolveAutomationToolMode } from "../../shared/automation-tool-policy";
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJsonValue,
@@ -2331,6 +2331,11 @@ export async function runGraph(
     graph,
   });
   let browserCredentialRefreshPending = !dryRun && graphToolMode === "browser";
+  // The browser is a graph's default host, not something every step needs: a step that only writes a file or a sentence was refused
+  // before any model whenever the signed-in browser was not ready. When the graph itself named no host, such a step's next attempt
+  // lets the tool judgment decide (client.ts keeps the refusal when that names the browser).
+  const browserIsGraphDefault = graphToolMode === "browser" && automation.toolMode !== "browser" && graphDeclaredToolMode(graph) === null;
+  const browserHostMissingNodes = new Set<string>();
   const graphNodeIds = new Set(graph.nodes.map((node) => node.id));
   const graphEdgeIds = new Set(graph.edges.map((edge) => edge.id));
   const effectNodeIds = new Set(
@@ -5530,7 +5535,7 @@ export async function runGraph(
               ...(declaredToolsForNode(node) ? { requiredToolCatalogIds: declaredToolsForNode(node) } : {}),
               borrowVersions: hubBorrowVersionsForNode(node),
               mcpBrowserProfileKey: `automation-${automation.id}`,
-              toolMode: graphToolMode,
+              ...(browserHostMissingNodes.has(node.id) ? { toolMode: "auto" as const, browserHostMissing: true as const } : { toolMode: graphToolMode }),
               ...(forceBrowserCredentialRefresh ? { forceBrowserCredentialRefresh: true } : {}),
               hubMode: automation.hubMode ?? "hub-allowed",
               runtimeSelection: runtimeSelectionForNode(node),
@@ -5660,6 +5665,8 @@ export async function runGraph(
                 && (ev.error.turnDelivery === "not-dispatched" || REPLAY_SAFE_PRE_DISPATCH_ERROR_CODES.has(ev.error.code))) {
                 preDispatchErrorCode ??= ev.error.code;
               }
+              if (ev.kind === "error" && ev.error?.code === "agentlas-browser-host-unavailable" && browserIsGraphDefault
+                && !declaredToolsForNode(node)?.includes("agentlas-browser")) browserHostMissingNodes.add(node.id);
               if (ev.kind === "error") {
                 if (ev.error?.runtimeFailure) nodeRuntimeFailure = ev.error.runtimeFailure;
                 if (ev.error?.code === STORE_BUSY_CODE) nodeStoreBusy = true;

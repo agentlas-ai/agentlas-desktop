@@ -5,6 +5,7 @@ import { workMode } from "@/lib/work-commands";
 import type { FirstMessage } from "@/lib/new-chat-start";
 import { WaitingRetryStop } from "./WaitingRetryStop";
 import { alertPopup, confirmPopup } from "@/lib/popup";
+import { putSavedBeforeLive } from "@/lib/opened-transcript";
 import { clearableMessageCount, clearHistoryConfirmWords, schedulesOfConversation } from "@/lib/clear-history-confirm";
 import { composeMessageReply, type MessageReply } from "@/lib/message-reply";
 import { createTrailingDebounce } from "@/lib/store-change-policy";
@@ -22,9 +23,10 @@ import { OneRuntimeChips, type ModelPicker } from "@/components/one/OneRuntimeCh
 import { isInterruptedPartial, isLivePartialCommitBoundary, markInterruptedPartial } from "@shared/interrupted-partial";
 import { subscribeOrderedRunEvents } from "@/lib/ordered-run-events";
 import { createFrameBatcher, isLiveStreamTick, type FrameBatcher } from "@/lib/frame-coalescer";
-import { seedWorkRunProjections, syncWorkRunProjections, workRunTimelineRequest, WORK_TIMELINE_EVENTS_PER_RUN, WORK_TIMELINE_RUNS, type WorkRunProjectionCache } from "@/lib/work-run-timeline-sync";
+import { completeWorkRunProjections, seedWorkRunProjections, syncWorkRunProjections, withOlderWork, workRunTimelineRequest, WORK_TIMELINE_EVENTS_PER_RUN, WORK_TIMELINE_FIRST_RUNS, WORK_TIMELINE_RUNS, type WorkRunProjectionCache } from "@/lib/work-run-timeline-sync";
 import { mergeAutomationHostNotices, mergeOwnerDecisionRows } from "@/lib/chat-host-notice-refresh";
 import { readRunLateRowsAfterWindow, withLateRunRows } from "@/lib/one-chat-outputs";
+import { rowsLeftBehind, withOlderRows, WORK_HISTORY_ROWS, WORK_OLDER_PAGE } from "@/lib/work-older-messages";
 import { outputsOldestToNewest, workRowRecencyMs } from "@/lib/work-latest-output";
 
 import { AutomationMonitorStrip } from "./AutomationMonitorStrip";
@@ -100,6 +102,10 @@ import {
 } from "@/components/ChatStream";
 import { ToolApprovalInline } from "@/components/ToolApprovalInline";
 import { chatTurnFiles } from "@/lib/chat-turn-files";
+import { reviewSelection, SecondOpinionContext, type SecondOpinionActions } from "@/components/SecondOpinion";
+import { reviewFixText, reviewRequestText } from "@shared/second-opinion";
+import { readChatPermission } from "@/lib/chat-permission";
+import { runtimeProviderLabel } from "@/lib/runtime-provider-label";
 import { linkedFileOfTurnFile } from "@/components/one/OneTurnFiles";
 
 /*
@@ -2127,6 +2133,9 @@ interface HydratedWorkActivities {
   unbound: UnboundHydratedWorkActivity[];
 }
 
+interface OlderMessages { chatId: string | null; rows: StreamMessage[]; available: boolean; state: "idle" | "loading" | "failed" }
+const NO_OLDER: OlderMessages = { chatId: null, rows: [], available: false, state: "idle" };
+
 /**
  * One durable run projected once. A settle keeps it while the run's receipt is unchanged
  * (renderer/lib/work-run-timeline-sync.ts) instead of re-reading and re-projecting the whole window.
@@ -2172,6 +2181,8 @@ function projectWorkRun(run: { receipt: InvocationRunReceipt; events: RunEventUi
 function workActivitiesByMessageFromProjections(
   history: readonly { id: string; role: string; createdAt?: string; durableMessageId?: string }[],
   projected: readonly ProjectedWorkRun[],
+  begins?: string,
+  page = false,
 ): HydratedWorkActivities {
   const byMessage = new Map<string, HydratedWorkActivity>();
   const unbound: UnboundHydratedWorkActivity[] = [];
@@ -2189,6 +2200,10 @@ function workActivitiesByMessageFromProjections(
       ? answers.find((entry) => entry.id === durableAssistantId || entry.durableMessageId === durableAssistantId)
       : undefined;
     const activityRun = { runId: run.receipt.runId, state };
+    // Older than the first message here: its answer is not loaded, not unknown. It used to end up as a row without an answer at the very end.
+    if (!target && begins && run.receipt.startedAt < begins && !history.some((entry) => entry.id === promptMessageId)) continue;
+    // A page that ends between a question and its answer: the answer is on the next one, and its work with it.
+    if (!target && page && durableAssistantId) continue;
     if (!target) {
       // There is no safe answer anchor in this ledger schema. Preserve the
       // canonical run as its own explicitly unbound Work row instead of
@@ -2219,8 +2234,12 @@ function attachHydratedWorkProjections(
   messages: StreamMessage[],
   history: readonly { id: string; role: string; createdAt?: string; durableMessageId?: string }[],
   projected: readonly ProjectedWorkRun[],
+  /** These messages are a page of a conversation: others come before and after them. */
+  page = false,
 ): StreamMessage[] {
-  const hydrated = workActivitiesByMessageFromProjections(history, projected);
+  // When these messages begin, if there are older ones; a full history read is cut at its first message.
+  const begins = page || history.length >= WORK_HISTORY_ROWS ? history[0]?.createdAt : undefined;
+  const hydrated = workActivitiesByMessageFromProjections(history, projected, begins, page);
   if (hydrated.byMessage.size === 0 && hydrated.unbound.length === 0) return messages;
   const attached = messages.map((message) => {
     const activity = hydrated.byMessage.get(message.id);
@@ -2476,6 +2495,24 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
   const [messages, setMessages] = useState<StreamMessage[]>([]);
   const messagesNowRef = useRef<StreamMessage[]>(messages);
   messagesNowRef.current = messages;
+  // The messages before the newest 200 (lib/work-older-messages.ts). The cursor is the first stored message read so far.
+  const [older, setOlder] = useState<OlderMessages>(NO_OLDER);
+  const olderCursorRef = useRef<{ chatId: string; cursor: import("@shared/types").ChatMessagesCursor } | null>(null);
+  // The work read when the conversation was opened. A settle attaches that of the newest 40 runs only: answers of runs before them, and
+  // those that newer runs push out of the 40, keep theirs from here.
+  const [earlierWork, setEarlierWork] = useState<{ chatId: string; rows: StreamMessage[] } | null>(null);
+  const allMessages = useMemo(() => {
+    const rows = older.chatId === chatId && older.rows.length ? withOlderRows(older.rows, messages) : messages;
+    return earlierWork?.chatId === chatId ? withOlderWork(rows, earlierWork.rows) : rows;
+  }, [chatId, messages, older, earlierWork]);
+  const previousRowsRef = useRef<{ chatId: string; messages: StreamMessage[] }>({ chatId, messages });
+  useLayoutEffect(() => {
+    const previous = previousRowsRef.current;
+    previousRowsRef.current = { chatId, messages };
+    if (previous.chatId !== chatId || previous.messages === messages || olderCursorRef.current?.chatId !== chatId) return;
+    const left = rowsLeftBehind(previous.messages, messages);
+    if (left.length) setOlder((now) => ({ ...now, chatId, rows: now.rows.length ? withOlderRows(now.rows, left) : left }));
+  }, [chatId, messages]);
   const hydratedChatFileGroupsRef = useRef(new Map<string, ChatFileItem[]>());
   useEffect(() => {
     hydratedChatFileGroupsRef.current.clear();
@@ -2484,13 +2521,13 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
     if (!chatId) return;
     const bridge = chatFilesBridge();
     if (!bridge) return;
-    const groupIds = [...new Set(messages.flatMap((message) => message.chatFileGroupIds ?? []))]
+    const groupIds = [...new Set(allMessages.flatMap((message) => message.chatFileGroupIds ?? []))]
       .filter((groupId) => !hydratedChatFileGroupsRef.current.has(groupId));
     if (groupIds.length === 0) return;
     let cancelled = false;
     void Promise.all(groupIds.map(async (groupId) => {
       const stored = await bridge.listGroup({ chatId, groupId });
-      const provenance = messages.some((message) => message.role === "agent" && message.chatFileGroupIds?.includes(groupId))
+      const provenance = allMessages.some((message) => message.role === "agent" && message.chatFileGroupIds?.includes(groupId))
         ? "agent-output"
         : "user-attachment";
       return [groupId, stored.map((file) => chatFileItem(file, provenance))] as const;
@@ -2498,15 +2535,17 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
       if (cancelled) return;
       for (const [groupId, files] of groups) hydratedChatFileGroupsRef.current.set(groupId, files);
       transcriptRevisionRef.current += 1;
-      setMessages((current) => current.map((message) => {
+      const withFiles = (rows: StreamMessage[]) => rows.map((message) => {
         const files = (message.chatFileGroupIds ?? []).flatMap((groupId) => hydratedChatFileGroupsRef.current.get(groupId) ?? []);
         return files.length > 0 ? { ...message, chatFiles: files } : message;
-      }));
+      });
+      setMessages(withFiles);
+      setOlder((now) => (now.rows.some((row) => row.chatFileGroupIds?.length) ? { ...now, rows: withFiles(now.rows) } : now));
     }).catch(() => {
       if (!cancelled) setSessionNotice(locale === "ko" ? "첨부 파일 기록을 불러오지 못했습니다." : "Attachment records could not be loaded.");
     });
     return () => { cancelled = true; };
-  }, [chatId, locale, messages]);
+  }, [chatId, locale, allMessages]);
   // A chat transition renders once with the previous transcript while the new
   // history is loading. Rich-output auto-restore must wait for the current
   // chat's snapshot, or the previous chat's latest artifact can briefly appear
@@ -2537,8 +2576,38 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
   // history Promise that started before `final` could resolve after `final`
   // and erase the answer the user had already seen.
   const transcriptRevisionRef = useRef(0);
+  /** Goes up when the person clears the history: a read that began before must not put the cleared messages back. */
+  const historyClearedRef = useRef(0);
   // Per-run Work projections of this chat, kept with the receipt each came from: a settle re-reads only changed runs.
   const workRunProjectionsRef = useRef<WorkRunProjectionCache<ProjectedWorkRun> | null>(null);
+  const loadOlderMessages = useCallback(async () => {
+    const api = ipc(), at = olderCursorRef.current;
+    if (!api || !at || at.chatId !== chatId) return;
+    const wanted = () => isCurrentChat() && olderCursorRef.current === at;
+    setOlder((now) => ({ ...now, state: "loading" }));
+    try {
+      const page = await api.chats.messagesPage({ chatId, limit: WORK_OLDER_PAGE, before: at.cursor, conversation: true });
+      const first = page.messages[0];
+      // The work of these answers is read before they are shown: added later it would move what is being read.
+      const work = first ? await completeWorkRunProjections({ chatId, cache: workRunProjectionsRef.current ?? { chatId, runs: new Map() }, project: projectWorkRun, wanted,
+        window: async () => (page.runs ?? []).map((receipt) => ({ receipt, events: [] })),
+        events: (runId) => api.runLedger.events(runId, WORK_TIMELINE_EVENTS_PER_RUN),
+        lateRows: (entries) => withLateRunRows(api, entries, WORK_TIMELINE_EVENTS_PER_RUN) }).catch(() => null) : null;
+      if (!wanted()) return;
+      if (!first?.createdAt) { setOlder((now) => ({ ...now, available: false, state: "idle" })); return; }
+      olderCursorRef.current = { chatId, cursor: { id: first.id, createdAt: first.createdAt } };
+      setOlder((now) => {
+        const next = now.rows[0] ?? messagesNowRef.current[0], rows = withoutInterruptedAnswers(page.messages).map(historyEntryToStreamMessage);
+        // A question at the end of the page was answered, or left, by what follows it.
+        const read = restoreAnsweredQuestions(next ? [...rows, next] : rows).slice(0, rows.length);
+        const full = attachHydratedWorkProjections(read, page.messages, work?.projections ?? [], true);
+        return { chatId, rows: now.rows.length ? withOlderRows(full, now.rows) : full, available: page.hasOlder, state: "idle" };
+      });
+    } catch {
+      if (wanted()) setOlder((now) => ({ ...now, state: "failed" }));
+    }
+  }, [chatId, isCurrentChat]);
+  const olderControl = useMemo(() => ({ available: older.chatId === chatId && older.available, state: older.state, load: () => void loadOlderMessages() }), [chatId, loadOlderMessages, older]);
 
   useEffect(() => {
     const api = ipc();
@@ -4345,6 +4414,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
     // 플래시를 없애고, 히스토리 로드가 곧바로 이어서 최신본으로 교체한다(라이브 드래프트 없음).
     const restored = readChatViewSnapshot(chatId);
     transcriptRevisionRef.current += 1;
+    olderCursorRef.current = null;
+    setOlder(NO_OLDER);
+    setEarlierWork(null);
     setMessages(restored?.messages ?? []);
     setBusy(false);
     questionCommitPendingRef.current = null;
@@ -4580,12 +4652,14 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
         if (!cancelled && hubBookmarkGenerationRef.current === bookmarkGeneration) setHubBookmarks(bookmarks);
       }).catch(() => undefined);
       const hydrationRevision = transcriptRevisionRef.current;
+      const clearedBefore = historyClearedRef.current;
       void Promise.all([
         api.invoke.history(chatId),
         fetchCommittedReplies(api, chatId),
         api.invoke.latestReceipt(chatId).catch(() => null),
+        // The newest runs only: the words wait for this read. The older ones follow once the conversation is shown (below).
         typeof api.runLedger?.chatTimeline === "function"
-          ? api.runLedger.chatTimeline(chatId, { maxRuns: WORK_TIMELINE_RUNS, eventsPerRun: WORK_TIMELINE_EVENTS_PER_RUN }).catch(() => [])
+          ? api.runLedger.chatTimeline(chatId, { maxRuns: WORK_TIMELINE_FIRST_RUNS, eventsPerRun: WORK_TIMELINE_EVENTS_PER_RUN }).catch(() => [])
           : Promise.resolve([]),
       ])
         .then(async ([history, committedReplies, receipt, timelineWindow]) => {
@@ -4616,6 +4690,13 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
           // identity and One reducer state on the assistant row it produced. Fall
           // back to the legacy step-only projection only when this older/partial
           // database has no projectable run events.
+          const oldest = history[0];
+          if (history.length >= WORK_HISTORY_ROWS && oldest?.createdAt && olderCursorRef.current?.chatId !== chatId) {
+            const cursor = { id: oldest.id, createdAt: oldest.createdAt };
+            olderCursorRef.current = { chatId, cursor };
+            void api.chats.messagesPage?.({ chatId, limit: 1, before: cursor, conversation: true })
+              .then((page) => { if (olderCursorRef.current?.cursor === cursor && page.messages.length) setOlder({ ...NO_OLDER, chatId, available: true }); }).catch(() => undefined);
+          }
           const seeded = seedWorkRunProjections(chatId, chatTimeline, projectWorkRun);
           workRunProjectionsRef.current = seeded.cache;
           const hydratedHistory = attachHydratedWorkProjections(historyMessages, history, seeded.projections);
@@ -4626,20 +4707,47 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
           const restoredMessages = appendReceiptRecovery(historyWithMcp, recovery);
           setHydratedChatId(chatId);
           setMessages((current) => {
-            if (cancelled || !isCurrentChat()) return current;
-            if (transcriptRevisionRef.current !== hydrationRevision) return current;
+            if (cancelled || !isCurrentChat() || historyClearedRef.current !== clearedBefore) return current;
             const hasLiveDraft = current.some((msg) => msg.busy || msg.streaming);
             // History and the redacted run ledger are separate reads. If the
             // history read wins a race with a just-finished live stream, keep
             // that stream's tool-backed outputs while adopting the durable
             // message IDs/text. Otherwise a late hydration silently removes
             // files, charts, or previews from the right rail.
-            if (hasLiveDraft) return current;
+            // The run may have answered first: then the saved messages go before what stands there.
+            if (hasLiveDraft || transcriptRevisionRef.current !== hydrationRevision) return putSavedBeforeLive(current, restoredMessages, attachLiveWorkPlaceholder);
             const restored = preserveRichStepsBySignature(current, restoredMessages);
             const ids = new Set(restored.map(message => message.id));
             const pendingIds = workFollowupOptimisticIds();
             return [...restored, ...current.filter(message => pendingIds.has(message.id) && !ids.has(message.id))];
           });
+          if (timelineWindow.length < WORK_TIMELINE_FIRST_RUNS) return;
+          // A settle that ran in between has read the whole window itself and put another cache in place.
+          const older = await completeWorkRunProjections({ chatId, cache: seeded.cache, project: projectWorkRun,
+            window: () => api.runLedger.chatTimeline(chatId, { maxRuns: WORK_TIMELINE_RUNS, eventsPerRun: 1 }),
+            events: (runId) => api.runLedger.events(runId, WORK_TIMELINE_EVENTS_PER_RUN),
+            lateRows: (entries) => withLateRunRows(api, entries, WORK_TIMELINE_EVENTS_PER_RUN),
+            wanted: () => !cancelled && isCurrentChat() && workRunProjectionsRef.current === seeded.cache,
+          }).catch(() => null); // the words and the newest work stand; the next settle reads the window again
+          if (!older || historyClearedRef.current !== clearedBefore) return;
+          workRunProjectionsRef.current = older.cache;
+          const full = attachHydratedWorkProjections(historyMessages, history, older.projections);
+          setMessages((current) => (cancelled || !isCurrentChat() ? current : withOlderWork(current, full)));
+          const known = full.filter((row) => !row.unboundRun);
+          setEarlierWork({ chatId, rows: known });
+          // The answers whose runs came before that window.
+          const windowStart = older.projections[0]?.receipt.startedAt, edge = windowStart ? history.findIndex((entry) => (entry.createdAt ?? "") > windowStart) : -1;
+          if (edge < 2 || older.projections.length < WORK_TIMELINE_RUNS || typeof api.chats.messagesPage !== "function") return;
+          const page = await api.chats.messagesPage({ chatId, limit: Math.min(edge, WORK_HISTORY_ROWS), before: { id: history[edge]!.id, createdAt: history[edge]!.createdAt! }, conversation: true }).catch(() => null);
+          const wanted = () => !cancelled && isCurrentChat();
+          const earlier = page && await completeWorkRunProjections({ chatId, cache: { chatId, runs: new Map() }, project: projectWorkRun, wanted,
+            window: async () => (page.runs ?? []).map((run) => ({ receipt: run, events: [] })),
+            events: (runId) => api.runLedger.events(runId, WORK_TIMELINE_EVENTS_PER_RUN),
+            lateRows: (entries) => withLateRunRows(api, entries, WORK_TIMELINE_EVENTS_PER_RUN) }).catch(() => null);
+          if (!earlier || !wanted()) return;
+          const rows = attachHydratedWorkProjections(historyMessages.filter((row) => page.messages.some((entry) => entry.id === row.id)), page.messages, earlier.projections, true);
+          const read = new Set(rows.map((row) => row.id));
+          setEarlierWork({ chatId, rows: [...rows, ...known.filter((row) => !read.has(row.id))] });
         }).catch(() => {
           if (cancelled || !isCurrentChat()) return;
           setHydratedChatId(chatId);
@@ -5119,6 +5227,8 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
         stormbreakerMode?: boolean;
         /** Main-owned exact Decision continuation; never used by ordinary sends. */
         decisionContinuation?: { sourceMessageId: string; runId: string };
+        /** Another AI checks one answer of this conversation, read-only, for this message alone (shared/second-opinion.ts). */
+        review?: { messageId: string; runtimeSelection: RuntimeSelection };
         /** A saved send resumed after a reload keeps the run ID it was captured with (Main dedups by it). */
         resumeRunId?: string;
       },
@@ -5373,8 +5483,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
         fileGroupId,
         images,
         locale,
-        permissions: opts?.permissions ?? DEFAULT_PERMISSION,
-        planMode: opts?.planMode,
+        permissions: opts?.review ? "read" : opts?.permissions ?? DEFAULT_PERMISSION,
+        planMode: opts?.review ? true : opts?.planMode,
+        reviewOfMessageId: opts?.review?.messageId,
         goalMode: opts?.goalMode,
         appsGenerateMode: opts?.appsGenerateMode,
         borrowAgents: effectiveBorrowAgents,
@@ -5385,7 +5496,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
         // Network recruitment only for a real capability/tool gap.
         sessionRouting: project ? true : opts?.sessionRouting,
         stormbreakerMode: opts?.stormbreakerMode,
-        runtimeSelection: chat.runtimeSelection ?? undefined,
+        runtimeSelection: opts?.review?.runtimeSelection ?? chat.runtimeSelection ?? undefined,
       };
       /*
        *
@@ -6200,10 +6311,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
    * optimistic copy goes the moment a stored row carries the id) and Main's state of a send that is not delivered yet rides on it as a line.
    */
   const ownerInputs = useOwnerInputs(chat?.id);
-  const displayMessages = useMemo(() => applySendRules(messages, {
+  const displayMessages = useMemo(() => applySendRules(allMessages, {
     optimisticIntentOf: (row) => (!row.durableMessageId && row.clientIntentId ? row.clientIntentId : /^(?:steer|followup):/.test(row.id) ? row.id.replace(/^[^:]+:/, "") : null),
     ownerInputs,
-  }), [messages, ownerInputs]);
+  }), [allMessages, ownerInputs]);
   const restoreFollowup = useCallback(async (intent: OneFollowupIntent) => {
     if (!isCurrentChat() || intent.chatId !== chatId) return;
     const parsed = parseChatFileMessage(intent.userPrompt);
@@ -6777,6 +6888,10 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
           setRecap(null);
           await api.invoke.clearHistory(clearChatId).then(() => {
           transcriptRevisionRef.current += 1;
+          historyClearedRef.current += 1;
+          olderCursorRef.current = null;
+          setOlder(NO_OLDER);
+          setEarlierWork(null);
           setMessages([]);
           setLiveAgents({});
           setNetTimeline([]);
@@ -7461,11 +7576,23 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
   const workBrowserHistoryUrl = useMemo(() => taskBrowserUrl(workActivity.items), [workActivity.items]);
   // The conversation's files, once: the chip line under every answer and the panel Overview's Outputs list read this one ledger.
   const turnFileLedger = useMemo(() => chatTurnFiles(
-    messages,
+    allMessages,
     (message) => message.activityRuns?.length ? message.activityRuns.map((run) => run.state) : [workActivityStateFromMessage(message)],
     locale === "ko" ? "ko" : "en",
     chatWorkFolder ?? defaultRunFolder,
-  ), [messages, locale, chatWorkFolder, defaultRunFolder]);
+  ), [allMessages, locale, chatWorkFolder, defaultRunFolder]);
+  const authorKind = chat?.runtimeSelection?.kind ?? activeRuntime?.kind ?? null;
+  const secondOpinion = useMemo<SecondOpinionActions>(() => ({
+    author: authorKind,
+    authorName: (authorKind && runtimeProviderLabel(authorKind, activeRuntime?.label)) || "AI",
+    busy: busy || cancelPending,
+    ask: (messageId, engine) => {
+      const name = runtimeProviderLabel(engine.kind, engine.label) ?? engine.kind;
+      void send(reviewRequestText(name, locale === "ko" ? "ko" : "en"), { review: { messageId, runtimeSelection: reviewSelection(engine) } });
+    },
+    // The same permission as a message typed in this conversation, never more: the other AI's findings are what this turn acts on.
+    fix: () => { void send(reviewFixText(locale === "ko" ? "ko" : "en"), { permissions: readChatPermission(chat?.id) }); },
+  }), [authorKind, activeRuntime?.label, busy, cancelPending, send, locale, chat?.id]);
   const workRailResultKey = artifact
     ? `artifact:${artifact.id}`
     : liveWorkbenchSurface
@@ -8026,6 +8153,7 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
       ))}
 
       <div data-tour-id="workspace.chat" style={{ minHeight: 0, minWidth: 0, width: "100%", flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <SecondOpinionContext.Provider value={secondOpinion}>
         <ChatStream
           artifactChatId={chatId || undefined}
           onUiFollowup={handleUiFollowup}
@@ -8048,7 +8176,9 @@ function ChatPage({ externalChatId, embedded = false, onNewSession, onResumeChat
           workspaceRoot={chatWorkFolder ?? defaultRunFolder ?? undefined}
           turnFilesByMessage={turnFileLedger.byMessage}
           focusMessageId={requestedFocusMessageId}
+          older={olderControl}
         />
+        </SecondOpinionContext.Provider>
       </div>
       {/* 실행 전 API 키 요청 바텀 시트 — 값은 vault(env.set)로만, IPC는 완료 신호만 */}
       {keyRequestSheet && (

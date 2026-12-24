@@ -655,6 +655,11 @@ function suppressedUsageSnapshot(): UsageSnapshot {
   return { providers: [], fetchedAt: Date.now(), collection: { status: "suppressed", reason: "development_effect_policy_disabled" } };
 }
 
+/** What the last read said, however old. Ask it right after getUsageSnapshot(): that call drops one of another account before it waits. */
+export function lastUsageSnapshot(): UsageSnapshot | null {
+  return cache ? withSubscriptionCreditPolicy(cache.snapshot) : null;
+}
+
 async function buildUsageSnapshot(options?: {
   forceAll?: boolean;
   forceProviderId?: UsageRetryProviderId;

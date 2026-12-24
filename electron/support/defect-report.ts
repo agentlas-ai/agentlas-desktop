@@ -22,8 +22,17 @@ const DIAGNOSIS_WORD = /^[a-z0-9][a-z0-9_.:\/@+-]{0,79}$/i;
 const word = (value: unknown): string | null => typeof value === "string" && DIAGNOSIS_WORD.test(value) ? value : null;
 type RunEventRow = { kind: string; payload_json: string };
 
+/** How a request to the personal agent ended and its typed reason. A reply refused before its run started has no run event: this row is all there is. */
+function supervisorReceiptWord(db: Pick<Database.Database, "prepare">, runId: string): string | null {
+  try {
+    const row = db.prepare("SELECT state, receipt_json FROM one_supervisor_requests WHERE run_id = ? ORDER BY rowid DESC LIMIT 1").get(runId) as { state: string; receipt_json: string } | undefined;
+    const reason = row && row.state !== "completed" ? (JSON.parse(row.receipt_json) as { reason?: unknown }).reason : null;
+    return typeof reason === "string" && /^[a-z0-9_.-]{1,64}$/.test(reason) ? `${word(row!.state) ?? "unknown"} ${reason}` : null;
+  } catch { return null; }
+}
+
 /**
- * The closed facts of one run a defect report carries beside its failure code (at most 6 lines): the runtime that ran it, the typed provider cause
+ * The closed facts of one run a defect report carries beside its failure code (at most 8 lines): the runtime that ran it, the typed provider cause
  * behind the terminal code, the error class, the last model-program state, the host notices it raised, and how many tools ran. Each value is a
  * closed word (DIAGNOSIS_WORD) read from the run's own ledger; free text (messages, tool arguments, results) is never read. Never throws.
  */
@@ -47,12 +56,17 @@ export function runDiagnosisSteps(db: Pick<Database.Database, "prepare">, runId:
     }
     const proc = [...parsed].reverse().find((row) => word(row.p.agentProcessState))?.p;
     if (proc) out.push(`process: ${[word(proc.agentProcessState), word(proc.agentProcessReason), word(proc.agentProcessRuntime)].filter(Boolean).join(" ")}`);
+    // The app's own step before the model was asked: which one stopped, and the typed code under the outward one (mcp-runtime-config-unavailable).
+    const setup = [...parsed].reverse().find((row) => row.kind === "mcp_config_failure")?.p;
+    if (setup) out.push(`before the model: ${[word(setup.stage), word(setup.reasonCode)].filter(Boolean).join(" ") || "unknown"}`);
+    const refused = supervisorReceiptWord(db, runId);
+    if (refused) out.push(`request: ${refused}`);
     const notices = [...new Set(parsed.map((row) => word(row.p.noticeCode)).filter((code): code is string => code !== null))].slice(0, 8);
     if (notices.length) out.push(`notices: ${notices.join(",")}`);
     const tools = parsed.filter((row) => row.p.toolCompleted === true).length;
     const toolErrors = parsed.filter((row) => row.p.toolIsError === true).length;
     out.push(`events: ${rows.length}, tools completed: ${tools}, tool errors: ${toolErrors}`);
-    return out.slice(0, 6);
+    return out.slice(0, 8);
   } catch { return []; }
 }
 

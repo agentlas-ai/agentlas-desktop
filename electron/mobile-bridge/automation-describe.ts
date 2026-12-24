@@ -126,12 +126,14 @@ export function createAutomationDescribe(ports: DescribePorts) {
     const settle = (write: () => void): void => {
       if (draft.work !== mine) return;
       draft.step += 1; draft.stop = null;
-      write();
+      // Writing can fail too (the store is busy): without this the phone went on saying "checking" until the draft ran out.
+      try { write(); } catch (error) { console.error("[mobile] automation draft could not be written:", error); broke(); }
       end();
     };
-    work(sender, cancel.signal).then(settle, () => settle(() => fail(draft, resting, {
+    const broke = (): void => fail(draft, resting, {
       reason: t("만들지 못했습니다.", "Could not build it."), nextAction: t("잠시 뒤 다시 시도해 주세요.", "Try again in a moment."),
-    })));
+    });
+    work(sender, cancel.signal).then(settle, () => settle(broke));
   }
 
   /** Back to what the person had before; with nothing before, the draft ends here. */

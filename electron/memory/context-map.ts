@@ -1,10 +1,12 @@
 import fs from "node:fs";
+import { scopedContextSlice } from "./change-reach";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { verifyActivatedFolderIdentity } from "../architecture/activation";
 import { resolveHephaestusStdioLaunch, withDesktopEngineHost } from "../hephaestus/engine";
 import { hephaestusContextRoot } from "../hephaestus/root";
+import { codeMapIsOfFolder } from "./map-owner";
 import { codeMapDir } from "./project-index";
 
 const MAX_TASK_CHARS = 12_000;
@@ -19,6 +21,20 @@ const SLICE_TIMEOUT_MS = 4_000;
 // error) before. Small projects still verify fully inside the budget.
 const SLICE_FRESHNESS_BUDGET_SECONDS = 0.4;
 const REFRESH_TIMEOUT_MS = 15_000;
+// Nobody waits for a refresh whose folder already has a usable map (the message is answered from that one), so it may take as long as a big
+// project needs: 9-10 s measured on 3,200 files with nothing else running.
+const REFRESH_BEHIND_TIMEOUT_MS = 240_000;
+// One that took long is not repeated at every edit: the next begins after four times as long as it took (19,000 files: 53 s, so at most a fifth of the time).
+const COSTLY_REFRESH_MS = 20_000, COSTLY_REFRESH_REST = 4;
+const refreshRestsUntil = new Map<string, number>();
+/**
+ * A lookup reads the whole map: 0.9 s at 26 MB (3,200 files), 2.0 s at 84 MB, 3.4 s at 166 MB (19,000 files). Past this size it cannot end inside
+ * SLICE_TIMEOUT_MS, so such a map is neither looked up nor rebuilt after edits; the model still gets its overview.
+ */
+export const MAX_USABLE_MAP_BYTES = 200_000_000;
+export function codeMapIsTooLarge(projectPath: string): boolean {
+  try { return fs.statSync(path.join(codeMapDir(projectPath), "project-map.json")).size > MAX_USABLE_MAP_BYTES; } catch { return false; }
+}
 const NON_GIT_SIGNATURE_MAX_FILES = 5_000;
 const NON_GIT_SOURCE_RE = /\.(?:[cm]?[jt]sx?|json|mdx?|py|rs|go|java|kts?|swift|c|cc|cpp|h|hpp|cs|rb|php|scala|sh|zsh|bash|sql|toml|ya?ml|xml|html?|css|scss|sass|less|vue|svelte|dart|exs?|erl|hrl|lua|r|ipynb)$/i;
 const NON_GIT_IGNORED_DIRS = new Set([
@@ -40,6 +56,10 @@ const REFRESH_FAILURE_CAP_MS = 6 * 60 * 60_000;
 const refreshFailures = new Map<string, { failures: number; until: number }>();
 const sourceSignatureJobs = new Map<string, SharedJob<string>>();
 const refreshJobs = new Map<string, SharedJob<boolean>>();
+// One refresh per project at a time: with messages no longer waiting for it, the next one can ask while the last one still builds. The later
+// request takes its turn afterwards, and one that is no longer the newest by then is not built at all.
+const refreshTurns = new Map<string, Promise<unknown>>();
+const refreshNewest = new Map<string, string>();
 
 type SharedJob<T> = {
   controller: AbortController;
@@ -409,7 +429,8 @@ async function canonicalMapStamp(projectPath: string): Promise<string | null> {
     return `${map.size}:${map.mtimeMs}:${manifest.size}:${manifest.mtimeMs}`;
   } catch { return null; }
 }
-async function hasCanonicalCodeMap(projectPath: string): Promise<boolean> {
+export async function hasCanonicalCodeMap(projectPath: string): Promise<boolean> {
+  if (!codeMapIsOfFolder(projectPath)) return false;
   const stamp = await canonicalMapStamp(projectPath);
   const known = canonicalMapVerdicts.get(projectPath);
   if (stamp && known?.stamp === stamp) return known.valid;
@@ -420,9 +441,36 @@ async function hasCanonicalCodeMap(projectPath: string): Promise<boolean> {
   return valid;
 }
 
+/** Below this a map is parsed (a few ms); above it only its two ends are read. */
+const PARSED_MAP_BYTES = 2_000_000;
+/**
+ * The same verdict from a large map's two ends. Parsing one held the whole app still (26 MB 80 ms, 166 MB 300 ms and 1 GB of memory; 555 MB cannot be
+ * read into a string at all) after every rebuild, to look at a handful of fields: the map opens with its schema and snapshot and closes with the
+ * digest of its verification graph, and the manifest beside it names both. A map that was cut short lacks its end. Core checks every byte itself
+ * when it answers a lookup. null = this map is not laid out that way, so it has to be parsed.
+ */
+async function canonicalByItsEnds(file: string, size: number, manifestText: string): Promise<boolean | null> {
+  const manifest = JSON.parse(manifestText) as { schemaVersion?: string; snapshotId?: string; complete?: boolean; indexes?: { verificationGraphDigest?: string } };
+  if (manifest.schemaVersion !== "agentlas.code-map-manifest.v3" || manifest.complete !== true) return false;
+  const digest = /^sha256:[0-9a-f]{64}$/;
+  if (!digest.test(manifest.snapshotId ?? "") || !digest.test(manifest.indexes?.verificationGraphDigest ?? "")) return false;
+  const handle = await fs.promises.open(file, "r");
+  try {
+    const read = async (length: number, at: number) => { const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, at); return buffer.toString("latin1", 0, bytesRead); };
+    const head = await read(4096, 0), tail = (await read(4096, size - 4096)).trimEnd();
+    if (!head.startsWith('{"schemaVersion":"agentlas.code-map.v2",')) return null;
+    return head.includes(`"snapshotId":"${manifest.snapshotId}"`) && tail.endsWith(`"graphDigest":"${manifest.indexes!.verificationGraphDigest}"}}`);
+  } finally { await handle.close(); }
+}
+
 async function readCanonicalCodeMap(projectPath: string): Promise<boolean> {
   try {
     const dir = codeMapDir(projectPath);
+    const file = path.join(dir, "project-map.json"), { size } = await fs.promises.stat(file);
+    if (size > PARSED_MAP_BYTES) {
+      const verdict = await canonicalByItsEnds(file, size, await fs.promises.readFile(path.join(dir, "manifest.json"), "utf8"));
+      if (verdict !== null) return verdict;
+    }
     const payload = JSON.parse(
       await fs.promises.readFile(path.join(dir, "project-map.json"), "utf8"),
     ) as CodeMapResult;
@@ -458,19 +506,15 @@ async function computeProjectSourceSignature(
 ): Promise<string> {
   const parts: string[] = [];
   try {
-    const git = await runBoundedProcess(
-      "git",
-      ["-C", projectPath, "status", "--porcelain=v1", "--untracked-files=all"],
-      { timeoutMs: 1_500, maxBuffer: 2_000_000, signal },
-    );
+    // Three independent questions to git, asked together. In a folder that is not a repository all three fail and only the first counts.
+    const ask = (args: string[], timeoutMs: number, maxBuffer: number) => runBoundedProcess("git", ["-C", projectPath, ...args], { timeoutMs, maxBuffer, signal });
+    const [git, head, diff] = await Promise.all([
+      ask(["status", "--porcelain=v1", "--untracked-files=all"], 1_500, 2_000_000),
+      ask(["rev-parse", "--verify", "HEAD"], 1_500, 64_000),
+      ask(["diff", "--numstat", "HEAD", "--"], 2_500, 2_000_000),
+    ]);
     if (signal?.aborted || git.aborted) return "";
     if (git.status === 0 && !git.timedOut && !git.overflowed) {
-      const head = await runBoundedProcess(
-        "git",
-        ["-C", projectPath, "rev-parse", "--verify", "HEAD"],
-        { timeoutMs: 1_500, maxBuffer: 64_000, signal },
-      );
-      if (signal?.aborted || head.aborted) return "";
       parts.push(
         head.status === 0 && !head.timedOut && !head.overflowed
           ? `HEAD:${String(head.stdout || "").trim()}`
@@ -497,12 +541,6 @@ async function computeProjectSourceSignature(
         parts.push(...rows);
       }
       if (signal?.aborted) return "";
-      const diff = await runBoundedProcess(
-        "git",
-        ["-C", projectPath, "diff", "--numstat", "HEAD", "--"],
-        { timeoutMs: 2_500, maxBuffer: 2_000_000, signal },
-      );
-      if (signal?.aborted || diff.aborted) return "";
       if (diff.status === 0 && !diff.timedOut && !diff.overflowed) {
         parts.push(String(diff.stdout || ""));
       }
@@ -525,6 +563,11 @@ export function projectSourceSignature(
   return waitForSharedJob(job, signal, "");
 }
 
+/** The map was refreshed for exactly these sources in this process, so there is nothing to refresh. */
+export function projectMapIsCurrent(projectPath: string, sourceSignature: string): boolean {
+  return refreshTriggered.get(projectPath) === sourceSignature;
+}
+
 /**
  * Refresh through the public Core command and return true only after the
  * canonical v3 manifest and its v2 compatibility map are present. Process creation
@@ -532,7 +575,7 @@ export function projectSourceSignature(
  */
 export async function triggerProjectContextMapRefresh(
   projectPath: string,
-  options: { signal?: AbortSignal; sourceSignature?: string; force?: boolean } = {},
+  options: { signal?: AbortSignal; sourceSignature?: string; force?: boolean; behind?: boolean } = {},
 ): Promise<boolean> {
   if (options.signal?.aborted || !verifyActivatedFolderIdentity(projectPath)) return false;
   const sourceSignature = options.sourceSignature
@@ -548,18 +591,22 @@ export async function triggerProjectContextMapRefresh(
     && verifyActivatedFolderIdentity(projectPath)
   ) return true;
   if ((refreshFailures.get(projectPath)?.until ?? 0) > Date.now()) return false;
+  if (options.behind && (refreshRestsUntil.get(projectPath) ?? 0) > Date.now()) return false;
   const signatureDigest = createHash("sha256").update(sourceSignature).digest("hex");
   const key = `${projectPath}\0${signatureDigest}`;
-  const job = createSharedJob(refreshJobs, key, async (jobSignal) => {
+  refreshNewest.set(projectPath, key);
+  const job = createSharedJob(refreshJobs, key, (jobSignal) => inTurn(projectPath, async () => {
     if (jobSignal.aborted || !verifyActivatedFolderIdentity(projectPath)) return false;
+    if (!options.force && refreshNewest.get(projectPath) !== key) return false;
     const launch = await contextLaunch(["refresh", "--project", projectPath], jobSignal);
     if (!launch || jobSignal.aborted) return false;
+    const startedAt = Date.now();
     try {
       const result = await runBoundedProcess(
         launch.command,
         launch.args,
         {
-          timeoutMs: REFRESH_TIMEOUT_MS,
+          timeoutMs: options.behind ? REFRESH_BEHIND_TIMEOUT_MS : REFRESH_TIMEOUT_MS,
           maxBuffer: MAX_RESULT_BYTES,
           env: launch.env,
           signal: jobSignal,
@@ -597,13 +644,23 @@ export async function triggerProjectContextMapRefresh(
       }
       refreshTriggered.set(projectPath, sourceSignature);
       refreshFailures.delete(projectPath);
+      const took = Date.now() - startedAt;
+      if (took > COSTLY_REFRESH_MS) refreshRestsUntil.set(projectPath, Date.now() + took * COSTLY_REFRESH_REST);
+      else refreshRestsUntil.delete(projectPath);
       return true;
     } catch {
       if (refreshTriggered.get(projectPath) === sourceSignature) refreshTriggered.delete(projectPath);
       return false;
     }
-  });
+  }));
   return waitForSharedJob(job, options.signal, false);
+}
+
+async function inTurn<T>(projectPath: string, run: () => Promise<T>): Promise<T> {
+  const before = refreshTurns.get(projectPath);
+  const mine = (async () => { await before?.catch(() => undefined); return run(); })();
+  refreshTurns.set(projectPath, mine);
+  try { return await mine; } finally { if (refreshTurns.get(projectPath) === mine) refreshTurns.delete(projectPath); }
 }
 
 /**
@@ -620,6 +677,7 @@ export async function buildProjectContextSlice(
   if (!projectPath || !verifyActivatedFolderIdentity(projectPath)) return null;
   const task = String(taskPrompt ?? "").slice(0, MAX_TASK_CHARS);
   if (!task.trim()) return null;
+  if (codeMapIsTooLarge(projectPath)) return null;
   // Read-only recall may consume an already materialized map, but it must not
   // turn a question into project-local writes. The caller grants refresh
   // authority explicitly; `slice --no-refresh` then preserves that boundary
@@ -675,7 +733,7 @@ export async function buildProjectContextSlice(
     ) {
       return null;
     }
-    return payload.rendered.trim();
+    return scopedContextSlice(payload.rendered.trim());
   } catch {
     return null;
   }

@@ -34,6 +34,7 @@ import {
 } from "./tool-approval";
 import type { ToolApprovalConsentBinding } from "../../shared/types";
 import { remoteAskOfChat } from "../one/plural-remote-ask";
+import { PERMISSION_ESCALATION_TOOL } from "../../shared/permission-escalation";
 import type { AskKind, RemoteAsk } from "../one/plural-handoff-wire";
 
 /** Native host identity only. These callbacks never come from an invocation payload. */
@@ -121,6 +122,11 @@ export function createHostToolPermissionPolicy(ports: HostToolPermissionPolicyPo
   // owner is away), but the refusal stays typed as an expiry, never as the owner's denial.
   const recentExpiries = new Map<string, number>();
   const USER_DENIAL_TTL_MS = 5 * 60_000;
+  const DELETE_HOLD_MS = 60_000, NOBODY_THERE_HOLD_MS = 5_000;
+  /** The longest an owner took to come back to such a conversation in the recorded weeks was ten hours. */
+  const ESCALATION_CARD_MS = 24 * 3_600_000;
+  /** Longer commands reach the arbiter cut (shell-delete-gate.ts), so they are not known whole. */
+  const COMMAND_MAX_CHARS = 20_000;
   const ownerSpokeSince = ports.ownerSpokeSince ?? ownerSpokeSinceInStore;
   /** A remembered refusal still in force: inside the TTL and no message of the owner since; one that the owner has spoken after is dropped. */
   const rememberedRefusal = (memory: Map<string, number>, ask: { sessionKey: string; tool: string; detail?: string; chatId?: string }): boolean => {
@@ -385,8 +391,15 @@ export function createHostToolPermissionPolicy(ports: HostToolPermissionPolicyPo
       });
       return refuse("nobody_to_ask");
     }
+    // A shell delete nobody answers holds the run for a minute, not for the card's whole five. Only where the whole command is known: a late yes is for that command alone.
+    const hold = action === "delete" && ask.tool === "bash" && ask.command && ask.command.length < COMMAND_MAX_CHARS
+      ? { exact: createHash("sha256").update(JSON.stringify([ask.command, ask.cwd ?? "", ask.shellCwd ?? "", ask.permission ?? ""])).digest("hex"), ms: DELETE_HOLD_MS, nobodyThereMs: NOBODY_THERE_HOLD_MS }
+      : undefined;
+    // Asked after the turn has ended: nothing waits for it, so the card stays for an owner who comes back later (invocation/escalation-offers.ts closes it earlier).
+    const afterTheTurn = ask.tool === PERMISSION_ESCALATION_TOOL;
     const outcome = await requestToolApproval({
       ...(ask.signal ? { signal: ask.signal } : {}),
+      ...(afterTheTurn ? { timeoutMs: ESCALATION_CARD_MS } : {}),
       sessionKey: ask.sessionKey,
       runtime: ask.runtime,
       tool: ask.tool,
@@ -397,10 +410,13 @@ export function createHostToolPermissionPolicy(ports: HostToolPermissionPolicyPo
       capability: gated ? action : capability,
       agentId: ask.agentId,
       consentBinding,
+      ...(hold ? { hold } : {}),
     });
     if (outcome.decision === "deny") {
+      // The card is still open: not an answer, not an expiry. The run goes on, and the same command may ask again.
+      if (outcome.reason === "unanswered") return refuse("answer_pending");
       // An unanswered card closed by its timer is not the owner's answer: typed as an expiry for the caller.
-      if (outcome.reason === "expired") { markToolApprovalExpired(ask); recentExpiries.set(denialKey(ask), now()); refuse("no_answer"); }
+      if (outcome.reason === "expired") { markToolApprovalExpired(ask); if (!afterTheTurn) recentExpiries.set(denialKey(ask), now()); refuse("no_answer"); }
       else { recentUserDenials.set(denialKey(ask), now()); refuse("owner_denied"); }
     }
     if (askOverDeny && outcome.decision !== "deny") return "allow_once";

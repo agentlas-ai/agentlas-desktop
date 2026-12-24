@@ -52,7 +52,9 @@ import { IconAlertTriangle, IconChevronDown, IconClose } from "./Icon";
 import { InlineUiInstances } from "./UiInstances";
 import { ApprovalRecordLines } from "./one/OneApprovalRecords";
 import { OneTurnFiles } from "./one/OneTurnFiles";
-import { turnFilesOfActivity, type TurnFile } from "@/lib/turn-files";
+import { SecondOpinionRow } from "./SecondOpinion";
+import { isReviewRequestText } from "@shared/second-opinion";
+import { turnFilesOfActivity, turnRanCommands, type TurnFile } from "@/lib/turn-files";
 import { approvalClosedRowIds, placeApprovalRecords } from "@/lib/approval-record-lines";
 import { useSettledApprovals } from "@/lib/use-settled-approvals";
 import type { ChatFileItem } from "@/lib/chat-files";
@@ -382,7 +384,10 @@ export function ChatStream({
   onUiFollowup,
   interactionBusy,
   stopRequested,
+  older,
 }: {
+  /** Messages before the first one here that are not loaded yet; the person asks for them at the top. */
+  older?: { available: boolean; state: "idle" | "loading" | "failed"; load: () => void };
   onReply?: (reply: MessageReply) => void;
   onUiFollowup?: IntellectUiFollowup;
   messages: StreamMessage[];
@@ -541,6 +546,17 @@ export function ChatStream({
     stickToBottomRef.current = false;
     setHistoryWindow({ scope: artifactChatId, firstId: messages[start].id, lastId: historyWindowLastId(messages, end) });
   }
+
+  // The older messages that were asked for are here: the next page of them is opened, and what is being read stays where it is.
+  const olderWantedRef = useRef(false);
+  useLayoutEffect(() => { olderWantedRef.current = false; }, [artifactChatId]);
+  useLayoutEffect(() => {
+    if (!olderWantedRef.current || historyStart === 0) return;
+    olderWantedRef.current = false;
+    // The first message has one above it now, and the space between two messages: that space must not push what is being read.
+    if (scrollRef.current) scrollRef.current.scrollTop += messageGap(messages[historyStart - 1], messages[historyStart]!) - messageGap(undefined, messages[historyStart]!);
+    revealHistory("earlier");
+  }, [historyStart]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -742,7 +758,13 @@ export function ChatStream({
         <VisualChatScope.Provider value={artifactChatId ?? null}>
         <IntellectUiActions.Provider value={uiActions}>
         {historyStart > 0 && <button type="button" data-chat-history="earlier" onClick={() => revealHistory("earlier")}>
-          {locale === "ko" ? `이전 ${historyStart}개 · ${Math.min(CHAT_HISTORY_PAGE_SIZE, historyStart)}개 더 보기` : `${historyStart} earlier · Show ${Math.min(CHAT_HISTORY_PAGE_SIZE, historyStart)} more`}
+          {locale === "ko" ? `이전 ${historyStart}개${older?.available ? " 이상" : ""} · ${Math.min(CHAT_HISTORY_PAGE_SIZE, historyStart)}개 더 보기` : `${historyStart}${older?.available ? "+" : ""} earlier · Show ${Math.min(CHAT_HISTORY_PAGE_SIZE, historyStart)} more`}
+        </button>}
+        {historyStart === 0 && older?.available && <button type="button" data-chat-history="older" disabled={older.state === "loading"} aria-busy={older.state === "loading"}
+          onClick={() => { olderWantedRef.current = true; older.load(); }}>
+          {older.state === "loading" ? (locale === "ko" ? "이전 대화를 불러오는 중…" : "Loading earlier messages…")
+            : older.state === "failed" ? (locale === "ko" ? "이전 대화를 불러오지 못했습니다 · 다시 시도" : "Earlier messages could not be loaded · Try again")
+            : locale === "ko" ? "이전 대화 더 불러오기" : "Load earlier messages"}
         </button>}
         {scopedWindow && <button type="button" data-chat-history="collapse" onClick={scrollToLatest}>
           {locale === "ko" ? "이전 대화 접기 · 최신 보기" : "Hide earlier messages · Latest"}
@@ -777,6 +799,7 @@ export function ChatStream({
               artifactChatId={artifactChatId}
               mediaBasePaths={mediaBasePaths}
               turnFilesOverride={turnFilesByMessage?.get(m.continuationSourceMessageId ?? m.id)}
+              isReview={m === last && m.role === "agent" && isReviewRequestText(messages.filter((row) => row.role === "user").at(-1)?.text)}
             />
           </div>
           </MessageActions>
@@ -1173,8 +1196,11 @@ const Bubble = memo(function Bubble({
   artifactChatId,
   mediaBasePaths,
   turnFilesOverride,
+  isReview = false,
 }: {
   latest: boolean;
+  /** This answer is another AI's review of the answer before it (shared/second-opinion.ts). */
+  isReview?: boolean;
   message: StreamMessage;
   agentName: string;
   agentAppearance: AgentAppearance | null;
@@ -1207,12 +1233,12 @@ const Bubble = memo(function Bubble({
     // button). Its copy in the activity projection is the same notice (same text; the projection may drop the
     // typed details), so it is left out there; it was shown twice while the run worked.
     const ladderCards = new Set((message.notices ?? [])
-      .filter((notice) => notice.code === "browser-ladder-stopped" || notice.code === "browser-human-check")
+      .filter((notice) => notice.code === "browser-ladder-stopped" || notice.code === "browser-human-check" || (message.busy && notice.code === "permission-escalation-waits"))
       .map((notice) => notice.message));
     if (!ladderCards.size) return runs;
     return runs.map(({ runId, state }) => ({ runId, state: { ...state, items: state.items.filter((item) =>
       item.kind !== "notice" || !ladderCards.has(item.message ?? "")) } }));
-  }, [message.activityRuns, message.id, message.notices, message.runId, workActivity]);
+  }, [message.activityRuns, message.busy, message.id, message.notices, message.runId, workActivity]);
   // The turn in the order it happened (Main stamps each work row with how much answer existed when it began): the model's progress
   // sentences sit between its work groups. Null whenever the offsets do not fit the shown text; the turn then draws work first, answer below.
   const interleaved = useMemo(() => {
@@ -1225,6 +1251,10 @@ const Bubble = memo(function Bubble({
   const turnFiles = useMemo(() => (message.role === "agent" && !message.busy && !message.streaming
     ? (turnFilesOverride ?? turnFilesOfActivity(workActivities.map(({ state }) => state), locale === "ko" ? "ko" : "en", workspaceRootForRun)) : []),
   [message.role, message.busy, message.streaming, workActivities, locale, workspaceRootForRun, turnFilesOverride]);
+  // Another AI can check an answer that changed the project: by typed edits, or by a command (Claude often writes a small file with one).
+  const reviewable = useMemo(() => latest && message.role === "agent" && !message.busy && !message.streaming && !isReview
+    && (turnFiles.length > 0 || turnRanCommands(workActivities.map(({ state }) => state), locale === "ko" ? "ko" : "en", workspaceRootForRun)),
+  [latest, message.role, message.busy, message.streaming, isReview, turnFiles, workActivities, locale, workspaceRootForRun]);
   // D2: the web pages this answer's tools opened or listed, whichever runtime answered: structured sources the activity state carries
   // plus the ones on the message's own tool steps (a step the reader can still parse from its result when it has none), merged by the
   // contract order (pages read first, then search results; one per address; 20 at most).
@@ -1244,6 +1274,8 @@ const Bubble = memo(function Bubble({
     notice.code === "runtime-signed-out" || notice.display === "divider"
     // The browser fallback ladder's owner card carries its one action; it stays visible while the run works.
     || notice.code === "browser-ladder-stopped" || notice.code === "browser-human-check"
+    // The owner just said yes and the running step still has to finish: said where the card was, not inside the folded work.
+    || (message.busy && notice.code === "permission-escalation-waits")
     || (!message.busy && (notice.level === "warning" || notice.level === "error"))
     || !workActivities.some(({ state }) => state.items.some((item) =>
       item.kind === "notice" && item.message === notice.message
@@ -1502,6 +1534,8 @@ const Bubble = memo(function Bubble({
         </GoalResultReport>
         </AnswerCardsForTurns>
         {message.continuationOwnsMetadata !== false && <OneTurnFiles files={turnFiles} chatId={artifactChatId} locale={locale === "ko" ? "ko" : "en"} onPreview={onOpenLinkedFile} />}
+        {latest && message.role === "agent" && !message.busy && !message.streaming && (isReview || reviewable) && <SecondOpinionRow messageId={message.durableMessageId ?? message.continuationSourceMessageId ?? message.id}
+          text={message.text} isReview={isReview} locale={locale === "ko" ? "ko" : "en"} />}
         <GeneratedMessageVideos chatId={artifactChatId} messageId={message.durableMessageId ?? message.id} busy={Boolean(message.busy)} />
         {message.continuationOwnsMetadata !== false && <InlineUiInstances chatId={artifactChatId} locale={locale === "ko" ? "ko" : "en"}
           turnIds={[message.runId, ...(message.activityRuns ?? []).map((run) => run.runId)].filter((id): id is string => Boolean(id))} />}
@@ -2914,7 +2948,7 @@ function ChatNoticeRow({ notice }: { notice: ChatNotice }) {
     warning: { fg: "var(--warn)", icon: "!" },
     error: { fg: "var(--red-deep)", icon: "×" },
   }[notice.level];
-  const expandable = Boolean(notice.details || notice.code);
+  const expandable = Boolean(notice.details || (notice.code && notice.code !== "permission-escalation-waits"));
   return (
     <div className={`agentlas-chat-notice agentlas-chat-notice-${notice.level}`}>
       <span aria-hidden className="agentlas-chat-notice-icon" style={{ color: tone.fg }}>

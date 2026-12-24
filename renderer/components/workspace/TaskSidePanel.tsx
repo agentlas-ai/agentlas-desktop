@@ -62,6 +62,8 @@ import type {
   OneActivitySource,
   OneActivityState,
 } from "@/lib/one-activity";
+import { isLiveProviderRetry } from "@/lib/one-activity";
+import { providerRetryDoneText, providerRetryText, type ProviderRetry } from "@shared/provider-retry";
 import { buildToolCallDisplay, normalizeToolCall } from "@shared/tool-call-detail";
 import { parseMcpResult } from "@shared/mcp-result-rendering";
 import { isCommandTool, isComputerUseTool } from "@shared/tool-taxonomy";
@@ -181,8 +183,9 @@ function agentStateLabel(item: OneActivityItem, locale: "ko" | "en"): string {
   return phaseLabel(item.phase, locale);
 }
 
-function activityCodeLabel(code: OneActivityCode | undefined, locale: "ko" | "en"): string {
+function activityCodeLabel(code: OneActivityCode | undefined, locale: "ko" | "en", retry?: ProviderRetry): string {
   if (code === "runtime_wait") return locale === "ko" ? "실행 결과를 기다리는 중…" : "Waiting for runtime output…";
+  if (code === "provider_retry") return providerRetryText(retry, locale);
   if (code === "queue_wait") return locale === "ko" ? "차례를 기다리는 중…" : "Waiting in queue…";
   if (code === "recovery_retry") return locale === "ko" ? "중단된 단계를 다시 시도하는 중…" : "Retrying a blocked step…";
   if (code === "goal_pass_retry") return locale === "ko" ? "실패한 턴을 잠시 뒤 다시 시도하는 중…" : "Retrying the failed pass shortly…";
@@ -312,7 +315,8 @@ function ActivityRow({
   const safeAgentName = localeSafeRuntimeText(item.agentName, locale, true);
   const safeRole = localeSafeRuntimeText(item.role, locale);
   const safeMessage = localeSafeRuntimeText(item.noticeI18n?.[locale] ?? item.message, locale);
-  const typedActivityMessage = activityCodeLabel(item.activityCode, locale);
+  const typedActivityMessage = item.activityCode === "provider_retry" && !isLiveProviderRetry(item)
+    ? providerRetryDoneText(item.retry, locale) : activityCodeLabel(item.activityCode, locale, item.retry);
   const primary = activityToolPrimary(item, tool, locale)
     || (item.kind === "run"
       ? item.status === "waiting_input"

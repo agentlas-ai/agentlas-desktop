@@ -32,14 +32,23 @@ export const MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS = [
  */
 export const MOBILE_WORKSPACE_V2_MORNING_READ = "morning" as const;
 export const MOBILE_WORKSPACE_V2_MORNING_COMMAND = "morning.set" as const;
-export const MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS: readonly string[] = [...MOBILE_WORKSPACE_V2_READ_OPERATIONS, MOBILE_WORKSPACE_V2_MORNING_READ];
-export const MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS: readonly string[] = [...MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_MORNING_COMMAND];
+/** The archived conversations of the list (archiving one is `chats.archive`, bringing it back `chats.unarchive`). Outside the first list for the same reason as `morning`. */
+export const MOBILE_WORKSPACE_V2_ARCHIVED_READ = "archived" as const;
+/**
+ * The web page an open question is about, and "the phone opens it itself" (said before the answer, so that it does not open on the computer too). The
+ * question itself gains no key: a phone in the stores drops a question with one it does not know.
+ */
+export const MOBILE_WORKSPACE_V2_PAGE_READ = "questionPage" as const;
+export const MOBILE_WORKSPACE_V2_PAGE_COMMAND = "questionPage.here" as const;
+export const MOBILE_WORKSPACE_V2_ALL_READ_OPERATIONS: readonly string[] = [...MOBILE_WORKSPACE_V2_READ_OPERATIONS, MOBILE_WORKSPACE_V2_MORNING_READ, MOBILE_WORKSPACE_V2_ARCHIVED_READ, MOBILE_WORKSPACE_V2_PAGE_READ];
+export const MOBILE_WORKSPACE_V2_ALL_COMMAND_OPERATIONS: readonly string[] = [...MOBILE_WORKSPACE_V2_COMMAND_OPERATIONS, MOBILE_WORKSPACE_V2_MORNING_COMMAND, MOBILE_WORKSPACE_V2_PAGE_COMMAND];
+const OUTSIDE_RUST: ReadonlySet<unknown> = new Set([MOBILE_WORKSPACE_V2_MORNING_READ, MOBILE_WORKSPACE_V2_MORNING_COMMAND, MOBILE_WORKSPACE_V2_ARCHIVED_READ, MOBILE_WORKSPACE_V2_PAGE_READ, MOBILE_WORKSPACE_V2_PAGE_COMMAND]);
 /** True for a decoded request frame the Rust wire table does not know (see above). */
-export function isMobileWorkspaceMorningFrame(decoded: unknown): boolean {
+export function isMobileWorkspaceFrameOutsideRust(decoded: unknown): boolean {
   const frame = decoded as { method?: unknown; params?: { operation?: unknown } | null } | null;
   if (!frame || typeof frame !== "object" || (frame.method !== "workspace2.read" && frame.method !== "workspace2.command")) return false;
   const operation = frame.params && typeof frame.params === "object" ? frame.params.operation : undefined;
-  return operation === MOBILE_WORKSPACE_V2_MORNING_READ || operation === MOBILE_WORKSPACE_V2_MORNING_COMMAND;
+  return OUTSIDE_RUST.has(operation);
 }
 /** A push whose tap opens the morning brief: destination `automation` (every relay and phone knows it) with this fixed id, which no automation has (theirs are uuids). */
 export const WORKSPACE_MORNING_ENTITY_ID = "workspace-morning";
@@ -144,6 +153,12 @@ export function validateMobileWorkspaceV2Args(operation: string, rawArgs: unknow
       return first(keys("automationId"), id(args, "automationId"));
     case "chatMembers":
       return first(keys("chatId"), id(args, "chatId"));
+    case "archived":
+      return first(keys("cursor", "limit"), cursor(args), int(args, "limit", 1, L.projectRowsMax));
+    case "questionPage":
+      return first(keys("requestId"), id(args, "requestId"));
+    case "questionPage.here":
+      return first(keys("requestId", "here"), id(args, "requestId"), typeof args.here === "boolean" ? null : "here must be true or false");
     case "chat.start":
     case "morning":
       return keys();

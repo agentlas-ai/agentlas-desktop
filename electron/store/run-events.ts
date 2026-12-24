@@ -46,7 +46,8 @@ import { BROWSER_LADDER_EVENT_KIND } from "../browser/fallback-ladder";
 import { decodeToolInvocationOrigin } from "../../shared/tool-invocation-origin";
 import { emitTaskStoreChange } from "./change-bus";
 import { projectObservedTaskParticipantInDb } from "./task-participant-projection";
-import { redactOperationalSecrets } from "../invocation/event-secret-redaction";
+import { redactOperationalSecrets, OPERATIONAL_RULES } from "../invocation/event-secret-redaction";
+import { anyRuleMatches } from "../../shared/secret-patterns";
 import type {
   MobileBridgeOneArtifactsPageDto,
   MobileBridgeInvocationArtifactDto,
@@ -157,7 +158,11 @@ function truncate(value: string, limit = 800): string {
 }
 
 /** Defense-in-depth for model tool arguments and legacy ledgers. */
+/** Every rule applied below; the marker itself is one, because it is written anew here. */
+const holdsEventSecret = anyRuleMatches([...OPERATIONAL_RULES, /\[redacted-secret\]/, SECRET_RE, COOKIE_OBJECT_VALUE_RE, SENSITIVE_JSON_VALUE_RE, SENSITIVE_NAMED_VALUE_RE]);
+
 export function redactRunEventSensitiveText(value: string): string {
+  if (!holdsEventSecret(value)) return value;
   return redactOperationalSecrets(value)
     .replaceAll("[redacted-secret]", "[redacted]")
     .replace(SECRET_RE, "[redacted]")
@@ -2536,6 +2541,19 @@ export function listChatRunTimeline(
     out.push({ receipt, events: listRunEvents(row.run_id, eventsPerRun) });
   }
   return out;
+}
+
+/**
+ * The runs of one page of a conversation, oldest first: those started from its first message on and before the message it ends at, and the
+ * one before them, whose answer may be the page's first message.
+ */
+export function listChatRunReceiptsBetween(chatId: string, from: string, before: string): InvocationRunReceipt[] {
+  if (!chatId) return [];
+  const started = "SELECT run_id, ts, rowid AS row FROM run_events WHERE chat_id = ? AND kind = 'invoke_started'";
+  const rows = getDb().prepare(`SELECT run_id FROM (SELECT * FROM (${started} AND ts >= ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT 200)
+    UNION ALL SELECT * FROM (${started} AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT 1)) ORDER BY ts, row`)
+    .all(chatId, from, before, chatId, from) as Array<{ run_id: string }>;
+  return rows.flatMap((row) => getInvocationRunReceipt(row.run_id) ?? []);
 }
 
 export function listFailureEvents(input: {

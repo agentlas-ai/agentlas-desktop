@@ -6,7 +6,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { browserRequestApproval } from "./connect";
 import { BROWSER_SOCIAL_ENGAGE_ACTION, browserApprovalInfoPath } from "./approval-channel";
 import { resolveBrowserApprovalAuthority } from "./approval-authority";
@@ -111,7 +111,7 @@ export function startBrowserApprovalServer(): Promise<number> {
         if (!res.writableEnded) controller.abort();
       });
       void readBody(req).then(async (body) => {
-        let parsed: { site?: string; actionType?: string; summary?: string; target?: string; authority?: string };
+        let parsed: { site?: string; actionType?: string; summary?: string; target?: string; authority?: string; exact?: string };
         try {
           parsed = JSON.parse(body);
         } catch {
@@ -123,6 +123,7 @@ export function startBrowserApprovalServer(): Promise<number> {
           return;
         }
         let authority: ReturnType<typeof resolveBrowserApprovalAuthority> = null;
+        let held = false;
         try {
           authority = resolveBrowserApprovalAuthority(parsed.authority);
           if (!authority) {
@@ -155,6 +156,10 @@ export function startBrowserApprovalServer(): Promise<number> {
             owner: grantedAuthority.owner,
             permission: grantedAuthority.permission,
             unattended: grantedAuthority.unattended,
+            // The launcher names the very call (page, tool, arguments); a card for it may outlive the wait, never the run.
+            ...(typeof parsed.exact === "string" && /^[a-f0-9]{64}$/.test(parsed.exact) ? { keep: {
+              run: createHash("sha256").update(String(parsed.authority)).digest("hex"), exact: parsed.exact, signal: grantedAuthority.signal,
+              retain: () => { held = true; return () => grantedAuthority.release?.(); } } } : {}),
           });
           if (controller.signal.aborted || res.destroyed) return;
           res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ decision }));
@@ -164,7 +169,7 @@ export function startBrowserApprovalServer(): Promise<number> {
             .writeHead(500, { "content-type": "application/json" })
             .end(JSON.stringify({ decision: "denied", error: String(err) }));
         } finally {
-          authority?.release?.();
+          if (!held) authority?.release?.();
         }
       });
     });

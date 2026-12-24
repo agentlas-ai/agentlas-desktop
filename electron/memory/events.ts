@@ -10,6 +10,7 @@ import {
 } from "../architecture/manifest";
 import { didYouMean, invalidValueMessage } from "../../shared/did-you-mean";
 import { widenOverEnclosingHtmlComment } from "../../shared/agent-control-blocks";
+import { PERMISSION_ESCALATION_MARKER } from "../../shared/permission-escalation";
 import type { RequestContext } from "./store";
 import type { MemoryEmitterStatus } from "./tickets";
 import { coerceOriginClass, type Certainty, type OriginClass } from "./origin-class";
@@ -154,28 +155,31 @@ export function parseMemoryEvents(text: string): ParsedMemory {
     // closed the fence, so the whole ticket was shown to the user. Accept any info string
     // and a fence left open at the very end; the closed schema check below still decides.
     // A ticket hidden in an HTML comment ("<!--\n```json\n{…}\n```\n-->") goes with its comment.
-    const tailFence = text.match(/(?:^|\n)(?:[ \t]*<!--\s*)?```[^\n`]*\n\s*(\{[\s\S]*?\})\s*(?:```)?\s*(?:-->\s*)?$/);
-    if (tailFence && tailFence.index != null) {
-      try {
-        const data = JSON.parse(tailFence[1].trim()) as Record<string, unknown>;
-        // Owner 2026-10-13: the per-turn receipt is just turn_summary, so an envelope without a candidates field is an empty one.
-        const tailCandidates = Array.isArray(data?.candidates)
-          ? data.candidates
-          : data?.candidates === undefined && typeof data?.turn_summary === "string" ? [] : null;
-        if (data?.schema_version === "agentlas.memory-ticket.v1" && tailCandidates) {
-          const candidates = tailCandidates;
-          const events = candidates.map(normalize).filter((event): event is RawMemoryEvent => event !== null);
-          const turnSummary = coerceString(data.turn_summary, 360) ?? null;
-          return {
-            events,
-            candidateCount: candidates.length,
-            turnSummary,
-            emitterStatus: candidates.length === 0 ? "empty" : events.length > 0 ? "valid" : "malformed",
-            cleanedText: text.slice(0, tailFence.index).trim(),
-          };
+    // Every fence that opens on "{" is tried: the first one may be the reply's own JSON, and the ticket the one after it.
+    for (const opening of text.matchAll(/(?:^|\n)(?:[ \t]*<!--\s*)?```[^\n`]*\n\s*(?=\{)/g)) {
+      const tailFence = text.slice(opening.index).match(/^\n?(?:[ \t]*<!--\s*)?```[^\n`]*\n\s*(\{[\s\S]*?\})\s*(?:```)?\s*(?:-->\s*)?$/);
+      if (tailFence) {
+        try {
+          const data = JSON.parse(tailFence[1].trim()) as Record<string, unknown>;
+          // Owner 2026-10-13: the per-turn receipt is just turn_summary, so an envelope without a candidates field is an empty one.
+          const tailCandidates = Array.isArray(data?.candidates)
+            ? data.candidates
+            : data?.candidates === undefined && typeof data?.turn_summary === "string" ? [] : null;
+          if (data?.schema_version === "agentlas.memory-ticket.v1" && tailCandidates) {
+            const candidates = tailCandidates;
+            const events = candidates.map(normalize).filter((event): event is RawMemoryEvent => event !== null);
+            const turnSummary = coerceString(data.turn_summary, 360) ?? null;
+            return {
+              events,
+              candidateCount: candidates.length,
+              turnSummary,
+              emitterStatus: candidates.length === 0 ? "empty" : events.length > 0 ? "valid" : "malformed",
+              cleanedText: text.slice(0, opening.index).trim(),
+            };
+          }
+        } catch {
+          // Not the exact memory-ticket envelope. Preserve it as visible content.
         }
-      } catch {
-        // Not the exact memory-ticket envelope. Preserve it as visible content.
       }
     }
     return { events: [], candidateCount: 0, turnSummary: null, emitterStatus: "missing", cleanedText: text.trim() };
@@ -244,7 +248,8 @@ export function stripAllMemoryEventBlocks(text: string): ParsedMemory {
   let candidateCount = 0;
   let turnSummary: string | null = null;
   let emitterStatus: ParsedMemory["emitterStatus"] = "missing";
-  for (let index = 0; index < 32 && cleanedText.includes(MEMORY_EVENTS_HEADING); index += 1) {
+  // Once without a heading too: a ticket whose heading the model left out was shown in the finished answer of a read-only run.
+  for (let index = 0; index < 32 && (index === 0 || cleanedText.includes(MEMORY_EVENTS_HEADING)); index += 1) {
     const previous = cleanedText;
     const parsed = parseMemoryEvents(previous);
     events.push(...parsed.events);
@@ -259,4 +264,64 @@ export function stripAllMemoryEventBlocks(text: string): ParsedMemory {
   const remaining = cleanedText.indexOf(MEMORY_EVENTS_HEADING);
   if (remaining >= 0) cleanedText = cleanedText.slice(0, remaining).trim();
   return { events, candidateCount, turnSummary, emitterStatus, cleanedText };
+}
+
+/** How a private block can begin inside a reply: the heading, a code fence that may hold the ticket, a comment around either, the tag form. */
+const PRIVATE_FROM_HERE = [MEMORY_EVENTS_HEADING, "<<agentlas-memory"] as const, MAY_HOLD_A_TICKET = ["```", "<!--"] as const;
+/** The full-access marker is taken out once it is whole (shared/permission-escalation.ts); here only its half-arrived form is held. */
+const HELD_TAILS = [...PRIVATE_FROM_HERE, ...MAY_HOLD_A_TICKET, PERMISSION_ESCALATION_MARKER] as const;
+/** A closed fence with none of these is the reply's own code. */
+const TICKET_WORDS = /memory-ticket|"(?:candidates|turn_summary|memory_kind|suggested_scope)"|Memory Events/i;
+
+/**
+ * The part of a reply that is still being written which may be shown and kept, in a run that must not record memory. A block that is private, or that
+ * could still turn out to be, is held back from its first character on; so is a tail that is the beginning of one. What is returned only ever grows:
+ * each result begins with the one before it. The finished reply goes through stripAllMemoryEventBlocks as before.
+ */
+export function safeLiveReplyText(reply: string): string {
+  // Nothing after one of these is the reply's, wherever it stands (inside a code fence too).
+  const cut = PRIVATE_FROM_HERE.map((opener) => reply.indexOf(opener)).filter((index) => index >= 0);
+  let text = cut.length ? reply.slice(0, Math.min(...cut)) : reply;
+  let held = 0;
+  for (const opener of cut.length ? [] : HELD_TAILS) {
+    if (text.endsWith(opener)) continue;
+    for (let length = Math.min(opener.length - 1, text.length); length > held; length -= 1) {
+      if (text.endsWith(opener.slice(0, length))) { held = length; break; }
+    }
+  }
+  if (held && !text.endsWith("```")) text = text.slice(0, text.length - held);
+  let from = 0;
+  for (;;) {
+    let at = -1, opener: string = "";
+    for (const candidate of MAY_HOLD_A_TICKET) {
+      const index = text.indexOf(candidate, from);
+      if (index >= 0 && (at < 0 || index < at)) { at = index; opener = candidate; }
+    }
+    if (at < 0) break;
+    const bodyAt = at + opener.length;
+    if (opener === "<!--") {
+      const end = text.indexOf("-->", bodyAt);
+      if (end < 0 || TICKET_WORDS.test(text.slice(bodyAt, end))) return text.slice(0, at);
+      from = end + 3;
+      continue;
+    }
+    const lineEnd = text.indexOf("\n", bodyAt);
+    if (lineEnd < 0) {
+      // The info string is still arriving, unless the fence closes on its own line (```code```).
+      const inline = text.indexOf("```", bodyAt);
+      if (inline < 0) return text.slice(0, at);
+      from = inline + 3;
+      continue;
+    }
+    const inline = text.slice(bodyAt, lineEnd).indexOf("```");
+    if (inline >= 0) { from = bodyAt + inline + 3; continue; }
+    const body = text.slice(lineEnd + 1), first = body.trimStart()[0], close = body.indexOf("```");
+    // Code that does not begin as JSON is no ticket: shown as it is written. The info string is the model's and is not trusted, but its name is.
+    const named = TICKET_WORDS.test(text.slice(bodyAt, lineEnd));
+    const couldBeTicket = named || first === undefined || first === "{" || first === "[";
+    if (couldBeTicket && (close < 0 || named || TICKET_WORDS.test(body.slice(0, close)))) return text.slice(0, at);
+    if (close < 0) break;
+    from = lineEnd + 1 + close + 3;
+  }
+  return text;
 }

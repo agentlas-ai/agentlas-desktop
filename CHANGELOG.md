@@ -1,7 +1,9 @@
 # Changelog
 
-## 2.0.49 — 2026-12-24
+## 2.0.50 — 2026-12-24
 
+- Personal agent: a message is answered while a long request of the same conversation still waits or is stopped. Before, every later message ended as "Reply failed", also on the phone.
+- When credits run out, the answer says so and offers a button to add credits instead of a defect report. A reply that failed before it started now says why.
 - Goals: a step that has not run yet goes before one that repeats, a step planned after a repeating one opens once that one has run, and a step that needs something checked first starts with that check. Before, one goal could repeat the same step for a day while its other steps never started.
 - Goals: after the app is closed and opened again a goal goes on in about 30 seconds instead of 10 minutes, and the next round starts sooner after one that made progress.
 - Work: later messages start faster. What cannot have changed is not prepared again, a question card is judged in one model call, and a large project's index no longer freezes the window.
@@ -12,6 +14,19 @@
 - First start: an AI program is called signed in only when it says so itself, and the first local model picked for you is one that can carry the work.
 - Tools are described in Korean on a Korean screen, and the Dashboard points to its own sign-in button instead of a terminal.
 - One's settings can be read and saved again, and the Dashboard keeps the Google account connected on the phone.
+- Second opinion: another connected AI can check a finished change, and one press sends what it found back to the conversation, with the permission that conversation already has.
+- Goals: a goal with repeating steps now reaches its final check once every step has run, instead of starting the next round. Goals with a rhythm, an end date or a target number go on repeating as asked.
+- Goals: a long request starts working at once while its plan is drawn beside it, and the final check reads whole files and every answer of the turn.
+- Work: a long conversation can be read back to its first message, and its words appear before its work history. Archived conversations can be searched and brought back.
+- Work: a very large folder, or one that holds several repositories, no longer holds up a message.
+- Work: the answer is shown while it is written in read permission and plan mode too, and while the model service refuses, the conversation says so.
+- Work: a file the AI wrote outside the conversation's folder opens in that conversation. Files that hold keys or sign-ins stay closed.
+- Approvals: a deletion or a browser script that nobody answers no longer holds the rest of the work for minutes, and the card stays so you can still answer. A late yes counts only for that command in that folder.
+- Connected tools that ask a question or need a web page get it: the page opens on this computer or on the phone, and the tool waits until you are done.
+- New project: choosing a folder is enough to create the project.
+- Phone: a long request goes on until it is done, as one typed on the computer. An answer to an approval card arrives again, and the phone says why something was refused.
+- After a crash, the AI programs that were left running are ended when the app starts again.
+- Automations: a condition now treats the number 100 and the text "100" as equal. A saved automation that compared the two may take the other branch.
 
 This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
 

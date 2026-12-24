@@ -15,6 +15,7 @@ import { acquireAgentContextTurnSlot, AgentContextTurnWaitError, type AgentConte
 import { createTurnLine, type TurnLineDb } from "./agent-context-turn-line";
 import { releaseDeadSessionTurn } from "./agent-context-dead-holder";
 import { listPendingToolApprovals } from "./tool-approval";
+import { PERMISSION_ESCALATION_TOOL } from "../../shared/permission-escalation";
 import { listPendingAskUserRequests } from "../confirm/ask-user";
 import { CHAT_BUSY_OTHER_HOST_CODE, ensureChatHostHandover } from "./chat-host-handover";
 import { agentContextKey } from "../store/agent-context";
@@ -273,7 +274,8 @@ function turnLine(): ReturnType<typeof createTurnLine> {
       })) console.info("[session-turn-line] dead holder lease recovered", { code: "agent_context_dead_holder_released", runId: holder.turn.runId });
     },
     // What this process's turn of a chat waits on a person for. Only live asks count: they block the run, a notice of a denied call does not.
-    parkedOn: chatId => listPendingToolApprovals().some(request => request.chatId === chatId) ? "approval"
+    // The full-access question is asked after a turn has ended and holds none.
+    parkedOn: chatId => listPendingToolApprovals().some(request => request.chatId === chatId && request.tool !== PERMISSION_ESCALATION_TOOL) ? "approval"
       : listPendingAskUserRequests().some(request => request.chatId === chatId) ? "question" : null,
   });
 }

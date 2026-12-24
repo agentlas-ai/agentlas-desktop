@@ -88,7 +88,7 @@ function hookAskSignal(runSignal: AbortSignal | undefined, wireSignal: AbortSign
  * One delete question from a hook. Anything that is not a delete by the shared rule is answered "allow" without a card (the hook only asks about
  * deletes; this is the second look). An unknown or closed handle, a missing arbiter that would refuse, or an arbiter that throws is a refusal.
  */
-export async function decideShellDelete(handle: unknown, command: unknown, wireSignal?: AbortSignal): Promise<ShellDeleteDecision> {
+export async function decideShellDelete(handle: unknown, command: unknown, wireSignal?: AbortSignal, shellCwd?: unknown): Promise<ShellDeleteDecision> {
   if (typeof handle !== "string" || typeof command !== "string" || !command) return { decision: "deny", refusal: DENY_NO_GATE };
   const entry = gates.get(handle);
   if (!entry) return { decision: "deny", refusal: DENY_NO_GATE };
@@ -107,6 +107,7 @@ export async function decideShellDelete(handle: unknown, command: unknown, wireS
     detail: command.slice(0, 500),
     command: command.slice(0, 20_000),
     ...(gate.cwd ? { cwd: gate.cwd } : {}),
+    ...(typeof shellCwd === "string" && shellCwd ? { shellCwd: shellCwd.slice(0, 4_096) } : {}),
     permission: "write",
     mutating: true,
     ...(gate.chatId ? { chatId: gate.chatId } : {}),

@@ -21,6 +21,8 @@ export interface ProjectBootstrapResult {
 type CoreProjectBootstrapRunner = typeof runHephaestus;
 
 interface CoreProjectBootstrapPayload {
+  /** Why no code map was made, when none was. */
+  codeMap?: { reason?: unknown } | null;
   schemaVersion?: string;
   status?: string;
   mergeOnly?: boolean;
@@ -35,6 +37,15 @@ interface CoreProjectBootstrapPayload {
 }
 
 const inFlight = new Map<string, Promise<ProjectBootstrapResult>>();
+/** When the running setup of a folder began. */
+const inFlightSince = new Map<string, number>();
+/** Core maps the whole folder during a setup and gives up by itself after 600 s; ending it earlier (it was 120 s) threw a large folder's setup away every time. */
+const SETUP_TIMEOUT_MS = 660_000;
+/** A setup that failed after a long time is not started again by the very next message. */
+const SLOW_FAILURE_MS = 30_000, SLOW_FAILURE_PAUSE_MS = 10 * 60_000;
+const slowFailures = new Map<string, { until: number; error: unknown }>();
+/** How long a message waits for the setup of a folder it sees for the first time: the private files and .gitignore are written in the first second, the rest is the map. */
+export const FIRST_SETUP_WAIT_MS = 3_000;
 const settled = new Map<string, ProjectBootstrapResult>();
 const FALLBACK_IGNORE_START = "# >>> agentlas desktop fallback private state >>>";
 const FALLBACK_IGNORE_END = "# <<< agentlas desktop fallback private state <<<";
@@ -305,7 +316,7 @@ async function bootstrapOnce(input: {
     result = await input.runCore<CoreProjectBootstrapPayload>(
       "agentlas_cloud",
       ["project", "ensure", "--project", input.root, "--reason", input.reason],
-      { cwd: input.root, timeoutMs: 120_000 },
+      { cwd: input.root, timeoutMs: SETUP_TIMEOUT_MS },
     );
   } catch {
     throw new Error("Agentlas Core project bootstrap failed before its write state could be verified.");
@@ -325,26 +336,30 @@ async function bootstrapOnce(input: {
   const payload = result.json;
   const trackedSensitivePaths = Array.isArray(payload?.trackedSensitivePaths) ? payload.trackedSensitivePaths : null;
   const privacyWarnings = Array.isArray(payload?.privacyWarnings) ? payload.privacyWarnings : null;
+  // A folder that only holds several repositories gets no map by the engine's own rule, so its setup is complete without one. It used to be
+  // refused as incomplete: never activated (no project memory) and set up again on every message.
+  const onlyTheMapIsMissing = payload?.status === "incomplete" && payload.codeMap?.reason === "multi_repository_root"
+    && Array.isArray(payload.missing) && payload.missing.every((file) => typeof file === "string" && file.startsWith(".agentlas/code-map/"));
   const commonContractValid =
     payload?.schemaVersion === "agentlas.project-bootstrap.v1" &&
     payload.mergeOnly === true &&
     payload.privacyBlockInstalled === true &&
     payload.privateModeCompliant === true &&
-    Array.isArray(payload.missing) && payload.missing.length === 0 &&
+    Array.isArray(payload.missing) && (payload.missing.length === 0 || onlyTheMapIsMissing) &&
     Array.isArray(payload.overwritten) && payload.overwritten.length === 0 &&
     Array.isArray(payload.permissionIssues) && payload.permissionIssues.length === 0 &&
     trackedSensitivePaths !== null &&
     typeof payload.trackedSensitiveScanComplete === "boolean" &&
     privacyWarnings !== null;
   if (
-    commonContractValid && payload.status === "active" &&
+    commonContractValid && (payload.status === "active" || onlyTheMapIsMissing) &&
     trackedSensitivePaths.length === 0 &&
     payload.trackedSensitiveScanComplete === true &&
     privacyWarnings.length === 0
   ) {
     return { mode: "core", created: [], privacyIgnoreInstalled: true };
   }
-  if (commonContractValid && payload.status === "privacy_warning") {
+  if (commonContractValid && (payload.status === "privacy_warning" || onlyTheMapIsMissing)) {
     const nonGitTrackedScanWarningOnly =
       trackedSensitivePaths.length === 0 &&
       payload.trackedSensitiveScanComplete === false &&
@@ -357,6 +372,40 @@ async function bootstrapOnce(input: {
     return { mode: "core-privacy-warning", created: [], privacyIgnoreInstalled: true };
   }
   throw new Error("Agentlas Core returned an incomplete project bootstrap contract.");
+}
+
+/** This process already has an answer for the folder: asking again costs nothing. */
+export function projectBootstrapSettled(projectPath: string): boolean {
+  try { return settled.has(fs.realpathSync.native(projectPath)); } catch { return false; }
+}
+
+/** Test seam only: what a new app process knows about the folder. */
+export function forgetProjectBootstrapForTest(projectPath: string): void {
+  settled.delete(fs.realpathSync.native(projectPath));
+  slowFailures.delete(fs.realpathSync.native(projectPath));
+}
+
+/**
+ * The setup's result, or null when it is not there within FIRST_SETUP_WAIT_MS of its start: whoever comes later waits only for the rest of that
+ * time, and not at all once it has passed. The setup goes on either way; its failure is the caller's to handle when it did not wait for it.
+ */
+export async function firstSetupWithin(projectPath: string, setup: Promise<ProjectBootstrapResult>, waitMs = FIRST_SETUP_WAIT_MS): Promise<ProjectBootstrapResult | null> {
+  let since: number | undefined;
+  try { since = inFlightSince.get(fs.realpathSync.native(projectPath)); } catch { /* the setup reports it */ }
+  if (since === undefined) return setup;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([setup, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, since! + waitMs - Date.now())); })]);
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+/** The same moment, counted from the same start, for whatever a message reads beside a setup: false when the setup is not there by then. Never rejects. */
+export async function readyWithinFirstSetup(projectPath: string, ready: Promise<boolean>, waitMs = FIRST_SETUP_WAIT_MS): Promise<boolean> {
+  let since: number | undefined;
+  try { since = inFlightSince.get(fs.realpathSync.native(projectPath)); } catch { /* the setup reports it */ }
+  let timer: NodeJS.Timeout | undefined;
+  try { return await Promise.race([ready.catch(() => false), new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, (since ?? Date.now()) + waitMs - Date.now())); })]); }
+  finally { if (timer) clearTimeout(timer); }
 }
 
 /**
@@ -379,6 +428,9 @@ export async function ensureDesktopProjectBootstrap(input: {
   if (prior) return prior;
   const pending = inFlight.get(root);
   if (pending) return pending;
+  const failed = slowFailures.get(root);
+  if (failed && failed.until > Date.now()) throw failed.error;
+  const startedAt = Date.now();
   const run = bootstrapOnce({
     root,
     projectName: input.projectName,
@@ -387,11 +439,17 @@ export async function ensureDesktopProjectBootstrap(input: {
     testHooks: input.testHooks,
   });
   inFlight.set(root, run);
+  inFlightSince.set(root, startedAt);
   try {
     const result = await run;
     settled.set(root, result);
+    slowFailures.delete(root);
     return result;
+  } catch (error) {
+    if (Date.now() - startedAt > SLOW_FAILURE_MS) slowFailures.set(root, { until: Date.now() + SLOW_FAILURE_PAUSE_MS, error });
+    throw error;
   } finally {
     inFlight.delete(root);
+    inFlightSince.delete(root);
   }
 }

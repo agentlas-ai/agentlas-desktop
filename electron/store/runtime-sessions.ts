@@ -134,6 +134,11 @@ function sharedOwnerRow(chatId: string, kind: string, agent: string, own: Runtim
   return best;
 }
 
+/** Whether any agent has a session of this kind in the conversation. The owner under which a runner keeps it is known to the runner only. */
+export function chatHasRuntimeSession(chatId: string, kind: string): boolean {
+  try { return getDb().prepare("SELECT 1 FROM chat_runtime_sessions WHERE chat_id = ? AND kind = ? LIMIT 1").get(chatId, kind) !== undefined; } catch { return false; }
+}
+
 export function getRuntimeSession(
   chatId: string,
   kind: string,

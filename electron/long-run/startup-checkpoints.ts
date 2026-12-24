@@ -1,3 +1,4 @@
+import { runChildrenOutliveTheirHost } from "../runtime/spawn-registry";
 import { prepareGoalObligationContinuation, abandonGoalObligationContinuation, goalObligationContinuationPrompt } from "./goal-obligation-context";
 import { recordGoalWake } from "./wake-arbiter";
 import { hasPendingInvocationDirection } from "./pending-directions";
@@ -23,7 +24,7 @@ import { latestRuntimePlan } from "./plan";
 import { restoreExactDesktopRuntimeSelection } from "./exact-runtime-binding";
 import { listAgentSurfaces } from "../store/agent-surfaces";
 import { appendLongRunEvent, getLongRun, getLongRunAttemptGoalRevision, getLongRunGoalRevisionBinding, transitionLongRun,
-  listLongRunTasks, pendingBlockedGoalRetry, recordLongRunCycle, scheduleBlockedGoalRetry, nextBlockedGoalRetrySlot, longRunOwnerHold,
+  listLongRunTasks, pendingBlockedGoalRetry, recordLongRunCycle, scheduleBlockedGoalRetry, CUT_OFF_GOAL_STARTUP_RETRY_MS, nextBlockedGoalRetrySlot, longRunOwnerHold,
   goalOwnerAnswerHold, goalProviderRetryNotBefore } from "../store/long-runs";
 import { desktopAppInstanceId, assertDesktopLongRunAdmissionOpen } from "./app-runtime-coordinator";
 import { latestTaskCheckpoint, recordTaskCheckpoint } from "./checkpoint";
@@ -47,7 +48,8 @@ function scheduleStartupContinuation(runId: string, reason: string): boolean {
   const run = getLongRun(runId);
   if (!run || longRunOwnerHold(runId) || goalOwnerAnswerHold(runId) || !["blocked", "queued", "running", "paused", "waiting_tool"].includes(run.status)
     || (run.status === "paused" && !["app_closed", "crash_recovery", "runtime_unavailable"].includes(run.pauseReason ?? ""))) return false;
-  const slot = nextBlockedGoalRetrySlot(runId, Date.now(), { startup: true });
+  const cutOff = reason === "controller_attempt_not_settled" && !runChildrenOutliveTheirHost();
+  const slot = nextBlockedGoalRetrySlot(runId, Date.now(), { startup: true, ...(cutOff ? { startupDelayMs: CUT_OFF_GOAL_STARTUP_RETRY_MS } : {}) });
   scheduleBlockedGoalRetry({ runId, expectedVersion: run.version, kind: "resume", fromReason: reason,
     retryIndex: slot.retryIndex, nextAt: slot.nextAt, detail: "startup_advisory_fresh_context",
     trigger: "startup-advisory", appInstanceId: desktopAppInstanceId() });

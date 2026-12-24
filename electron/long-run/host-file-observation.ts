@@ -17,7 +17,7 @@
  *    target leaves the root are refused. Nothing is written; directories are not listed.
  *  - Run-window binding: a file counts as this goal's write/edit only if its mtime is at or after the goal's run
  *    started (minus clock slack). A pre-existing file proves existence (read-kind criteria) but not creation.
- *  - Bounded: at most MAX_FILES names, MAX_HASH_BYTES hashed per file, PREVIEW_CHARS of text shown to the judge.
+ *  - Bounded: at most MAX_FILES names, MAX_HASH_BYTES hashed per file, FILE_TEXT_BUDGET of text shown to the judge.
  * Observations are recorded as host ledger events and cited by ref; the verifier re-hashes a chosen ref before it
  * persists a pass, so a file changed after judging never becomes proof.
  */
@@ -36,7 +36,14 @@ const MAX_FILES = 24;
  * files after the 24th were never looked at. */
 const MAX_NAMED_CANDIDATES = 256;
 const MAX_HASH_BYTES = 16 * 1024 * 1024;
-const PREVIEW_CHARS = 2_000;
+/**
+ * How much of the files' text the judge reads. The first 2,000 characters of each left a table at the end of a README, or most of a
+ * program, unseen: the item stayed undecided although the file was right. `total` is shared (shareFileText), `each` bounds one file.
+ */
+export interface FileTextBudget { total: number; each: number }
+export const FILE_TEXT_BUDGET: FileTextBudget = { total: 32_000, each: 12_000 };
+/** A model on the person's own machine reads a small context: the leading text of each file, as before. */
+export const SMALL_FILE_TEXT_BUDGET: FileTextBudget = { total: 48_000, each: 2_000 };
 /** Clock slack between the ledger timestamp and filesystem mtimes. */
 const WINDOW_SLACK_MS = 5_000;
 
@@ -52,8 +59,10 @@ export interface HostFileObservation {
   mtime: string;
   /** Modified at/after this goal's run started: counts as this goal's write/edit. */
   inRunWindow: boolean;
-  /** Bounded UTF-8 preview for the judge's content check (null for binary or unreadable). */
+  /** The file's UTF-8 text for the judge's content check, bounded (null for binary or unreadable). */
   preview: string | null;
+  /** Characters left out of the middle of `preview`, at its mark; absent when the text is whole. */
+  previewOmitted?: number;
 }
 
 /**
@@ -116,40 +125,59 @@ function observeOne(roots: ReturnType<typeof allowedRoots>, name: string, window
       relativePath: path.relative(root.dir, real), root: root.kind, bytes: stat.size,
       sha256: createHash("sha256").update(bytes).digest("hex"), mtime: stat.mtime.toISOString(),
       inRunWindow: stat.mtimeMs >= windowStartMs - WINDOW_SLACK_MS,
-      preview: text === null ? null : text.slice(0, PREVIEW_CHARS),
+      text,
     };
   }
   return null;
+}
+
+/** Room for each text: the short ones whole, what they leave is shared by the long ones. */
+export function shareFileText(lengths: readonly number[], budget: FileTextBudget): number[] {
+  const room = lengths.map(() => 0);
+  let left = budget.total;
+  const order = lengths.map((length, i) => ({ i, want: Math.min(length, budget.each) })).sort((a, b) => a.want - b.want);
+  order.forEach(({ i, want }, done) => { room[i] = Math.min(want, Math.floor(left / (order.length - done))); left -= room[i]; });
+  return room;
+}
+
+/** The text within `room`: whole, or its beginning and its end with the number of characters between them. */
+export function fileTextWithin(text: string, room: number): { preview: string; previewOmitted?: number } {
+  if (text.length <= room) return { preview: text };
+  const head = Math.ceil(room * 0.6), tail = room - head, omitted = text.length - room;
+  return { preview: `${text.slice(0, head)}\n…[${omitted} characters left out]…\n${tail ? text.slice(-tail) : ""}`, previewOmitted: omitted };
 }
 
 /**
  * Observe the files named by `texts` for a Goal's long run and record each as a host ledger event.
  * Returns the observations with their citable refs (`long-run-event:<run>:<seq>`).
  */
-export function recordHostFileObservations(input: { longRunId: string; chatId: string; verifierAttemptId: string; texts: readonly string[] }): HostFileObservation[] {
+export function recordHostFileObservations(input: { longRunId: string; chatId: string; verifierAttemptId: string; texts: readonly string[]; textBudget?: FileTextBudget }): HostFileObservation[] {
   const run = getDb().prepare("SELECT created_at FROM long_runs WHERE id = ?").get(input.longRunId) as { created_at: string } | undefined;
   if (!run) return [];
   const windowStartMs = Date.parse(run.created_at);
   const roots = allowedRoots(input.chatId);
   if (!roots.length || !Number.isFinite(windowStartMs)) return [];
-  const observations: HostFileObservation[] = [];
+  const found: Array<{ name: string; observed: NonNullable<ReturnType<typeof observeOne>> }> = [];
   const seen = new Set<string>();
   for (const name of namedFiles(input.texts)) {
-    if (observations.length >= MAX_FILES) break;
+    if (found.length >= MAX_FILES) break;
     const observed = observeOne(roots, name, windowStartMs);
     if (!observed || seen.has(`${observed.root}:${observed.relativePath}`)) continue;
     seen.add(`${observed.root}:${observed.relativePath}`);
-    const { preview, ...recorded } = observed;
+    found.push({ name, observed });
+  }
+  const room = shareFileText(found.map(({ observed }) => observed.text?.length ?? 0), input.textBudget ?? FILE_TEXT_BUDGET);
+  return found.map(({ name, observed: { text, ...recorded } }, i) => {
+    const shown = text === null ? { preview: null } : fileTextWithin(text, room[i]!);
     // The same file with the same bytes and mtime is ONE observation: a verification that is retried (or the next one of the same
     // Goal) cites the row already written instead of adding another (147 of 197 rows in the owner DB repeated a (run, file, sha256)).
-    const sourceEventId = `host-file:${createHash("sha256").update(JSON.stringify([input.longRunId, observed.root, observed.relativePath,
-      observed.sha256, observed.mtime])).digest("hex")}`;
+    const sourceEventId = `host-file:${createHash("sha256").update(JSON.stringify([input.longRunId, recorded.root, recorded.relativePath,
+      recorded.sha256, recorded.mtime])).digest("hex")}`;
     const seq = appendLongRunEvent({ runId: input.longRunId, kind: "verification.host_file_observation", actorKind: "host", sourceEventId,
       payload: { schemaVersion: "agentlas.host-file-observation.v1", verifierAttemptId: input.verifierAttemptId, namedAs: name,
-        ...recorded, previewSha256: preview === null ? null : createHash("sha256").update(preview).digest("hex") } });
-    observations.push({ ref: `long-run-event:${input.longRunId}:${seq}`, exists: true, namedAs: name, ...observed });
-  }
-  return observations;
+        ...recorded, previewSha256: shown.preview === null ? null : createHash("sha256").update(shown.preview).digest("hex") } });
+    return { ref: `long-run-event:${input.longRunId}:${seq}`, exists: true, namedAs: name, ...recorded, ...shown };
+  });
 }
 
 /** Re-hash a recorded observation right before a pass is persisted. False when the file changed or vanished. */

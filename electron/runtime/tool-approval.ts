@@ -101,6 +101,8 @@ export interface RuntimeToolPermissionAsk {
   /** Main-only: the app operation a host-raised ask stands for (harness/app-call-approval.ts); the approval rule reads the act from it. */
   hostOperation?: string;
   cwd?: string;
+  /** Main-only: where the shell of a delete stands at this moment, when the CLI says so. A late yes counts for this folder alone. */
+  shellCwd?: string;
   /** 이번 실행의 권한(러너 계약과 같은 값). undefined 는 read 와 같게 취급한다. */
   permission: "read" | "write" | "full" | undefined;
   mutating: boolean;
@@ -405,8 +407,8 @@ export type { ToolApprovalDecision };
 export interface ToolApprovalOutcome {
   decision: ToolApprovalDecision;
   decidedAt: string;
-  /** "expired": nobody answered the card before it closed. A deny for the run, never the owner's answer. */
-  reason?: "expired" | "row_refused";
+  /** "expired": nobody answered the card before it closed. "unanswered": the card is still open and the run goes on without the call. Neither is the owner's answer. */
+  reason?: "expired" | "row_refused" | "unanswered";
   durableConsent?: ToolApprovalDurableConsentReceipt;
 }
 
@@ -430,6 +432,24 @@ type Pending = {
 
 const pending = new Map<string, Pending>();
 const pendingByKey = new Map<string, string>();
+
+/**
+ * A card the run went on without (requestToolApproval `hold`). The card keeps its whole time; only the call stopped waiting. A yes that comes later
+ * runs nothing by itself: the very same call, asked again in the same run, takes it up, once. The end of the run ends both the card and the answer.
+ * Why: 24 of 25 delete cards on the owner's machine were never answered and each held the whole run for 5 minutes, while the 7 answers a person gave
+ * to a card of this kind took 22 to 123 s (2026-12-24), so the card must not close sooner either.
+ */
+interface LeftCard { chatId: string; sessionKeys: Set<string>; state: "open" | "allowed" | "denied" | "expired"; answeredAt: number }
+const leftCards = new Map<string, LeftCard>();
+const LATE_YES_MS = 10 * 60_000;
+export interface ApprovalHold {
+  /** The whole call (command, folder, permission): a late answer is good for this one only. The card's own `detail` is cut short. */
+  exact: string;
+  /** How long the call waits before the run goes on. */
+  ms: number;
+  /** The same while another card of this conversation is already left unanswered: nobody is there just now. */
+  nobodyThereMs: number;
+}
 let moneyCallSeq = 0;
 /**
  * a session grant is no longer a bare key that lives until the process ends. Each one remembers the stamp it was made under and its lifetime:
@@ -609,6 +629,12 @@ export function clearSessionGrants(sessionKey: string): void {
  */
 export function endRunToolGrants(chatId: string | null | undefined): number {
   if (!chatId) return 0;
+  for (const [key, left] of [...leftCards]) {
+    if (left.chatId !== chatId) continue;
+    leftCards.delete(key);
+    const entry = pending.get(pendingByKey.get(key) ?? "");
+    if (entry && entry.waiters.size === 0) expirePending(entry);
+  }
   let ended = 0;
   for (const [sessionKey, map] of sessionGrants) {
     for (const [key, grant] of map) {
@@ -680,6 +706,8 @@ export function setApprovalClosureRecorder(fn: typeof closureRecorder): void { c
 function expirePending(entry: Pending, byTimeout = false): void {
   if (pending.get(entry.request.id) !== entry) return;
   detachPending(entry);
+  const left = leftCards.get(entry.dedupeKey);
+  if (left) left.state = "expired";
   // A remote question that ends with no person's answer is closed on the row, so the other screens read "request cancelled" (the row keeps no clock of its own).
   if (entry.remote && !entry.remote.settling) closeRemoteQuestion(entry, entry.remote.closeWhy ?? (byTimeout ? "timeout" : "work_stopped"));
   try { closureRecorder?.({ requestId: entry.request.id, chatId: entry.request.chatId, reason: byTimeout ? "timed_out" : "cancelled", at: new Date().toISOString() }); } catch { /* the record is a courtesy */ }
@@ -707,7 +735,7 @@ export function closePendingToolApprovalsOf(match: { chatId: string; tool: strin
   return n;
 }
 
-function joinApproval(entry: Pending, sessionKey: string, signal?: AbortSignal): Promise<ToolApprovalOutcome> {
+function joinApproval(entry: Pending, sessionKey: string, signal?: AbortSignal, holdMs?: number): Promise<ToolApprovalOutcome> {
   return new Promise((resolve, reject) => {
     const aborted = () => {
       if (!entry.waiters.delete(waiter)) return;
@@ -715,10 +743,18 @@ function joinApproval(entry: Pending, sessionKey: string, signal?: AbortSignal):
       if (entry.remote) entry.remote.closeWhy = closeWhyOfAbort(signal?.reason);
       // Cancellation is not a user denial and cannot create a session/durable grant.
       reject(signal?.reason ?? new Error("tool_approval_cancelled"));
-      if (!entry.waiters.size) expirePending(entry);
+      if (!entry.waiters.size && !leftCards.has(entry.dedupeKey)) expirePending(entry);
     };
+    const goOn = holdMs === undefined ? undefined : setTimeout(() => {
+      if (!entry.waiters.delete(waiter)) return;
+      waiter.cleanup();
+      const left = leftCards.get(entry.dedupeKey) ?? { chatId: entry.request.chatId ?? "", sessionKeys: new Set<string>(), state: "open" as const, answeredAt: 0 };
+      left.sessionKeys.add(sessionKey);
+      leftCards.set(entry.dedupeKey, left);
+      resolve({ decision: "deny", decidedAt: new Date().toISOString(), reason: "unanswered" });
+    }, holdMs);
     const waiter: ApprovalWaiter = { sessionKey, resolve, reject,
-      cleanup: () => signal?.removeEventListener("abort", aborted) };
+      cleanup: () => { clearTimeout(goOn); signal?.removeEventListener("abort", aborted); } };
     entry.waiters.add(waiter);
     signal?.addEventListener("abort", aborted, { once: true });
     if (signal?.aborted) aborted();
@@ -726,9 +762,11 @@ function joinApproval(entry: Pending, sessionKey: string, signal?: AbortSignal):
 }
 
 export function requestToolApproval(
-  input: Omit<ToolApprovalRequest, "id" | "requestedAt" | "expiresAt" | "mode"> & { sessionKey: string; timeoutMs?: number; signal?: AbortSignal },
+  input: Omit<ToolApprovalRequest, "id" | "requestedAt" | "expiresAt" | "mode"> & { sessionKey: string; timeoutMs?: number; signal?: AbortSignal; hold?: ApprovalHold },
 ): Promise<ToolApprovalOutcome> {
-  const { sessionKey, timeoutMs = 5 * 60_000, signal, ...rest } = input;
+  const { sessionKey, timeoutMs = 5 * 60_000, signal, hold: asked, ...rest } = input;
+  // A payment is answered on the spot, and a call that belongs to no conversation has no run end to close its card.
+  const hold = asked && rest.capability !== "money" && rest.chatId ? asked : undefined;
   if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("tool_approval_cancelled"));
   const stamped = { ...rest, ...(rest as { scope?: ScopeStamp }).scope ? {} : stampOf(rest.chatId) };
   if (rest.capability !== "money" && hasSessionGrant(sessionKey, stamped)) {
@@ -736,12 +774,23 @@ export function requestToolApproval(
   }
   // A money card belongs to ONE call (defect 2): two calls with the same recipient and amount are two payments, so a
   // single "yes" must not let both go. Its key is never shared; other cards keep merging a repeated request into one card.
-  const dedupeKey = rest.capability === "money" ? `${approvalDedupeKey(sessionKey, rest)}\u0000money-call\u0000${++moneyCallSeq}` : approvalDedupeKey(sessionKey, rest);
+  const dedupeKey = rest.capability === "money" ? `${approvalDedupeKey(sessionKey, rest)}\u0000money-call\u0000${++moneyCallSeq}` : `${approvalDedupeKey(sessionKey, rest)}${hold ? `\u0000exact\u0000${hold.exact}` : ""}`;
+  const left = hold && leftCards.get(dedupeKey);
+  if (left && left.state !== "open") {
+    leftCards.delete(dedupeKey);
+    const decidedAt = new Date().toISOString();
+    if (left.state === "expired") return Promise.resolve({ decision: "deny", decidedAt, reason: "expired" });
+    if (left.state === "denied") return Promise.resolve({ decision: "deny", decidedAt });
+    if (Date.now() - left.answeredAt < LATE_YES_MS) return Promise.resolve({ decision: "allow_once", decidedAt });
+  }
+  // Asked again, the run has done the rest: this time it waits as long as the card does.
+  const holdMs = !hold || left ? undefined
+    : [...leftCards.values()].some((other) => other.chatId === rest.chatId && other.state === "open") ? hold.nobodyThereMs : hold.ms;
   // (the stamp was computed above, once, before the grant check)
   const existingId = pendingByKey.get(dedupeKey);
   if (existingId) {
     const existing = pending.get(existingId);
-    if (existing) { assertNativeToolApprovalJoin(existing.request, signal); return waitingForPerson(joinApproval(existing, sessionKey, signal), signal && nativeApprovalSignalChain(signal)); }
+    if (existing) { assertNativeToolApprovalJoin(existing.request, signal); return waitingForPerson(joinApproval(existing, sessionKey, signal, holdMs), signal && nativeApprovalSignalChain(signal)); }
     pendingByKey.delete(dedupeKey);
   }
   const requestedAt = new Date();
@@ -761,7 +810,7 @@ export function requestToolApproval(
   catch (error) { clearTimeout(entry.timer); if (entry.durable) { try { toolApprovalLedger?.cancel(request.id); } catch {} } throw error; }
   pending.set(request.id, entry);
   pendingByKey.set(dedupeKey, request.id);
-  const promise = joinApproval(entry, sessionKey, signal);
+  const promise = joinApproval(entry, sessionKey, signal, holdMs);
   // N0b: the card is shown and a person decides - this turn's run slot is let go meanwhile and taken again with the answer.
   const waiting = waitingForPerson(promise, signal && nativeApprovalSignalChain(signal));
   if (pending.get(request.id) === entry) {
@@ -969,7 +1018,7 @@ function commitDurableDecision(entry: Pending, decision: ToolApprovalDecision, a
   const ledger = toolApprovalLedger as ToolApprovalLedger;
   const id = entry.request.id;
   const assertCurrent = () => {
-    if (pending.get(id) !== entry || entry.waiters.size === 0) throw new Error("tool_approval_not_current");
+    if (pending.get(id) !== entry || (entry.waiters.size === 0 && !leftCards.has(entry.dedupeKey))) throw new Error("tool_approval_not_current");
   };
   let receipt: ToolApprovalResolutionReceipt;
   try {
@@ -1033,7 +1082,13 @@ export function resolveToolApproval(
     const waiters = [...entry.waiters];
     entry.waiters.clear();
     for (const waiter of waiters) waiter.cleanup();
-    outcome = settleApproval(entry.request, new Set(waiters.map(waiter => waiter.sessionKey)), outcome);
+    const left = leftCards.get(entry.dedupeKey);
+    outcome = settleApproval(entry.request, new Set([...waiters.map(waiter => waiter.sessionKey), ...(left?.sessionKeys ?? [])]), outcome);
+    if (left) {
+      // "For this task" and a saved "always" answer the next call by themselves; "this once" waits for it here.
+      if (waiters.length || outcome.decision === "allow_session" || outcome.durableConsent?.status === "persisted") leftCards.delete(entry.dedupeKey);
+      else { left.state = outcome.decision === "deny" ? "denied" : "allowed"; left.answeredAt = Date.now(); }
+    }
     if (entry.durable && outcome.durableConsent) {
       try { toolApprovalLedger?.recordConsent(id, outcome.durableConsent); } catch { /* the in-memory receipt still carries it */ }
     }

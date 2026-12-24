@@ -1,10 +1,10 @@
 import type { McpInvocationEvent } from "../../shared/types";
 
-/** Runtime/queue heartbeats prove process liveness, not semantic task progress. */
+/** Runtime/queue heartbeats and resends to a refusing model service prove process liveness, not semantic task progress. */
 export function eventRenewsInactivityGuard(
   event: Pick<McpInvocationEvent, "activity">,
 ): boolean {
-  return event.activity?.code !== "runtime_wait" && event.activity?.code !== "queue_wait";
+  return event.activity?.code !== "runtime_wait" && event.activity?.code !== "queue_wait" && event.activity?.code !== "provider_retry";
 }
 
 export function createInactivityGuard(input: {

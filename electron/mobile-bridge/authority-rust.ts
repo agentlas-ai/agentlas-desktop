@@ -144,7 +144,11 @@ function encodeThrown(error: unknown): { t: string } {
   return { t: text };
 }
 
+const ANSWERED_ALREADY: ReadonlySet<string> = new Set(["Browser approval is no longer pending", "Decision is no longer pending", "Decision is stale, snoozed, or no longer pending"]);
 async function rebuildError(err: { name: string; message: string; code?: unknown; refusal?: boolean; owner?: { detail?: string; refusal?: object } }): Promise<Error> {
+  // The core says these three as plain sentences; the phone would only hear "Desktop rejected the request" for a question or approval
+  // that was answered on the computer a moment earlier.
+  if (ANSWERED_ALREADY.has(err.message)) return new MobileBridgeRefusal("approval_no_longer_pending", "This question or approval was already answered or has ended.");
   if (err.refusal) return new MobileBridgeRefusal(err.code as ConstructorParameters<typeof MobileBridgeRefusal>[0], err.message);
   let e: Error;
   if (err.name === "OwnerCloudActionError") e = new (await import("../marketplace/mcp-source")).OwnerCloudActionError(String(err.code ?? ""), err.owner?.detail, err.owner?.refusal as Record<string, unknown>);

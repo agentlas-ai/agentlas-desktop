@@ -7,6 +7,7 @@ import { MOBILE_CONNECTOR_ACCOUNT_METHODS, MOBILE_CONNECTOR_ACCOUNT_WRITE_METHOD
 import { MOBILE_RUNTIME_SIGN_IN_METHODS, validateMobileRuntimeSignInParams } from "./mobile-runtime-sign-in";
 import { MOBILE_ALWAYS_APPROVAL_METHODS } from "./mobile-always-approval";
 import { MOBILE_COMPOSER_MENTION_METHODS } from "./mobile-composer-mentions";
+import { MOBILE_COMPOSING_METHODS } from "./mobile-composing";
 import { MOBILE_TURN_FILE_ANSWERS, MOBILE_TURN_FILE_METHODS, MOBILE_TURN_FILE_WRITE_METHODS } from "./mobile-turn-files";
 import { MOBILE_AUTOMATION_DESCRIBE_METHODS, MOBILE_AUTOMATION_DESCRIBE_WRITE_METHODS, validateMobileAutomationDescribeParams } from "./mobile-automation-describe";
 import { MOBILE_AUTOMATION_EDIT_METHODS, MOBILE_AUTOMATION_EDIT_WRITE_METHODS, validateMobileAutomationEditParams } from "./mobile-automation-edit";
@@ -45,6 +46,7 @@ import {
 // the dependency-free contract below stays dependency-free at runtime.
 import { RUNTIME_KINDS } from "./runtime-kinds";
 import { RUNTIME_BACKENDS } from "./runtime-backends";
+import { mobileAnswerScopeError } from "./mobile-answer-scope";
 import { MOBILE_CLOUD_SIGN_IN_METHODS, validateCloudSignInParams } from "./cloud-sign-in";
 
 /**
@@ -151,6 +153,7 @@ export const MOBILE_BRIDGE_METHODS = [
   "chats.setSwarmMode",
   ...MOBILE_ALWAYS_APPROVAL_METHODS,
   ...MOBILE_COMPOSER_MENTION_METHODS,
+  ...MOBILE_COMPOSING_METHODS,
   ...MOBILE_TURN_FILE_METHODS,
   "chats.clearContext",
   "chats.setRuntimeSelection",
@@ -3326,6 +3329,8 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
       return hasOnlyKeys(params, ["runId"]) ? requiredString(params, "runId", 160) : `${method} accepts only runId`;
     case "invoke.attach":
       return hasOnlyKeys(params, ["chatId"]) ? requiredString(params, "chatId") : "invoke.attach accepts only chatId";
+    case "chats.composing":
+      return hasOnlyKeys(params, ["chatId"]) ? optionalString(params, "chatId", 256) : "chats.composing accepts only chatId";
     case "composer.mentions":
       return hasOnlyKeys(params, ["chatId"]) ? optionalString(params, "chatId", 256) : "composer.mentions accepts only chatId";
     case "invoke.queue":
@@ -3386,8 +3391,9 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
     case "browser.resolveApproval":
       // `note`: the owner's "No, and do this instead" line (bridge.ready capability approvalOwnerNoteV1). Optional, so an
       // older phone's request is unchanged; an older Desktop refuses the key, so a phone sends it only when advertised.
-      return hasOnlyKeys(params, ["requestId", "decision", "note"])
+      return hasOnlyKeys(params, ["requestId", "decision", "note", "scope"])
         ? firstError(
+            mobileAnswerScopeError(params),
             requiredString(params, "requestId", 160),
             validateEnum(params, "decision", ["once", "always", "deny"], false),
             params.note === undefined ? null : requiredText(params, "note", 2_000),
@@ -3423,8 +3429,9 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
     case "runtime.resolveToolApproval":
       // 결정 4종은 데스크탑 ToolApprovalDecision 과 **같은 값**이다(shared/types.ts).
       // allow_always 는 능력 규칙을 영구 기록하므로 폰에서도 같은 무게를 갖는다.
-      return hasOnlyKeys(params, ["id", "decision", "note"])
+      return hasOnlyKeys(params, ["id", "decision", "note", "scope"])
         ? firstError(
+            mobileAnswerScopeError(params),
             requiredString(params, "id", 160),
             validateEnum(params, "decision", ["allow_once", "allow_session", "allow_always", "deny"], false),
             params.note === undefined ? null : requiredText(params, "note", 2_000),
@@ -3448,11 +3455,12 @@ function validateParams(method: MobileBridgeMethod, params: Record<string, unkno
         : "one.dispatch.answerQuestion accepts only exact delegation and question fields";
     case "chat.question.close":
       return hasOnlyKeys(params, ["chatId", "sourceMessageId", "scope"])
-        ? firstError(requiredString(params, "chatId", 256), requiredString(params, "sourceMessageId", 200))
+        ? firstError(mobileAnswerScopeError(params), requiredString(params, "chatId", 256), requiredString(params, "sourceMessageId", 200))
         : "chat.question.close accepts only chatId, sourceMessageId and scope";
     case "runtime.submitUserInput":
-      return hasOnlyKeys(params, ["requestId", "answer"])
+      return hasOnlyKeys(params, ["requestId", "answer", "scope"])
         ? firstError(
+            mobileAnswerScopeError(params),
             requiredString(params, "requestId", 160),
             params.answer === null
               ? null

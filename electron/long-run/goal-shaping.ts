@@ -34,6 +34,7 @@ import {
   pausedDependents,
   pendingRetryAt,
   projectTacticSelection,
+  missionCovered,
   releasesAfterPass,
   startsWithPrerequisiteCheck,
   projectGoalPlanReadiness,
@@ -46,6 +47,7 @@ import {
   type PlanBranchReadiness,
   type PlanOp,
   type TacticMarker,
+  confirmedTacticIds,
   type GoalPlanView,
 } from "../../shared/goal-shape";
 import { missionPace, type MissionPace } from "../../shared/mission-pace";
@@ -302,6 +304,9 @@ async function ensureGoalShapeLocked(input: EnsureGoalShapeInput): Promise<LiveG
   if (!existing) {
     trigger = revision > 1 ? "goal_revised" : "goal_created";
   } else if (existing.fallback) {
+    // The plan was drawn beside a turn that ended before it could be handed over: it is this turn's plan, not one more question.
+    const drawn = adoptDrawnGoalShape(input.goalId, revision);
+    if (drawn) return drawn;
     const failedRetries = listGoalPlanDecisions(input.goalId, { revision, planSeq: existing.planSeq, kind: "reshape_requested", limit: 50 })
       .filter((row) => row.payload.reason === "shape_retry_failed");
     const lastRetry = failedRetries[0] ? Date.parse(failedRetries[0].createdAt) : Date.parse(existing.createdAt);
@@ -334,6 +339,67 @@ async function ensureGoalShapeLocked(input: EnsureGoalShapeInput): Promise<LiveG
   recordGoalPlanDecision({ goalId: input.goalId, revision, planSeq: existing.planSeq, kind: "reshape_requested", createdAt,
     payload: { reason: "shape_retry_failed", trigger, judgment: judgmentReceipt(judgment, trigger) } });
   return existing;
+}
+
+// ── The plan is drawn beside the first turn ──────────────────────────────────
+
+/**
+ * Writing the plan of a new Goal takes the planner 8-28 s, at any effort (measured on Opus, 8 plans: it is the length of the plan), and the
+ * Goal's work waited for it. A turn that can be told something while it runs starts at once on a provisional plan of one task and gets the
+ * real one when it is written (goal-plan-handover.ts). Work that was reported before its plan was ready stays reported.
+ */
+export const PROVISIONAL_TASK_ID = "whole";
+interface DrawnGoalShape { revision: number; provisionalSeq: number; plan: GoalShapePlan; receipt: Record<string, unknown>; createdAt: string }
+const drawnShapes = new Map<string, DrawnGoalShape>();
+const MAX_DRAWN = 32;
+
+function provisionalGoalShape(objective: string): GoalShapePlan {
+  const whole = fallbackGoalShape(objective);
+  return { ...whole, rationale: "The host is drawing up the plan beside this turn and sends it when it is ready. Start on the goal now.",
+    tactics: [{ ...whole.tactics[0]!, id: PROVISIONAL_TASK_ID, description: "The whole goal" }] };
+}
+
+/** Null when the Goal has a plan already (or no run): then ensureGoalShapeBeforeTurn decides, as before. `drawn` says whether there is one to hand over. */
+export function beginGoalShapeBesideTurn(input: Omit<EnsureGoalShapeInput, "onJudging" | "ownerRequested">): { plan: LiveGoalPlan; drawn: Promise<boolean> } | null {
+  if (!getLongRunByGoalId(input.goalId) || shapeLocks.has(input.goalId)) return null;
+  const { revision, ownerText } = goalOwnerText(input.goalId, input.objective);
+  if (readGoalPlan(input.goalId, revision)) return null;
+  const createdAt = new Date(input.nowMs ?? Date.now()).toISOString(), trigger = revision > 1 ? "goal_revised" : "goal_created";
+  const plan = saveGoalPlan({ goalId: input.goalId, revision, fallback: true, createdAt, plan: provisionalGoalShape(input.objective),
+    receipt: { schemaVersion: "agentlas.goal-shape-decision.v1", trigger, ok: null, reason: "drawn_beside_turn" } });
+  const drawn = withGoalShapeLock(input.goalId, input.signal, async () => {
+    const judgment = await judgeGoalShape({ objective: input.objective, ownerText, createdAt, signal: input.signal, callModel: input.callModel,
+      selectionPolicy: input.selectionPolicy, runtimeSelection: input.runtimeSelection, ...(input.locale ? { locale: input.locale } : {}) });
+    if (!judgment.ok || !judgment.plan) return false;
+    drawnShapes.delete(input.goalId);
+    drawnShapes.set(input.goalId, { revision, provisionalSeq: plan.planSeq, plan: judgment.plan, createdAt,
+      receipt: { ...judgmentReceipt(judgment, trigger), besideTurn: true, ownerText: ownerText.slice(0, 2000), rawText: judgment.rawText } });
+    if (drawnShapes.size > MAX_DRAWN) drawnShapes.delete(drawnShapes.keys().next().value!);
+    return true;
+  }).catch(() => false);
+  return { plan, drawn };
+}
+
+/** Makes the drawn plan the Goal's plan. Null: there is none, or the Goal no longer stands on the provisional one untouched. */
+export function adoptDrawnGoalShape(goalId: string, revision: number): LiveGoalPlan | null {
+  const drawn = drawnShapes.get(goalId);
+  if (!drawn) return null;
+  drawnShapes.delete(goalId);
+  const now = readGoalPlan(goalId, revision);
+  if (drawn.revision !== revision || !now?.fallback || now.planSeq !== drawn.provisionalSeq || now.tactics.some((t) => t.status !== "active" || t.failures)) return null;
+  return saveGoalPlan({ goalId, revision, plan: drawn.plan, fallback: false, receipt: drawn.receipt, createdAt: drawn.createdAt });
+}
+
+/** What the running turn is told when the plan is ready. */
+export function drawnGoalPlanMessage(plan: LiveGoalPlan, input: { locale?: "ko" | "en"; typedTools?: boolean } = {}): string {
+  return ["Host message, not from the owner: the plan of this goal is ready and replaces the provisional one. Keep what is done and go on without starting over.",
+    `Report by its ids from now on; "${PROVISIONAL_TASK_ID}" no longer exists.`,
+    buildGoalPlanTurnContext(plan, { ...input, record: false })].join("\n");
+}
+
+/** The turn ended without having read the plan and reported on the provisional one: that one is the Goal's plan again, so the report counts. */
+export function restoreProvisionalGoalPlan(goalId: string, revision: number, objective: string): LiveGoalPlan {
+  return saveGoalPlan({ goalId, revision, fallback: true, plan: provisionalGoalShape(objective), receipt: { schemaVersion: "agentlas.goal-shape-decision.v1", ok: null, reason: "turn_ended_before_plan_was_read" } });
 }
 
 // ── 턴 문맥 ──────────────────────────────────────────────────────────────────
@@ -458,6 +524,16 @@ export function nativeHarnessLine(entry: { capability: string; defect: string })
 }
 
 /**
+ * The part of a rendered plan that only a new plan changes: its reasons, diagnosis, boundaries and strategies, from the plan line up to the current
+ * tasks. Null when the plan has no such part worth keeping apart (a list plan is its tasks). It is an exact piece of the text it is taken from.
+ */
+export function goalPlanStandingPart(rendered: string): string | null {
+  const from = rendered.search(/^Plan mission_tree/m), to = rendered.search(/^(?:Current tactics:|Independent work if )/m);
+  const part = from >= 0 && to > from ? rendered.slice(from, to).trim() : "";
+  return part.length >= 400 ? part : null;
+}
+
+/**
  * 계획을 턴 문맥 한 절로(R9: 활성 전술만). 선택한 전술의 발송 영수증과, 트리면 리뷰 영수증을 남긴다.
  */
 export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
@@ -515,6 +591,8 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
   if (waitNote && !tactics.length) snapshot.push(waitNote);
   else for (const t of reserved) snapshot.push(`${t.id}: ${guidanceLine(t)}`);
   if (tactics.length) {
+    const covered = !priority && goalMissionCovered(plan, pending);
+    if (covered) snapshot.push(COVERED_NOTE);
     snapshot.push(priority ? "Independent work if the stored result cannot be verified:" : "Current tactics:");
     for (const tactic of tactics) {
       const strategy = strategyOf(tactic.strategy_id);
@@ -655,6 +733,20 @@ export function goalPlanIsFinished(plan: LiveGoalPlan | null, pending?: Readonly
   return !required.some(t => inputs.has(t.id));
 }
 
+/**
+ * A mission tree whose every step has run and left evidence (shared/goal-shape missionCovered): the next thing is the final check, not another
+ * repeat. A mandate the owner keeps open ("ongoing") goes on repeating, and so does one with a rhythm of its own ("every hour, ten times").
+ */
+export function goalMissionCovered(plan: LiveGoalPlan, pending?: ReadonlyMap<string, LiveTactic | undefined>): boolean {
+  if (plan.shape !== "mission_tree") return false;
+  const revision = getChatGoalRevision(plan.goalId);
+  return revision?.lifecycle !== "ongoing" && !revision?.cadence
+    && missionCovered(plan, pending ?? projectTacticSelection(plan, { nowMs: Date.now() }).pending);
+}
+
+const COVERED_NOTE = "Goal plan: every step has run and left evidence. Check each acceptance criterion against current evidence. All met: claim completion. "
+  + "Not met: do only the step that closes the gap you found; do not repeat a finished step (a release above all) for its own sake.";
+
 function evidenceRechecks(plan: LiveGoalPlan, branches: PlanBranchReadiness[]): LiveTactic[] {
   const byId = new Map(branches.map(branch => [branch.nodeId, branch]));
   return plan.tactics.filter(t => canRestoreEvidence(t, byId.get(t.id)));
@@ -690,6 +782,7 @@ export function goalPlanContinuationNote(goalId: string, nowMs = Date.now(), typ
   // With no executable alternative, preserve the full list of eligible
   // observations so a single pass can check independent results together.
   if (priority && next.length) return recheckInstructions([priority]);
+  if (goalMissionCovered(plan, pending)) return COVERED_NOTE;
   if (!next.length) {
     const recheck = evidenceRecheckNote(plan, readiness.branches, pending);
     if (recheck) return recheck;
@@ -713,8 +806,9 @@ export function goalPlanContinuationNote(goalId: string, nowMs = Date.now(), typ
  */
 export function predictedGoalPlanPrompt(plan: LiveGoalPlan, nowMs: number, typedTools: boolean): string | null {
   if (!plan.mutationIdentity || (plan.shape !== "mission_tree" && !hasMissingEvidence(plan))) return null;
-  const { predicted: next, recheck } = projectTacticSelection(plan, { nowMs });
+  const { predicted: next, recheck, pending } = projectTacticSelection(plan, { nowMs });
   if (recheck) return recheckInstructions([recheck]);
+  if (goalMissionCovered(plan, pending)) return COVERED_NOTE;
   return next ? nextTacticNote([next], typedTools, next.guidance?.move === "replan") : null;
 }
 
@@ -1581,7 +1675,7 @@ export function goalPlanView(goalId: string, nowMs = Date.now()): GoalPlanView |
   try {
     const plan = readGoalPlan(goalId);
     if (!plan) return null;
-    const { recheck, tactics, readiness } = projectTacticSelection(plan, { nowMs });
+    const { recheck, tactics, readiness, pending } = projectTacticSelection(plan, { nowMs });
     const current = recheck ?? tactics.find(t => !isReservedRetry(t, nowMs)) ?? null;
     const krView = krStrategyView(goalId);
     const short = (t: LiveTactic) => ({ id: t.id, description: t.description.slice(0, GOAL_SHAPE_LIMITS.shortText), status: t.status });
@@ -1597,6 +1691,7 @@ export function goalPlanView(goalId: string, nowMs = Date.now()): GoalPlanView |
       strategies: plan.strategies.map((s) => ({ id: s.id, hypothesis: s.hypothesis.slice(0, GOAL_SHAPE_LIMITS.shortText), status: s.status,
         tactics: plan.tactics.filter((t) => t.strategy_id === s.id && t.status !== "retired").map(short) })),
       tactics: plan.tactics.filter((t) => t.status !== "retired").sort((a, b) => a.ord - b.ord).map(short),
+      confirmed: confirmedTacticIds(plan, pending).size,
     };
   } catch {
     return null;

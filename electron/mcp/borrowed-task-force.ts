@@ -1420,7 +1420,7 @@ async function prepareTaskForceMemoryBoundary(
         permission: taskForcePermission(p),
         restrictedReadBoundary: p.restrictedReadBoundary,
         agentAppMode: p.req.agentAppMode,
-      });
+      }, { checkBehind: true });
       activated = visit.activated;
     } catch {
       activated = false;

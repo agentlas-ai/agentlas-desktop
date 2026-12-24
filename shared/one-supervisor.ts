@@ -72,7 +72,7 @@ export interface SupervisorReplyTurn {
   assistantMessageId: string | null;
   state: SupervisorRequestState;
   createdAt: string;
-  /** The machine code the turn ended with (the run's terminal error code: insufficient_credits, runtime_turn_unsettled, ...), so a phone that reopens the app still knows why. Absent for a turn that did not end in an error. At most 64 characters of [a-z0-9_.-]. */
+  /** The machine code the turn ended with (the run's terminal error code: insufficient_credits, runtime_turn_unsettled, ...; when no run ever started, the reason on the request's receipt: not_started, ...), so a phone that reopens the app still knows why. Absent for a turn that did not end in an error. At most 64 characters of [a-z0-9_.-]. */
   endCode?: string;
   /** The last browser frame of a RUNNING turn (the phone's live card), same fields as the `browser.frame` event's browserFrame; absent once the run ends. */
   liveFrame?: { runId: string; sequence: number; title: string; pageTitle: string; url: string; image: string | null; reason?: "sensitive_page" | "human_check" | "loading" | "too_large"; at: string };

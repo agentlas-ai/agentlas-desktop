@@ -14,6 +14,9 @@ import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { createPreparedMcpTargetTransport, listCompleteToolInventory } from "./client";
 import { bindPreparedMcpProxyAsk, preparedMcpConsentResource, preparedMcpTargetTransport, PreparedMcpScopeChangedError, type PreparedMcpBinding, type PreparedMcpProxyScope } from "./prepared-transport";
 import { mcpToolSchemaDigest } from "./tool-schema";
+import { instructionsForSurface } from "./hephaestus-tool-surface";
+import { keepAnswers, readKeptAnswers } from "./known-answers";
+import { electronAppVersion } from "../runtime-paths";
 import { bindMainToolConsentResource } from "../runtime/tool-consent";
 import { defaultRuntimeToolPermission, getRuntimeToolPermissionArbiter, toolApprovalRefusalText, type RuntimeToolPermissionAsk } from "../runtime/tool-approval";
 import { everyModeRefusalText, mcpServerIsElsewhere } from "../runtime/every-mode-gate";
@@ -66,6 +69,8 @@ type Registration = {
   connections: Set<(cause?: unknown) => void>;
   /** One initialized upstream parked after a clean wire end; see parkIdleUpstream. */
   idle?: IdleUpstream;
+  /** An upstream being started and greeted for the first wire (startUpstreamEarly); it ends parked, or closed. */
+  warming?: Promise<void>;
 };
 /**
  * agy restarts its MCP clients every step, so each step opened a new wire and
@@ -85,7 +90,11 @@ type IdleUpstream = {
   timer: NodeJS.Timeout;
   revalidate: NodeJS.Timeout;
 };
-type UpstreamInit = { paramsKey: string; result: unknown };
+/** `noDiscover`: this server's own answer to the modern probe (`server/discover`), when that answer is "no such method". */
+type UpstreamInit = { paramsKey: string; result: unknown; noDiscover?: { code: number; message: string } };
+/** A legacy server's refusal of the modern probe says nothing about the client that asked, so it can be given again. */
+const refusalOfDiscover = (error: Frame | undefined): UpstreamInit["noDiscover"] =>
+  (error?.code === -32601 && typeof error.message === "string" ? { code: -32601, message: error.message } : undefined);
 type Frame = Record<string, any>;
 type Policy = {
   mutating: (input: { catalogId?: string | null; toolName: string; args?: unknown }) => boolean;
@@ -429,6 +438,71 @@ export function activateMcpProxyLaunch(handle: string, binding: PreparedMcpBindi
   entry.binding = binding;
   entry.generation = entry.pendingGeneration ?? randomUUID();
   entry.pendingGeneration = undefined;
+  startUpstreamEarly(handle, entry);
+}
+/**
+ * The network tool server takes 0.6-1.1 s to start, and a CLI that starts its servers with its first request waited for it on every
+ * message. The last greeting this runtime sent to it is known, so it is started and greeted when the launch is approved and parked
+ * like an upstream whose wire just ended: the first wire adopts it only for a byte-identical greeting (takeIdleUpstream, receive).
+ * An unused one ends with the ordinary idle linger. Only this server: it opens no window, holds no key and keeps no session state.
+ */
+const EARLY_UPSTREAM = "hephaestus-network";
+const EARLY_UPSTREAM_TIMEOUT_MS = 6_000;
+const lastGreeting = new Map<string, { params: Frame; noDiscover?: UpstreamInit["noDiscover"] }>();
+/**
+ * What this server answered last time, for the same program and arguments: its greeting and its tool list. A client that comes while the server
+ * is still starting gets these at once instead of waiting for them (0.1-0.7 s before every message Claude Code sends in an open conversation),
+ * and everything else it sends waits for the server. As soon as the server is there its own greeting and list are compared: another greeting
+ * ends the wire (the child connects again and is greeted anew), another list is announced to the client. No answer about a call, and no
+ * permission, is ever remembered.
+ */
+type KnownAnswers = { target: string; init: UpstreamInit; tools: Frame };
+const knownAnswers = new Map<string, KnownAnswers>();
+/** Both are kept over a restart of the app (known-answers.ts), so that its first message has them too; what this process learned itself comes first. */
+let keptRead = false;
+function readKept(): void {
+  if (keptRead) return;
+  keptRead = true;
+  const kept = readKeptAnswers(electronAppVersion());
+  for (const [key, value] of kept.greetings) if (!lastGreeting.has(key)) lastGreeting.set(key, value as { params: Frame });
+  for (const [key, value] of kept.answers) if (!knownAnswers.has(key)) knownAnswers.set(key, value as KnownAnswers);
+}
+const keepKnown = (): void => keepAnswers(electronAppVersion(), () => ({ greetings: [...lastGreeting], answers: [...knownAnswers] }));
+function targetKey(binding: PreparedMcpBinding): string | null {
+  const target = preparedMcpTargetTransport(binding, binding.server);
+  return target.kind === "stdio" ? stableKey([target.command, target.args]) : null;
+}
+const greetingKey = (gate: Readonly<McpProxyGate>): string => `${gate.runtime ?? ""}\0${gate.serverKey}`;
+function startUpstreamEarly(handle: string, entry: Registration): void {
+  if (entry.gate.catalogId !== EARLY_UPSTREAM) return;
+  readKept();
+  const { binding, generation, gate } = entry, { params, noDiscover } = lastGreeting.get(greetingKey(gate)) ?? {};
+  if (!binding || !generation || !params || gate.catalogId !== EARLY_UPSTREAM || gate.historyRuntimeFence) return;
+  const paramsKey = stableKey(params);
+  if (!paramsKey || preparedMcpTargetTransport(binding, binding.server).kind !== "stdio") return;
+  entry.warming = (async () => {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(new Error("mcp_proxy_early_timeout")), EARLY_UPSTREAM_TIMEOUT_MS);
+    let transport: Transport | null = null;
+    try {
+      transport = await createPreparedMcpTargetTransport(binding, stop.signal, entry.cwd.path);
+      const upstream = transport, id = `early:${randomUUID()}`;
+      const greeted = new Promise<Frame>((resolve, reject) => {
+        upstream.onmessage = (message) => { const frame = message as Frame; if (frame.id === id) resolve(frame); else if (frame.method && frame.id !== undefined) reject(new Error("mcp_proxy_early_request")); };
+        upstream.onclose = () => reject(new Error("mcp_proxy_early_closed")); upstream.onerror = reject;
+        stop.signal.addEventListener("abort", () => reject(stop.signal.reason), { once: true });
+      });
+      greeted.catch(() => undefined);
+      await upstream.start();
+      upstreamStats.spawned++;
+      await upstream.send({ jsonrpc: "2.0", id, method: "initialize", params } as JSONRPCMessage);
+      const { result, error } = await greeted;
+      if (error || !result) throw new Error("mcp_proxy_early_refused");
+      if (typeof result.protocolVersion === "string") upstream.setProtocolVersion?.(result.protocolVersion);
+      await upstream.send({ jsonrpc: "2.0", method: "notifications/initialized" } as JSONRPCMessage);
+      if (!parkIdleUpstream(handle, entry, { transport: upstream, binding, generation, gate, init: { paramsKey, result, ...(noDiscover ? { noDiscover } : {}) } })) throw new Error("mcp_proxy_early_unused");
+    } catch { if (transport) { detachTransport(transport); void transport.close().catch(() => {}); } }
+    finally { clearTimeout(timer); entry.warming = undefined; }
+  })();
 }
 /** Builder-only capture of the launch actually prepared, including canonical
  * cwd identity. A resident transaction captures its pending gate. */
@@ -591,7 +665,11 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
   // answered from the parked handshake; any other first frame swaps in a
   // freshly spawned upstream so the server sees exactly what a new one would.
   let adopted: UpstreamInit | null = null, upstreamInit: UpstreamInit | null = null, reusable = true;
+  /** This upstream refused the modern probe, so the probe left no state behind in it. */
+  let noDiscover: UpstreamInit["noDiscover"];
   let swallowInitialized = false, swapping: Promise<void> | null = null;
+  /** Answers given from memory while the server starts (see knownAnswers); null once it is there. */
+  let early: KnownAnswers | null = null;
   /** The client's protocol envelope while it speaks the modern protocol on this wire (see MODERN_META). */
   let envelope: Frame | null = null;
   setMaxListeners(0, lifetime.signal); // A lifetime can own any number of concurrent RPC waiters.
@@ -963,7 +1041,14 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
     // (read before the parked-upstream branch below: a wire that adopts a parked upstream answers its initialize there)
     if (frame.method === "initialize" && frame.params?.clientInfo?.name === "agentlas-desktop") appOwnWire = true;
     // A server that refused the modern probe is greeted with initialize next: from then on the wire is an initialize one.
+    if (frame.method === "initialize" && !appOwnWire && gate.catalogId === EARLY_UPSTREAM && frame.params && typeof frame.params === "object") lastGreeting.set(greetingKey(gate), { params: frame.params, ...(noDiscover ? { noDiscover } : {}) });
     if (frame.method === "initialize") envelope = null; else if (frame.id !== undefined) envelope = modernEnvelope(frame) ?? envelope;
+    if (adopted?.noDiscover && frame.method === "server/discover" && (typeof frame.id === "string" || typeof frame.id === "number")) {
+      // A client of both eras asks this first: the parked server's own answer, and it stays parked for the greeting that follows.
+      noDiscover = adopted.noDiscover;
+      down({ jsonrpc: "2.0", id: frame.id, error: noDiscover });
+      return;
+    }
     if (adopted) {
       const parked = adopted; adopted = null;
       if (frame.method === "initialize" && (typeof frame.id === "string" || typeof frame.id === "number")
@@ -971,9 +1056,10 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
         // Same client, same handshake: the parked server already answered it
         // once. Never send a second initialize to a live MCP session.
         upstreamInit = parked; initialized = true; swallowInitialized = true;
-        down({ jsonrpc: "2.0", id: frame.id, result: parked.result });
+        down({ jsonrpc: "2.0", id: frame.id, result: surfaceGreeting(parked.result) });
         return;
       }
+      early = null; // a server still being started for the known greeting ends by itself (openEarly): this client does not wait for it
       swapping = (async () => {
         const stale = transport; transport = null;
         if (stale) { detachTransport(stale); void stale.close().catch(() => {}); }
@@ -986,7 +1072,11 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
       swallowInitialized = false;
       if (frame.method === "notifications/initialized" && frame.id === undefined) return;
     }
-    if (typeof frame.method === "string" && !REUSE_SAFE_CLIENT_METHODS.has(frame.method)) reusable = false;
+    if (early && frame.method === "tools/list" && frame.params?.cursor === undefined && (typeof frame.id === "string" || typeof frame.id === "number")) {
+      down(surfaceToolList({ jsonrpc: "2.0", id: frame.id, result: early.tools }));
+      return;
+    }
+    if (typeof frame.method === "string" && frame.method !== "server/discover" && !REUSE_SAFE_CLIENT_METHODS.has(frame.method)) reusable = false;
     if (typeof frame.method !== "string") {
       const original = serverRequests.get(idKey(frame.id));
       if (original === undefined) throw new Error("mcp_proxy_response_unmatched");
@@ -1023,6 +1113,13 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
     if (!surface || frame.error || !Array.isArray(frame.result?.tools)) return frame;
     if (appOwnWire && gate.toolSurfaceDeferred) return frame;
     return { ...frame, result: { ...frame.result, tools: frame.result.tools.filter((tool: { name?: unknown }) => typeof tool?.name === "string" && surface.includes(tool.name)) } };
+  }
+  /** The model-facing greeting: the hephaestus-network instructions name only tools this wire carries. */
+  function surfaceGreeting(result: Frame["result"]): Frame["result"] {
+    const surface = gate.toolSurface;
+    if (!surface || gate.toolSurfaceDeferred || typeof result?.instructions !== "string") return result;
+    const instructions = instructionsForSurface(result.instructions, surface);
+    return instructions === result.instructions ? result : { ...result, instructions };
   }
   /** A subscription's name as the client knows it: the id of its own listen request, not the one this relay sent upstream. */
   function clientSubscription(frame: Frame, part: "params" | "result"): Frame {
@@ -1064,15 +1161,58 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
       }
       const pending = native.get(String(frame.id));
       if (!pending) { close("upstream_response_unmatched", "upstream"); return; }
+      if (pending.method === "server/discover") {
+        noDiscover = refusalOfDiscover(frame.error);
+        if (!noDiscover) reusable = false;
+      }
       if (pending.method === "initialize" && !frame.error) {
         if (typeof frame.result?.protocolVersion === "string") transport?.setProtocolVersion?.(frame.result.protocolVersion);
         initialized = true;
         // Exactly one successful handshake per upstream may be replayed.
         if (upstreamInit || !pending.initParamsKey) reusable = false;
-        else upstreamInit = { paramsKey: pending.initParamsKey, result: frame.result };
+        else upstreamInit = { paramsKey: pending.initParamsKey, result: frame.result, ...(noDiscover ? { noDiscover } : {}) };
       }
-      finish(String(frame.id), pending.method === "tools/list" ? surfaceToolList(frame) : clientSubscription(frame, "result"));
+      if (pending.method === "tools/list") rememberAnswers(frame);
+      finish(String(frame.id), pending.method === "tools/list" ? surfaceToolList(frame)
+        : (pending.method === "initialize" || pending.method === "server/discover") && !frame.error ? { ...frame, result: surfaceGreeting(frame.result) } : clientSubscription(frame, "result"));
     };
+  }
+  /** Only the server that is started early, only a complete list, and only next to the greeting it belongs to. */
+  function rememberAnswers(frame: Frame): void {
+    if (gate.catalogId !== EARLY_UPSTREAM || gate.historyRuntimeFence || appOwnWire || !upstreamInit || frame.error
+      || !Array.isArray(frame.result?.tools) || frame.result.nextCursor !== undefined) return;
+    const target = targetKey(binding);
+    if (target) { readKept(); knownAnswers.set(greetingKey(gate), { target, init: upstreamInit, tools: frame.result }); keepKnown(); }
+  }
+  /** Opens the wire on remembered answers while the server starts; false when there are none for exactly this program. */
+  function openEarly(): boolean {
+    const known = entry.warming && !gate.historyRuntimeFence ? knownAnswers.get(greetingKey(gate)) : undefined;
+    if (!known || known.target !== targetKey(binding)) return false;
+    early = known; adopted = known.init;
+    swapping = (async () => {
+      await entry.warming;
+      if (early !== known) { // the client greeted differently and has a server of its own by now
+        const unused = takeIdleUpstream(entry, binding, generation!, gate);
+        if (unused) void unused.transport.close().catch(() => {});
+        return;
+      }
+      validate();
+      const idle = takeIdleUpstream(entry, binding, generation!, gate);
+      if (!idle || stableKey(idle.init.result) !== stableKey(known.init.result)) {
+        if (idle) void idle.transport.close().catch(() => {});
+        knownAnswers.delete(greetingKey(gate)); keepKnown();
+        throw new Error("mcp_proxy_early_answers_stale");
+      }
+      transport = idle.transport; attachUpstream(idle.transport);
+      swapping = null; early = null;
+      const listed = await query("tools/list", {}, lifetime.signal).catch(() => null); // only a comparison: its failure is no reason to end the wire
+      if (!listed || listed.error || !Array.isArray(listed.result?.tools) || stableKey(listed.result) === stableKey(known.tools)) return;
+      knownAnswers.set(greetingKey(gate), { ...known, tools: listed.result }); keepKnown();
+      inventoryCache = null;
+      down({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    })();
+    swapping.catch((error) => close(error, "early_answers"));
+    return true;
   }
   async function spawnUpstream(): Promise<void> {
     const scoped = preparedMcpScopedCredential(binding);
@@ -1090,8 +1230,10 @@ export function handleMcpProxyBridge(req: http.IncomingMessage, res: http.Server
   req.pause();
   void (async () => {
     validate();
-    const idle = takeIdleUpstream(entry, binding, generation, gate);
-    if (idle) {
+    const opened = openEarly();
+    if (!opened && entry.warming) { await entry.warming; validate(); }
+    const idle = opened ? null : takeIdleUpstream(entry, binding, generation, gate);
+    if (opened) { /* the server joins when it is there */ } else if (idle) {
       transport = idle.transport; adopted = idle.init;
       attachUpstream(idle.transport);
       validate();

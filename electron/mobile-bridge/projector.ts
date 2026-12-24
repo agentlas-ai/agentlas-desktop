@@ -58,7 +58,7 @@ import { invocationPromptRunIdsForMessages, isOneInvocationChat } from "../store
 import { listPendingConfirmations } from "../confirm";
 import { listEnvKeys } from "../secrets/vault";
 import { listInstalledAgentHubBindings } from "../ontology/hub-bindings";
-import { getUsageSnapshot } from "../usage";
+import { getUsageSnapshot, lastUsageSnapshot } from "../usage";
 import { getOneBriefingSnapshot } from "../one/briefing";
 import { getOneMemoryMap } from "../one/memory-map";
 import { getOneProfile } from "../store/one-profile";
@@ -189,12 +189,15 @@ import { MOBILE_AUTOMATION_EDIT_CAPABILITY } from "../../shared/mobile-automatio
 import { MOBILE_TURN_FILES_CAPABILITY } from "../../shared/mobile-turn-files";
 import { MOBILE_TEAM_TARGETS_CAPABILITY } from "../../shared/mobile-team-targets";
 import { MOBILE_COMPOSER_MENTIONS_CAPABILITY } from "../../shared/mobile-composer-mentions";
+import { MOBILE_COMPOSING_CAPABILITY } from "../../shared/mobile-composing";
 import { MOBILE_ALWAYS_APPROVAL_CAPABILITY } from "../../shared/mobile-always-approval";
 import { isChatAlwaysApproved, listAlwaysApprovedChatIds } from "../store/capability-grants";
 import { agentFace, agentFaceSeedName } from "../../shared/agent-face";
 import { faceField, nameEnField, projectAgentFaces, projectAgentNamePairs, type NamePair } from "./agent-faces";
 
 const INITIAL_PROJECTION_BUDGET_MS = 2_500;
+/** With the last read at hand nothing new waits for the next one (a card did, up to 2.5 s): it follows as a late projection. */
+const KNOWN_USAGE_BUDGET_MS = 100;
 const CHAT_ATTACHMENT_ID_PATTERN = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const CHAT_ATTACHMENT_URL_RE = new RegExp(
   `^agentlas://chat-attachment/(${CHAT_ATTACHMENT_ID_PATTERN})$`,
@@ -319,6 +322,7 @@ export async function settleInitialProjectionWithin<T>(
   label: string,
   promise: Promise<T>,
   fallback: T,
+  budgetMs = INITIAL_PROJECTION_BUDGET_MS,
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   let timedOut = false;
@@ -329,7 +333,7 @@ export async function settleInitialProjectionWithin<T>(
         timer = setTimeout(() => {
           timedOut = true;
           resolve(fallback);
-        }, INITIAL_PROJECTION_BUDGET_MS);
+        }, budgetMs);
       }),
     ]);
   } finally {
@@ -348,6 +352,8 @@ export interface MobileBridgeProjectionOptions {
   displayName: string;
   appVersion: string;
   activeChatIds?: readonly string[];
+  /** loadMobileBridgeSlowFields, already waited for by a caller whose other fields say what is going on now. */
+  slowFields?: Awaited<ReturnType<typeof loadMobileBridgeSlowFields>>;
   /** Live metadata only; durable chat pins remain unchanged. */
   activeRuntimeSelections?: Readonly<Record<string, RuntimeSelection | null>>;
   includeMessagesForChatIds?: readonly string[];
@@ -554,6 +560,7 @@ function hostDto(options: MobileBridgeProjectionOptions): MobileBridgeHostDto {
       MOBILE_HELD_MESSAGES_CAPABILITY,
       MOBILE_ALWAYS_APPROVAL_CAPABILITY,
       MOBILE_COMPOSER_MENTIONS_CAPABILITY,
+      MOBILE_COMPOSING_CAPABILITY,
       MOBILE_TEAM_TARGETS_CAPABILITY,
       MOBILE_TURN_FILES_CAPABILITY,
       MOBILE_AUTOMATION_EDIT_CAPABILITY,
@@ -2371,6 +2378,23 @@ function projectSnapshotDecisionFields(
   };
 }
 
+/**
+ * The parts of a snapshot that may take up to INITIAL_PROJECTION_BUDGET_MS. They are read before anything that says what is going on now:
+ * the running chats and the open cards used to be read first and sent after this wait, so a turn that began meanwhile went out as idle
+ * (the phone's running mark and Stop went away for up to 2 s) and a new card was missing.
+ */
+export function loadMobileBridgeSlowFields(forceUsageRefresh = false) {
+  const usage = getUsageSnapshot(forceUsageRefresh ? { force: true } : undefined);
+  const known = forceUsageRefresh ? null : lastUsageSnapshot();
+  return Promise.all([
+    settleInitialProjectionWithin("runtime", detectRuntimes(), []),
+    settleInitialProjectionWithin("usage", usage, known ?? ({ providers: [], fetchedAt: Date.now() } satisfies UsageSnapshot),
+      known ? KNOWN_USAGE_BUDGET_MS : undefined),
+    settleInitialProjectionWithin("environment", listEnvKeys(), [] as string[]),
+    settleInitialProjectionWithin("cloud shelf", listMyAgentsCached(), []),
+  ]);
+}
+
 export async function projectMobileBridgeSnapshot(
   options: MobileBridgeProjectionOptions,
 ): Promise<MobileBridgeSnapshot> {
@@ -2385,16 +2409,7 @@ export async function projectMobileBridgeSnapshot(
   const activeChatIds = [...new Set(options.activeChatIds ?? [])];
   const activeSet = new Set(activeChatIds);
   const maxMessages = Math.max(1, Math.min(200, Math.floor(options.maxMessagesPerChat ?? 200)));
-  const [runtimes, usage, presentEnvKeys, cloudListings] = await Promise.all([
-    settleInitialProjectionWithin("runtime", detectRuntimes(), []),
-    settleInitialProjectionWithin(
-      "usage",
-      getUsageSnapshot(options.forceUsageRefresh ? { force: true } : undefined),
-      { providers: [], fetchedAt: Date.now() } satisfies UsageSnapshot,
-    ),
-    settleInitialProjectionWithin("environment", listEnvKeys(), [] as string[]),
-    settleInitialProjectionWithin("cloud shelf", listMyAgentsCached(), []),
-  ]);
+  const [runtimes, usage, presentEnvKeys, cloudListings] = options.slowFields ?? await loadMobileBridgeSlowFields(options.forceUsageRefresh);
   const taskProjectionRuntime = createOneTaskProjectionRuntime({
     getAuthoritySnapshot: ({ taskId }) => {
       const task = getCanonicalTask(taskId);

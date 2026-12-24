@@ -2,7 +2,7 @@
  * The files one answer made or changed, read from the typed work cells the block above the answer draws. The rules (one entry per path, new or
  * edited, what Undo may send, the words) are shared/turn-files.ts: the phone reads the same ones through Main.
  */
-import { buildOneWorkPresentation, type OneWorkCell } from "./one-turn-work";
+import { buildOneWorkPresentation, runWasRefused, type OneWorkCell } from "./one-turn-work";
 import type { OneActivityState } from "./one-activity";
 import { mergeTurnFiles, turnFilesOfCalls, type TurnFile } from "@shared/turn-files";
 
@@ -26,4 +26,9 @@ export function turnFilesOfActivity(states: readonly OneActivityState[], locale:
     new Map(state.items.map((item) => [item.id, item.tool?.args])),
     new Map(state.items.map((item) => [item.id, item.tool && !item.tool.isError ? item.tool.result : undefined])),
   )));
+}
+
+/** Whether the answer ran a command that is more than a look (a read or a search is an "explore" cell): it may have written files no typed edit names. */
+export function turnRanCommands(states: readonly OneActivityState[], locale: "ko" | "en", workspacePath: string | null | undefined): boolean {
+  return states.some((state) => buildOneWorkPresentation(state, locale, workspacePath ?? null).cells.some((cell) => cell.kind === "run" && !runWasRefused(cell)));
 }

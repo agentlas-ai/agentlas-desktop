@@ -29,6 +29,8 @@ import os from "node:os";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import { ToolRequestReplayGuard } from "../../shared/tool-request-replay";
+import { claudeProviderRetry, providerRetryText } from "../../shared/provider-retry";
+import { withHelperRetryReport } from "./provider-retry";
 import type { Runner, RunnerRequest, RunnerEvents, RunnerResult , RunnerFailure, RunnerNativeSteerResult, RunnerNativeTurnController } from "./runner";
 import { WORK_PROJECT_RESIDENCY_BUSY_CODE } from "./project-residency";
 import {
@@ -84,6 +86,11 @@ import {
   type ClaudeStreamEvent,
   type ClaudeTurnSink,
 } from "./claude-session";
+import { ClaudeCliRequests } from "./claude-cli-requests";
+import { keepJudgeWaiting, takeWaitingJudge } from "./claude-waiting-judge";
+import { endClaudeEarly, rememberClaudeStart, takeClaudeEarly, type ClaudeStart } from "./claude-early-start";
+import { rememberAskedJudge } from "./composing-prewarm";
+import { currentRunPriority, harnessOpenedTurn } from "./run-priority";
 import { isResidencyExemptAgent, resolveAgentResidencySource } from "./agent-residency";
 import {
   cliHistoryContextTokens,
@@ -1622,6 +1629,11 @@ const runClaudeTurn = async (
       : null;
   const poolKey = sharedPoolKey && turnScopedResidency ? `${sharedPoolKey}:turn:${crypto.randomUUID()}` : sharedPoolKey;
   const pool = claudeSessionPool();
+  /** How this turn starts a new conversation, when its CLI may have been started as the message arrived (claude-early-start.ts). */
+  const newConversationStart: ClaudeStart | null = residencyEligible && !resumeSessionId && (mcpArgs.length === 0 || mcpSwap)
+    ? { bin, generation: executableIdentity.generation, args: [...args, "--input-format", "stream-json"], cwd: runCwd, env: runEnv } : null;
+  // Started for a turn that turned out to be of another kind: it serves nobody.
+  if (runReq.chatId && !newConversationStart && !runReq.judgmentOnly && !runReq.minimalObservation) endClaudeEarly(runReq.chatId);
   let lease: AcpSessionLease<ClaudeResidentSession> | null = null;
   let modelHandoff: { retired: number; pending: number } | null = null;
   /** 이 세션을 풀에 되돌리면 안 되는가(취소·오류·프로토콜 파손). */
@@ -1688,10 +1700,19 @@ const runClaudeTurn = async (
           source: resolveAgentResidencySource(runReq.agentId),
           reaperExempt: isResidencyExemptAgent(runReq.agentId),
         },
-        async () =>
-          openClaudeResidentSession({
+        async () => {
+          const own = { executableOwner, projectCommandVersions: workChat ? projectCommandVersions(runCwd) : undefined,
+            poolKey, mcpConfigDigest: mcpSwap?.digest ?? null };
+          if (newConversationStart && runReq.chatId) {
+            const servers = mcpSwap ? claudeMcpSwapPayload(mcpSwap.servers, runEnv) : null;
+            const early = mcpSwap && !servers ? null : await takeClaudeEarly({ chatId: runReq.chatId, start: newConversationStart,
+              instructions: seededSystemPrompt, servers, own, applied: claudeMcpSwapApplied, ...(req.signal ? { signal: req.signal } : {}) });
+            if (early) { events.onStatus(`[runtime-session] early_start_taken kind=${KIND}`); return early; }
+            req.signal?.throwIfAborted();
+          }
+          return openClaudeResidentSession({
             executableOwner,
-            projectCommandVersions: workChat ? projectCommandVersions(runCwd) : undefined,
+            projectCommandVersions: own.projectCommandVersions,
             bin,
             // `--input-format stream-json` 은 `--print` 와 함께만 동작한다(claude --help).
             // args 에는 `-p` 가 이미 들어 있다.
@@ -1703,9 +1724,14 @@ const runClaudeTurn = async (
             model: runReq.model,
             poolKey,
             mcpConfigDigest: mcpSwap?.digest ?? null,
-          }),
+          });
+        },
         retainExecutableOwner,
       );
+      if (lease.fresh && newConversationStart) {
+        rememberClaudeStart({ cwd: runCwd, model: runReq.model, effort: runReq.effort, permission: runReq.permission },
+          newConversationStart, contextChatId!, runtimeSessionOwnerId ?? null);
+      }
       // A process opened with --resume holds that native session from its spawn, before its first init names it: a
       // sibling handoff (retireClaudeModelSiblings) must see the holder in that window too.
       if (lease.fresh && resumeSessionId && !lease.session.nativeSessionId) lease.session.nativeSessionId = resumeSessionId;
@@ -1827,6 +1853,18 @@ const runClaudeTurn = async (
   const oneShotJson = !session;
   /** A process of this turn that may outlive its settlement (background work): ended and awaited in finally. */
   let lingeringChild: ChildProcess | null = null;
+  /** A tool-free question asked before every message of a person: its CLI may be waiting already, and the next one is started after it. */
+  const judgeLaunch = oneShotJson && runReq.askedEveryMessage && runReq.judgmentOnly && runReq.untrustedNoTools && !runReq.singleUse
+    && !resumeSessionId && mcpArgs.length === 0 && !harnessOpenedTurn() && currentRunPriority() !== "background"
+    ? { bin, generation: executableIdentity.generation, args: [...args, "--input-format", "stream-json"], promptFile: sysPromptFile,
+        instructions: seededSystemPrompt, cwd: runCwd, env: runEnv } : null;
+  if (runReq.prepareOnly) {
+    // A person is writing: the CLI for this question is started and waits. Nothing is asked, so nothing is answered either.
+    cleanupSysFile();
+    cleanupAgentAppMcpConfig();
+    return { text: judgeLaunch && keepJudgeWaiting(judgeLaunch, 0) ? "started" : "", ownerControlTerminal: "completed", turnDelivery: "not-dispatched" };
+  }
+  let judgeWasWaiting = false;
   /** Background tasks this turn's process still runs (AD-3): visible at the root result, ended with the process. */
   const backgroundTasks = new ClaudeBackgroundTasks();
   const shellGate = (req.permission === "write" && !runReq.browserOnly && !runReq.untrustedNoTools) || remoteRowShellGateWanted(runReq)
@@ -1871,6 +1909,8 @@ const runClaudeTurn = async (
     let turnClosing = false;
     const steerWaiters = new Map<string, (result: RunnerNativeSteerResult) => void>();
     let nativeTurnController: RunnerNativeTurnController | null = null;
+    /** The questions the CLI passed on in this turn go with it. */
+    let closeCliRequests = (): void => {};
     const settleSteerWaiters = (decide: (uuid: string) => RunnerNativeSteerResult): void => {
       for (const [uuid, resolveSteer] of [...steerWaiters]) {
         steerWaiters.delete(uuid);
@@ -1896,7 +1936,9 @@ const runClaudeTurn = async (
       watchCliStagingFolder(runCwd, child);
     } else {
       try {
-        child = spawnCli(bin, oneShotJson ? [...args, "--input-format", "stream-json"] : args, {
+        const launched = judgeLaunch ? takeWaitingJudge(judgeLaunch) : null;
+        judgeWasWaiting = launched !== null;
+        child = launched ?? spawnCli(bin, oneShotJson ? [...args, "--input-format", "stream-json"] : args, {
           stdio: ["pipe", "pipe", "pipe"],
           env: runEnv,
           cwd: runCwd,
@@ -1910,7 +1952,8 @@ const runClaudeTurn = async (
         rejectRuntime(spawnStartFailureRefusal(null, error, { runtimeKind: KIND, cwd: runCwd, locale: req.locale }) ?? error);
         return;
       }
-      trackRunChild(child);
+      if (judgeWasWaiting) events.onStatus(`[runtime-session] waiting_judge_taken kind=${KIND}`);
+      else trackRunChild(child);
       watchCliStagingFolder(runCwd, child);
       lingeringChild = child;
       turnDispatchAttempted = true;
@@ -1982,6 +2025,8 @@ const runClaudeTurn = async (
     // 그 권위 전문으로 acc에 폴드되고 비워진다(델타 누락/중복이 있어도 자가 교정).
     let cur = "";
     let finalText = "";
+    /** The CLI's own "API Error: ..." sentence for a call the service refused. */
+    let providerErrorSentence: string | null = null;
     let tokens: number | undefined;
     let observedUsage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } | undefined;
     /** The runner turn's usage receipt: the sum of its own CLI results (addClaudeResultUsage). observedUsage is its logical half. */
@@ -2493,6 +2538,11 @@ const runClaudeTurn = async (
         sessionId = ev.session_id;
         if (session) session.nativeSessionId = ev.session_id;
       }
+      if (ev.type === "system" && ev.subtype === "api_retry") {
+        const retry = claudeProviderRetry(ev);
+        if (retry) events.onStatus(providerRetryText(retry, runReq.locale === "ko" ? "ko" : "en"), { code: "provider_retry", retry });
+        return;
+      }
       if (ev.type === "system" && ev.subtype === "compact_boundary"
         && !ev.parent_tool_use_id && ev.isSidechain !== true) {
         // G17: structured per-occurrence record (compact_metadata.{trigger,pre_tokens} when the CLI gives them).
@@ -2640,6 +2690,9 @@ const runClaudeTurn = async (
         for (const block of ev.message.content) {
           if (block.type === "text" && block.text) {
             if (fromSubAgent) continue;
+            // The CLI's own "API Error: ..." sentence is the cause of a failed call, not words of the answer: when
+            // the host asks again and the service answers, it stood in front of the recovered answer.
+            if (typeof ev.error === "string" && (ev.message as { model?: unknown }).model === "<synthetic>") { providerErrorSentence = block.text; continue; }
             if (!accCapped) {
               // 메시지 완결 — 델타 누적분(cur)을 권위 전문으로 대체해 acc에 폴드.
               cur = "";
@@ -2816,7 +2869,7 @@ const runClaudeTurn = async (
             { rootAccepted: rootResult, own: answersOwnUuid, backgroundLive: backgroundTasks.count }));
         }
         if (rootResult && backgroundTasks.count > 0) events.onStatus(`[runtime-session] background_live kind=${KIND} count=${backgroundTasks.count}`);
-        if (typeof ev.result === "string") finalText = ev.result;
+        if (typeof ev.result === "string") finalText = providerErrorSentence !== null && ev.result.trim() === providerErrorSentence.trim() ? "" : ev.result;
         // The window the CLI reported for this turn's root model, recorded under the alias the turn asked for (what the
         // agent-context rotation and the replay budget look up) and the concrete model it ran.
         if (!ev.parent_tool_use_id && ev.isSidechain !== true) {
@@ -2846,7 +2899,8 @@ const runClaudeTurn = async (
         } else noteUnattributedResultUsage(ev);
         // ★모든 is_error가 표식이다 — 예전에는 로그인 만료 한 케이스만 집고 나머지를
         //   버려서, 성공 분기(exit 0)가 거절문을 정상 답으로 내보냈다.
-        runnerFailure = claudeFailureFromEvent(ev, finalText, runnerFailure, runReq.locale);
+        // Its cause is read from the CLI's own sentence, also when that is not shown as the answer.
+        runnerFailure = claudeFailureFromEvent(ev, typeof ev.result === "string" ? ev.result : finalText, runnerFailure, runReq.locale);
         if (
           ev.is_error === true
           && runnerFailure?.kind === "auth"
@@ -2896,6 +2950,7 @@ const runClaudeTurn = async (
       if (session) {
         // 유휴 세션이 지난 턴의 events 로 상태를 흘리면 안 된다(ACP 와 같은 계약).
         if (session.active === turnSink) session.active = null;
+        closeCliRequests();
       } else {
         // 프로세스 종료 시 stdout/stderr data 리스너를 제거해 누수 방지.
         child.stdout?.removeAllListeners("data");
@@ -3177,7 +3232,8 @@ const runClaudeTurn = async (
           const observedModel = turnModel.observedModel;
           markUsageRefusalBeforeModel();
           resolve({
-            text: (combined() || finalText || runnerFailure.message).trim(),
+            // The error sentence alone is not a text: the failure carries it.
+            text: (combined() || finalText || (providerErrorSentence !== null ? "" : runnerFailure.message)).trim(),
             ownerControlTerminal: "uncertain",
             failure: runnerFailure,
             tokens,
@@ -3353,9 +3409,17 @@ const runClaudeTurn = async (
       try { events.onNativeTurnController?.(controller); } catch { nativeTurnController = null; }
     };
 
+    const cliRequests = session ? new ClaudeCliRequests(session, {
+      chatId: req.approvalChatId ?? runReq.chatId, turnId: turnUuid!, locale: runReq.locale === "ko" ? "ko" : "en",
+      unattended: req.unattended === true || req.noSynchronousAsk === true || Boolean(req.unattendedNoAsk),
+      ...(req.signal ? { signal: req.signal } : {}), isCurrent: () => session.active === turnSink && !session.closed,
+      onStatus: events.onStatus, waiting: (id, open) => { if (open) silence.toolStart(id); else silence.toolEnd(id); },
+    }) : null;
+    closeCliRequests = () => cliRequests?.close();
     const turnSink: ClaudeTurnSink = {
       onEvent: (ev) => {
         silence.touch();
+        if (cliRequests?.take(ev)) return;
         // Task lifecycle frames count whichever CLI turn carries them (a background turn's frames are held or dropped below).
         backgroundTasks.observe(ev);
         if (ev.type === "command_lifecycle") { observeLifecycle(ev); return; }
@@ -3433,6 +3497,7 @@ const runClaudeTurn = async (
     });
   } finally {
     shellGate?.close();
+    if (judgeLaunch && !req.signal?.aborted) { keepJudgeWaiting(judgeLaunch); rememberAskedJudge(req); }
     if (contextSessionId && (broken || req.signal?.aborted || (resumeContext?.delivery && !stableContextAcknowledged))) {
       invalidateStableTurnContext({ chatId: contextChatId, runtimeKind: KIND, sessionId: contextSessionId });
     }
@@ -3465,7 +3530,7 @@ const runClaudeTurn = async (
  */
 export const runClaudeCode: Runner = (req: RunnerRequest, events: RunnerEvents): Promise<RunnerResult> => {
   const observeNativeFile = bindNativeFileProofObserver();
-  return runClaudeTurn(req, events, true, observeNativeFile);
+  return runClaudeTurn(req, withHelperRetryReport(req, events), true, observeNativeFile);
 };
 
 // ---- Rust runtime group (crates/desktop-runtime claude.rs). The TypeScript originals above keep the *Ts names. ----

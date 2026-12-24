@@ -390,7 +390,7 @@ export function AskCard({
           data-active={otherIsInputRow && otherTyped ? "true" : undefined}
           onClick={(event) => { if (event.target === event.currentTarget) footerInputRef.current?.focus(); }}
         >
-          {!footer.hideInput && <ChoiceMarker on={otherTyped} multi={multi} />}
+          {!footer.hideInput && (options.length > 0 || otherOption) && <ChoiceMarker on={otherTyped} multi={multi} />}
           {!footer.hideInput && <input
               ref={footerInputRef}
               className={styles.footerInput}

@@ -1,7 +1,7 @@
 import type { IpcMain } from "electron";
 import { HOME_TREE_CHANNELS } from "../../shared/home-tree";
 import { getDb } from "../store/db";
-import { homeLines, homeParticipants, homeRowsByIds, homeSearch, homeTree } from "./home-tree";
+import { homeArchived, homeLines, homeParticipants, homeRowsByIds, homeSearch, homeTree } from "./home-tree";
 import { openMemberRoom } from "../one/agent-chat";
 import { leadRoomWaiting, stopRoomConversation } from "../one/room-lead-runtime";
 
@@ -14,6 +14,7 @@ export function registerHomeTreeIpc(ipcMain: Pick<IpcMain, "handle">): void {
   ipcMain.handle(HOME_TREE_CHANNELS.rowsByIds, (_event, ids: unknown) => homeRowsByIds(getDb(), ids));
   ipcMain.handle(HOME_TREE_CHANNELS.participants, (_event, chatId: unknown) => homeParticipants(getDb(), chatId));
   ipcMain.handle(HOME_TREE_CHANNELS.search, (_event, text: unknown) => homeSearch(getDb(), text));
+  ipcMain.handle(HOME_TREE_CHANNELS.archived, () => homeArchived(getDb()));
   ipcMain.handle(HOME_TREE_CHANNELS.lines, (_event, ids: unknown) => homeLines(getDb(), ids));
   ipcMain.handle(HOME_TREE_CHANNELS.openMember, (_event, input: unknown) => openMemberRoom((input && typeof input === "object" ? input : {}) as { roomChatId?: unknown; agentId?: unknown }));
   ipcMain.handle(HOME_TREE_CHANNELS.roomWaiting, (_event, chatId: unknown) => (typeof chatId === "string" && chatId ? leadRoomWaiting(chatId) : { busy: false, held: [] }));

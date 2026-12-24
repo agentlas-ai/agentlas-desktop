@@ -22,9 +22,9 @@ function deny(reason: string): void {
 }
 const unreachable = (): string => approvalRefusalResultText({ action: "delete", cause: "nobody_to_ask" });
 
-function ask(control: { port: number; token: string }, handle: string, command: string): Promise<{ decision?: unknown; refusal?: unknown }> {
+function ask(control: { port: number; token: string }, handle: string, command: string, cwd: string | undefined): Promise<{ decision?: unknown; refusal?: unknown }> {
   return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ handle, command });
+    const body = JSON.stringify({ handle, command, ...(cwd ? { cwd } : {}) });
     const req = http.request({
       host: "127.0.0.1", port: control.port, path: "/shell-approve", method: "POST", timeout: ASK_TIMEOUT_MS,
       headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: `Bearer ${control.token}` },
@@ -46,7 +46,7 @@ function ask(control: { port: number; token: string }, handle: string, command: 
 const chunks: Buffer[] = [];
 process.stdin.on("data", (d: Buffer) => chunks.push(d));
 process.stdin.on("end", () => {
-  let input: { tool_name?: string; tool_input?: { command?: unknown }; toolCall?: { name?: string; args?: { CommandLine?: unknown } } };
+  let input: { cwd?: unknown; tool_name?: string; tool_input?: { command?: unknown }; toolCall?: { name?: string; args?: { CommandLine?: unknown; Cwd?: unknown } } };
   try {
     input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as typeof input;
   } catch {
@@ -80,7 +80,9 @@ process.stdin.on("end", () => {
     deny(unreachable());
     return;
   }
-  ask(control, handle, command).then((answer) => {
+  // Where the shell stands now, not where the run began: the same words delete something else after a `cd`.
+  const cwd = [agy ? input.toolCall?.args?.Cwd : undefined, input.cwd].find((value): value is string => typeof value === "string" && value !== "");
+  ask(control, handle, command, cwd).then((answer) => {
     if (answer.decision === "allow") return; // no output: the usual permission flow (the shell is pre-allowed in a write run)
     deny(typeof answer.refusal === "string" && answer.refusal ? answer.refusal : unreachable());
   }, () => deny(unreachable()));

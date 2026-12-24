@@ -1,0 +1,17 @@
+.search { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; margin-bottom: 8px; border: 1px solid var(--rd-hair-2); border-radius: 12px; color: var(--ink-soft); }
+.search:focus-within { border-color: var(--ink-soft); }
+.search input { min-width: 0; flex: 1; border: none; outline: none; background: transparent; font: inherit; color: var(--ink); }
+.list { list-style: none; margin: 0; padding: 0; }
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 2px; min-height: 56px; border-bottom: 1px solid var(--rd-hair); }
+.row:last-child { border-bottom: 0; }
+.words { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 550; color: var(--ink); }
+.where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink-soft); }
+.restore { composes: agentlas-btn from global; }
+.row .restore { flex: 0 0 auto; padding: 0 var(--agentlas-btn-pad-x-sm); border: 1px solid var(--rd-hair-2); border-radius: 9px; background: transparent; color: var(--ink); font-size: 12.5px; }
+.row .restore:hover:not(:disabled), .row .restore:focus-visible { background: color-mix(in srgb, currentColor 9%, transparent); }
+.row .restore:disabled { opacity: 0.55; cursor: default; }
+.note { text-align: center; padding: 20px 16px; color: var(--ink-soft); font-size: 14px; }
+.failure { padding: 8px 2px; color: var(--ink); font-size: 13px; }
+.more { width: 100%; min-height: 40px; border: 0; background: transparent; color: var(--ink-soft); font: inherit; font-size: 13px; cursor: pointer; }
+.more:hover, .more:focus-visible { color: var(--ink); }

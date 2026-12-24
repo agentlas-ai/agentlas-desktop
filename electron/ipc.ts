@@ -471,6 +471,7 @@ import {
   listRunOutputEventsAfter,
   listEarlierOneOutputs,
   listRunSettleRowsAfter,
+  listChatRunReceiptsBetween,
   listChatRunTimeline,
   ownerDirectionAfterInvocationRun,
   recordRunEvent,
@@ -4735,7 +4736,7 @@ export function registerIpcHandlers(): void {
   });
 
   // ── chats ──────────────────────────────────────────────
-  ipcMain.handle("chats:messagesPage", (_event, input: { chatId: string; limit?: number; before?: { id: string; createdAt: string } }) => {
+  ipcMain.handle("chats:messagesPage", (_event, input: { chatId: string; limit?: number; before?: { id: string; createdAt: string }; conversation?: boolean }) => {
     assertTrustedSitePublishIpcSender(_event);
     if (!input || typeof input !== "object" || typeof input.chatId !== "string" || !input.chatId
       || input.before && (typeof input.before.id !== "string"
@@ -4745,7 +4746,10 @@ export function registerIpcHandlers(): void {
     // A chat that is not stored (deleted, or a pending chat the window already shows) has no history: an empty page, not
     // a thrown error (production 20:55 KST: seven handler errors in nine seconds from one open chat).
     if (!getChat(input.chatId)) return { messages: [], hasOlder: false };
-    return withAnswerStarts(input.chatId, listChatMessagesPage(input.chatId, input.limit ?? 200, input.before));
+    if (input.conversation !== true) return withAnswerStarts(input.chatId, listChatMessagesPage(input.chatId, input.limit ?? 200, input.before));
+    const page = withAnswerStarts(input.chatId, listChatMessagesPage(input.chatId, input.limit ?? 200, input.before, { conversationOnly: true }));
+    const first = page.messages[0]?.createdAt;
+    return { ...page, runs: first && input.before ? listChatRunReceiptsBetween(input.chatId, first, input.before.createdAt) : [] };
   });
   ipcMain.handle("chats:agentRoomWork", (_event, input: { agentId: string; limit?: number }) => {
     assertTrustedSitePublishIpcSender(_event);
@@ -4762,6 +4766,9 @@ export function registerIpcHandlers(): void {
     listChatsByProject(projectId),
   );
   registerAppControlDomainIpc(ipcMain, "chats:listByFirm", (firmId: string) => listChatsByFirm(firmId));
+  ipcMain.handle("chats:composing", async (_event, chatId: unknown): Promise<void> => {
+    await (await import("./runtime/person-is-writing")).personIsWriting(typeof chatId === "string" ? chatId : null);
+  });
   registerAppControlDomainIpc(ipcMain, "chats:get", (id: string) => {
     const chat = getChat(id);
     return chat ? repairRootChatSurfaceController(chat) : null;

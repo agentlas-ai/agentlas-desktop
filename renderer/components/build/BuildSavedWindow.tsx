@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconArrowLeft, IconRefresh } from "@/components/Icon";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { Markdown } from "@/components/Markdown";
 import { ipc } from "@/lib/ipc";
 import { navigate } from "@/lib/navigation";
 import { hasBatchim } from "@/lib/first-run-copy";
@@ -101,6 +102,8 @@ export function BuildSavedWindow({ ko, buildKey, agentId, agentName, onBack, onC
   const [previewMsgs, setPreviewMsgs] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
   const [previewText, setPreviewText] = useState("");
   const [previewBusy, setPreviewBusy] = useState(false);
+  /** The words that are on their way: shown as sent at once; they return to the box when no answer came. */
+  const [previewSending, setPreviewSending] = useState<string | null>(null);
   const [previewNote, setPreviewNote] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editNote, setEditNote] = useState<string | null>(null);
@@ -126,6 +129,9 @@ export function BuildSavedWindow({ ko, buildKey, agentId, agentName, onBack, onC
   }, [agentId, buildKey]);
 
   const key = load.kind === "ready" ? load.buildKey : null;
+  const threadRef = useRef<HTMLDivElement | null>(null);
+  // The newest words are in view when the window opens, when a tab is chosen and when something is said.
+  useEffect(() => { const thread = threadRef.current; if (thread) thread.scrollTop = thread.scrollHeight; }, [key, tab, previewMsgs.length, previewSending]);
   const readTree = useCallback(async (k: string) => {
     const api = ipc()?.buildWorkbench;
     if (!api) return;
@@ -170,11 +176,13 @@ export function BuildSavedWindow({ ko, buildKey, agentId, agentName, onBack, onC
   const sendPreview = async () => {
     const text = previewText.trim();
     if (!key || !text || previewBusy) return;
-    setPreviewBusy(true); setPreviewNote(null);
+    setPreviewBusy(true); setPreviewNote(null); setPreviewSending(text); setPreviewText("");
     const answer = await ipc()?.buildWorkbench?.previewSend({ buildKey: key, text }).catch(() => null);
     if (!alive.current) return;
-    setPreviewBusy(false);
-    if (answer && answer.ok) { setPreviewMsgs(answer.messages.map((m) => ({ role: m.role, text: m.text }))); setPreviewText(""); return; }
+    setPreviewBusy(false); setPreviewSending(null);
+    if (answer && answer.ok) { setPreviewMsgs(answer.messages.map((m) => ({ role: m.role, text: m.text }))); return; }
+    // Words typed meanwhile are the person's newer ones and stay.
+    setPreviewText((now) => (now.trim() ? now : text));
     const code = answer && !answer.ok ? answer.code : null;
     setPreviewNote(code === "preview_busy" ? (ko ? "앞선 테스트 답을 기다리는 중이에요." : "The last test message is still running.")
       : code === "no_prompt" ? (ko ? "이 에이전트에는 아직 지침이 없어 테스트할 수 없어요." : "This agent has no instructions yet, so there is nothing to test.")
@@ -230,19 +238,20 @@ export function BuildSavedWindow({ ko, buildKey, agentId, agentName, onBack, onC
             {tab === "preview" && <span className={s.previewNote}>{ko ? "테스트 · 기억하지 않아요" : "Test · not remembered"}</span>}
             {tab === "preview" && <button type="button" className={base.quietButton} onClick={() => void restartPreview()}><IconRefresh size={14} />{ko ? "다시 시작" : "Restart"}</button>}
           </div>
-          <div className={s.thread}>
+          <div className={s.thread} ref={threadRef}>
             {tab === "build" ? (
               <>
                 {opened.messagesTruncated && <p className={s.muted}>{ko ? "앞부분은 줄여서 보여 드려요." : "The earliest messages are not shown."}</p>}
                 {messages.map((m, i) => m.role === "user"
                   ? <div key={i} className={base.requestBubble}>{m.text}</div>
-                  : <div key={i} className={s.assistant}><div className={s.assistantName}><img src="/brand/agentlas-mark.png" alt="" /><span>Agentlas</span></div><p>{m.text}</p></div>)}
+                  : <div key={i} className={s.assistant}><div className={s.assistantName}><img src="/brand/agentlas-mark.png" alt="" /><span>Agentlas</span></div><div className={s.answer}><Markdown text={m.text} messageId={`build-${key}-${i}`} /></div></div>)}
               </>
             ) : (
               <>
                 {previewMsgs.map((m, i) => m.role === "user"
                   ? <div key={i} className={base.requestBubble}>{m.text}</div>
-                  : <div key={i} className={s.assistant}><div className={s.assistantName}><AgentAvatar name={title} agentId={opened.build.agentId ?? undefined} size={22} /><span>{title}</span></div><p>{m.text}</p></div>)}
+                  : <div key={i} className={s.assistant}><div className={s.assistantName}><AgentAvatar name={title} agentId={opened.build.agentId ?? undefined} size={22} /><span>{title}</span></div><div className={s.answer}><Markdown text={m.text} messageId={`build-preview-${key}-${i}`} /></div></div>)}
+                {previewSending !== null && <div className={base.requestBubble}>{previewSending}</div>}
                 {previewBusy && <p className={s.muted} role="status">{ko ? "답하는 중…" : "Answering…"}</p>}
               </>
             )}

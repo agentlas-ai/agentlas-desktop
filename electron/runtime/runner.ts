@@ -246,6 +246,13 @@ export interface RunnerRequest {
    * 런타임에도 허용된다. 도구 경계는 여전히 인자로 강제한다.
    */
   judgmentOnly?: boolean;
+  /**
+   * This judgment stands before every message a person sends, so a runtime that must start a program for it may keep the next one started
+   * (claude-waiting-judge.ts). A hint about time only: the question, the answer and the limits are the same without it.
+   */
+  askedEveryMessage?: true;
+  /** With askedEveryMessage: nothing is asked; a CLI is only started to wait for this question (composing-prewarm.ts). */
+  prepareOnly?: true;
   /** Exact main-minted read-only MCP tools allowed despite the zero-builtins boundary. */
   untrustedAllowedMcpTools?: string[];
   /**

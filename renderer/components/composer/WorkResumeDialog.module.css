@@ -7,7 +7,7 @@
   border-radius: 12px;
   color: var(--ink-soft);
 }
-.search { border: 1px solid var(--line); margin-bottom: 10px; }
+.search { border: 1px solid var(--rd-hair-2); margin-bottom: 10px; }
 .search:focus-within { border-color: var(--ink-soft); }
 .search input { min-width: 0; flex: 1; border: none; outline: none; background: transparent; font: inherit; color: var(--ink); }
 .row { text-align: start; border: none; background: transparent; cursor: pointer; font-size: 14px; min-height: 48px; }

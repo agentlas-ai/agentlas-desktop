@@ -78,18 +78,23 @@ function listingRetryable(error: unknown): boolean {
   return error instanceof DeviceBridgeError && (error.code === "device_bridge_disconnected" || error.code === "device_bridge_unavailable");
 }
 
-export async function remoteAppControlOperations<T extends object>(input: Record<string, unknown>, listLocally: (input: any) => T, bridge: AppBridge = daemonDeviceBridge()): Promise<T & { app_window?: { available: false; code: string; message: string } }> {
+/** `waitForWindow: false`: only the catalog's names are wanted, which this process has itself; a window that is not attached is not waited for. */
+export async function remoteAppControlOperations<T extends object>(input: Record<string, unknown>, listLocally: (input: any) => T, bridge: AppBridge = daemonDeviceBridge(),
+  options: { waitForWindow?: boolean } = {}): Promise<T & { app_window?: { available: false; code: string; message: string } }> {
   // The listing only reads the catalog, so one more ask is always safe: a channel that dropped under the first ask (the window process
   // re-attaching) is given the attach wait again and asked once more, instead of answering "unavailable" for a window that is coming back.
+  const waits = options.waitForWindow !== false;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await waitForMain(bridge, MAIN_ATTACH_WAIT_MS, false);
+      if (waits) await waitForMain(bridge, MAIN_ATTACH_WAIT_MS, false);
       const answer = await bridge.appControl({ kind: "operations", ownerTurn: false, input });
       if (answer.outcome === "value") return answer.value as T;
       // Main refused or failed: say so, with the catalog this process can describe (nothing in it is runnable here).
       return { ...listLocally(input), app_window: { available: false, code: answer.code, message: answer.message } };
     } catch (error) {
-      if (attempt === 0 && listingRetryable(error) && bridge.whenAttached && await bridge.whenAttached(MAIN_ATTACH_WAIT_MS).catch(() => false)) continue;
+      // A window this ask (or a recent one) already waited for in full is not waited for a second time.
+      const gaveUp = bridge.attached === false && Date.now() - (mainAbsentAt.get(bridge) ?? -Infinity) < MAIN_ABSENT_MEMO_MS;
+      if (waits && !gaveUp && attempt === 0 && listingRetryable(error) && bridge.whenAttached && await bridge.whenAttached(MAIN_ATTACH_WAIT_MS).catch(() => false)) continue;
       return { ...listLocally(input), app_window: { available: false, ...unavailable(error, bridge) } };
     }
   }

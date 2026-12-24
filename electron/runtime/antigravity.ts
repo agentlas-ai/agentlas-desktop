@@ -914,6 +914,12 @@ export function reduceAgyLine(
     finalResponse?: string;
     inputTokens: number;
     outputTokens: number;
+    /** Part of inputTokens the provider read from its cache; absent when a step did not say. */
+    cachedInputTokens?: number;
+    /** The newest response's own input (cache included): the window the next request starts from. */
+    contextInputTokens?: number;
+    /** Usage of each response step of this run, by step index: agy reports every step separately and the run's use is their sum. */
+    usageSteps?: Map<number, { input: number; output: number; cached: number | null; exact: boolean }>;
     usagePairObserved?: boolean;
     /** 승인이 없어 거부된 도구 호출 — 구조 신호로 모은다(문구 판별이 아니다). */
     deniedTools?: AntigravityDenial[];
@@ -1019,7 +1025,7 @@ export function reduceAgyLine(
         output?: unknown;
         error?: { type?: string; message?: string };
       };
-      usage?: { input_tokens?: number; output_tokens?: number };
+      usage?: { input_tokens?: number; output_tokens?: number; cache_read_tokens?: number };
     };
   };
   try {
@@ -1226,14 +1232,31 @@ export function reduceAgyLine(
   const delta = typeof step.text_delta === "string" ? step.text_delta : "";
   if (delta) state.text += delta;
   if (step.usage) {
-    state.inputTokens = step.usage.input_tokens ?? state.inputTokens;
-    state.outputTokens = step.usage.output_tokens ?? state.outputTokens;
-    state.usagePairObserved = step.state === "DONE"
-      && Number.isSafeInteger(step.usage.input_tokens) && step.usage.input_tokens! >= 0
-      && Number.isSafeInteger(step.usage.output_tokens) && step.usage.output_tokens! >= 0
-      && step.usage.input_tokens! + step.usage.output_tokens! <= Number.MAX_SAFE_INTEGER;
+    // agy counts what it read from its cache apart from `input_tokens` (measured 1.6.3: input 2175, cache_read 26034, total 2380 =
+    // input + output). Keeping only the last step and leaving the cache out recorded 2,300 tokens for a run that used 150,000.
+    const count = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    const input = count(step.usage.input_tokens), output = count(step.usage.output_tokens), cached = count(step.usage.cache_read_tokens);
+    const steps = state.usageSteps ??= new Map();
+    const at = typeof responseIndex === "number" && Number.isSafeInteger(responseIndex) ? responseIndex : -1;
+    const before = steps.get(at);
+    steps.set(at, { input: input ?? before?.input ?? 0, output: output ?? before?.output ?? 0, cached: cached ?? before?.cached ?? null,
+      exact: step.state === "DONE" && input !== null && output !== null });
+    const all = [...steps.values()];
+    const sum = (pick: (row: (typeof all)[number]) => number): number => all.reduce((total, row) => total + pick(row), 0);
+    state.inputTokens = sum((row) => row.input + (row.cached ?? 0));
+    state.outputTokens = sum((row) => row.output);
+    state.cachedInputTokens = all.every((row) => row.cached !== null) ? sum((row) => row.cached ?? 0) : undefined;
+    const newest = steps.get(at)!;
+    state.contextInputTokens = newest.input + (newest.cached ?? 0);
+    state.usagePairObserved = all.every((row) => row.exact) && Number.isSafeInteger(state.inputTokens + state.outputTokens);
   }
   return delta ? { delta } : { activity: "agent_response" };
+}
+
+/** The run's use as the app records it: input includes the part read from the cache, which is also named by itself. */
+export function agyObservedUsage(state: { inputTokens: number; outputTokens: number; cachedInputTokens?: number }): { inputTokens: number; outputTokens: number; cachedInputTokens?: number } {
+  return { inputTokens: state.inputTokens, outputTokens: state.outputTokens,
+    ...(state.cachedInputTokens !== undefined ? { cachedInputTokens: state.cachedInputTokens } : {}) };
 }
 
 export function buildAgyPromptBootstrap(promptFile: string): string {
@@ -3038,6 +3061,9 @@ async function runPreparedAntigravityAttempt(
       finalResponse?: string;
       inputTokens: number;
       outputTokens: number;
+      cachedInputTokens?: number;
+      contextInputTokens?: number;
+      usageSteps?: Map<number, { input: number; output: number; cached: number | null; exact: boolean }>;
       usagePairObserved?: boolean;
       deniedTools?: AntigravityDenial[];
       conversationId?: string;
@@ -3290,7 +3316,7 @@ async function runPreparedAntigravityAttempt(
       cleanupAgyPrompt();
       req.signal?.removeEventListener("abort", onAbort);
       if (resultSeen && agyState.usagePairObserved) {
-        events.onTerminalObservedUsage?.({ inputTokens: agyState.inputTokens, outputTokens: agyState.outputTokens });
+        events.onTerminalObservedUsage?.(agyObservedUsage(agyState));
       }
       if (req.signal?.aborted) {
         reject(abortReasonError(req));
@@ -3301,7 +3327,7 @@ async function runPreparedAntigravityAttempt(
         resolve({ text: "", ownerControlTerminal: "uncertain", failure: antigravityConversationLostFailure(runReq.locale),
           [AGY_CONVERSATION_LOST]: { dispatched: true, replayable: !conversationLost.acted },
           ...(resultSeen && agyState.usagePairObserved
-            ? { observedUsage: { inputTokens: agyState.inputTokens, outputTokens: agyState.outputTokens } } : {}) });
+            ? { observedUsage: agyObservedUsage(agyState) } : {}) });
         return;
       }
       // ★침묵 한도로 호스트가 끝낸 시도 — 이 settle 이 유일한 정산이다(취소는 위에서 처리했고, result 를 받은 턴은 해당 없다).
@@ -3484,9 +3510,9 @@ async function runPreparedAntigravityAttempt(
           ...(resultSeen && agyState.usagePairObserved
             ? {
               tokens: agyState.outputTokens,
-              observedUsage: { inputTokens: agyState.inputTokens, outputTokens: agyState.outputTokens },
+              observedUsage: agyObservedUsage(agyState),
               // The last agent_response step's input: the context the next request starts from (the common 80% rule).
-              ...(agyState.inputTokens > 0 ? { contextInputTokens: agyState.inputTokens } : {}),
+              ...(agyState.contextInputTokens ? { contextInputTokens: agyState.contextInputTokens } : {}),
             }
             : {}),
         });
@@ -3517,7 +3543,7 @@ async function runPreparedAntigravityAttempt(
           ownerControlTerminal: "uncertain",
           failure: typedFailure,
           ...(resultSeen && agyState.usagePairObserved
-            ? { observedUsage: { inputTokens: agyState.inputTokens, outputTokens: agyState.outputTokens } }
+            ? { observedUsage: agyObservedUsage(agyState) }
             : {}),
         });
       } else {

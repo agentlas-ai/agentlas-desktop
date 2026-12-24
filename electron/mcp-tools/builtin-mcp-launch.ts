@@ -37,6 +37,24 @@ import path from "node:path";
  * build has used for 30 days is pruned.
  */
 
+/**
+ * A built-in whose tools were granted for one message ends by itself once that grant's file is gone (each grant has a file of its own, never
+ * written again). Claude Code keeps its process between messages and replaces these servers at the next one: ending three live ones there cost
+ * 50 ms each, one after another, before the message could go out, and until then they sat in memory with nothing they were allowed to do.
+ * Only where Main asks for it (END_WITH_GRANT_ENV: Claude Code); another client may read an ended server as a failure.
+ */
+export const END_WITH_GRANT_ENV = "AGENTLAS_MCP_END_WITH_GRANT";
+export function endWithGrantSource(controlEnv: string): string {
+  return `if (process.env.${END_WITH_GRANT_ENV} === "1") {
+  let granted = false, gone = 0;
+  setInterval(() => {
+    try { fs.lstatSync(process.env.${controlEnv}); granted = true; gone = 0; }
+    catch (e) { if (granted && e && e.code === "ENOENT" && ++gone >= 2) process.exit(0); }
+  }, 500).unref();
+}
+`;
+}
+
 /** Gate assertion only, never part of authenticity: the launch is a fixed loader and a path, independent of the source size. */
 export const BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS = 4_096;
 const PRUNE_UNUSED_AFTER_MS = 30 * 24 * 60 * 60 * 1000;

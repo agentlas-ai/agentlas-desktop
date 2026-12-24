@@ -569,3 +569,43 @@ export async function sweepOrphanedRunChildren(): Promise<OrphanSweepResult> {
   }
   return result;
 }
+
+/** Recorded children whose host is gone and that still live. */
+function outliving(): SpawnRecord[] {
+  let entries: string[];
+  try { entries = fs.readdirSync(registryDir()).filter((name) => name.endsWith(".json")); } catch { return []; }
+  return entries.flatMap((name) => {
+    try {
+      const record = JSON.parse(fs.readFileSync(path.join(registryDir(), name), "utf8")) as SpawnRecord;
+      return !processAlive(record.hostPid) && processAlive(record.pid) ? [record] : [];
+    } catch { return []; }
+  });
+}
+
+export function runChildrenOutliveTheirHost(): boolean {
+  return outliving().length > 0;
+}
+
+/**
+ * The app starts again after it was killed (a crash, a force quit). The AI programs of its unfinished turns live on and go on working;
+ * the service's sweep reaches them after up to ten minutes, while a Goal is taken up again within half a minute, so two of them can work in
+ * the same folder. So they are ended here, before anything is resumed, by the sweep's own rules: only a recorded child of a host that is
+ * gone, whose identity is proven. Asked first, forced after `graceMs`. Returns within a few seconds.
+ */
+export async function endRunChildrenLeftByDeadHosts(graceMs = 3_000): Promise<{ asked: number; forced: number; unproven: number }> {
+  const first = await sweepOrphanedRunChildren();
+  const asked = outliving().filter((record) => typeof record.termSignaledAt === "number").map((record) => record.pid);
+  const gone = async (ms: number): Promise<boolean> => {
+    for (const end = Date.now() + ms; asked.some(processAlive);) {
+      if (Date.now() > end) return false;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    return true;
+  };
+  let forced = 0;
+  if (!(await gone(graceMs))) {
+    forced = (await sweepOrphanedRunChildren()).signaled;
+    await gone(1_000);
+  }
+  return { asked: first.signaled, forced, unproven: first.identityLookupFailed };
+}

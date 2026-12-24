@@ -342,6 +342,7 @@ export async function resolveMcpNeeds(input: {
     // Unsupported isolation returns undecided; configured pins and exact active
     // Goal selections remain governed by auto-select's existing host checks.
     requireNoTools: true,
+    askedEveryMessage: true,
     question: MCP_NEED_JUDGMENT_QUESTION,
     labels: offered.map((candidate) => candidate.id),
     // Composition order: fixed → variable (docs/PROMPT-COMPOSITION-POLICY.md, ledger desktop.judgment.kind.mcp-need.user).
@@ -356,6 +357,7 @@ export async function resolveMcpNeeds(input: {
     ...(measuredLocal ? { outputSchema: mcpNeedSubsetOutputSchema(offered.map((candidate) => candidate.id)) } : {}),
     maxInputChars: null,
     effort: MCP_NEED_JUDGMENT_EFFORT,
+    answerOnEmpty: true,
     signal: input.signal,
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
   }));

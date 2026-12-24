@@ -1,6 +1,6 @@
 import { purposePrompt } from "../runtime/purpose-prompts";
 import path from "node:path";
-import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch, endWithGrantSource } from "../mcp-tools/builtin-mcp-launch";
 import { HARNESS_PORT_CALL_TIMEOUTS } from "../harness/capability-ports";
 
 /*
@@ -749,7 +749,7 @@ function line(value) {
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { input += chunk; if (Buffer.byteLength(input, "utf8") > MAX_REQUEST_BYTES) process.exit(78); let end; while ((end = input.indexOf("\n")) >= 0) { line(input.slice(0, end).replace(/\r$/, "")); input = input.slice(end + 1); } });
-`;
+${endWithGrantSource("AGENTLAS_TURN_CONTROL_FILE")}`;
 
 const SOURCE = `${SOURCE_HEAD}const tools = ${JSON.stringify(AGENTLAS_TURN_TOOLS)};\nconst baseInstructions = ${JSON.stringify(AGENTLAS_TURN_INSTRUCTIONS)};\nconst installedTemplate = ${JSON.stringify(AGENTLAS_TURN_INSTALLED_TEMPLATE)};\n${SOURCE_TAIL}`;
 // The source is a file the child verifies before running it (mcp-tools/builtin-mcp-launch.ts); argv stays short.

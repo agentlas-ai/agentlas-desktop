@@ -3,11 +3,12 @@ import type { OneArtifactBindingRequestV1 } from "@shared/one-artifacts";
 import { classifyToolFailure, isToolFailureCode, type ToolFailureCode } from "@shared/tool-failure";
 import { decodeToolInvocationOrigin, type ToolInvocationOrigin } from "@shared/tool-invocation-origin";
 import type { InvocationPlanEntry } from "@shared/invocation-plan";
+import type { ProviderRetry } from "@shared/provider-retry";
 import { parseWebSources, webSourcesFromTool, type WebSource } from "@shared/web-search/web-sources";
 
 export type OneActivityStatus = "running" | "cancelling" | "waiting_input" | "completed" | "failed" | "cancelled" | "info";
 export type OneActivityKind = "run" | "reasoning" | "tool" | "agent" | "notice" | "result" | "terminal";
-export type OneActivityCode = "runtime_wait" | "queue_wait" | "recovery_retry" | "session_resume" | "goal_pass_retry";
+export type OneActivityCode = "runtime_wait" | "queue_wait" | "recovery_retry" | "session_resume" | "goal_pass_retry" | "provider_retry";
 
 export type OneHandoffStatus = "running" | "completed" | "failed" | "cancelled";
 
@@ -86,6 +87,8 @@ export interface OneActivityItem {
   /** A durable notice carries both product locales so a mirrored screen does not inherit the sender's language. */
   noticeI18n?: { ko: string; en: string };
   activityCode?: OneActivityCode;
+  /** provider_retry rows: which resend and why. The row is `info` while it goes on, `completed` once anything else happened. */
+  retry?: ProviderRetry;
   /** notice rows: `divider` marks a conversation boundary (context compaction) — a typed fact, not a wording. */
   noticeDisplay?: "row" | "divider";
   tool?: OneActivityTool;
@@ -686,6 +689,17 @@ export function reduceOneActivity(state: OneActivityState, event: McpInvocationE
   return reduceOneActivityInternal(state, event);
 }
 
+/** A resend to the model service that is still going on. */
+export function isLiveProviderRetry(item: OneActivityItem): boolean {
+  return item.activityCode === "provider_retry" && item.status === "info";
+}
+
+function retryIsOver(event: McpInvocationEvent): boolean {
+  return event.kind === "partial" ? Boolean(event.text || event.delta)
+    : event.kind === "tool-use" ? Boolean(event.tool)
+    : event.kind === "thinking" || event.kind === "reasoning" || event.kind === "plan" || event.kind === "final" || event.kind === "error";
+}
+
 function reduceOneActivityInternal(
   state: OneActivityState,
   event: McpInvocationEvent,
@@ -727,6 +741,11 @@ function reduceOneActivityInternal(
         ...(event.observedModel?.trim() ? { observedModel: event.observedModel.trim() } : {}),
         ...(event.model || event.runtimeSelection?.model ? { model: event.model || event.runtimeSelection?.model } : {}),
       } : item);
+  }
+
+  // The model service answered again, or the run went on without it: a resend is over with the first thing that is not a status line.
+  if (retryIsOver(event) && items.some(isLiveProviderRetry)) {
+    items = items.map((item) => isLiveProviderRetry(item) ? { ...item, status: "completed", completedAt: observedAt, updatedAt: observedAt } : item);
   }
 
   // Delegation and worker-message envelopes are orthogonal to the event kind
@@ -952,6 +971,7 @@ function reduceOneActivityInternal(
       status: "info",
       observedAt: existing?.observedAt || observedAt,
       activityCode: event.activity.code,
+      ...(event.activity.retry ? { retry: event.activity.retry } : {}),
       updatedAt: observedAt,
       ...(event.agentId || event.runtimeAgentId ? { agentId: event.agentId || event.runtimeAgentId } : {}),
       ...(event.agentName?.trim() ? { agentName: event.agentName.trim() } : {}),
@@ -1230,7 +1250,7 @@ function ledgerPermissionMode(value: unknown): "auto" | "read" | "write" | "full
 }
 
 function ledgerActivityCode(value: unknown): NonNullable<McpInvocationEvent["activity"]>["code"] | undefined {
-  return value === "runtime_wait" || value === "queue_wait" || value === "recovery_retry" || value === "session_resume" || value === "goal_pass_retry"
+  return value === "runtime_wait" || value === "queue_wait" || value === "recovery_retry" || value === "session_resume" || value === "goal_pass_retry" || value === "provider_retry"
     ? value
     : undefined;
 }

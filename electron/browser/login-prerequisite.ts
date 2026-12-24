@@ -62,6 +62,8 @@ export function createBrowserLoginPrerequisite(input: {
   };
   return {
     ownerSignal: owner.signal,
+    /** Only what stops the turn from outside. The other two are also aborted when it ends in the ordinary way (cancel). */
+    stopSignal: input.signal,
     signal: execution.signal,
     get waiting(): boolean { return Boolean(primary); },
     beginObservation(): () => void {

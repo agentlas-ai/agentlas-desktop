@@ -117,9 +117,12 @@ import {
   settleLongRunWorkerAttempt,
   startLongRunWorkerAttempt,
   transitionLongRun, liveLongRunAttemptCount,
-  longRunOwnerHold, goalOwnerAnswerHold, holdGoalForOwnerAnswer, scheduleBlockedGoalRetry, pendingBlockedGoalRetry, consecutiveGoalTurnFollowUps, goalTurnFollowUpPlan } from "../store/long-runs";
+  longRunOwnerHold, goalOwnerAnswerHold, holdGoalForOwnerAnswer, scheduleBlockedGoalRetry, pendingBlockedGoalRetry, consecutiveGoalTurnFollowUps, goalTurnFollowUpPlan, repairStartsPromptly, requestLongRunVerification } from "../store/long-runs";
+import type { CheckpointCriterion } from "../../shared/long-run-checkpoint";
 import { closeGoal } from "../store/goal-close";
 import { armChatGoalContract, defineChatGoalContract, getChatGoalRevision, getLegacyGoalLifecycleSnapshot, migrateLegacyGoalLifecycle } from "../store/chat-goals";
+import { withProviderRetryReporter } from "../runtime/provider-retry";
+import { providerRetryText, type ProviderRetry } from "../../shared/provider-retry";
 import { automaticGoalReplayBlockerCode, chatCanHoldAutomaticGoal, prepareInvocationAutomaticGoal, unansweredOwnerMessage } from "./automatic-goal";
 import { composeGoalFollowUp, predictGoalTurnEnd } from "../long-run/turn-prediction";
 import { currentTurnEffectOutcomeTokens } from "../long-run/goal-progress";
@@ -161,6 +164,7 @@ import { inferOwnerLocale } from "../../shared/owner-visible-activity-text";
 import { applyHostOwnerCardDecision, hostOwnerCardAnswer } from "../long-run/goal-owner-card-decision";
 import { emitDesktopStoreChange } from "../store/change-bus";
 import { permissionEscalationContinuationRequest } from "./permission-escalation-continuation";
+import { beginEscalationOffer, escalationApprovalWaits, escalationCardOpen, ESCALATION_ANSWER_WINDOW_MS, holdEscalationApproval } from "./escalation-offers";
 import { continuationRefusalNotice, type RefusedContinuation } from "../../shared/continuation-refusal-notice";
 import { effectiveInvocationPermission } from "../../shared/invocation-permission";
 import { cancelQueuedOnePreflightSteersForChat } from "../store/one-preflight-steers";
@@ -495,6 +499,8 @@ interface RunRecord {
   pendingQuestion: boolean;
   /** this turn ended by asking the owner for full access (the permission chip); a continuation run will follow if allowed. Read by the session titler. */
   permissionEscalationOffered?: boolean;
+  /** When this turn opened the full-access card; null when it joined one that was open already. */
+  escalationAskedAt?: number | null;
   /** `unclosedAttemptId`: the Goal attempt this turn left "running" because the runtime was not measured to have stopped; the wait's end closes it. */
   browserLoginWait?: { handle: BrowserLoginWaitHandle; durable: InvocationBrowserLoginWait; unsubscribe?: () => void; unclosedAttemptId?: string };
   userDecisionRequest?: AgentlasUserDecisionRequest;
@@ -3492,6 +3498,12 @@ export class InvocationService {
       && !workspaceBinding
       && !executionContext
       && req.agentAppMode !== true;
+    // The personal agent's reply turn is started by the host (promptOrigin "system") but answers a message the person just wrote
+    // (one/supervisor-service.ts drain(), the owner-spoke marker; no host notice). Since those replies enter automatic Goals
+    // One's own conversation can hold a waiting or paused Goal, and the two host-start refusals below then refused every later message
+    // of the person before any model call: the phone showed only "Reply failed". A person's message in a Goal room always runs.
+    const ownerReplyTurn = req.promptOrigin === "system" && !hostNoticePurpose && !workspaceBinding && !executionContext
+      && ownerSpokeOfTurn(req, { hostRecovery: hostRecoveryOf(req) !== null, hostNoticePurpose });
     // Historical uncertain effects are background reconciliation work;
     // their unchanged records never refuse the owner's next message.
     // Sending a new local message is an explicit resume plus steering command.
@@ -3516,7 +3528,7 @@ export class InvocationService {
     // for the owner: it runs as an ordinary turn of the room and the Goal keeps its state, exactly like the owner's phone does. Only the
     // owner's own pause (user, an unreleased owner hold), the cost cap and an approval wait refuse it: those are not the host's to lift.
     const hostStoppedGoal = !!boundGoal && goalStoppedByHost(boundGoal, longRunOwnerHold(boundGoal.id));
-    if (boundGoal?.status === "paused" && !resumesPausedGoal && !ownerRemoteTurn && !hostStoppedGoal) {
+    if (boundGoal?.status === "paused" && !resumesPausedGoal && !ownerRemoteTurn && !ownerReplyTurn && !hostStoppedGoal) {
       throw new Error("goal_explicit_resume_required");
     }
     let stoppedGoalReactivation: { runId: string; version: number; status: "paused" | "blocked" | "waiting_tool" | "queued"; ownerAnswer?: boolean } | null = null;
@@ -4807,7 +4819,22 @@ export class InvocationService {
     // a wait that is still pending is simply not in its way: the turn runs beside it as an ordinary one.
     const serviceTurnBesideWait = record.ownerLease?.ownerKind === "daemon" && goalLongRun?.status === "waiting_tool"
       && latestGoalWaitSubscription(goalLongRun.goalId)?.state === "pending";
-    if (!localUserTurn && !record.background && !executionContext && !runReq.agentAppMode && !effectObservation && !serviceTurnBesideWait
+    // The person's own message to the personal agent is neither a relay nor the Goal's episode: it runs now as an ordinary turn and the
+    // Goal keeps its state. It holds no part of the Goal, its accounting included: a paused Goal refused the turn's tool selection
+    // (accounting_goal_terminal), which ended the turn as mcp-runtime-config-unavailable with no model call at all. A phone or
+    // Telegram message to a paused Goal's room (ownerRemoteTurn, let through above) ended the same way.
+    const ownerTurnBesideGoal = goalLongRun?.rootChatId === chat.id
+      && ((ownerReplyTurn && ["waiting_tool", "blocked", "waiting_user", "paused"].includes(goalLongRun.status))
+        || (ownerRemoteTurn && goalLongRun.status === "paused"));
+    if (ownerTurnBesideGoal && goalLongRun) {
+      // The runner boundary must see the same decision, or it refuses this turn for the Goal's state (goal-ordinary-turns.ts).
+      markOrdinaryGoalTurn(runId);
+      tryRecordRunEvent({ runId, chatId: chat.id, kind: "goal_dispatch_ordinary_turn", payload: { goalId: goalLongRun.goalId,
+        goalStatus: goalLongRun.status, cause: "owner_turn_beside_goal" } });
+      projectionGoalId = null;
+      goalLongRun = null;
+      ordinaryTurnOnStoppedGoal = true;
+    } else if (!localUserTurn && !record.background && !executionContext && !runReq.agentAppMode && !effectObservation && !serviceTurnBesideWait
       && goalLongRun?.rootChatId === chat.id
       && ["waiting_tool", "blocked", "waiting_user"].includes(goalLongRun.status)) {
       /*
@@ -5137,10 +5164,18 @@ export class InvocationService {
         // Chat host handover (1.3.0 A2): the chat's previous turn ran in the other process, so that process lets go of its
         // idle resident runtime sessions before this one dispatches, and the same provider thread resumes here.
         const handedOver = handoverLease ? this.handOverChatHost(handoverLease, runReq.chatId, runId) : undefined;
+        // The helper calls before the answer (is this a Goal, which tools) ask the same model service: while it refuses them, the turn says so.
+        const reportHelperRetry = (retry: ProviderRetry): void => {
+          if (terminalObserved || controller.signal.aborted || this.activeRuns.get(runId) !== record) return;
+          const event: McpInvocationEvent = { kind: "tool-use", status: providerRetryText(retry, pickLocale(runReq)), activity: { code: "provider_retry", retry } };
+          record.events.push(event);
+          recordMcpInvocationEvent(runId, runReq, event);
+          this.publishRunEvent(record, { runId, chatId: chat.id, event });
+        };
         const dispatch = () => {
           controller.signal.throwIfAborted();
           if(record.oneTeamReportCustody && !queuedTeamReportCurrent(record.oneTeamReportCustody,record.oneTeamReportOriginalRequest!))throw new Error("one_team_report_owner_changed");
-          return withNativeApprovalExecution(nativeApprovalOwner, () => withNativeWriterExecution(nativeWriterOwner, () => runMcpInvocation(
+          return withProviderRetryReporter(reportHelperRetry, () => withNativeApprovalExecution(nativeApprovalOwner, () => withNativeWriterExecution(nativeWriterOwner, () => runMcpInvocation(
       runReq,
       (rawEvent) => {
         if(record.oneTeamReportCustody && !queuedTeamReportCurrent(record.oneTeamReportCustody,record.oneTeamReportOriginalRequest!)) {
@@ -5877,7 +5912,10 @@ export class InvocationService {
              */
             && (terminalKind === "invoke_completed" || terminalKind === "invoke_failed")
             && !controller.signal.aborted
+            // The answer is already yes: this turn only handed over to the continuation that has the access.
+            && !escalationApprovalWaits(runReq.chatId)
           ) {
+            record.escalationAskedAt = escalationCardOpen(runReq.chatId) ? null : Date.now();
             /*
              * 완주한 읽기 전용 턴이 쓰기 승격을 표식으로 요청했다 — 그 대화 안에서
              * 기존 승인칩 한 벌로 묻는다. 승인 없이는 아무것도 승격되지 않는다.
@@ -6132,7 +6170,11 @@ export class InvocationService {
         // recently the system origin kept every One chat message out, so a multi-step request to One never became a Goal.
         const oneReplyAnswersOwner = runReq.promptOrigin === "system" && !hostNoticePurpose
           && ownerSpokeOfTurn(runReq, { hostRecovery: hostRecoveryOf(runReq) !== null, hostNoticePurpose });
-        if (projectionGoalId || ownerCardStoppedGoalId || runReq.agentAppMode || runWorkspaceBinding || executionContext ||
+        // The owner's phone is the owner's hand as the composer is: a long request typed there becomes a Goal too (it stopped after one turn).
+        // Its turn holds no Desktop custody, as a goal-mode turn from the phone; the host's own turns carry the Goal on after it.
+        const ownerPhoneTurn = ownerSurface === "mobile" || ownerSurface === "mobile-one";
+        // A chat whose Goal still waits already holds one: the message beside it is not judged for a second (ownerTurnBesideGoal).
+        if (projectionGoalId || ownerTurnBesideGoal || ownerCardStoppedGoalId || runReq.agentAppMode || (!ownerPhoneTurn && (runWorkspaceBinding || executionContext)) ||
             // The host's own recovery turn answers a message whose intake the failed attempt already ran: no second Goal judgment or admission.
             (runReq.promptOrigin === "system" && !oneReplyAnswersOwner) || runReq.planMode || chat.kind === "division" || controller.signal.aborted
             || hostRecoveryOf(runReq) !== null) return;
@@ -6159,6 +6201,7 @@ export class InvocationService {
             attachmentOnly: attachmentDescriptors.length > 0 && !promptWithoutValidChatFileMarkers }).catch(() => undefined);
           return;
         }
+        const intake = async (): Promise<void> => {
         try {
           const prepared = await prepareInvocationAutomaticGoal({ runId, chatId: chat.id, sourceMessageId,
             userPrompt: intakeText, permission: runReq.permissions ?? "read", signal: controller.signal,
@@ -6262,6 +6305,11 @@ export class InvocationService {
           }
           publishAutomaticGoalDegradedNotice("automatic_goal_binding_failed");
         }
+        };
+        // The question takes seconds and most messages are not a Goal: the client prepares the turn beside it and waits for the answer
+        // before anything a Goal changes. A chat left in continuous mode picks its harness by its Goal, so there the answer comes first.
+        if (chat.continuousMode === true) { await intake(); return; }
+        return { goalIntake: intake() };
       },
       hostNoticePurpose,
       // User-owned One/Work turns (including automatic Goal continuation) are
@@ -6367,7 +6415,7 @@ export class InvocationService {
       },
       this.ownerControlInbox(runId, record),
       videoCustody,
-    )));
+    ))));
         };
         // The owner's own message takes the owner slot lane (NH20); anything this turn starts for others does not inherit it.
         const runPriority = invocationRunPriority({ promptOrigin: runReq.promptOrigin, oneTeamReportTurn: runReq.oneTeamReportTurn, source: executionContext?.source });
@@ -6835,6 +6883,7 @@ export class InvocationService {
             return;
           }
           let retryCheckpointId: string | null = null;
+          let checkedVerdicts: readonly CheckpointCriterion[] = [];
           // The verifier could not run or answered nothing. The host's non-blocking rule reads the requested "blocked" as running,
           // and the turn-end follow-up was refused while the Goal was still verifying: nothing else owns the next step.
           let verificationUnavailable = false;
@@ -6842,6 +6891,11 @@ export class InvocationService {
           // The client records only a verification request. The independent
           // judge starts here, after invoke_completed/mcp_final and the result
           // receipt are durable, so model prose can never outrun host evidence.
+          // A check the host asks for holds the Goal in `verifying`, as the model's own claim does: the verdict owns the next step. Without it the
+          // follow-up below woke the Goal before the verdict came (5-30 s against a check of 10-45 s); a "passed" that arrived while that extra
+          // turn ran closed nothing, and the finished Goal went round again.
+          // An ongoing Goal has just booked its own next cycle and is not held.
+          if (!result.goalEpisodeYield && ongoingRevision?.lifecycle !== "ongoing") requestLongRunVerification(completionClaim.goalId, completionClaim.evidence);
           if (!result.goalEpisodeYield) this.scheduleGoalContinuation(completionClaim.goalId, record, "verification_background");
           if ([...this.pendingGoalVerifications.values()].some((pending) => pending.chatId === chat.id)) return;
           this.pendingGoalVerifications.set(runId, record);
@@ -6941,6 +6995,7 @@ export class InvocationService {
                 // host-written card: the verifier's outcome digest rests the Goal on a schedule after the same result repeats, and a
                 // question the model itself leaves (goal_owner_answer_required) still holds the Goal for the owner.
                 retryCheckpointId = verification.checkpointId;
+                checkedVerdicts = verification.verdicts;
               } else if (!verification) {
                 const current = getLongRunByGoalId(verifiedGoalId);
                 if (!result.goalEpisodeYield && current?.status === "verifying") transitionLongRun({ runId: current.id,
@@ -6995,7 +7050,7 @@ export class InvocationService {
               this.drainSteerQueue(record.chatId);
               if (record.automaticGoalDeadline) clearTimeout(record.automaticGoalDeadline);
               this.settleAutomaticGoalInterruption(record);
-              if (retryCheckpointId) this.scheduleGoalContinuation(completionClaim.goalId, record, "verification_retry_required");
+              if (retryCheckpointId) this.scheduleGoalContinuation(completionClaim.goalId, record, "verification_retry_required", { verdicts: checkedVerdicts });
               // Same host follow-up, spaced by the same backoff: the Goal is running with no attempt, wait or retry otherwise.
               else if (verificationUnavailable) this.scheduleGoalContinuation(completionClaim.goalId, record, "verification_unavailable");
             }));
@@ -7501,6 +7556,14 @@ export class InvocationService {
    * refusal was only a log line ("resume refused Error", or nothing at all for an approved full access) and the room sat on
    * its last line for good.
    */
+  private announceApprovalWaits(record: RunRecord): void {
+    const runId = record.request.runId ?? "", ko = pickLocale(record.request) === "ko";
+    try {
+      this.publishRunEvent(record, { runId, chatId: record.chatId, event: { kind: "notice", notice: { code: "permission-escalation-waits", level: "info",
+        message: ko ? "허용했어요. 지금 하던 단계를 마치면 전체 액세스로 이어서 합니다." : "Allowed. The work continues with full access as soon as the current step is done." } } });
+    } catch (error) { console.warn(`[continuation] waiting notice not published run=${runId} code=${refusalCode(error) ?? "none"}`); }
+  }
+
   private announceContinuationRefused(record: RunRecord, runId: string, continuation: RefusedContinuation, code: string): void {
     const notice = continuationRefusalNotice({ continuation, cause: code, locale: pickLocale(record.request) });
     try {
@@ -7532,7 +7595,7 @@ export class InvocationService {
 
   /** Durable continuation and read-only reconciliation have independent owners. */
   private scheduleGoalContinuation(goalId: string | null | undefined, record: RunRecord, reason: string,
-    options: { requestedNotBefore?: string | null; progressed?: boolean } = {}): void {
+    options: { requestedNotBefore?: string | null; progressed?: boolean; verdicts?: readonly CheckpointCriterion[] } = {}): void {
     const stop = record.controller.signal.reason;
     const ownerStop = record.controller.signal.aborted && stop instanceof Error
       && (stop.message === STOPPED_BY_USER || isOwnerGoalStopCause(stop.message) || Boolean(invocationHostStopCause(stop.message)));
@@ -7580,6 +7643,11 @@ export class InvocationService {
       const idleYield = !nothingStarted && Boolean(turnRunId && getDb().prepare(
         "SELECT 1 FROM run_events WHERE run_id = ? AND kind = 'goal_idle_pass_yield' LIMIT 1").get(turnRunId));
       const followUpReason = idleYield ? "goal_idle_pass_yield" : reason;
+      // A turn that ended because its time was up (long-run/goal-pass-budget.ts) was working: it hands over, it did not come to rest. All 122 such
+      // turns of the owner's Goals in twelve days stood still for 30 s, most of them in the middle of one long step of the plan. It cannot spin:
+      // the next hand-over is another twenty minutes of work away.
+      const handedOver = !idleYield && !nothingStarted && Boolean(turnRunId && getDb().prepare(
+        "SELECT 1 FROM run_events WHERE run_id = ? AND kind = 'goal_pass_budget_yield' AND json_extract(payload_json, '$.elapsedMs') IS NOT NULL LIMIT 1").get(turnRunId));
       // A turn that ended on an owner question completed too, but until the owner answers nothing can move: count it
       // across completed turns. Production 1.3.29, Yotube room 21:09–21:53Z: every follow-up restarted at
       // retryIndex 0, so the Goal woke about once a minute and asked the same phone-verification card 8 times.
@@ -7591,7 +7659,10 @@ export class InvocationService {
       const composedNotBefore = composed?.act.kind === "continue" && composed.act.notBeforeMs !== null
         ? new Date(composed.act.notBeforeMs).toISOString() : null;
       const plan = goalTurnFollowUpPlan({ repeats, requestedNotBefore: options.requestedNotBefore ?? composedNotBefore,
-        progressed: options.progressed === true && !idleYield && !nothingStarted });
+        progressed: (options.progressed === true || handedOver || repairStartsPromptly(run.id, options.verdicts ?? [], ownerSince)) && !idleYield && !nothingStarted });
+      // This turn opened the full-access card: the next one, which would run with the same access, leaves a person at the screen time to answer.
+      const answerBy = record.escalationAskedAt ? record.escalationAskedAt + ESCALATION_ANSWER_WINDOW_MS : 0;
+      if (answerBy > Date.parse(plan.nextAt)) plan.nextAt = new Date(answerBy).toISOString();
       // The same move already failed for one machine cause (wake-arbiter.ts, the product rule): the follow-up shows the time
       // the sweep will really start it and carries that cause, instead of a 30 s step the arbiter would only defer again.
       const sameCause = sameCauseWakeHold(run.id, record.chatId);
@@ -7648,7 +7719,8 @@ export class InvocationService {
    * "권한이 모자라 실행 불가"는 거절이 아니라 행동 시점 승인칩으로 승격을 묻는다.
    * 기존 승인 한 벌(중재자 → capability_grants 규칙 → 그 대화 안 live 칩)을 그대로
    * 지난다 — 새 승인 채널은 없다. "항상 허용"은 tool:permission-escalation 영구
-   * 규칙으로 남고, 무응답은 기존 계약대로 5분 뒤 거부로 닫힌다(자동 승격 없음).
+   * 규칙으로 남고, 무응답은 거부로 닫힌다(자동 승격 없음). 턴이 끝난 뒤의 물음이라
+   * 기다리는 실행이 없으므로 카드는 하루까지 남고, 오너가 말하거나 Goal 이 멈추면 먼저 닫힌다(escalation-offers.ts).
    * 승인되면 같은 대화에 Main 발행(system) 연속 턴을 전체 액세스로 시작한다.
    * 거부되면 아무것도 더 하지 않는다 — 모델이 남긴 "쓰기가 필요하다" 문장이 곧
    * 정직한 거절 기록이고, 원 실행의 결과는 그대로 선다.
@@ -7673,6 +7745,15 @@ export class InvocationService {
     };
     const originalControlEpoch = controlEpoch();
     if (originalControlEpoch === null) return;
+    const offer = beginEscalationOffer(input.chatId);
+    // The card outlives the turn; it does not outlive the question (the Goal stopped, changed or finished, the owner said something else).
+    const unwatch = offer.watch(() => {
+      const epoch = controlEpoch();
+      if (epoch !== null && epoch !== originalControlEpoch) return true;
+      if (!input.goalId) return false;
+      const goal = getLongRunByGoalId(input.goalId);
+      return getChat(input.chatId)?.goalId !== input.goalId || !goal || ["paused", "pausing", "cancelling", "cancelled", "completed", "failed", "blocked"].includes(goal.status);
+    });
     let allowed = false;
     try {
       allowed = (await arbiter({
@@ -7687,12 +7768,32 @@ export class InvocationService {
       })) !== "deny";
     } catch {
       return; // 중재자 실패는 거부다 — 실패가 승격이 되면 관문이 아니다.
-    }
-    if (!allowed) return;
+    } finally { unwatch(); }
+    // A later turn of this Goal asked through the same card: its continuation starts, not this one's too.
+    if (!allowed || !offer.newest()) return;
+    const release = holdEscalationApproval(input.chatId);
+    try { await this.continueWithApprovedAccess(input, controlEpoch, originalControlEpoch); }
+    finally { release(); }
+  }
+
+  /** The Goal turn the host started in this conversation and that still runs (a turn of the owner is not one). */
+  private hostGoalTurnOf(chatId: string, except: RunRecord): RunRecord | undefined {
+    return [...this.settlingRuns.values(), ...[...this.activeRuns.entries()].map(([, record]) => record)]
+      .find((record) => record !== except && record.chatId === chatId && record.hostNoticePurpose === "goal-continuation");
+  }
+
+  private async continueWithApprovedAccess(input: Parameters<InvocationService["offerPermissionEscalation"]>[0],
+    controlEpoch: () => number | null, originalControlEpoch: number): Promise<void> {
     // Approval can arrive before transport drainage. Resume only after the
     // exact originating invocation AND its verifier have released ownership.
     await input.record.completion;
     const sourceRunId = input.record.request.runId ?? "";
+    // The Goal went on by itself before the answer came: that turn hands over at its next step boundary (mcp/client.ts), then this continuation starts.
+    for (let turn = input.goalId ? this.hostGoalTurnOf(input.chatId, input.record) : undefined, first = true; turn; turn = this.hostGoalTurnOf(input.chatId, input.record), first = false) {
+      if (first) this.announceApprovalWaits(turn);
+      await turn.completion;
+      if (input.signal.aborted || controlEpoch() !== originalControlEpoch) return;
+    }
     // The owner approved: from here a continuation that does not start is told to the owner with its cause (
     // 01:31Z and 05:02Z, YouTube room: two approvals ended in goal_waiting_system_start_refused and nothing was said).
     // An owner Stop or Goal control after the approval is itself the owner's answer and stays quiet.

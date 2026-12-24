@@ -32,10 +32,17 @@ export interface AskUserRequest {
   /** 누가 묻는지 — 시트에 보인다. */
   askedBy?: string;
   chatId?: string;
+  /** The web page this question is about; the card shows the whole address. Whoever asks opens it, after the answer. */
+  link?: string;
+  /** The page one of the options opens. Kept here: a newer phone asks for it, to open it on the phone (askUserPageFor). */
+  opens?: { url: string; option: string };
+  /** The person answered this asker a moment ago and is about to come back: no alert. */
+  quiet?: boolean;
 }
 
 export type AskUserOutcome =
-  | { status: "answered"; answer: string }
+  /** `opened`: the page of the chosen option is open already, on the phone that answered. */
+  | { status: "answered"; answer: string; opened?: true }
   | { status: "declined" }
   /** 물을 표면이 없다 — 호출자는 강등해야 한다(추측해서 진행하면 안 된다). */
   | { status: "no-surface" }
@@ -46,6 +53,9 @@ interface PendingAsk {
   resolve: (outcome: AskUserOutcome) => void;
   timer: NodeJS.Timeout;
   payload: AskUserRequestEvent;
+  opens?: { url: string; option: string };
+  /** The phone said it opens the page itself; only an answer from a phone reads it. */
+  onPhone?: boolean;
 }
 
 const ASK_CHANNEL = "agentlas:ask-user";
@@ -152,6 +162,7 @@ export function askUser(
     allowFreeText: req.allowFreeText !== false,
     askedBy: req.askedBy ?? null,
     chatId: req.chatId ?? null,
+    ...(req.link ? { link: req.link } : {}),
     createdAt,
     expiresAt: createdAt + ASK_TIMEOUT_MS,
   };
@@ -172,7 +183,7 @@ export function askUser(
       // 만료는 이번 질문만 끝낸다. 답을 지어내지 않는다.
       settle({ status: "timeout" });
     }, ASK_TIMEOUT_MS);
-    pending.set(requestId, { resolve: settle, timer, payload });
+    pending.set(requestId, { resolve: settle, timer, payload, ...(req.opens ? { opens: req.opens } : {}) });
     { const stamp = stampOfAsk(req.chatId); if (stamp) stamps.set(requestId, stamp); }
 
     if (!emitToQuestionSurfaces(payload)) {
@@ -183,7 +194,7 @@ export function askUser(
     // The run is waiting live for this answer, so it will not settle (and ring) until the owner answers: tell the owner now
     // (desktop alert, phone push) so a question asked while they look elsewhere is not silently left to time out
     // (owner 2026-10-20: "묻는건 무조건 카드로 주고 알림 울리게해").
-    if (payload.chatId) reportOwnerAsk({ chatId: payload.chatId, source: "ask_user", key: `ask-user:${requestId}`, question: payload.question });
+    if (payload.chatId && !req.quiet) reportOwnerAsk({ chatId: payload.chatId, source: "ask_user", key: `ask-user:${requestId}`, question: payload.question });
     if (opts.signal) {
       abortListener = () => {
         settle({ status: "cancelled" });
@@ -227,7 +238,25 @@ export function closePendingAskUserOf(match: { chatId: string; askedBy: string }
 export function submitAskUserAnswerFrom(requestId: string, answer: string | null, answerer: ScopeAnswerer): boolean {
   const stamp = stamps.get(requestId);
   if (stamp && !admitScopeAnswer(stamp, answerer).ok) return false;
+  const entry = pending.get(requestId);
+  if (entry?.onPhone && answerer.surface === "phone" && entry.opens?.option === answer?.trim()) {
+    entry.resolve({ status: "answered", answer: entry.opens!.option, opened: true });
+    return true;
+  }
   return submitAskUserAnswer(requestId, answer);
+}
+
+/** The page behind an open question, for a surface that may see the question; null when it has none or is over. */
+export function askUserPageFor(requestId: string, viewer: ScopeViewer): { url: string; option: string } | null {
+  const entry = pending.get(requestId), stamp = stamps.get(requestId);
+  return entry?.opens && stamp && admitScopeView(stamp, viewer).ok ? { ...entry.opens } : null;
+}
+
+/** The phone opens the page itself (or leaves it to the computer after all). Said before its answer, so that the page does not open in both places. */
+export function askUserPageOnPhone(requestId: string, viewer: ScopeViewer, here: boolean): boolean {
+  if (!askUserPageFor(requestId, viewer)) return false;
+  pending.get(requestId)!.onPhone = here;
+  return true;
 }
 
 /** The open questions a surface may see (the IPC list, the window broadcast, the phone snapshot). A conversation pane never gets an app-wide question. */
@@ -255,7 +284,7 @@ export function listPendingAskUserRequests(): AskUserRequestEvent[] {
  * questions that happen to reuse an id. Preserve the original local source. */
 export function mergePendingAskUserRequests(first:AskUserRequestEvent[],second:AskUserRequestEvent[]):AskUserRequestEvent[] {
   const fingerprint=(row:AskUserRequestEvent)=>JSON.stringify([row.requestId,row.chatId,row.question,
-    row.options.map(option=>[option.label,option.description??null]),row.allowFreeText,row.askedBy,row.createdAt,row.expiresAt]);
+    row.options.map(option=>[option.label,option.description??null]),row.allowFreeText,row.askedBy,row.link??null,row.createdAt,row.expiresAt]);
   const merged=[...first];
   for(const row of second){const prior=merged.find(item=>item.requestId===row.requestId);
     if(prior){if(fingerprint(prior)!==fingerprint(row))throw new Error("question_runtime_source_conflict");}

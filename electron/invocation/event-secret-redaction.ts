@@ -1,4 +1,4 @@
-import { redactSecrets } from "../../shared/secret-patterns";
+import { anyRuleMatches, REDACTED_SECRET_RULES, redactSecrets } from "../../shared/secret-patterns";
 import type { McpInvocationEvent } from "../../shared/types";
 
 const REDACTED = "[redacted-secret]";
@@ -27,7 +27,13 @@ const SECRET_VALUE_FLAG_RE =
 // entire fragment before the ordinary full-key rule can leave the suffix.
 const MASKED_PROVIDER_KEY_RE = /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{2,}(?:\*{2,}|\.{3,}|…)+[A-Za-z0-9_-]*/gi;
 
+/** Every rule applied below (joined with their own by boundaries that add some: store/run-events.ts). */
+export const OPERATIONAL_RULES: readonly RegExp[] = [MASKED_PROVIDER_KEY_RE, ...REDACTED_SECRET_RULES, HEADER_SECRET_RE, ASSIGNMENT_SECRET_RE, AUTH_SCHEME_RE,
+  SECRET_FLAG_RE, URL_USERINFO_RE, ENV_SECRET_ASSIGNMENT_RE, SECRET_VALUE_FLAG_RE];
+const holdsOperationalSecret = anyRuleMatches(OPERATIONAL_RULES);
+
 export function redactOperationalSecrets(value: string): string {
+  if (!holdsOperationalSecret(value)) return value;
   return redactSecrets(value.replace(MASKED_PROVIDER_KEY_RE, REDACTED), REDACTED)
     .replace(HEADER_SECRET_RE, (match) => {
       const splitAt = match.search(/[:=]/);

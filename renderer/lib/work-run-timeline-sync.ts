@@ -124,3 +124,66 @@ export async function syncWorkRunProjections<P>(input: {
   }
   return { projections, cache: { chatId, runs } };
 }
+
+/**
+ * The runs read before a conversation is shown: those of the answers it draws at first (ChatStream draws the newest 24 messages, a
+ * question and an answer per run). The other runs of the window are read after that (completeWorkRunProjections) and land in rows that
+ * are not drawn yet, so nothing moves under a reader. Opening read the whole window first and the words waited for it: 15 MB in a real
+ * conversation.
+ */
+export const WORK_TIMELINE_FIRST_RUNS = 12;
+
+/**
+ * Reads the rest of the window after the conversation is shown, newest first and one run at a time, so Main answers other questions in
+ * between. Gives the same projections as a full window read. Null: `wanted` said that nobody waits for it any more.
+ */
+export async function completeWorkRunProjections<P>(input: {
+  chatId: string;
+  cache: WorkRunProjectionCache<P>;
+  window: () => Promise<WorkRunTimelineEntry[]>;
+  events: (runId: string) => Promise<RunEventUi[]>;
+  project: (entry: WorkRunTimelineEntry) => P;
+  lateRows: (entries: WorkRunTimelineEntry[]) => Promise<WorkRunTimelineEntry[]>;
+  wanted: () => boolean;
+}): Promise<{ projections: P[]; cache: WorkRunProjectionCache<P> } | null> {
+  const window = (await input.window()).filter((entry) => entry?.receipt?.runId);
+  const runs = new Map<string, { signature: string; projection: P }>();
+  for (const { receipt } of [...window].reverse()) {
+    if (!input.wanted()) return null;
+    const signature = receiptSignature(receipt), kept = input.cache.runs.get(receipt.runId);
+    if (kept?.signature === signature) { runs.set(receipt.runId, kept); continue; }
+    if (runs.has(receipt.runId)) continue;
+    const [entry] = await input.lateRows([{ receipt, events: await input.events(receipt.runId) }]);
+    runs.set(receipt.runId, { signature, projection: input.project(entry!) });
+  }
+  if (!input.wanted()) return null;
+  const ordered = new Map(window.map((entry) => [entry.receipt.runId, runs.get(entry.receipt.runId)!] as const));
+  return { projections: [...ordered.values()].map((run) => run.projection), cache: { chatId: input.chatId, runs: ordered } };
+}
+
+interface WorkRow { id?: string; busy?: boolean; streaming?: boolean; unboundRun?: boolean; runId?: string; activityState?: unknown; activityRuns?: readonly { runId: string }[]; steps?: readonly unknown[] }
+
+/**
+ * The shown rows with the older work added. `full` is the same history with every run of the window attached. A row takes its work from
+ * there unless it is being written or already shows a run `full` does not know (one that started since); work without an answer of its own
+ * comes in after the row it stands behind in `full`. Every other row keeps its identity, so it is not drawn again.
+ */
+export function withOlderWork<M extends WorkRow>(shown: readonly M[], full: readonly M[]): M[] {
+  const byId = new Map(full.filter((row) => row.id).map((row) => [row.id!, row] as const));
+  const have = new Set(shown.map((row) => row.id));
+  const behind = new Map<string | null, M[]>();
+  let last: string | null = null;
+  for (const row of full) {
+    if (!row.id) continue;
+    if (have.has(row.id)) last = row.id;
+    else if (row.unboundRun) behind.set(last, [...(behind.get(last) ?? []), row]);
+  }
+  const out = [...(behind.get(null) ?? [])];
+  for (const row of shown) {
+    const rich = row.id ? byId.get(row.id) : undefined, known = new Set(rich?.activityRuns?.map((run) => run.runId));
+    const older = rich && !row.busy && !row.streaming && known.size > (row.activityRuns?.length ?? 0) && (row.activityRuns ?? []).every((run) => known.has(run.runId));
+    out.push(older ? { ...row, runId: rich.runId, activityState: rich.activityState, activityRuns: rich.activityRuns, ...(rich.steps ? { steps: rich.steps } : {}) } : row);
+    if (row.id) out.push(...(behind.get(row.id) ?? []));
+  }
+  return out;
+}

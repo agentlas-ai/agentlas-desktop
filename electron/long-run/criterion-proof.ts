@@ -107,10 +107,43 @@ function fullInputRejected(rows: readonly { source: string; reason: string }[], 
     rows.every(row => row.source === "unavailable" && row.reason === "judgment_batch_full_input_limit");
 }
 
+/** The final check asks inside its own session. Null: asked beside the Goal's work (proof-kinds-ahead.ts), with no check running yet. */
+interface ProofKindAsker { goalId: string; invocationRunId: string; attemptId: string | null; signal: AbortSignal;
+  verificationSession: ReturnType<typeof createVerificationSession> | null }
+
+/** Contracts being asked for beside the work, by digest: a check that needs one waits for that answer instead of asking the same again. */
+const asking = new Map<string, Promise<unknown>>();
+export function proofKindsBeingAsked(): number { return asking.size; }
+
+async function askKinds<T>(input: ProofKindAsker, chatId: string, ask: () => Promise<T>): Promise<T> {
+  const session = input.verificationSession;
+  return session ? session.runStage("classification", () => withVerificationAccounting({ executionId: session.executionId, anchorId: session.anchorId,
+    chatId, goalId: input.goalId, attemptId: input.attemptId! }, ask)) : ask();
+}
+
+/** What is stored, or what the question already under way brings. Null: ask. A question asked ahead that failed leaves nothing, so the check asks. */
+async function storedOrAsked<T>(input: ProofKindAsker, contractDigest: string, load: () => T | null): Promise<T | null> {
+  const prior = load(), running = asking.get(contractDigest);
+  if (prior || !running || !input.verificationSession) return prior;
+  let stop = (): void => {};
+  await Promise.race([running.catch(() => {}), new Promise<void>((resolve) => { stop = resolve; input.signal.addEventListener("abort", stop, { once: true }); if (input.signal.aborted) resolve(); })]);
+  input.signal.removeEventListener("abort", stop);
+  if (input.signal.aborted) throw new Error("criterion_proof_classification_cancelled");
+  return load();
+}
+
+function whileAsking<T>(input: ProofKindAsker, contractDigest: string, work: () => Promise<T>): Promise<T> {
+  if (input.verificationSession) return work();
+  const running = asking.get(contractDigest) as Promise<T> | undefined;
+  if (running) return running;
+  const started = work().finally(() => { asking.delete(contractDigest); });
+  asking.set(contractDigest, started);
+  return started;
+}
+
 /** Classify the required evidence from the canonical request alone, before the
  * outcome judge sees evidence. Its later verdict cannot downgrade this contract. */
-export async function ensureCriterionProofContracts(input:{goalId:string;invocationRunId:string;attemptId:string;signal:AbortSignal;
-  verificationSession:ReturnType<typeof createVerificationSession>}):Promise<CriterionProofContract[]> {
+export async function ensureCriterionProofContracts(input: ProofKindAsker):Promise<CriterionProofContract[]> {
   const captured=context(input.goalId,input.invocationRunId);
   const criteria = captured.criteria;
   const check=(rows:CriterionProofContract[])=>{
@@ -119,18 +152,17 @@ export async function ensureCriterionProofContracts(input:{goalId:string;invocat
       || row.sourceDigest!==digest([captured.goal.originalRequest,captured.goal.sourceMessage])))throw new Error("criterion_proof_contract_incomplete");
     return rows;
   };
-  const prior=stored(captured.run.id,captured.digest,captured.runtime.kind);if(prior)return check(prior);
+  const prior=await storedOrAsked(input,captured.digest,()=>stored(captured.run.id,captured.digest,captured.runtime.kind));if(prior)return check(prior);
   const classifiedCriteria = criteria;
-  const decisions=await input.verificationSession.runStage("classification",()=>withVerificationAccounting({
-    executionId:input.verificationSession.executionId,anchorId:input.verificationSession.anchorId,
-    chatId:captured.goal.chatId,goalId:input.goalId,attemptId:input.attemptId},()=>judgeRequiredBatch<ClassificationLabel>({
+  return whileAsking(input,captured.digest,async()=>{
+  const decisions=await askKinds(input,captured.goal.chatId,()=>judgeRequiredBatch<ClassificationLabel>({
     kind:`criterion-proof-contract:${input.goalId}:${captured.goal.revision}`,...classificationRoute(captured.runtime),
     items:classifiedCriteria.map(row=>({id:row.id,criterion:row.text})), labels:CLASSIFICATION_LABELS,
     question:"What kind of observable proof does this acceptance criterion require, based only on the user's request? This is evidence-contract classification, not completion judgment.",
     input:JSON.stringify({originalRequest:captured.goal.originalRequest.text,currentRequest:captured.goal.sourceMessage.text,objective:captured.goal.objective,authorityRefs:captured.goal.authorityRefs}),
     guidance:PROOF_CLASSIFICATION_GUIDANCE,
     signal:input.signal,scanSecrets:true,requireFullInput:true,maxInputChars:28000,timeoutMs:GOAL_VERIFICATION_MODEL_TIMEOUT_MS,
-  })));
+  }));
   if(input.signal.aborted)throw new Error("criterion_proof_classification_cancelled");
   return getDb().transaction(()=>{
     const current=context(input.goalId,input.invocationRunId);
@@ -165,6 +197,7 @@ export async function ensureCriterionProofContracts(input:{goalId:string;invocat
     }
     return check(stored(captured.run.id,captured.digest,captured.runtime.kind)!);
   }).immediate();
+  });
 }
 /** This first boundary admits the host's canonical delivered answer and concrete
  * successful observations. External-effect kinds await their typed producers;
@@ -192,15 +225,15 @@ export function criterionProofRuntimeSelection(goalId: string, invocationRunId: 
 
 /**
  * Proof contracts for the AI's own decomposition leaves (owner 2026-09-25: "하위골 합산 > 전략 달성 > 최종목표").
- * Each leaf (a tactic's done_when, or a mission key result) is classified once per plan revision with the same
- * evidence-kind classifier as goal criteria; the pin is a host event keyed by the exact node texts.
+ * Each leaf (a tactic's done_when, or a mission key result) is classified once with the same evidence-kind classifier
+ * as goal criteria; the pin is a host event keyed by the exact node texts. The plan's own number is not part of the key: the question
+ * does not contain it, and a plan saved again with the same items asked the same question again (5 of 33 on a real installation).
  */
 export interface NodeProofItem { nodeId: string; text: string }
 export type NodeProofContract = CriterionProofContract & { nodeId: string };
-export async function ensureNodeProofContracts(input:{goalId:string;invocationRunId:string;attemptId:string;signal:AbortSignal;
-  verificationSession:ReturnType<typeof createVerificationSession>;planRef:string;nodes:NodeProofItem[]}):Promise<NodeProofContract[]> {
+export async function ensureNodeProofContracts(input:ProofKindAsker&{planRef:string;nodes:NodeProofItem[]}):Promise<NodeProofContract[]> {
   const captured=context(input.goalId,input.invocationRunId);
-  const nodeDigest=digest({goal:captured.digest,planRef:input.planRef,nodes:input.nodes});
+  const nodeDigest=digest({goal:captured.digest,nodes:input.nodes});
   const load=():NodeProofContract[]|null=>{
     const row=getDb().prepare(`SELECT seq,actor_kind,payload_json FROM long_run_events WHERE run_id=? AND kind='verification.node_proof_contract'
       AND json_extract(payload_json,'$.nodeDigest')=? ORDER BY seq DESC LIMIT 1`).get(captured.run.id,nodeDigest) as {seq:number;actor_kind:string;payload_json:string}|undefined;
@@ -214,18 +247,17 @@ export async function ensureNodeProofContracts(input:{goalId:string;invocationRu
       criterionTextDigest:digest(input.nodes[i].text),sourceDigest:digest([captured.goal.originalRequest,captured.goal.sourceMessage]),
       goalRevision:captured.goal.revision,ref:`long-run-event:${captured.run.id}:${row.seq}`,classificationSource:"llm"} as NodeProofContract,captured.runtime.kind));
   };
-  const prior=load();if(prior)return prior;
+  const prior=await storedOrAsked(input,nodeDigest,load);if(prior)return prior;
   if(!input.nodes.length)return [];
-  const decisions=await input.verificationSession.runStage("classification",()=>withVerificationAccounting({
-    executionId:input.verificationSession.executionId,anchorId:input.verificationSession.anchorId,
-    chatId:captured.goal.chatId,goalId:input.goalId,attemptId:input.attemptId},()=>judgeRequiredBatch<ClassificationLabel>({
+  return whileAsking(input,nodeDigest,async()=>{
+  const decisions=await askKinds(input,captured.goal.chatId,()=>judgeRequiredBatch<ClassificationLabel>({
     kind:`node-proof-contract:${input.goalId}:${captured.goal.revision}`,...classificationRoute(captured.runtime),
     items:input.nodes.map(node=>({id:node.nodeId,criterion:node.text})), labels:CLASSIFICATION_LABELS,
     question:"What kind of observable proof does this sub-goal's completion condition require? This is evidence-contract classification, not completion judgment.",
     input:JSON.stringify({originalRequest:captured.goal.originalRequest.text,objective:captured.goal.objective}),
     guidance:PROOF_CLASSIFICATION_GUIDANCE,
     signal:input.signal,scanSecrets:true,requireFullInput:true,maxInputChars:28000,timeoutMs:GOAL_VERIFICATION_MODEL_TIMEOUT_MS,
-  })));
+  }));
   if(input.signal.aborted)throw new Error("criterion_proof_classification_cancelled");
   const inputLimit = fullInputRejected(decisions, input.nodes.length);
   if(!inputLimit&&(decisions.length!==input.nodes.length||decisions.some((d,i)=>d.source!=="llm"||d.id!==input.nodes[i].nodeId
@@ -246,4 +278,5 @@ export async function ensureNodeProofContracts(input:{goalId:string;invocationRu
         goalRevision:captured.goal.revision,verifierAttemptId:input.attemptId,contracts}});
     return load()!;
   }).immediate();
+  });
 }

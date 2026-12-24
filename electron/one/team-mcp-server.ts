@@ -1,4 +1,4 @@
-import { defineBuiltinMcpLaunch } from "../mcp-tools/builtin-mcp-launch";
+import { defineBuiltinMcpLaunch, endWithGrantSource } from "../mcp-tools/builtin-mcp-launch";
 import { ONE_GRAPH_TOOLS, ONE_GRAPH_TOOL_NAMES } from "../../shared/graph-authoring";
 import { ONE_SUPERVISOR_TOOLS, ONE_SUPERVISOR_TOOL_NAMES } from "../../shared/one-supervisor-tools";
 import { ONE_PERSONAL_TOOLS, ONE_PERSONAL_TOOL_NAMES } from '../../shared/one-personal-tools';
@@ -180,7 +180,7 @@ function line(value) {
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { input += chunk; if (Buffer.byteLength(input, "utf8") > MAX_REQUEST_BYTES) process.exit(78); let end; while ((end = input.indexOf("\n")) >= 0) { line(input.slice(0, end).replace(/\r$/, "")); input = input.slice(end + 1); } });
-`;
+${endWithGrantSource("AGENTLAS_ONE_TEAM_CONTROL_FILE")}`;
 
 // The source is a file the child verifies before running it (mcp-tools/builtin-mcp-launch.ts); argv stays short.
 const LAUNCH = defineBuiltinMcpLaunch("agentlas-one-team", SOURCE);

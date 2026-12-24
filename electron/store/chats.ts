@@ -1789,6 +1789,8 @@ export function listChatMessagesPage(
   chatId: string,
   limit: number,
   before?: { id: string; createdAt: string },
+  /** The rows the conversation itself shows (listChatMessages): without the receipts kept beside it. */
+  options: { conversationOnly?: boolean } = {},
 ): { messages: ChatHistoryEntry[]; hasOlder: boolean } {
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new TypeError("Invalid history page limit");
   const db = getDb();
@@ -1798,7 +1800,7 @@ export function listChatMessagesPage(
   ).get(chatId, before.id, before.createdAt, LEGACY_FIRM_SYNTHESIS_MARKER)) {
     throw new TypeError("History cursor no longer matches this chat; reload the newest page");
   }
-  return readChatMessageKeyset(chatId, limit, before);
+  return readChatMessageKeyset(chatId, limit, before, { withoutViewRows: options.conversationOnly === true });
 }
 
 /**
@@ -1847,13 +1849,14 @@ function readChatMessageKeyset(
   chatId: string,
   limit: number,
   before?: { id: string; createdAt: string },
-  options: { excludeSystem?: boolean; uiAnchor?: boolean } = {},
+  options: { excludeSystem?: boolean; uiAnchor?: boolean; withoutViewRows?: boolean } = {},
 ): { messages: ChatHistoryEntry[]; hasOlder: boolean } {
   const rows = getDb().prepare(
     `SELECT id, role, text, created_at, host_notice_json, speaker_agent_id, client_intent_id
        FROM chat_messages
       WHERE chat_id = ? AND NOT (role = 'user' AND instr(text, ?) > 0)
         ${options.excludeSystem ? "AND role != 'system'" : ""}
+        ${options.withoutViewRows ? "AND row_scope IS NOT 'view'" : ""}
         ${before ? options.uiAnchor ? BEFORE_UI_ANCHOR : BEFORE_STORED_ROW : ""}
       ORDER BY created_at DESC, rowid DESC LIMIT ?`,
   ).all(chatId, LEGACY_FIRM_SYNTHESIS_MARKER,

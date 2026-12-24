@@ -1,4 +1,4 @@
-import type { HomeLine, HomeOpenMemberResult, HomeRowsByIdsResult, HomeTreeParticipant, HomeTreeRow, HomeTreeSnapshot } from "@shared/home-tree";
+import type { HomeArchivedRow, HomeLine, HomeOpenMemberResult, HomeRowsByIdsResult, HomeTreeParticipant, HomeTreeRow, HomeTreeSnapshot } from "@shared/home-tree";
 
 /**
  * Home's tree on the renderer side: the typed bridge, the pure functions that group and patch rows, and the
@@ -12,6 +12,8 @@ export interface HomeBridge {
   rowsByIds: (ids: string[]) => Promise<HomeRowsByIdsResult>;
   participants: (chatId: string) => Promise<HomeTreeParticipant[]>;
   search: (text: string) => Promise<HomeTreeRow[]>;
+  /** Optional: a window older than this build has none (the list then offers no archive). */
+  archived?: () => Promise<HomeArchivedRow[]>;
   /** Optional: a window older than this build has neither (the pane then shows no waiting list and no Stop). */
   roomWaiting?: (chatId: string) => Promise<{ busy: boolean; held: Array<{ agentId: string; kind: "turn" | "retry"; retryAt?: number }>;
     /** Members whose turn in this room runs now, from records (survives a reload). Absent from an older Main. */

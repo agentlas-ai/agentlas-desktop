@@ -3,14 +3,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDb } from "../store/db";
+import { codeMapDir } from "../memory/project-index";
+import { codeMapIsOfFolder, repositoryChildren } from "../memory/map-owner";
 import {
   ensureDesktopProjectBootstrap,
+  firstSetupWithin,
+  projectBootstrapSettled,
   projectBootstrapAccessAllowed,
   type ProjectBootstrapAccess,
   type ProjectBootstrapResult,
 } from "./project-bootstrap";
 
 export interface VisitResult {
+  /** The folder is still being set up; it is activated when that ends. */
+  pending?: true;
   visits: number;
   activated: boolean;
   /** True only on the turn activation first happened (for UI/log surfacing). */
@@ -223,13 +229,48 @@ export function verifyActivatedFolderIdentity(projectPath: string): boolean {
 }
 
 /**
+ * Start the folder's setup while the message still waits for something else (the tool-choice judgment). It is the same setup
+ * recordFolderVisit awaits later: ensureDesktopProjectBootstrap joins a running one, so nothing runs twice and nothing is recorded
+ * here. The same refusals apply first (access, a changed folder identity); any failure is left for recordFolderVisit to report.
+ */
+/** Resolves when that setup ended: true when Core set the folder up, false when it was refused, failed or left it with a warning. Never rejects. */
+export function startFolderSetup(projectPath: string, access: ProjectBootstrapAccess): Promise<boolean> {
+  try {
+    if (!projectBootstrapAccessAllowed(access)) return Promise.resolve(false);
+    const row = getDb().prepare("SELECT activated_at FROM folder_activity WHERE path = ?").get(projectPath) as { activated_at: string | null } | undefined;
+    const stored = row?.activated_at ? readStoredActivatedFolderIdentity(projectPath) : null;
+    if (stored && !activatedIdentityMatches(stored, captureActivatedFolderIdentity(projectPath))) return Promise.resolve(false);
+    return ensureDesktopProjectBootstrap({ projectPath, access, reason: "desktop-first-contact" }).then((result) => result.mode === "core", () => false);
+  } catch { return Promise.resolve(false); /* recordFolderVisit reports it */ }
+}
+
+/**
+ * The folder was activated for writing before, is still the same folder on disk and has its map (or never gets one: several repositories), so what it already holds may be read without its
+ * setup being checked again first. Without a map there is nothing to read early: starting anyway only made the setup itself slower (0.15 s).
+ */
+export function isKnownWritableFolder(projectPath: string, access: ProjectBootstrapAccess): boolean {
+  try {
+    if (!projectBootstrapAccessAllowed(access) || !isFolderActivated(projectPath)) return false;
+    return verifyActivatedFolderIdentity(projectPath)
+      && ((fs.existsSync(path.join(codeMapDir(projectPath), "manifest.json")) && codeMapIsOfFolder(projectPath)) || repositoryChildren(projectPath).length > 0);
+  } catch { return false; }
+}
+
+/**
  * Record the first authorized writable contact, await canonical setup, and then
  * mark the folder active. Later calls reuse the process-local bootstrap result.
+ *
+ * `checkBehind`: a folder that was activated before does not hold the message while Core checks its setup again after an app start. That check
+ * rebuilds the folder's map when files changed (10 s in a folder of 3,200 files). It still runs and its failure is logged.
+ * A first contact is awaited for FIRST_SETUP_WAIT_MS: a setup that maps a very large folder takes minutes (63,720 files: 182 s), and the message
+ * goes on without project memory, as it would after a failed setup. The folder is activated when its setup ends, for the messages after it.
+ * A folder whose identity changed is refused exactly as without it.
  */
 export async function recordFolderVisit(
   projectPath: string,
   projectName: string | undefined,
   access: ProjectBootstrapAccess,
+  options: { checkBehind?: boolean } = {},
 ): Promise<VisitResult> {
   if (!projectBootstrapAccessAllowed(access)) {
     throw new Error("Project activation is unavailable outside an interactive writable Desktop run.");
@@ -244,13 +285,42 @@ export async function recordFolderVisit(
   if (storedIdentity && !activatedIdentityMatches(storedIdentity, captureActivatedFolderIdentity(projectPath))) {
     throw new Error("Activated project folder identity changed; explicit reactivation is required.");
   }
+  const known = Boolean(options.checkBehind && storedIdentity && !projectBootstrapSettled(projectPath) && isKnownWritableFolder(projectPath, access));
+  if (known && existing) {
+    void ensureDesktopProjectBootstrap({ projectPath, projectName, access, reason: "desktop-first-contact" })
+      .catch((error) => console.error("[architecture] project setup check failed:", error));
+    db.prepare("UPDATE folder_activity SET visits = visits + 1, last_seen = ? WHERE path = ?").run(new Date().toISOString(), projectPath);
+    return { visits: existing.visits + 1, activated: true, justActivated: false, bootstrapMode: "core" };
+  }
   const beforeRoot = captureFolderRootIdentity(projectPath);
-  const bootstrap = await ensureDesktopProjectBootstrap({
+  const setup = ensureDesktopProjectBootstrap({
     projectPath,
     projectName,
     access,
     reason: "desktop-first-contact",
   });
+  const finish = (bootstrap: ProjectBootstrapResult): VisitResult => finishFolderVisit(projectPath, beforeRoot, storedIdentity, bootstrap);
+  if (!options.checkBehind) return finish(await setup);
+  const bootstrap = await firstSetupWithin(projectPath, setup);
+  if (bootstrap) return finish(bootstrap);
+  if (!visitsBehind.has(projectPath)) {
+    visitsBehind.add(projectPath);
+    void setup.then(finish).catch((error) => console.error("[architecture] project setup behind a message failed:", error))
+      .finally(() => { visitsBehind.delete(projectPath); });
+  }
+  return { visits: existing?.visits ?? 0, activated: false, justActivated: false, bootstrapMode: "core", pending: true };
+}
+
+/** Folders whose first visit is recorded when their long setup ends; one record however many messages came meanwhile. */
+const visitsBehind = new Set<string>();
+
+function finishFolderVisit(
+  projectPath: string,
+  beforeRoot: ReturnType<typeof captureFolderRootIdentity>,
+  storedIdentity: ActivatedFolderIdentity | null,
+  bootstrap: ProjectBootstrapResult,
+): VisitResult {
+  const db = getDb();
   const capturedIdentity = bootstrap.mode === "core"
     ? captureActivatedFolderIdentity(projectPath)
     : null;

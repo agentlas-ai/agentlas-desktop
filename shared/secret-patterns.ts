@@ -71,6 +71,25 @@ export const SECRET_PATTERNS: RegExp[] = [
   SECRET_ASSIGNMENT_RE,
 ];
 
+/**
+ * Does any of these rules match? One scan with all of them joined, made from the rules themselves, so a rule added to a list is in it.
+ * A text no rule matches is left as it is by each of them in turn, so a boundary may return it at once: that is nearly every text.
+ * Rules are joined by their flags; `g` only says "replace every match", `m` and `i` change what matches and are kept.
+ */
+export function anyRuleMatches(rules: readonly RegExp[]): (text: string) => boolean {
+  const byFlags = new Map<string, string[]>();
+  for (const rule of rules) {
+    const flags = rule.flags.replace(/[gy]/g, "");
+    byFlags.set(flags, [...(byFlags.get(flags) ?? []), `(?:${rule.source})`]);
+  }
+  const joined = [...byFlags].map(([flags, sources]) => new RegExp(sources.join("|"), flags));
+  return (text) => joined.some((rule) => rule.test(text));
+}
+
+/** The same rules, replacing every match. Built once: this runs on every string of every event read or written, and building the rules
+ * anew for each was most of what opening a long conversation cost (`replace` starts a global rule at the beginning each time). */
+const SECRET_PATTERNS_EVERYWHERE: RegExp[] = SECRET_PATTERNS.map((re) => new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`));
+
 /** True when the text contains something that looks like a live credential. */
 export function looksSecret(content: string): boolean {
   return SECRET_PATTERNS.some((re) => re.test(content));
@@ -95,19 +114,23 @@ const PRIVATE_KEY_BODY_SEPARATOR = String.raw`(?:[ \t\r\n]|\\[rn])+`;
 const PRIVATE_KEY_BODY_TOKEN = String.raw`(?:(?=[A-Za-z0-9+/]*[0-9+/])[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{2,}={1,2}|(?:Proc-Type|DEK-Info):[ \t]*[A-Za-z0-9,-]+)(?![A-Za-z0-9+/=._:@-])`;
 const PRIVATE_KEY_UNTERMINATED_RE = new RegExp(`${PRIVATE_KEY_HEADER}(?:${PRIVATE_KEY_BODY_SEPARATOR}${PRIVATE_KEY_BODY_TOKEN})*`, "gi");
 
+const PRIVATE_KEY_HEADER_RE = new RegExp(PRIVATE_KEY_HEADER, "i");
+/** What `redactSecrets` changes, for a boundary that has rules of its own to join to it (`anyRuleMatches`). */
+export const REDACTED_SECRET_RULES: readonly RegExp[] = [PRIVATE_KEY_HEADER_RE, ...SECRET_PATTERNS];
+const holdsSecret = anyRuleMatches(REDACTED_SECRET_RULES);
+
 /** Mask private-key blocks by the one bounded rule above, keeping every character around them. */
 export function maskPrivateKeyBlocks(content: string, marker = "[redacted-secret]"): string {
-  if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(content)) return content;
+  if (!PRIVATE_KEY_HEADER_RE.test(content)) return content;
   return content.replace(PRIVATE_KEY_COMPLETE_RE, marker).replace(PRIVATE_KEY_UNTERMINATED_RE, marker);
 }
 
 /** Replace credential-shaped substrings with a marker, preserving the surrounding text.
  *  Use where dropping the whole payload would lose more than it protects. */
 export function redactSecrets(content: string, marker = "[redacted-secret]"): string {
+  if (!holdsSecret(content)) return content;
   // A whole key block, or a truncated one with its body; never the header alone, never the text after it.
   let out = maskPrivateKeyBlocks(content, marker);
-  for (const re of SECRET_PATTERNS) {
-    out = out.replace(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`), marker);
-  }
+  for (const re of SECRET_PATTERNS_EVERYWHERE) out = out.replace(re, marker);
   return out;
 }

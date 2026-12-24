@@ -470,7 +470,8 @@ async function postServingChecked(body: string, cookie: string, req: RunnerReque
       const wait = servingTransportRetryDelays[transportRetries]!;
       transportRetries += 1;
       events.onStatus(req.locale === "ko" ? `모델 서버와의 연결이 끊겨 같은 요청을 다시 보냅니다(${transportRetries}/${servingTransportRetryDelays.length})…`
-        : `The connection to the model service dropped; sending the same request again (${transportRetries}/${servingTransportRetryDelays.length})…`);
+        : `The connection to the model service dropped; sending the same request again (${transportRetries}/${servingTransportRetryDelays.length})…`,
+        { code: "provider_retry", retry: { attempt: transportRetries, max: servingTransportRetryDelays.length, reason: "unreachable" } });
       await waitForServerResend(wait, req.signal);
       if (req.signal?.aborted) throw error;
       resends -= 1; // a transport retry is not one of the 503 resends

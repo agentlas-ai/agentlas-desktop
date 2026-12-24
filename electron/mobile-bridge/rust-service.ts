@@ -6,14 +6,16 @@ import type { RustCore } from "../rust-core/loader";
 import { rustCall } from "../rust-core/gate";
 import { parseMobileBridgeRequest } from "../../shared/mobile-bridge";
 import { isMobileCloudSignInMethod } from "../../shared/cloud-sign-in";
-import { isMobileWorkspaceMorningFrame } from "../../shared/mobile-workspace-v2";
+import { isMobileWorkspaceFrameOutsideRust } from "../../shared/mobile-workspace-v2";
 import { isMobileQueuedMessageMethod } from "../../shared/mobile-queued-messages";
 import { isMobileProjectEditMethod } from "../../shared/mobile-project-edit";
 import { isMobileAutomationDescribeMethod } from "../../shared/mobile-automation-describe";
 import { isMobileAutomationEditMethod } from "../../shared/mobile-automation-edit";
 import { isMobileTurnFileMethod } from "../../shared/mobile-turn-files";
 import { isMobileTeamTargetFrame } from "../../shared/mobile-team-targets";
+import { isMobileStampedAnswerFrame } from "../../shared/mobile-answer-scope";
 import { isMobileComposerMentionMethod } from "../../shared/mobile-composer-mentions";
+import { isMobileComposingMethod } from "../../shared/mobile-composing";
 import { isMobileAlwaysApprovalMethod } from "../../shared/mobile-always-approval";
 import { isMobileConnectorSignInMethod } from "../../shared/mobile-connector-sign-in";
 import { isMobileRuntimeSignInMethod } from "../../shared/mobile-runtime-sign-in";
@@ -62,9 +64,10 @@ export function parseRequestFrame(decoded: unknown, bytes: Buffer): ReturnType<t
     // cloudSignIn.* is parsed here only: the Rust wire table does not list those methods (they exist on the managed host alone), and its frames carry what a person types.
     // The morning brief's two operations likewise: the Rust table of workspace2 operations does not list them and would refuse the frame.
     // So do the queued-message methods (shared/mobile-queued-messages.ts) and the sign-in of an AI program or a connected app, whose frame may carry a one-time code,
-    // and "always approve" of a chat (shared/mobile-always-approval.ts) and the files of an answer (shared/mobile-turn-files.ts), and the "@" menu (shared/mobile-composer-mentions.ts), and the drafts of an automation (shared/mobile-automation-describe.ts).
+    // and "always approve" of a chat (shared/mobile-always-approval.ts) and the files of an answer (shared/mobile-turn-files.ts), the "@" menu (shared/mobile-composer-mentions.ts), "someone is writing" (shared/mobile-composing.ts) and the drafts of an automation (shared/mobile-automation-describe.ts).
     // A message that calls a team (shared/mobile-team-targets.ts) too: its method is in the table, the team is not.
-    { eligible: bytes.byteLength <= RUST_FRAME_MAX_BYTES && !isMobileCloudSignInMethod((decoded as { method?: unknown } | null)?.method) && !isMobileQueuedMessageMethod((decoded as { method?: unknown } | null)?.method) && !isMobileRuntimeSignInMethod((decoded as { method?: unknown } | null)?.method) && !isMobileConnectorSignInMethod((decoded as { method?: unknown } | null)?.method) && !isMobileAlwaysApprovalMethod((decoded as { method?: unknown } | null)?.method) && !isMobileComposerMentionMethod((decoded as { method?: unknown } | null)?.method) && !isMobileTurnFileMethod((decoded as { method?: unknown } | null)?.method) && !isMobileAutomationEditMethod((decoded as { method?: unknown } | null)?.method) && !isMobileAutomationDescribeMethod((decoded as { method?: unknown } | null)?.method) && !isMobileProjectEditMethod((decoded as { method?: unknown } | null)?.method) && !isMobileWorkspaceMorningFrame(decoded) && !isMobileTeamTargetFrame(decoded), sample: { always: 512, every: 8 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+    // And an answer that carries the stamp of its card (shared/mobile-answer-scope.ts).
+    { eligible: bytes.byteLength <= RUST_FRAME_MAX_BYTES && !isMobileCloudSignInMethod((decoded as { method?: unknown } | null)?.method) && !isMobileQueuedMessageMethod((decoded as { method?: unknown } | null)?.method) && !isMobileRuntimeSignInMethod((decoded as { method?: unknown } | null)?.method) && !isMobileConnectorSignInMethod((decoded as { method?: unknown } | null)?.method) && !isMobileAlwaysApprovalMethod((decoded as { method?: unknown } | null)?.method) && !isMobileComposerMentionMethod((decoded as { method?: unknown } | null)?.method) && !isMobileComposingMethod((decoded as { method?: unknown } | null)?.method) && !isMobileTurnFileMethod((decoded as { method?: unknown } | null)?.method) && !isMobileAutomationEditMethod((decoded as { method?: unknown } | null)?.method) && !isMobileAutomationDescribeMethod((decoded as { method?: unknown } | null)?.method) && !isMobileProjectEditMethod((decoded as { method?: unknown } | null)?.method) && !isMobileWorkspaceFrameOutsideRust(decoded) && !isMobileTeamTargetFrame(decoded) && !isMobileStampedAnswerFrame(decoded), sample: { always: 512, every: 8 }, equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
 }
 
 /** True when this machine's local time has no daylight-saving change in the year of `at` (one fixed offset), so a zone-less date text reads the same whatever its date. */

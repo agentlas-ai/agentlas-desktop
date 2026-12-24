@@ -40,7 +40,7 @@ import {
   type SegmentBudgetState,
 } from "../../shared/segment-budget";
 import { GOAL_OWNER_ANSWER_REQUIRED, GOAL_OWNER_HOLD_BLOCKED_REASONS, goalHeldForOwnerAnswer, goalHeldForOwnerGrant } from "../../shared/goal-display-state";
-import { NO_PROGRESS_RETRY_LIMIT, VERIFICATION_NO_PROGRESS_REASON } from "../../shared/long-run-checkpoint";
+import { NO_PROGRESS_RETRY_LIMIT, VERIFICATION_NO_PROGRESS_REASON, type CheckpointCriterion } from "../../shared/long-run-checkpoint";
 import { desktopStoreTransaction, emitDesktopStoreChange } from "./change-bus";
 import { claimHarnessDue, clearHarnessDueInDb, harnessDueFor, upsertHarnessDueInDb } from "./harness-due";
 import { getDb } from "./db";
@@ -786,6 +786,21 @@ export function consecutiveGoalTurnFollowUps(runId: string, reason: string, owne
 /** The step after a turn that moved the plan: long enough for a message the owner just sent to go first, no more. */
 export const GOAL_PROGRESS_FOLLOW_UP_MS = 5_000;
 
+/** Repairs that may start promptly before the ordinary spacing is back. */
+export const PROMPT_REPAIR_LIMIT = 2;
+
+/**
+ * The final check said what is missing and that the Goal can repair it: the next turn has something new to do, so it starts like a turn
+ * that moved the plan (GOAL_PROGRESS_FOLLOW_UP_MS) instead of standing still for 30 s. Not for a check that could not decide or that waits
+ * on a person, and only twice since the owner last spoke or used a Goal control (completed turns do not start the count over): a repair
+ * that keeps failing is spaced as before.
+ */
+export function repairStartsPromptly(runId: string, verdicts: readonly CheckpointCriterion[], ownerSince: string | null, now = Date.now()): boolean {
+  return verdicts.some((item) => item.verdict === "failed" && item.recoveryClass === "repairable")
+    && !verdicts.some((item) => item.recoveryClass === "prerequisite")
+    && consecutiveGoalTurnFollowUps(runId, "verification_retry_required", ownerSince, now) < PROMPT_REPAIR_LIMIT;
+}
+
 /** When the next follow-up of a Goal turn may start: 30 s doubling per consecutive repeat (6 h cap), never before
  * the time the turn itself asked for (24 h cap). */
 export function goalTurnFollowUpPlan(input: { repeats: number; requestedNotBefore?: string | null; now?: number; progressed?: boolean }): { nextAt: string; requestedBy: "model" | "host" } {
@@ -1016,6 +1031,9 @@ export function queueOwnerHeldGoalForResume(input: { runId: string; appInstanceI
 /** Delay of the first retry after the app (re)started: a restart changes what failed before (runtime, login,
  * update), so one prompt look is owed. Later failures of the same launch back off normally. */
 export const BLOCKED_GOAL_STARTUP_RETRY_MS = 30_000;
+/** The same for a turn the app's own end cut off and nothing else stopped, once no AI program of it lives on. A second cut-off without a
+ * completed turn between waits minutes (nextBlockedGoalRetrySlot), so an app that dies on this Goal does not start it over and over. */
+export const CUT_OFF_GOAL_STARTUP_RETRY_MS = 5_000;
 
 /** Longest wait between automatic retries of a cause inside the app (its own bookkeeping, a binding, a check): nothing the app waits
  * for can change by waiting, so such a Goal looks again within 30 minutes. a real installation run_2e7c4394: goal_obligation_candidate_changed
@@ -1039,7 +1057,7 @@ const BLOCKED_GOAL_PROVIDER_STOP_REASONS = ["goal_pass_usage_limited", "goal_pas
  * put the Yotube Goal's next retry 5 h 20 min out right after 1.3.64 resumed it (2026-10-17: six goal_owner_grant_unrecorded
  * retries before the grant was adopted at 14:39Z; a W7 copy then failed once and was scheduled at retryIndex 6). */
 export function nextBlockedGoalRetrySlot(runId: string, now = Date.now(),
-  options: { startup?: boolean } = {}): { retryIndex: number; nextAt: string } {
+  options: { startup?: boolean; startupDelayMs?: number } = {}): { retryIndex: number; nextAt: string } {
   const since = new Date(now - 24 * 60 * 60_000).toISOString();
   const success = getDb().prepare(`SELECT COALESCE(MAX(seq), 0) AS seq FROM long_run_events WHERE run_id = ? AND (
       (kind = 'worker.attempt_settled' AND json_extract(payload_json, '$.state') = 'completed') OR kind = 'run.user_control'
@@ -1055,7 +1073,7 @@ export function nextBlockedGoalRetrySlot(runId: string, now = Date.now(),
     AND json_extract(payload_json, '$.fromReason') IN (${BLOCKED_GOAL_PROVIDER_STOP_REASONS.map(() => "?").join(",")}) LIMIT 1`)
     .get(runId, BLOCKED_GOAL_SWEEP_EVENT_KIND, success.seq, since, ...BLOCKED_GOAL_PROVIDER_STOP_REASONS) !== undefined;
   const backoffMs = Math.min(providerStop ? 6 * 60 * 60_000 : BLOCKED_GOAL_INTERNAL_RETRY_CAP_MS, 5 * 60_000 * 2 ** Math.min(retryIndex, 10));
-  const delayMs = options.startup && retryIndex === 0 ? BLOCKED_GOAL_STARTUP_RETRY_MS : backoffMs;
+  const delayMs = options.startup && retryIndex === 0 ? options.startupDelayMs ?? BLOCKED_GOAL_STARTUP_RETRY_MS : backoffMs;
   return { retryIndex, nextAt: new Date(now + delayMs).toISOString() };
 }
 
@@ -1995,6 +2013,10 @@ function verificationReferencesResolve(run: LongRunRecord, receipt: { evidenceRe
         const row = db.prepare("SELECT chat_id, role, text FROM chat_messages WHERE id = ?").get(message[1]) as
           { chat_id: string; role: string; text: string } | undefined;
         if (row?.chat_id !== run.rootChatId || row.role !== "assistant" || !row.text.trim()) return false;
+        // An answer of an earlier pass inside one invocation: the host tied it to that invocation as it was saved.
+        const passes = db.prepare("SELECT DISTINCT run_id FROM run_events WHERE chat_id = ? AND kind = 'goal_result_presentation' AND json_extract(payload_json, '$.messageId') = ? AND json_extract(payload_json, '$.goalId') = ? AND json_extract(payload_json, '$.runId') = run_id")
+          .all(run.rootChatId, message[1], run.goalId) as Array<{ run_id: string }>;
+        if (passes.some(pass => ownsInvocation(pass.run_id))) return true;
         const finals = db.prepare("SELECT DISTINCT run_id FROM run_events WHERE chat_id = ? AND kind = 'mcp_final' AND json_extract(payload_json, '$.durableMessageId') = ?")
           .all(run.rootChatId, message[1]) as Array<{ run_id: string }>;
         return finals.some(final => {

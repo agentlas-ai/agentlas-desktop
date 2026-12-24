@@ -9,12 +9,15 @@
 // Only identifiers are read from text (path and file-name tokens with a known file extension); no sentence is
 // interpreted. A name counts when the owner's own request names it AND the answer names it AND no successful tool call
 // of this run mentions it AND no file by that name exists at any location the request, the answer or the run's folder
-// points to. The result is a factual correction (which names, which paths were checked), true whatever the answer said.
+// points to. Talking about a file is not asking for one ("what does strict do in tsconfig.json?"), and no sentence is read here, so one more
+// fact is needed: the request says where on this computer, or the run tried to write or run something with that name, or the model is a small
+// local one (`claimsUnproven`, the case above) and used no tool for it. The result is a factual correction (which names, which paths were checked), true whatever the answer said.
 //
 // No electron import: Main and the daemon both finish runs.
 import fs from "node:fs";
 import path from "node:path";
 import { registerDeclaredPromptModule } from "../runtime/prompt-order";
+import { classifyTool } from "../../shared/tool-taxonomy";
 
 /** File extensions that make a token a file name. Bare TLD-like endings (.ai, .io, .app, .dev, .com) are left out on purpose. */
 const FILE_EXTENSIONS = [
@@ -48,6 +51,10 @@ export interface RequestedFileCheckInput {
   cwd?: string | null;
   /** Names, arguments and results of the tool calls of this run that completed without error. */
   successfulToolText?: string;
+  /** Arguments of every write or command call of this run, whatever came of it: what the run tried. */
+  attemptedToolText?: string;
+  /** The engine is a model on this computer: small ones say a file was made after no tool call at all. */
+  claimsUnproven?: boolean;
   /**
    * the paths this run's FILE receipts say it wrote (harness/turn-receipts.ts receiptsOfRun, wroteThisTurn). A name one of them carries was acted on by a typed
    * write event, so it is not "missing"; this is the proof of a write, where the tool text above only says a name was mentioned (a read mentions it too).
@@ -90,6 +97,34 @@ function tokens(text: string, platform: NodeJS.Platform, homeDir: string): Token
 
 const key = (name: string) => name.normalize("NFC").toLowerCase();
 
+/**
+ * Names, arguments and results of one run's tool calls that completed without error. A runtime may name the arguments only when the
+ * call starts (Claude Code: its result event has none), so the start is remembered by the call's id. Without it a file that a shell
+ * command made, moved or removed looked untouched, and a true answer about it was contradicted.
+ */
+export function createSuccessfulToolText(): {
+  note(tool: { id?: string; name: string; args?: string; result?: string; isError?: boolean }): void;
+  text(): string;
+  attempted(): string;
+} {
+  const started = new Map<string, string>();
+  let text = "";
+  let attempted = "";
+  return {
+    note(tool): void {
+      if (tool.args && attempted.length < 262_144 && ["file", "command"].includes(classifyTool(tool.name))) attempted += `\n${tool.args.slice(0, 16_384)}`;
+      if (tool.result === undefined) {
+        if (tool.id && tool.args && started.size < 2_000) started.set(tool.id, tool.args.slice(0, 16_384));
+        return;
+      }
+      if (tool.isError === true || text.length >= 262_144) return;
+      text += `\n${tool.name}\n${tool.args || (tool.id ? started.get(tool.id) : "") || ""}\n${tool.result.slice(0, 16_384)}`;
+    },
+    text: () => text,
+    attempted: () => attempted,
+  };
+}
+
 /** Requested files the answer names that exist nowhere it points to, and that no successful tool call of the run touched. */
 export function missingRequestedFiles(input: RequestedFileCheckInput): MissingRequestedFile[] {
   const platform = input.platform ?? process.platform;
@@ -105,6 +140,8 @@ export function missingRequestedFiles(input: RequestedFileCheckInput): MissingRe
   const cwd = input.cwd && p.isAbsolute(input.cwd) ? input.cwd : undefined;
   // Folders the request or the answer point at: absolute tokens without a file extension.
   const folders = [...asked.absolute, ...answered.absolute].filter((token) => !HAS_EXTENSION.test(p.basename(token)));
+  const placed = asked.absolute.length > 0;
+  const attempted = key(input.attemptedToolText ?? "");
   const missing: MissingRequestedFile[] = [];
   const seen = new Set<string>();
   for (const name of asked.names) {
@@ -113,6 +150,7 @@ export function missingRequestedFiles(input: RequestedFileCheckInput): MissingRe
     seen.add(k);
     // A successful tool call that mentions the name acted on it (wrote, moved, deleted): the run did something real.
     if (toolText.includes(k) || receipted.has(k)) continue;
+    if (!placed && !input.claimsUnproven && !attempted.includes(k)) continue;
     const candidates = new Set<string>();
     for (const token of [...asked.absolute, ...answered.absolute]) if (key(p.basename(token)) === k) candidates.add(p.normalize(token));
     for (const token of [...asked.relative, ...answered.relative]) if (cwd && key(p.basename(token)) === k) candidates.add(p.resolve(cwd, token));
@@ -134,6 +172,6 @@ export function requestedFileCorrection(missing: readonly MissingRequestedFile[]
   registerDeclaredPromptModule({ id: "one.answer.host.requested-file-check", revision: 1, stability: "turn-context", changeTriggers: ["model-output"], order: 0 });
   const lines = missing.map((file) => `- ${file.name}: ${file.checked.join(", ")}`);
   return locale === "ko"
-    ? ["**호스트 확인:** 요청하신 파일이 실제로 없습니다. 이번 실행에서 이 파일을 쓴 도구 호출도 성공하지 않았습니다. 위 답에서 만들었다고 했더라도 사실이 아닙니다.", ...lines].join("\n")
-    : ["**Host check:** the file you asked for does not exist, and no tool call in this run wrote it. If the answer above says it was created, that is not so.", ...lines].join("\n");
+    ? ["**파일 확인:** 아래 위치에 이 파일이 없습니다. 이번 답에서 파일을 만든 기록도 없습니다.", ...lines].join("\n")
+    : ["**File check:** this file is not at the places below, and nothing in this answer's run wrote it.", ...lines].join("\n");
 }

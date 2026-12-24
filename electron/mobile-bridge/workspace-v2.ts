@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { getDb } from "../store/db";
 import { emitDesktopStoreChange } from "../store/change-bus";
-import { homeParticipants, homeSearch, homeTree } from "../home/home-tree";
+import { askUserPageFor, askUserPageOnPhone } from "../confirm/ask-user";
+import { pageOpensAnywhere } from "../runtime/elicitation-page";
+import { appWideScopeStamp } from "../scope/scope-gate";
+import { homeArchived, homeParticipants, homeSearch, homeTree } from "../home/home-tree";
 import { createChat, getChat } from "../store/chats";
 import { getCanonicalTaskForChat } from "../store/tasks";
 import { getAutomation, getAutomationLiveRunId, getAutomationLiveRunState } from "../store/automations";
@@ -193,6 +196,26 @@ async function readSearch(deps: WorkspaceV2Deps, args: Json): Promise<Json> {
   const found = homeSearch(getDb(), String(args.text)).slice(0, LIMITS.searchRowsMax);
   const attention = await deps.attentionByChat(), leads = leadRoomIds(found.filter((row) => row.kind === "group").map((row) => row.id)), searchFaces = rowFaces(found);
   return { schemaVersion: MOBILE_WORKSPACE_V2_SCHEMA, ok: true, rows: found.map((row) => ({ ...phoneRow(row, attention, leads, searchFaces), projectId: row.projectId })) };
+}
+
+/** One page of the archive. A row says where the conversation goes back to and when it was put away. */
+function readArchived(args: Json): Json {
+  const rows = homeArchived(getDb()), page = pageOf(rows, args.cursor, num(args.limit) ?? LIMITS.rowsPerKindDefault);
+  const names = new Map((() => { try { return getDb().prepare("SELECT id, name FROM projects").all() as Array<{ id: string; name: string }>; } catch { return []; } })().map((row) => [row.id, row.name]));
+  const faces = rowFaces(page.items), leads = leadRoomIds(page.items.filter((row) => row.kind === "group").map((row) => row.id));
+  return { schemaVersion: MOBILE_WORKSPACE_V2_SCHEMA, ok: true, total: rows.length, next: page.next, rows: page.items.map((row) => {
+    const project = row.projectId ? names.get(row.projectId) : undefined;
+    return { ...phoneRow(row, new Map(), leads, faces), projectId: project === undefined ? null : row.projectId, projectName: project === undefined ? null : text(project, 120), archivedAt: row.archivedAt };
+  }) };
+}
+
+/** This bridge serves only a phone paired to the signed-in account (authority.ts), the same viewer that answers a question. */
+const phoneViewer = () => ({ account: appWideScopeStamp().account, surface: "phone" as const, deviceTrusted: true });
+
+/** The page an open question is about, whole: the person reads the address before opening it, and a one-time code cut out of it would open nothing. */
+function readQuestionPage(args: Json): Json {
+  const page = askUserPageFor(String(args.requestId), phoneViewer());
+  return { ok: true, page: page ? { url: page.url, option: page.option, onPhone: pageOpensAnywhere(page.url) } : null };
 }
 
 // ───────────────────────────────────────────── Agents
@@ -709,6 +732,8 @@ export function createWorkspaceV2(deps: WorkspaceV2Deps): {
         case "tree": return readTree(deps, args) as unknown as Json;
         case "projectRows": return readProjectRows(deps, args);
         case "search": return readSearch(deps, args);
+        case "archived": return readArchived(args);
+        case "questionPage": return readQuestionPage(args);
         case "agents": return readAgents(args);
         case "agentProfile": return readAgentProfile(args);
         case "timeline": return readTimeline(args);
@@ -730,6 +755,7 @@ export function createWorkspaceV2(deps: WorkspaceV2Deps): {
         case "chat.start": return startChat(deps);
         case "morning.set": return { ok: true, ...setWorkspaceMorning({ enabled: args.enabled === true, time: String(args.time) }) };
         case "profile.character": return setCharacter(deps, args);
+        case "questionPage.here": return { ok: true, taken: askUserPageOnPhone(String(args.requestId), phoneViewer(), args.here === true) };
         default: return forgetKnowledge(deps, args);
       }
     },

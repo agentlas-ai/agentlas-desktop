@@ -115,7 +115,9 @@ import {
 } from "./goal-ledger";
 import { getAgentById, listInstalledAgents } from "./registry";
 import { isAgentArchived, restoreAgentForUse } from "../archive/auto-archive";
-import { applyGoalPlanMarkers, bindGoalPlanDispatch, buildGoalPlanTurnContext, ensureGoalShapeBeforeTurn, goalPlanContinuationNote, predictedGoalPlanPrompt, goalPlanFinished, recordGoalPlanPassStop } from "../long-run/goal-shaping";
+import { createGoalPlanHandover, type GoalPlanHandover } from "../long-run/goal-plan-handover";
+import { askProofKindsAhead } from "../long-run/proof-kinds-ahead";
+import { applyGoalPlanMarkers, beginGoalShapeBesideTurn, bindGoalPlanDispatch, buildGoalPlanTurnContext, ensureGoalShapeBeforeTurn, goalPlanContinuationNote, goalPlanStandingPart, predictedGoalPlanPrompt, goalPlanFinished, recordGoalPlanPassStop } from "../long-run/goal-shaping";
 import { goalContinuationPredictionText } from "../long-run/turn-prediction";
 import { readGoalPlan } from "../store/goal-plans";
 import { goalPassStopCause } from "../long-run/goal-pass-stop";
@@ -170,7 +172,9 @@ import { MainWorkRecoveryContext, mainWorkRecoveryApplies } from "../invocation/
 import { hostInternalFailureMessage, isHostInternalException, isMissingWorkingFolderError, storeLockedMessage, workingFolderMissingMessage } from "../invocation/host-internal-failure";
 import { forecastAppResend } from "../invocation/resend-forecast";
 import { HOST_INTERNAL_DIAGNOSTIC_FIELD, invocationErrorDiagnostic } from "../invocation/error-diagnostic";
-import { touchRuntimeSession } from "../store/runtime-sessions";
+import { chatHasRuntimeSession, touchRuntimeSession } from "../store/runtime-sessions";
+import { startClaudeEarly } from "../runtime/claude-early-start";
+import { currentRunPriority } from "../runtime/run-priority";
 import { latestTaskCheckpoint } from "../long-run/checkpoint";
 import { bindCreatedAutomationToGoal, goalStoppedByOwner, liveGoalForAutomationCreation } from "../long-run/automation-provenance";
 import { compileLongRunCheckpoint } from "../../shared/long-run-checkpoint";
@@ -240,11 +244,11 @@ import {
   recordDesktopWorkforceTurn,
   type DesktopWorkforceRuntimePlan,
 } from "./workforce-goal-continuity";
-import { canReadActivatedFolderMemory, recordFolderVisit } from "../architecture/activation";
-import { ensureDesktopProjectBootstrap } from "../architecture/project-bootstrap";
+import { canReadActivatedFolderMemory, isKnownWritableFolder, recordFolderVisit, startFolderSetup } from "../architecture/activation";
+import { ensureDesktopProjectBootstrap, firstSetupWithin, readyWithinFirstSetup } from "../architecture/project-bootstrap";
 import { forgetTurnMemoryExclusion, ownerGroundedEvents, turnRoomContent } from "../one/turn-memory-exclusion";
 import { isRoomMemberCwd } from "../runtime/room-member-cwd";
-import { buildMemoryContext, ownerProfilePiece } from "../memory/context";
+import { buildMemoryContext, ownerProfilePiece, startProjectMap, type ProjectMapHeadStart } from "../memory/context";
 import { ownerSpokeOfTurn, ownerWordsOfTurn } from "../invocation/owner-spoke";
 import { decideUiPresentationOnce, hasUiPresentationDecider, presentationSurfaceFor, presentationTurnKey, renderUiPresentation } from "../ui-presentation";
 import { unansweredOwnerMessage } from "../invocation/automatic-goal";
@@ -265,10 +269,11 @@ import {
   stripReplyMemoryEventsReadOnly,
   type CurationContext,
 } from "../memory/curator";
-import { stripAllMemoryEventBlocks } from "../memory/events";
+import { safeLiveReplyText, stripAllMemoryEventBlocks } from "../memory/events";
 import { harvestCompactionSummaries } from "../memory/compaction-harvest";
 import { parseMemoryEvents, type RawMemoryEvent } from "../memory/events";
 import { hasQueuedOwnerSteer } from "../store/invocation-steers";
+import { escalationApprovalWaits } from "../invocation/escalation-offers";
 import { APP_BUILDER_SLUG } from "../architecture/manifest";
 import { roomMemberContext } from "../one/room-chat";
 import { AUTOMATION_READ_ONLY_NOTE, automationProtocolFor, parseAutomations, automationRegistrationGateProblems } from "../automation-emitter";
@@ -282,7 +287,9 @@ import {
 import { buildOneSurfaceFromMarkdown, chooseOneSurfaceForDisplay, resolveOneMarkdownSurfaceIntent } from "../one/markdown-surface";
 import { bindOneRuntimeToolArtifacts, oneArtifactAlreadyBoundInChat, promoteBoundOneMarkdownImages, verifyOneArtifactReviewDraft } from "../one/artifact-preview";
 import { hasRunProducedFiles, openRunProducedFiles, takeRunProducedFiles } from "../harness/run-produced-files";
-import { missingRequestedFiles, requestedFileCorrection } from "./requested-file-check";
+import { secondOpinionBrief } from "../invocation/second-opinion";
+import { createSuccessfulToolText, missingRequestedFiles, requestedFileCorrection } from "./requested-file-check";
+import { FIRST_RUN_LOCAL_MODEL_KINDS } from "../../shared/runtime-connect";
 import { runWithStoreBusyPatience, runWithStoreBusyRetry } from "../store/store-busy-retry";
 import { classifyToolFailure, toolFailureCopy } from "../../shared/tool-failure";
 import { resolveToolInvocationOrigin } from "../invocation/tool-origin";
@@ -308,7 +315,7 @@ import { getAgentApp } from "../store/agent-apps";
 import { bindRunKeyChallengeSink } from "./run-key-challenge";
 import { enterRunToolMenu } from "../mcp-tools/chat-tool-menu";
 import { toolMenuFor } from "../mcp-tools/domain-tool-menu";
-import { autoSelectMcpTools, buildMcpAutoSelectionPrompt, describeScopedMcpOutcome, selectionKeepsTools, selectUntilGoalScopeSettled, type GoalToolSelectionReceipt } from "../mcp-tools/auto-select";
+import { autoSelectMcpTools, buildMcpAutoSelectionPrompt, describeScopedMcpOutcome, selectionKeepsTools, selectUntilGoalScopeSettled, type GoalToolSelectionReceipt, type OwnMessageJudgment } from "../mcp-tools/auto-select";
 import { runMcpKeyElicitationGate } from "./run-key-elicitation";
 import { getEnvConfigurationRevision } from "../secrets/vault";
 import { bridgeHubPluginCandidates } from "../mcp-tools/hub-plugin-bridge";
@@ -325,7 +332,7 @@ import { AGENTLAS_UI_CATALOG_ID } from "../ui-schema/mcp-server";
 import { AGENTLAS_TURN_CATALOG_ID } from "../turn-tools/mcp-server";
 import { takeTurnAsks, turnNotesKey } from "../turn-tools/notes";
 import { endTurnMemoryFacts, registerTurnMemoryFacts, toolWritesOf, turnMemoryCalls } from "../turn-tools/memory-facts";
-import { applyGoalSignalsToText, takeGoalSignals, typedGoalDeadlineClause, typedGoalLifecycleProtocol } from "../turn-tools/goal-signals";
+import { applyGoalSignalsToText, hasGoalReport, takeGoalSignals, typedGoalDeadlineClause, typedGoalLifecycleProtocol } from "../turn-tools/goal-signals";
 import { turnToolReplacesText } from "../turn-tools/attach";
 import { appendTurnAsks } from "../turn-tools/ask";
 import type { WorkspacePreviewOwnerGrant } from "../workspace-preview/channel";
@@ -2134,6 +2141,15 @@ function deterministicOneCompletionCopy(
  * 2) 사용자 메시지를 chat_messages에 영구화
  * 3) 활성 런타임 선택 → 러너에 위임
  */
+/**
+ * The message is stored and nothing blocks the run, but whether it becomes a Goal is still being judged (a model call of seconds). The
+ * client goes on with the preparation that does not depend on the answer and waits for `goalIntake` before anything that does.
+ */
+export interface DurableUserMessageGoalIntake {
+  goalIntake: Promise<void>;
+}
+export type DurableUserMessageHook = (messageId: string) => Promise<void | DurableUserMessageHookBlock | DurableUserMessageGoalIntake>;
+
 export interface DurableUserMessageHookBlock {
   blockInvocation: true;
   code: "automatic-goal-intake-unavailable" | "automatic-goal-resume-state-changed" | "goal_wait_claimed_reconciliation_required" | "goal_resume_effect_boundary_uncertain";
@@ -2146,7 +2162,7 @@ export function runMcpInvocation(
   signal?: AbortSignal,
   workspaceBinding?: InvocationWorkspaceBinding,
   executionContext?: InvocationExecutionContext,
-  onDurableUserMessage?: (messageId: string) => Promise<void | DurableUserMessageHookBlock>,
+  onDurableUserMessage?: DurableUserMessageHook,
   hostNoticePurpose?: ChatHostNotice["purpose"],
   browserPresentation: "foreground" | "background" = "background",
   /** Main-only admission boundary before the first root work request and its plan receipt. */
@@ -2241,10 +2257,18 @@ export function runMcpInvocation(
   };
   // Context-reduction C01: every model call this owner turn causes is recorded against this run (model-call-ledger.ts).
   const runOwnedInvocation = () => withModelCallScope({ runId: req.runId, chatId: req.chatId, userTurnId: req.runId, role: "main" }, runOwnedInvocationScoped);
+  // A run that ends while the Goal question is still open (no runtime, a refused target) waits for its answer: the caller settles the run
+  // with the Goal it may have admitted, and the question's own process belongs to this invocation.
+  let openGoalIntake: Promise<void> | null = null;
+  const durableUserMessageHook: DurableUserMessageHook | undefined = onDurableUserMessage && (async (messageId) => {
+    const outcome = await onDurableUserMessage(messageId);
+    if (outcome && "goalIntake" in outcome) openGoalIntake = outcome.goalIntake.catch(() => undefined);
+    return outcome;
+  });
   const runOwnedInvocationScoped = () => withOneHistoryNativeInvocation({runId:req.runId!,chatId:req.chatId},()=>withAttemptChildren(children, () => withInvocationUsage(() => withInvocationJudgmentContext(req.runtimeSelection, invocationSignal, () => runMcpInvocationInContext(
-    req, guardedSink, invocationSignal, workspaceBinding, executionContext, onDurableUserMessage, hostNoticePurpose, browserPresentation, bindDispatchedGoal, login, () => progressAdvisory, onBeforeGoalWorkDispatch, workRecovery,
+    req, guardedSink, invocationSignal, workspaceBinding, executionContext, durableUserMessageHook, hostNoticePurpose, browserPresentation, bindDispatchedGoal, login, () => progressAdvisory, onBeforeGoalWorkDispatch, workRecovery,
     () => directWorkOwnerCurrent && !ownerSignal.aborted, onNativeTurnController, ownerControlInbox, hostVideoCustody,
-  )).then(async result => {
+  ).finally(() => openGoalIntake)).then(async result => {
     if (login.waiting && !ownerSignal.aborted) {
       const browserLoginWait = login.seal(await drainAttemptChildren(children));
       if (browserLoginWait) return { ...result, browserLoginWait, finalText: undefined,
@@ -2284,7 +2308,7 @@ async function runMcpInvocationInContext(
   workspaceBinding?: InvocationWorkspaceBinding,
   executionContext?: InvocationExecutionContext,
   /** Main-only hook after this invocation's user message is durably stored. */
-  onDurableUserMessage?: (messageId: string) => Promise<void | DurableUserMessageHookBlock>,
+  onDurableUserMessage?: DurableUserMessageHook,
   /** Main-only display purpose; no renderer request field can set this. */
   hostNoticePurpose?: ChatHostNotice["purpose"],
   /** Main-owned invocation surface, independent of the coordinator's inventory visibility. */
@@ -2456,7 +2480,7 @@ async function runMcpInvocationInContext(
   let runtimeAgentId: string | undefined;
   let finalTextFromSink = "";
   // Names, arguments and results of this invocation's tool calls that completed without error (requested-file-check.ts).
-  let successfulToolText = "";
+  const successfulTools = createSuccessfulToolText();
   let resolvedResultFolder: string | undefined;
   let workforcePrepareReceipt: WorkforcePrepareCheckpointReceipt | undefined;
   let backstopSurfaceSeq = 0;
@@ -2552,9 +2576,7 @@ async function runMcpInvocationInContext(
       finalTextFromSink = ev.text.trim();
     }
     if (isCompletedToolEvent(ev)) completedToolCalls += 1;
-    if (ev.kind === "tool-use" && ev.tool && ev.tool.result !== undefined && ev.tool.isError !== true && successfulToolText.length < 262_144) {
-      successfulToolText += `\n${ev.tool.name}\n${ev.tool.args ?? ""}\n${ev.tool.result.slice(0, 16_384)}`;
-    }
+    if (ev.kind === "tool-use" && ev.tool) successfulTools.note(ev.tool);
     if (ev.kind === "tool-use" && ev.tool && toolObservationNovelty.note(ev.tool) && isCompletedToolEvent(ev)) novelToolObservations += 1;
     // Backstop for a run whose browser calls never reached the result boundary (beforeMcpToolResult below):
     // recognise the call by its runtime's name. Codex says `agentlas-browser.browser_x`; Claude, Antigravity
@@ -2824,10 +2846,14 @@ async function runMcpInvocationInContext(
   if (req.runId && persistedUserMessageId) {
     tryRecordRunEvent({ runId: req.runId, chatId: chat.id, kind: "origin_user_message", payload: { messageId: persistedUserMessageId } });
   }
+  let openGoalQuestion: Promise<void> | null = null;
   if (persistedUserMessageId && onDurableUserMessage && !signal?.aborted) {
     try {
       const hookResult = await onDurableUserMessage(persistedUserMessageId);
-      if (hookResult?.blockInvocation) {
+      if (hookResult && "goalIntake" in hookResult) {
+        openGoalQuestion = hookResult.goalIntake;
+        openGoalQuestion.catch(() => undefined);
+      } else if (hookResult?.blockInvocation) {
         // The user row is already durable. Publish through the ordinary error
         // sink so InvocationService records invoke_failed and releases busy
         // state, while returning before any runtime or tool can start.
@@ -3005,9 +3031,19 @@ async function runMcpInvocationInContext(
     });
     return earlyResult();
   }
+  // Another AI checks one finished answer: what it reads comes from this app's records, never from the window's words.
+  const reviewBrief = req.reviewOfMessageId && planReadOnly
+    ? secondOpinionBrief({ chatId: chat.id, messageId: req.reviewOfMessageId, workFolder: getChatWorkingFolder(chat.id), locale }) : null;
+  if (req.reviewOfMessageId && reviewBrief === null) {
+    sink({ kind: "error", error: { code: "review_answer_missing", turnDelivery: "not-dispatched",
+      message: locale === "ko" ? "검토할 답을 이 대화에서 찾지 못했습니다." : "The answer to review is not in this conversation." } });
+    return earlyResult();
+  }
   let effectiveUserPromptParts: DeclaredPromptPart[] = isTargetAppEdit && targetApp
     ? buildAppEditUserPromptParts(req.userPrompt, targetApp, locale)
-    : req.planMode
+    : reviewBrief !== null
+      ? [{ id: "user.current.second-opinion", revision: 1, stability: "task-context", changeTriggers: ["task"], order: 20, text: reviewBrief }, currentUserRequestPart(req.userPrompt)]
+      : req.planMode
         ? buildPlanUserPromptParts(req.userPrompt, locale)
         : [currentUserRequestPart(req.userPrompt)];
   let effectiveUserPrompt = composeCurrentUserPrompt(effectiveUserPromptParts);
@@ -3894,8 +3930,29 @@ async function runMcpInvocationInContext(
   // config key ↔ catalog id 대응. 관문 생성이 이 블록 바깥으로 나가면서 필요해졌다.
   let mcpIncludedServers: Array<{ serverId: string; catalogId: string | null; configKey: string }> = [];
   // Goal turns that get goal_wait / goal_complete from agentlas-turn (same turns the wait/completion text is injected on).
-  const turnGoalToolsOffered = Boolean(req.runId) && !req.agentAppMode && chat.kind !== "division"
+  const goalToolsOfferedNow = () => Boolean(req.runId) && !req.agentAppMode && chat.kind !== "division"
     && !effectObservationRun && !roomMemberTurn && !executionContext && (Boolean(getChatGoalId(chat.id)) || (req.goalMode === true && canWrite));
+  let turnGoalToolsOffered = goalToolsOfferedNow();
+  /**
+   * Wait for the open Goal question and read again what it can change here. Everything above and the tool choice below run beside it;
+   * nothing that carries the Goal (its tools, prompt, key sheet, config, first dispatch) is built before this returns.
+   * True when this message changed the chat's Goal.
+   */
+  let goalIntakeFailed = false;
+  const settleGoalQuestion = async (): Promise<boolean> => {
+    if (!openGoalQuestion) return false;
+    const pending = openGoalQuestion;
+    openGoalQuestion = null;
+    try { await pending; } catch {
+      goalIntakeFailed = true;
+      tryRecordRunEvent({ runId: req.runId!, chatId: chat.id, kind: "durable_user_message_hook_failed", payload: { messageId: persistedUserMessageId ?? null } });
+    }
+    const before = chat.goalId ?? null;
+    chat.goalId = getChatGoalId(chat.id);
+    turnGoalToolsOffered = goalToolsOfferedNow();
+    if (workspacePreviewOwnerGrant) workspacePreviewOwnerGrant.taskScopeId = chat.goalId ?? chat.id;
+    return (chat.goalId ?? null) !== before;
+  };
   // Presentation rows may be hidden divisions; the shared channel determines
   // whether this actor speaks to the owner or reports to its dispatcher.
   const questionChannel = deriveSessionChannel(getDb(), chat.id);
@@ -3999,6 +4056,31 @@ async function runMcpInvocationInContext(
    */
   // 여기서 통째로 빠져 JIT 인라인 grant 밖의 도구를 하나도 못 받았다.
   let unbindRunKeyChallenge: () => void = () => {};
+  let projectMapHeadStart: ProjectMapHeadStart | null = null;
+  let folderLookupHeadStart: { folder: string; asked: string; lookup: Promise<Awaited<ReturnType<typeof queryWorkingFolderOntologyContext>> | null> } | null = null;
+  // The program that answers a new conversation starts beside the judgments too (0.4-0.5 s): it takes its instructions and tools when they are known.
+  if (active.kind === "claude-code" && !req.agentAppMode && !companionFrontTurn && currentRunPriority() !== "background"
+    && !chatHasRuntimeSession(chat.id, "claude-code")) {
+    startClaudeEarly({ cwd: workingFolder ?? agentRunCwd(), model: active.model, effort: active.effort, permission: normalizedPermission }, chat.id, active.version);
+  }
+  // The folder's setup (first message of a project after a start, 1-2 s) runs beside the tool-choice judgment, not after it;
+  // recordFolderVisit below joins it.
+  if (canWrite && !req.agentAppMode && workingFolder && !isRoomMemberCwd(workingFolder)) {
+    const folderAccess = { permission: normalizedPermission, restrictedReadBoundary, agentAppMode: req.agentAppMode };
+    // Asked before the setup starts: a folder known from before is read from at once, its setup is checked beside it.
+    const known = isKnownWritableFolder(workingFolder, folderAccess);
+    const folderReady = startFolderSetup(workingFolder, folderAccess);
+    // The folder's map, the part of it this request needs and the folder's own knowledge do not depend on the tools either (1-1.5 s).
+    if (!suppressMutableProjectContext && !companionFrontTurn) {
+      const folder = workingFolder, asked = effectiveUserPrompt;
+      projectMapHeadStart = startProjectMap(folder, asked, folderReady, signal, known);
+      const lookup = (known ? Promise.resolve(true) : readyWithinFirstSetup(folder, folderReady)).then((ready) => (ready && !signal?.aborted && canReadActivatedFolderMemory(folder, {
+        permission: normalizedPermission, restrictedReadBoundary, agentAppMode: req.agentAppMode,
+      }) ? queryWorkingFolderOntologyContext(folder, asked, { readOnly: projectReadOnlyBoundary, ...(signal ? { signal } : {}) }) : null));
+      lookup.catch(() => undefined);
+      folderLookupHeadStart = { folder, asked, lookup };
+    }
+  }
   if (runtimeCanUseMcp
     && !workforceOwnsCapabilityChoice && !explicitWorkforceGoal) {
     // Which preparation step was running when a failure escaped. A thrown plain Error used to
@@ -4156,12 +4238,23 @@ async function runMcpInvocationInContext(
       const scopedSelectionDeps = { probeScopedServer: scopedMcpPreflight.probe };
       // The Goal can end or be revised while tool needs are judged (the previous turn's background verifier settling it);
       // the selection is made again under the Goal's present state rather than failing this turn.
-      const selectUnderCurrentGoal = (stage: "tool-selection" | "key-gate" | "config-build") => selectUntilGoalScopeSettled(
-        () => autoSelectMcpTools(autoSelectInput, scopedSelectionDeps),
+      const selectUnderCurrentGoal = (stage: "tool-selection" | "key-gate" | "config-build", input: Parameters<typeof autoSelectMcpTools>[0] = autoSelectInput) => selectUntilGoalScopeSettled(
+        () => autoSelectMcpTools(input, scopedSelectionDeps),
         { onReselect: (attempt) => tryRecordRunEvent({ runId: req.runId!, chatId: chat.id, kind: "mcp_goal_scope_reselected",
           payload: { schemaVersion: 1, stage, attempt, reasonCode: "goal-scope-moved-during-selection" } }) },
       );
-      let selectedContext = await selectUnderCurrentGoal("tool-selection");
+      // While the Goal question is open the tools are chosen for the ordinary turn most messages are. A message that did become a Goal
+      // drops that choice and makes it under the Goal; what the model was asked about this message is not asked again (auto-select.ts
+      // OwnMessageJudgment).
+      const superseded = openGoalQuestion ? new AbortController() : null;
+      const ownMessageJudgment: OwnMessageJudgment | undefined = superseded ? { signal } : undefined;
+      const ordinarySelection = selectUnderCurrentGoal("tool-selection", superseded
+        ? { ...autoSelectInput, ownMessageJudgment, signal: signal ? AbortSignal.any([signal, superseded.signal]) : superseded.signal } : autoSelectInput);
+      ordinarySelection.catch(() => undefined);
+      const goalChanged = await settleGoalQuestion();
+      if (superseded && signal?.aborted) return earlyResult();
+      if (goalChanged) superseded?.abort(new Error("goal_admitted_during_tool_selection"));
+      let selectedContext = await (goalChanged ? selectUnderCurrentGoal("tool-selection", { ...autoSelectInput, ownMessageJudgment }) : ordinarySelection);
       const keyConfigurationRevision = getEnvConfigurationRevision();
       const keyUserMessageId = persistedUserMessageId
         ?? [...priorHistory].reverse().find((message) => message.role === "user")?.id;
@@ -4343,8 +4436,9 @@ async function runMcpInvocationInContext(
           .digest("hex")
         : undefined;
       if (
-        selectedContext.effectiveToolMode === "browser" &&
-        !selectedTools.some((tool) => tool.id === "agentlas-browser" && tool.state === "ready")
+        (selectedContext.effectiveToolMode === "browser" &&
+        !selectedTools.some((tool) => tool.id === "agentlas-browser" && tool.state === "ready"))
+        || (req.browserHostMissing === true && selectedContext.hostBindingWithdrawn)
       ) {
         // A typed code, so the owner is told what to do (this sentence) and the run record names the cause, instead of an
         // internal class name behind a generic "check the tool connection".
@@ -4807,6 +4901,13 @@ async function runMcpInvocationInContext(
       return earlyResult();
     }
   }
+
+  // A run that chose no tools (its runtime takes none, a Workforce owns them) still waits here for the Goal question.
+  if (openGoalQuestion) {
+    await settleGoalQuestion();
+    if (signal?.aborted) return earlyResult();
+  }
+  if (goalIntakeFailed) throw new Error("durable_user_message_hook_failed");
 
   /*
    * ★C38 — 관문 생성은 위 블록 **바깥**이다.
@@ -6189,18 +6290,15 @@ async function runMcpInvocationInContext(
           permission: normalizedPermission,
           restrictedReadBoundary,
           agentAppMode: req.agentAppMode,
-        });
+        }, { checkBehind: true });
         if (visit.activated) activePath = workingFolder;
       } else {
-        await ensureDesktopProjectBootstrap({
-          projectPath: workingFolder,
-          access: {
-            permission: normalizedPermission,
-            restrictedReadBoundary,
-            agentAppMode: req.agentAppMode,
-          },
-          reason: "desktop-read-contact",
-        });
+        const access = { permission: normalizedPermission, restrictedReadBoundary, agentAppMode: req.agentAppMode };
+        const known = isKnownWritableFolder(workingFolder, access);
+        const setup = ensureDesktopProjectBootstrap({ projectPath: workingFolder, access, reason: "desktop-read-contact" });
+        // As recordFolderVisit's checkBehind: only a folder seen for the first time holds the message for its setup, and only for a moment.
+        const report = () => { setup.catch((error) => console.error("[architecture] project setup check failed:", error)); };
+        if (known || !await firstSetupWithin(workingFolder, setup)) report();
       }
     } catch (err) {
       console.error("[architecture] project map seed failed:", err);
@@ -6246,9 +6344,23 @@ async function runMcpInvocationInContext(
           [approvedOneContext ?? "", (req as { oneProfileContext?: string }).oneProfileContext ?? ""])
         : null;
       if (ownerProfile?.text) { turnContextParts.push(ownerProfile.text); keepLastTurnContext("memory.owner-profile", "configuration", ["owner-profile"]); }
+      // Two separate lookups in the same folder: run side by side, the message waits for the longer one, not for both.
+      // A writable turn's query also refreshes the folder's DB in the background for the next turn (it never waits for
+      // it); both end with this turn's Stop.
+      const lookUpFolder = (folder: string) => queryWorkingFolderOntologyContext(folder, effectiveUserPrompt, {
+        readOnly: projectReadOnlyBoundary,
+        ...(signal ? { signal } : {}),
+      });
+      const early = folderLookupHeadStart as { folder: string; asked: string; lookup: Promise<Awaited<ReturnType<typeof lookUpFolder>> | null> } | null;
+      const folderLookup = !memoryReadPath ? null : early && early.folder === memoryReadPath && early.asked === effectiveUserPrompt
+        ? early.lookup.then((found) => found ?? lookUpFolder(memoryReadPath)) : lookUpFolder(memoryReadPath);
+      folderLookup?.catch(() => undefined); // awaited below; a failure of the memory step first must not leave it unhandled
+      const keptMemory: string[] = [];
       const memoryContext = await buildMemoryContext(memoryReadPath, memoryScope.agentId, {
         ownerProfile,
+        kept: keptMemory,
         materializeCodeMap: Boolean(activePath && canWrite),
+        headStart: projectMapHeadStart,
         taskPrompt: effectiveUserPrompt,
         projectId: memoryScope.projectId,
         recallBoundary: assignedTargetMemory?.kind,
@@ -6259,14 +6371,10 @@ async function runMcpInvocationInContext(
         signal,
       });
       // Recall text, rank and scope pass through unchanged; only its lifetime is declared.
-      if (memoryContext) { turnContextParts.push(memoryContext); declareLastTurnContext("memory.recall", "turn-context", ["retrieval"]); }
-      if (memoryReadPath) {
-        // A writable turn's query also refreshes the folder's DB in the background for the next turn (it never waits for
-        // it); both end with this turn's Stop.
-        const ontologyContext = await queryWorkingFolderOntologyContext(memoryReadPath, effectiveUserPrompt, {
-          readOnly: projectReadOnlyBoundary,
-          ...(signal ? { signal } : {}),
-        });
+      // The recalled lines are this message's; the project's own sections stand in the conversation until one changes.
+      if (memoryContext) { turnContextParts.push(memoryContext); declareLastTurnContext("memory.recall", "turn-context", ["retrieval"]); stableTurnContextParts.push(...keptMemory); }
+      if (folderLookup) {
+        const ontologyContext = await folderLookup;
         if (ontologyContext.used) { turnContextParts.push(ontologyContext.context); declareLastTurnContext("memory.ontology", "turn-context", ["retrieval"]); }
       }
     } catch (err) {
@@ -6438,6 +6546,7 @@ async function runMcpInvocationInContext(
     let activeGoalId: string | null = null;
     let activeGoal: GoalLedgerSnapshot | null = null;
     let activeGoalRevision: number | null = null;
+    let goalPlanHandover: GoalPlanHandover | null = null;
     let goalPlanContextSlot: { index: number; goalId: string; revision: number; reservedDecisionIds: Set<string> | null; prediction?: string | null;
       /** A goal-continuation wake's composed next turn (the prediction composer's `run` text recorded at the previous turn end). */
       composed?: string | null } | null = null;
@@ -6499,7 +6608,16 @@ async function runMcpInvocationInContext(
            * 없으면 이 턴을 시작하기 전에 정한다. 실패는 단일 전술 폴백 — 목표를 막지 않는다. 턴마다 바뀌는 절이라
            * 세션 재사용 문맥(stable)에는 넣지 않는다.
            */
-          const goalPlan = await ensureGoalShapeBeforeTurn({ goalId: activeGoalId, objective: activeGoal.objective, signal,
+          // A Claude turn a person started can be told something while it runs: it does not wait for a new Goal's plan (8-28 s).
+          const shapeBeside = active.kind === "claude-code" && goalToolsReplaceText && onNativeTurnController && req.runId && activeGoalRevision !== null && !planReadOnly && !isUnattendedExecution(executionContext)
+            ? beginGoalShapeBesideTurn({ goalId: activeGoalId, objective: activeGoal.objective, signal, runtimeSelection: confirmedRuntime, locale }) : null;
+          if (shapeBeside) {
+            goalPlanHandover = createGoalPlanHandover({ goalId: activeGoalId, revision: activeGoalRevision!, objective: activeGoal.objective, runId: req.runId!, chatId: chat.id, locale, signal,
+              reported: () => hasGoalReport(turnNotesKey(req.chatId ?? chat.id, req.runId!)),
+              onPlan: (plan) => { void askProofKindsAhead({ goalId: activeGoalId!, invocationRunId: req.runId!, runtimeKind: active.kind, chatId: chat.id, signal: login?.stopSignal ?? signal }); sink({ kind: "tool-use", status: locale === "ko" ? `계획을 세웠습니다: ${plan.tactics.length}단계` : `The plan is ready: ${plan.tactics.length} steps` }); } });
+            void shapeBeside.drawn.then((ready) => { if (ready) goalPlanHandover?.planReady(); });
+          }
+          const goalPlan = shapeBeside ? shapeBeside.plan : await ensureGoalShapeBeforeTurn({ goalId: activeGoalId, objective: activeGoal.objective, signal,
             runtimeSelection: confirmedRuntime, locale,
             onJudging: () => sink({ kind: "tool-use", status: locale === "ko" ? "목표의 계획 구조를 먼저 정하는 중…" : "Deciding the goal's plan shape first…" }),
           }).catch((error: unknown) => { console.warn("[goal-plan] shape decision failed:", error instanceof Error ? error.message : error); return null; });
@@ -6514,6 +6632,9 @@ async function runMcpInvocationInContext(
             // Measured 1.3.24: the 6,190-char plan was byte-identical on consecutive turns and resent each time.
             // A refreshed slot no longer matches this copy, so a changed plan is still delivered.
             keepLastTurnContext("goal.plan", "task-context", ["goal-revision", "plan-revision"]);
+            // A counter of one task made the whole plan new on every pass (2026-12-24): what the plan rests on is kept on its own.
+            const standing = goalPlanStandingPart(turnContextParts[turnContextParts.length - 1]!);
+            if (standing) stableTurnContextParts.push(standing);
           }
           // A finite Goal with a deadline may wait for its next cycle up to that deadline (goal-deadline.ts).
           if (!executionContext && getChatGoalRevision(activeGoalId)?.lifecycle === "finite") {
@@ -6828,6 +6949,7 @@ async function runMcpInvocationInContext(
           { nowMs: dispatchTime, runId: req.runId ?? null, locale, record: false, typedTools: goalTypedToolsReplaceText,
             reservedDecisionIds: goalPlanContextSlot.reservedDecisionIds ?? undefined });
         bindGoalPlanDispatch(currentPlan, req.runId ?? null);
+        goalPlanHandover?.dispatched(currentPlan);
         // Recompute only from the revision and owner epoch admitted for this
         // dispatch. Never persist an invented user message or wake a second loop.
         const predictionAllowed = !checkpointAdvisory && !roomMemberTurn && !planReadOnly && !projectReadOnlyBoundary
@@ -7040,11 +7162,13 @@ async function runMcpInvocationInContext(
         status,
         activity,
       }),
-      // A partial JSON fence cannot be safely sanitized. Restricted runs are
-      // final-only so cancel/error can never persist an unfinished Memory block.
+      // A run that must not record memory shows its answer as it is written, without the private block at its end: what is or may
+      // still become one is held back (memory/events.ts), so a stop or a failure never keeps an unfinished one. The front turn of
+      // the phone's companion stays final-only.
       onPartial: (text: string) => {
-        if (!memoryReadOnlyBoundary) {
-          const visible = activeGoalId && !executionContext ? stripGoalWaitDisplayText(text) : text;
+        if (!companionFrontTurn) {
+          const safe = memoryReadOnlyBoundary ? safeLiveReplyText(text) : text;
+          const visible = activeGoalId && !executionContext ? stripGoalWaitDisplayText(safe) : safe;
           const sinkText = partialFloor ? `${partialFloor}\n${visible}` : visible;
           answerTracker.onPartial(sinkText);
           sink({ kind: "partial", text: sinkText });
@@ -7289,6 +7413,7 @@ async function runMcpInvocationInContext(
             creditRetryBlocked = true;
             currentHistoryRuntimeFence()?.assertCurrent();
             runnerEvents.onTool(...args);
+            if (args[2] === undefined) goalPlanHandover?.toolStarts();
           }),
           onUsage: forward((...args: Parameters<NonNullable<RunnerEvents["onUsage"]>>) => {
             nativeActivity = true;
@@ -7308,7 +7433,8 @@ async function runMcpInvocationInContext(
             if (controller && signal?.aborted) return;
             if (controller) { nativeActivity = true; recordTurnPlacement("turn-ack"); }
             onNativeTurnController?.(controller, observed ?? undefined);
-
+            goalPlanHandover?.turnRuns(controller);
+            if (controller && activeGoalId && activeGoal?.status === "active" && !roomMemberTurn && req.runId) void askProofKindsAhead({ goalId: activeGoalId, invocationRunId: req.runId, runtimeKind: active.kind, chatId: chat.id, signal: login?.stopSignal ?? signal });
           },
           onTerminalObservedUsage: recordTerminalUsage,
           onThinking: forward((...args: Parameters<NonNullable<RunnerEvents["onThinking"]>>) => {
@@ -7328,7 +7454,7 @@ async function runMcpInvocationInContext(
           }),
         },
         settle: () => {
-          if (!settled && generation === runnerEventGeneration) onNativeTurnController?.(null);
+          if (!settled && generation === runnerEventGeneration) { onNativeTurnController?.(null); goalPlanHandover?.turnRuns(null); }
           settled = true;
         },
         observedUsage: (returnedUsage) => usageCollector.total(returnedUsage),
@@ -7908,9 +8034,11 @@ async function runMcpInvocationInContext(
       // When the typed tools replace the marker teaching, a completion marker the model wrote into its reply is not a
       // completion (docs native-harness 07 G02): only the goal_complete tool call closes the Goal on that run.
       const withGoalSignals = turnGoalToolsOffered && req.chatId && req.runId
-        ? settled.then((res) => ({ ...res, text: applyGoalSignalsToText(
-          goalTypedToolsReplaceText ? stripGoalCompleteMarker(res.text).text : res.text,
-          takeGoalSignals(turnNotesKey(req.chatId!, req.runId!))) }))
+        ? settled.then((res) => {
+          goalPlanHandover?.passEnded();
+          return { ...res, text: applyGoalSignalsToText(goalTypedToolsReplaceText ? stripGoalCompleteMarker(res.text).text : res.text,
+            takeGoalSignals(turnNotesKey(req.chatId!, req.runId!))) };
+        })
         : settled;
       // ask_form calls of this pass re-enter as canonical <<agentlas-ask>> blocks (ordinary attended turns too).
       return turnAskToolOffered && req.chatId && req.runId
@@ -8272,6 +8400,12 @@ async function runMcpInvocationInContext(
         passShouldContinue = false;
         tryRecordRunEvent({ runId: req.runId ?? `chat:${chat.id}`, chatId: chat.id, agentId: agent.id,
           kind: "owner_steer_pass_boundary", payload: { pass } });
+      }
+      // The owner approved full access while this Goal turn ran with less: hand over here, the continuation has the access.
+      if (passShouldContinue && !signal?.aborted && escalationApprovalWaits(chat.id)) {
+        passShouldContinue = false;
+        tryRecordRunEvent({ runId: req.runId ?? `chat:${chat.id}`, chatId: chat.id, agentId: agent.id,
+          kind: "escalation_approved_pass_boundary", payload: { pass } });
       }
       if (!passShouldContinue || signal?.aborted) {
         result = { ...result, text: continuation.text };
@@ -9372,14 +9506,14 @@ async function runMcpInvocationInContext(
     // correction is saved with the answer, so neither the owner nor the next turn builds on a file that is not there.
     const missingFiles = !effectObservationRun && !req.agentAppMode && !hostWrotePrompt() && !signal?.aborted
       ? missingRequestedFiles({ userPrompt: req.userPrompt, answer: persistedDisplay, cwd: workingFolder ?? resolvedResultFolder ?? null,
-        successfulToolText })
+        successfulToolText: successfulTools.text(), attemptedToolText: successfulTools.attempted(), claimsUnproven: FIRST_RUN_LOCAL_MODEL_KINDS.has(active.kind) })
       : [];
     if (missingFiles.length > 0) {
       const correction = requestedFileCorrection(missingFiles, locale);
       persistedDisplay = persistedDisplay.trim() ? `${persistedDisplay}\n\n${correction}` : correction;
       boundImageDisplayWithFloor = boundImageDisplayWithFloor.trim() ? `${boundImageDisplayWithFloor}\n\n${correction}` : correction;
       const names = missingFiles.map((file) => file.name).join(", ");
-      const i18n = { ko: `요청한 파일이 없습니다: ${names}`, en: `Requested file not found: ${names}` };
+      const i18n = { ko: `파일이 없습니다: ${names}`, en: `File not found: ${names}` };
       sink({ kind: "notice", notice: { level: "warning", code: "requested-file-missing", message: i18n[locale], i18n } });
       tryRecordRunEvent({ runId: req.runId ?? `chat:${chat.id}`, kind: "requested_file_missing", chatId: chat.id, agentId: agent.id,
         payload: { count: missingFiles.length, runtime: active.kind } });

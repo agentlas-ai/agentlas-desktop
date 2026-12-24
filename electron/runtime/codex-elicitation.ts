@@ -1,5 +1,6 @@
 import { rustRequired } from "../rust-core/gate";
 import { runtimeOutcome, settleOutcome } from "../rust-core/runtime-call";
+import { ElicitationPages, elicitationPage } from "./elicitation-page";
 import { askUser, type AskUserOutcome, type AskUserRequest } from "../confirm/ask-user";
 
 export const CODEX_MCP_ELICITATION_METHOD = "mcpServer/elicitation/request" as const;
@@ -23,7 +24,11 @@ export interface CodexMcpElicitationContext {
   threadId: string;
   turnId: string;
   unattended?: boolean;
+  /** The language of the card's own words; what the tool server wrote stays as it is. */
+  locale?: "ko" | "en";
   signal?: AbortSignal;
+  /** The web pages this turn already opened; without it every page is asked about on its own. */
+  pages?: ElicitationPages;
   /** Rechecked after the last answer, immediately before an accept response. */
   isCurrent: () => boolean;
   /**
@@ -200,6 +205,8 @@ function parseForm(params: Record<string, unknown>): { message: string; serverNa
   // required subset and later being mistaken for accepted structured content.
   const propertyKeys = Object.keys(properties);
   if (propertyKeys.length > MAX_FIELDS || propertyKeys.some((key) => !parseField(key, properties[key]))) return null;
+  // One field, not marked as required, is still what is being asked: "Which day?" with nothing but Accept and Decline cannot be answered.
+  if (fields.length === 0 && propertyKeys.length === 1) fields.push(parseField(propertyKeys[0]!, properties[propertyKeys[0]!])!);
   return { message, serverName, fields };
 }
 
@@ -234,7 +241,7 @@ function parseAnswer(field: Field, answer: string): { ok: true; value: unknown }
     return { ok: true, value };
   }
   if (field.kind === "boolean") {
-    const value = optionValue(field, raw.toLowerCase() === "yes" ? "Yes" : raw.toLowerCase() === "no" ? "No" : raw.toLowerCase());
+    const value = optionValue(field, raw.toLowerCase() === "yes" ? "true" : raw.toLowerCase() === "no" ? "false" : raw.toLowerCase());
     if (value === "true") return { ok: true, value: true };
     if (value === "false") return { ok: true, value: false };
     return { ok: false };
@@ -252,12 +259,27 @@ function parseAnswer(field: Field, answer: string): { ok: true; value: unknown }
   return { ok: true, value: unique };
 }
 
-function questionFor(message: string, field: Field, retry: boolean): AskUserRequest {
-  const multiHint = field.kind === "multi" ? " Select multiple values by entering labels separated by commas." : "";
+/** A card draws eight choices. */
+const DRAWN_CHOICES = 8;
+const WORDS = {
+  en: { yes: "Yes", no: "No", accept: "Accept", decline: "Decline", multi: " Select multiple values by entering labels separated by commas.",
+    choices: "Choices: ", retry: " The previous answer did not match the requested format; please try once more.",
+    date: " (for example 2026-12-24)", dateTime: " (for example 2026-12-24T09:00:00+09:00)" },
+  ko: { yes: "예", no: "아니요", accept: "동의", decline: "거절", multi: " 여러 개면 쉼표로 나눠 적어 주세요.",
+    choices: "고를 수 있는 것: ", retry: " 방금 답은 요청한 형식에 맞지 않았어요. 한 번 더 적어 주세요.",
+    date: " (예: 2026-12-24)", dateTime: " (예: 2026-12-24T09:00:00+09:00)" },
+} as const;
+type Words = (typeof WORDS)[keyof typeof WORDS];
+
+function questionFor(message: string, field: Field, retry: boolean, words: Words): AskUserRequest {
+  const hint = (field.kind === "multi" ? words.multi : "")
+    + (field.format === "date" ? words.date : field.format === "date-time" ? words.dateTime : "")
+    + (field.choices.length > DRAWN_CHOICES ? `\n${words.choices}${field.choices.map((choice) => choice.label).join(", ")}` : "");
   return {
-    question: `${message}\n\n${field.title}${field.description ? ` — ${field.description}` : ""}${multiHint}${retry ? " The previous answer did not match the requested format; please try once more." : ""}`,
-    options: field.choices.slice(0, 8).map((choice) => ({ label: choice.label, description: choice.value === choice.label ? undefined : choice.value })),
-    allowFreeText: true,
+    question: `${message}\n\n${field.title}${field.description ? ` — ${field.description}` : ""}${hint}${retry ? words.retry : ""}`,
+    options: field.choices.slice(0, DRAWN_CHOICES).map((choice) => ({ label: choice.label })),
+    // A choice from a fixed list takes nothing else, so the card offers no "other" that would only be turned down.
+    allowFreeText: !(field.kind === "single" || field.kind === "boolean") || field.choices.length > DRAWN_CHOICES,
   };
 }
 
@@ -276,6 +298,11 @@ function finish(
     response: { action, ...(action === "accept" && content ? { content } : {}) },
     receipt: { serverName, chatId: context.chatId, threadId: context.threadId, turnId: context.turnId, action, reason, fieldCount },
   };
+}
+
+/** "Decline" is a person saying no. Nobody there, or no answer in time, is not that: the tool server would report a refusal that never was. */
+function unanswered(status: Exclude<AskUserOutcome["status"], "answered">): ElicitationAction {
+  return status === "declined" ? "decline" : "cancel";
 }
 
 async function askSafely(ask: CodexAskUser, request: AskUserRequest, context: CodexMcpElicitationContext): Promise<AskUserOutcome> {
@@ -297,7 +324,15 @@ export async function answerCodexMcpElicitation(
   if (!params || params.threadId !== context.threadId || params.turnId !== context.turnId || !context.isCurrent()) {
     return finish(context, serverName, "cancel", "stale", 0);
   }
-  if (params.mode === "url" || params.mode === "openai/form" || params.mode === "openaiForm") {
+  if (params.mode === "url") {
+    const url = elicitationPage(params.url), message = boundedText(params.message, 1_200);
+    if (!url || !message || serverName === "unknown") return finish(context, serverName, "cancel", "invalid-request", 0);
+    const id = params.elicitationId ?? params.elicitation_id;
+    const answer = await (context.pages ?? new ElicitationPages()).answer({ serverName, message, url, id: boundedText(id, 200), chatId: context.chatId,
+      locale: context.locale ?? "en", ...(context.signal ? { signal: context.signal } : {}) }, (request, card) => askSafely(ask, request, { ...context, signal: card.signal }));
+    return context.isCurrent() ? finish(context, serverName, answer.action, answer.reason, 0) : finish(context, serverName, "cancel", "stale", 0);
+  }
+  if (params.mode === "openai/form" || params.mode === "openaiForm") {
     return finish(context, serverName, "cancel", "unsupported", 0);
   }
   const toolApproval = context.decideToolApproval ? codexMcpToolApprovalFrom(params) : null;
@@ -319,32 +354,32 @@ export async function answerCodexMcpElicitation(
   const form = parseForm(params);
   if (!form) return finish(context, serverName, "cancel", "invalid-request", 0);
 
+  const words = WORDS[context.locale ?? "en"];
+  for (const field of form.fields) if (field.kind === "boolean") field.choices = [{ value: "true", label: words.yes }, { value: "false", label: words.no }];
   const content: Record<string, unknown> = {};
   if (form.fields.length === 0) {
     const outcome = await askSafely(ask, {
       question: form.message,
-      options: [{ label: "Accept" }, { label: "Decline" }],
+      options: [{ label: words.accept }, { label: words.decline }],
       allowFreeText: false,
       askedBy: form.serverName,
       chatId: context.chatId,
     }, context);
     if (outcome.status !== "answered") {
-      const action = outcome.status === "cancelled" ? "cancel" : "decline";
-      return finish(context, form.serverName, action, outcome.status, 0);
+      return finish(context, form.serverName, unanswered(outcome.status), outcome.status, 0);
     }
-    if (outcome.answer !== "Accept") return finish(context, form.serverName, "decline", "declined", 0);
+    if (outcome.answer !== words.accept) return finish(context, form.serverName, "decline", "declined", 0);
   }
 
   for (const field of form.fields) {
     let accepted = false;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const request = questionFor(form.message, field, attempt > 0);
+      const request = questionFor(form.message, field, attempt > 0, words);
       request.askedBy = form.serverName;
       request.chatId = context.chatId;
       const outcome = await askSafely(ask, request, context);
       if (outcome.status !== "answered") {
-        const action = outcome.status === "cancelled" ? "cancel" : "decline";
-        return finish(context, form.serverName, action, outcome.status, 0);
+        return finish(context, form.serverName, unanswered(outcome.status), outcome.status, 0);
       }
       const parsed = parseAnswer(field, outcome.answer);
       if (!parsed.ok) continue;
@@ -352,7 +387,7 @@ export async function answerCodexMcpElicitation(
       accepted = true;
       break;
     }
-    if (!accepted) return finish(context, form.serverName, "decline", "invalid-answer", 0);
+    if (!accepted) return finish(context, form.serverName, "cancel", "invalid-answer", 0);
   }
 
   if (!context.isCurrent() || context.signal?.aborted) return finish(context, form.serverName, "cancel", "stale", 0);

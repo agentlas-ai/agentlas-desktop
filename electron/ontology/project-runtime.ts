@@ -11,7 +11,8 @@ import {
   ONTOLOGY_SOURCE_MANIFEST_FILE,
   PROJECT_MEMORY_DIR,
 } from "../architecture/manifest";
-import { runHephaestus, type HephaestusResult } from "../hephaestus/engine";
+import { parseEngineJson, runHephaestus, type HephaestusResult } from "../hephaestus/engine";
+import { runWarmOntology } from "../hephaestus/warm-ontology";
 import { copyDatabaseSnapshot, databaseStamp } from "./db-snapshot";
 import { coreVerifyFailureDetail } from "./verify-detail";
 import { ensureProjectMemory, refreshProjectSitemap } from "../memory/project-files";
@@ -1916,11 +1917,12 @@ export async function queryWorkingFolderOntologyContext(
   for (const scope of scopes) args.push("--scope", scope);
   let result: HephaestusResult<CoreQueryPayload>;
   try {
-    result = await runHephaestus<CoreQueryPayload>(
-      "ontology",
-      args,
-      { cwd: runtime.projectPath, timeoutMs, locale: "en", ...(options.signal ? { signal: options.signal } : {}) },
-    );
+    const run = { cwd: runtime.projectPath, timeoutMs, ...(options.signal ? { signal: options.signal } : {}) };
+    // The kept engine process answers in milliseconds; whatever it cannot do, the one-shot command does as before.
+    const askedAt = Date.now(), kept = await runWarmOntology(args, run);
+    result = kept
+      ? { ok: kept.exitCode === 0, exitCode: kept.exitCode, json: parseEngineJson<CoreQueryPayload>(kept.stdout), stdout: kept.stdout, stderr: kept.stderr }
+      : await runHephaestus<CoreQueryPayload>("ontology", args, { ...run, timeoutMs: Math.max(250, timeoutMs - (Date.now() - askedAt)), locale: "en" });
   } finally {
     if (snapshotDirectory) fs.rmSync(snapshotDirectory, { recursive: true, force: true });
   }

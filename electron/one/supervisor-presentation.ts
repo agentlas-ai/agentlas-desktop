@@ -14,6 +14,18 @@ export function supervisorEndCode(db:Database.Database,chatId:string,runId:strin
   } catch { return null; }
 }
 
+/**
+ * The typed reason on the request's own receipt (one_supervisor_requests.receipt_json), or null. A reply that failed before a run existed (given up
+ * on as not_started, a start refused until its retries ran out) has no run event, so its reason lived only here and the phone read a bare "Reply failed".
+ * Machine codes only, as above: a reason that is a sentence stays on this computer.
+ */
+export function supervisorReceiptEndCode(receiptJson:string):string|null {
+  try {
+    const reason=(JSON.parse(receiptJson) as {reason?:unknown} | null)?.reason;
+    return typeof reason==='string' && /^[a-z0-9_.-]{1,64}$/.test(reason) ? reason : null;
+  } catch { return null; }
+}
+
 /** A time-nearby assistant row or a worker final is not this root run's answer. */
 export function supervisorExactResult(db:Database.Database,chatId:string,runId:string|null):{id:string;text:string}|null {
   if (!runId || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='run_events'").get()) return null;
@@ -76,8 +88,8 @@ export function supervisorReplyTurns(db:Database.Database,chatId:string,requests
     // owner it is a stopped turn, not a failed one: no "failed" mark, no incident-report button (catalog work row 91).
     let state=row.state;
     if (state==='failed') { try { if (JSON.parse(row.receipt_json).reason==='interrupted_requires_review') state='cancelled'; } catch { /* a malformed receipt stays failed */ } }
-    // Why a failed turn ended: the run's last terminal error code (run_events, the same code the phone's invoke.event error carried). Read only for a turn that ended failed; bounded; machine code only.
-    const endCode=hasEvents && row.state==='failed' ? supervisorEndCode(db,chatId,row.run_id!) : null;
+    // Why a failed turn ended: the run's last terminal error code (run_events, the same code the phone's invoke.event error carried), else the reason on the request's own receipt (no run ever started). Read only for a turn that ended failed; bounded; machine code only.
+    const endCode=state==='failed' ? (hasEvents ? supervisorEndCode(db,chatId,row.run_id!) : null) ?? supervisorReceiptEndCode(row.receipt_json) : null;
     // The last browser frame of a run that is still going (the phone's live card): in-memory, bounded by the card module, gone when the run ends.
     const liveFrame=!inactive ? liveFrameOfRun(row.run_id) : undefined;
     return {commandId:row.command_id,runId:row.run_id!,userMessageId:row.user_message_id!,

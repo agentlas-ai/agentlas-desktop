@@ -266,13 +266,13 @@ export function startMcpProxyApprovalServer(): Promise<number> {
       }
       if ((req.url ?? "").startsWith("/shell-approve")) {
         // A CLI's PreToolUse hook asks about one shell command (runtime/shell-delete-gate.ts). It names a handle Main minted for the run and the
-        // command, nothing else; the owner's card is withdrawn when the hook goes away (the CLI stopped it, its turn ended).
+        // command, and the folder its shell stands in; the owner's card is withdrawn when the hook goes away (the CLI stopped it, its turn ended).
         const gone = new AbortController();
         res.on("close", () => { if (!res.writableEnded) gone.abort(approvalWireClosedReason()); });
         void readBody(req).then(async (body) => {
-          let parsed: { handle?: unknown; command?: unknown } = {};
+          let parsed: { handle?: unknown; command?: unknown; cwd?: unknown } = {};
           try { parsed = JSON.parse(body) as typeof parsed; } catch { /* a request of an unknown shape is a refusal below */ }
-          const verdict = await decideShellDelete(parsed.handle, parsed.command, gone.signal).catch(() => ({ decision: "deny" as const, refusal: "" }));
+          const verdict = await decideShellDelete(parsed.handle, parsed.command, gone.signal, parsed.cwd).catch(() => ({ decision: "deny" as const, refusal: "" }));
           if (res.destroyed) return;
           res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(verdict));
         });

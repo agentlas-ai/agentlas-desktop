@@ -65,6 +65,12 @@ export function recordGoalPlanLine(key: string, line: string): boolean {
   return true;
 }
 
+/** Whether the pass has already reported on its plan, or declared the Goal complete. Takes nothing. */
+export function hasGoalReport(key: string): boolean {
+  const signals = pending.get(key)?.signals;
+  return Boolean(signals?.complete || signals?.planLines?.length);
+}
+
 /** Removes and returns the pass's signals (null when none). */
 export function takeGoalSignals(key: string | null | undefined): GoalSignals | null {
   if (!key) return null;

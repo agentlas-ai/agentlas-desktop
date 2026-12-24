@@ -13,15 +13,20 @@
 
 /* conversation */
 .chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--rd-hair); padding: 12px 20px 16px; }
-.chatTabs { display: flex; align-items: center; gap: 14px; min-height: 44px; }
+/* A narrow window puts the note and [Restart] on a second line instead of over the files. */
+.chatTabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 44px; }
+.chatTabs button { white-space: nowrap; }
 .segment { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--rd-surface-2); }
 .segment button { border: 0; border-radius: 9px; padding: 7px 18px; background: transparent; color: var(--rd-ink-3); font-size: 13px; font-weight: 550; white-space: nowrap; }
 .segment button[aria-selected="true"] { background: var(--rd-surface); color: var(--rd-ink); font-weight: 650; box-shadow: 0 1px 3px #0000000f; }
 .previewNote { color: var(--rd-ink-3); font-size: 13px; white-space: nowrap; }
 .chatTabs > :last-child:not(.segment):not(.previewNote) { margin-left: auto; }
-.thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 18px 0 14px; justify-content: flex-end; }
+.thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 18px 0 14px; }
+/* Short talk sits at the bottom. Not `justify-content: flex-end`: with it the start of a long talk could not be scrolled to. */
+.thread > :first-child { margin-top: auto; }
+.thread > * { flex: none; }
 .assistant { display: flex; flex-direction: column; gap: 8px; }
-.assistant p { margin: 0; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .assistantName { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
 .assistantName img { width: 22px; height: 22px; object-fit: contain; }
 .composer { display: flex; align-items: flex-end; gap: 10px; padding: 10px 12px; border: 1px solid var(--rd-hair); border-radius: 24px; background: var(--rd-surface); }

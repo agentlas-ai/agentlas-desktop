@@ -103,17 +103,22 @@ export function ProjectSettingsModal({ request, onClose, onSaved, onBackgroundEr
     setConnectedGithub("");
   }
 
-  async function chooseFolder() {
+  // `startNow`: the press was "Local folder" on a new project with nothing else typed or chosen, so the folder is the whole decision and the
+  // project is made as soon as it is picked (Codex: new chat, folder, send). Anything typed first keeps the Create button for review.
+  async function chooseFolder(startNow = false) {
     if (operation.current) return;
     operation.current = true;
     setPending("folder"); setError("");
+    let made: { grant: FsPathGrant; name: string } | null = null;
     try {
       const api = ipc();
       if (!api) throw new Error("bridge unavailable");
       const picked = await api.workspace.selectFolder();
       if (!mounted.current || !picked) return;
       setFolderGrant(picked); setFolderPath(picked.path);
-      if (!editing && !nameEdited.current) setName(picked.path.split(/[\\/]/).filter(Boolean).at(-1) ?? "");
+      const folderName = picked.path.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+      if (!editing && !nameEdited.current) setName(folderName);
+      if (startNow && !editing && !nameEdited.current && !goal.trim() && !instructions.trim() && agentPool.length === 0 && folderName) made = { grant: picked, name: folderName };
     } catch {
       reportFailure(
         ko ? "폴더를 연결하지 못했습니다. 다시 선택해 주세요." : "Could not connect the folder. Please select it again.",
@@ -123,6 +128,7 @@ export function ProjectSettingsModal({ request, onClose, onSaved, onBackgroundEr
       operation.current = false;
       if (mounted.current) setPending(null);
     }
+    if (made) await save({ source: "local", folderGrant: made.grant, name: made.name });
   }
 
   function githubFailure(capability: "repository" | "github_client" | "github_auth" | "destination" | "clone" | "ready") {
@@ -165,19 +171,23 @@ export function ProjectSettingsModal({ request, onClose, onSaved, onBackgroundEr
     }
   }
 
-  async function save() {
-    if (!canSave || operation.current || !source) return;
+  /** `picked`: the values chooseFolder just set, which this render's state does not hold yet. */
+  async function save(picked?: { source: "local"; folderGrant: FsPathGrant; name: string }) {
+    const source_ = picked?.source ?? source;
+    const folderGrant_ = picked?.folderGrant ?? folderGrant;
+    const name_ = picked?.name ?? name;
+    if ((!picked && !canSave) || operation.current || !source_) return;
     operation.current = true;
     setPending("save"); setError("");
     try {
       const api = ipc();
       if (!api) throw new Error("bridge unavailable");
-      const common = { name: name.trim(), description: goal.trim() || null, systemPrompt: instructions.trim() || null, agentPool };
+      const common = { name: name_.trim(), description: goal.trim() || null, systemPrompt: instructions.trim() || null, agentPool };
       // Create sends the whole spec. An edit sends only what differs from the project as it was read when the dialog opened,
       // so a field the owner never touched (or one changed elsewhere since) is not written back from this screen's copy.
       const saved = project
         ? await api.projects.update(project.id, { ...projectSettingsPatch(project, { name, goal, instructions, agentPool }), ...(folderGrant ? { folderGrant, ...(source === "github" ? { sourceRef: connectedGithub } : {}) } : {}) })
-        : await api.projects.create({ ...common, sourceType: source, sourceRef: source === "github" ? connectedGithub : null, folderGrant: managed ? null : folderGrant });
+        : await api.projects.create({ ...common, sourceType: source_, sourceRef: source_ === "github" ? connectedGithub : null, folderGrant: source_ === "empty" || source_ === "sample" ? null : folderGrant_ });
       invalidateViewData("dashboard.projects");
       window.dispatchEvent(new CustomEvent("agentlas:projects-changed", { detail: { projectId: saved.id } }));
       if (mounted.current) onSaved(saved);
@@ -246,7 +256,7 @@ export function ProjectSettingsModal({ request, onClose, onSaved, onBackgroundEr
   const folderBlock = <div className={styles.sourceBody}>
     {!editing && <div role="radiogroup" aria-label={ko ? "작업 폴더" : "Work folder"} className={styles.sourceChoices} data-project-source-choices>
       {sourceOptions.map((option) => <button key={option.id} type="button" role="radio" aria-checked={source === option.id} data-project-source={option.id} disabled={Boolean(pending)}
-        className={styles.sourceChoice} data-selected={source === option.id} onClick={() => { selectSource(option.id); /* A local folder is the next thing to pick: open the picker now (one press, as Codex and Claude do). Cancel leaves "Choose folder" in place. */ if (option.id === "local") void chooseFolder(); }}>{option.icon}<strong>{option.label}</strong><span>{option.detail}</span></button>)}
+        className={styles.sourceChoice} data-selected={source === option.id} onClick={() => { selectSource(option.id); /* A local folder is the next thing to pick: open the picker now (one press, as Codex and Claude do). Cancel leaves "Choose folder" in place. */ if (option.id === "local") void chooseFolder(true); }}>{option.icon}<strong>{option.label}</strong><span>{option.detail}</span></button>)}
     </div>}
     {source === "github" ? <label className={styles.field}><span>{ko ? "GitHub 주소" : "GitHub URL"}</span><div className={styles.urlRow}>
       <input type="url" aria-label={ko ? "GitHub 주소" : "GitHub URL"} value={githubUrl} placeholder="https://github.com/owner/repository" disabled={Boolean(pending)} onChange={(event) => { setGithubUrl(event.target.value); setConnectedGithub(""); setFolderGrant(null); setFolderPath(""); }} />

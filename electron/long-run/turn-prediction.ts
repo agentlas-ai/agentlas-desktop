@@ -14,7 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { composeWithPolicy, TURN_FACTS_SCHEMA, type TurnFacts, type TurnPrediction } from "../../shared/turn-prediction";
-import { canPredictTactic, pausedDependents, pendingRetryAt, projectGoalPlanReadiness, projectTacticSelection, recurringPassOrder, resourceRetryDue, retryDependents, type LiveGoalPlan, type LiveTactic } from "../../shared/goal-shape";
+import { canPredictTactic, confirmedTacticIds, missionCovered, pausedDependents, pendingRetryAt, projectGoalPlanReadiness, projectTacticSelection, recurringPassOrder, resourceRetryDue, retryDependents, type LiveGoalPlan, type LiveTactic } from "../../shared/goal-shape";
 import { rustCall } from "../rust-core/gate";
 import { longrunRust } from "../rust-core/one-call";
 import { listGoalPlanDecisions, readGoalPlan, recordGoalPlanDecision } from "../store/goal-plans";
@@ -72,6 +72,8 @@ export interface GoalTurnFactsInput {
   locale: string;
   /** The Goal runs on its own (desktop: every Goal turn in continuous mode). */
   auto: boolean;
+  /** The owner keeps this Goal open, or gave it a rhythm ("every hour, ten times"): its repeats go on, one round of them is not the end. */
+  ongoing?: boolean;
   /** The turn ended in a typed failure. */
   failed: boolean;
   ownerUnanswered: boolean;
@@ -88,12 +90,12 @@ export interface GoalTurnFactsInput {
 
 /**
  * `agentlas.turn-facts.v1` from a live plan. Pure.
- * - progress items: every tactic not retired, `closed` when done with evidence and verified inputs, `held` when the owner paused it, its strategy or a required input,
+ * - progress items: every tactic not retired, `closed` when done with evidence and verified inputs or a repeat that has passed, `held` when the owner paused it, its strategy or a required input,
  *   else `open`; the cursor is its status, an evidence digest, and this turn's mark on the tactics it was dispatched with (attempt
  *   counts are not progress);
  * - step: the tactic predictedGoalPlanPrompt names (a mission tree), else the plan's next selectable tactic; a tactic deferred by its
  *   retry backoff is a `wait` at that time; attempts are its blocked reports under this plan;
- * - verdict: `done` when goalPlanFinished, else `open`; the final report went out when the previous record ran it;
+ * - verdict: `done` when goalPlanFinished or every step of a mission tree has run (missionCovered; not for a Goal kept open), else `open`; the final report went out when the previous record ran it;
  * - owner.hold: the whole Goal paused, or all remaining work waits on an owner pause.
  */
 export function goalTurnFacts(input: GoalTurnFactsInput): TurnFacts {
@@ -102,10 +104,13 @@ export function goalTurnFacts(input: GoalTurnFactsInput): TurnFacts {
   const tactics = plan.tactics.filter((t) => t.status !== "retired").sort((a, b) => a.ord - b.ord);
   const waiting = pausedDependents(plan);
   const { pending, predicted, recheck, tactics: candidates } = projectTacticSelection(plan, { nowMs });
+  const confirmed = confirmedTacticIds(plan, pending);
   const items = tactics.map((t) => {
     const evidence = (t.evidence ?? "").trim();
     const paused = waiting.has(t.id) || t.ownerPaused === true || (t.strategy_id !== null && pausedStrategies.has(t.strategy_id));
-    const closed = t.status === "done" && evidence && !pending.has(t.id);
+    // A repeat never becomes "done": one that passed and is not blocked is a confirmed step, or a goal with repeats could never count to its end.
+    // One whose input is open again is not: its last pass was made with the old result.
+    const closed = confirmed.has(t.id);
     const state: "closed" | "held" | "open" = closed ? "closed" : paused ? "held" : "open";
     const mark = input.turnMark && input.dispatchedTacticIds.has(t.id) ? `@${input.turnMark}` : "";
     // Two valid checks can report identical values. Count the cleared reservation
@@ -128,7 +133,7 @@ export function goalTurnFacts(input: GoalTurnFactsInput): TurnFacts {
     goal: {
       text: input.objective,
       done_when: criteria.length ? criteria.join("; ") : null,
-      verdict: goalPlanIsFinished(plan, pending) ? "done" : "open",
+      verdict: goalPlanIsFinished(plan, pending) || (!input.ongoing && missionCovered(plan, pending)) ? "done" : "open",
       final_reported: history?.decision === "run" && history?.reason === "final_report",
     },
     owner: { unanswered: input.ownerUnanswered, hold: input.ownerHold || (!pick && ownerPausedOpen(plan).length > 0) },
@@ -271,6 +276,7 @@ export function predictGoalTurnEnd(input: GoalTurnEndInput): GoalTurnEndPredicti
       nowMs: input.nowMs,
       locale: input.locale,
       auto: input.auto,
+      ongoing: revision.lifecycle === "ongoing" || !!revision.cadence,
       failed: input.failed,
       ownerUnanswered: input.ownerUnanswered,
       ownerHold: input.ownerHold,

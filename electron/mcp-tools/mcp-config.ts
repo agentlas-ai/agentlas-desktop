@@ -77,7 +77,9 @@ import {
 } from "./proxy-channel";
 import { ensureMcpProxyApprovalServer, mcpProxyApprovalPort, READ_ONLY_BROWSER_TOOLS } from "./proxy-server";
 import { userDataPath } from "../runtime-paths";
+import { END_WITH_GRANT_ENV } from "./builtin-mcp-launch";
 import { hephaestusWorkCoreTools, registerMcpToolSurface, type HephaestusToolSurface, type McpToolSurface } from "./hephaestus-tool-surface";
+import { isSmallProject } from "./small-project";
 import { RUNTIME_MCP_SUPPORT } from "../../shared/runtime-mcp";
 import type { RuntimeKind } from "../../shared/types";
 import { assertHostToolServer, hostToolServerRow, registerHostToolCatalog, type HostToolServer } from "./host-tool-servers";
@@ -927,6 +929,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
   const agentMailCapabilityCleanup: Array<() => void> = [];
   const turnToolsCapabilityCleanup: Array<() => void> = [];
   const oneTeamCapabilityCleanup: Array<() => void> = [];
+  const endWithGrant: Record<string, string> = opts?.toolGate?.runtime === "claude-code" ? { [END_WITH_GRANT_ENV]: "1" } : {};
   const proxyHandles: string[] = [];
   const residentProxyHandles: string[] = [];
   const activatedResidentProxyHandles = new Set<string>();
@@ -1243,7 +1246,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
           workspacePreviewCapabilityCleanup = () => {
             removeWorkspacePreviewCapabilityForConfig(capabilityConfigKey, capability.binding.capabilityId);
           };
-          builtInEnv = { [WORKSPACE_PREVIEW_CONTROL_ENV]: capability.path };
+          builtInEnv = { [WORKSPACE_PREVIEW_CONTROL_ENV]: capability.path, ...endWithGrant };
         } catch (error) {
           console.warn("[workspace-preview] capability unavailable:", error);
           continue;
@@ -1289,7 +1292,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
             capabilityConfigKey,
           );
           turnToolsCapabilityCleanup.push(() => removeTurnToolsCapability(capabilityConfigKey, capability.binding.capabilityId));
-          builtInEnv = { [AGENT_TURN_CONTROL_ENV]: capability.path };
+          builtInEnv = { [AGENT_TURN_CONTROL_ENV]: capability.path, ...endWithGrant };
         } catch (error) {
           console.warn("[agentlas-turn] capability unavailable:", error);
           continue;
@@ -1322,7 +1325,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
             capabilityConfigKey,
           );
           oneTeamCapabilityCleanup.push(() => removeOneTeamCapability(capabilityConfigKey, capability.binding.capabilityId));
-          builtInEnv = { [ONE_TEAM_CONTROL_ENV]: capability.path };
+          builtInEnv = { [ONE_TEAM_CONTROL_ENV]: capability.path, ...endWithGrant };
         } catch (error) {
           console.warn("[one-team] capability unavailable:", error);
           continue;
@@ -1465,7 +1468,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
         // (antigravity, grok, kimi, cursor, copilot, and Claude Code too) gets the same list as the proxy's allow list,
         // which trims tools/list and refuses a call to anything outside it.
         const narrowedSurface: McpToolSurface | null = s.catalogId === HEPHAESTUS_NETWORK_CATALOG_ID && opts?.hephaestusToolSurface === "work-core"
-          ? { serverKey: key, allow: hephaestusWorkCoreTools({ sourceProject: !runIsInScratchFolder(opts) }) }
+          ? { serverKey: key, allow: hephaestusWorkCoreTools({ sourceProject: !runIsInScratchFolder(opts) && !isSmallProject(opts?.workingFolder ?? opts?.toolGate?.cwd) }) }
           // A host tool server lists its first list on every runtime; its other declared tools stay callable (deferred).
           : hostServer ? { serverKey: key, allow: [...hostServer.firstList], known: hostServer.declarations.map((tool) => tool.name), rest: "deferred" } : null;
         const proxied = mcpProxySpec(key, opts, s.catalogId, proxyHandles, residentProxyHandles,

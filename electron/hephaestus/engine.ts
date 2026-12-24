@@ -744,7 +744,7 @@ function safeCwd(cwd?: string): string {
 }
 
 /** stdout 문자열에서 JSON 객체/배열을 최대한 견고하게 파싱. */
-function parseEngineJson<T>(stdout: string): T | null {
+export function parseEngineJson<T>(stdout: string): T | null {
   const text = stdout.trim();
   if (!text) return null;
   // 1) 전체가 JSON
@@ -780,6 +780,42 @@ function parseEngineJson<T>(stdout: string): T | null {
     }
   }
   return null;
+}
+
+function pinnedEngineRoot(root: string): string {
+  try {
+    return fs.realpathSync(root);
+  } catch {
+    // An unreadable link is not a reason to refuse to run — fall back to the
+    // path as given, which is what this code did before.
+    return root;
+  }
+}
+
+/** The environment of every engine command the app runs. */
+function engineRunEnv(python: string, pinnedRoot: string, extra?: NodeJS.ProcessEnv): Record<string, string> {
+  return withDesktopEngineHost(withPythonRuntimeBoundary(python, withCliPath({
+    ...process.env,
+    // Same proxy Desktop uses, loopback bypassed (see engineSpawnSpec).
+    ...systemNetworkChildEnv(process.env),
+    ...extra,
+    ...mergeEnginePolicyEnv(process.env, extra ?? {}),
+    AGENTLAS_HOST_RUNTIME: "desktop",
+    HEPHAESTUS_RUNTIME_ROOT: pinnedRoot,
+    // Only absolute inherited entries: a relative one (`.`) would resolve against this folder, the chat's project.
+    PYTHONPATH: [pinnedRoot, absolutePythonPathEntries(process.env.PYTHONPATH, path.delimiter, path.isAbsolute)].filter(Boolean).join(path.delimiter),
+    PYTHONUTF8: "1",
+    PYTHONIOENCODING: "utf-8",
+  })));
+}
+
+/** What runHephaestus would start now, for a caller that keeps one engine process (warm-ontology.ts). Null: no engine or no Python. */
+export async function engineRunLaunch(signal?: AbortSignal): Promise<{ python: string; prefix: string[]; root: string; env: Record<string, string>; cwd: string } | null> {
+  const found = hephaestusRoot();
+  const py = found ? await resolveHephaestusPython({ signal }) : null;
+  if (!found || !py || signal?.aborted) return null;
+  const root = pinnedEngineRoot(found);
+  return { python: py.python, prefix: isPyLauncher(py.python) ? ["-3"] : [], root, env: engineRunEnv(py.python, root), cwd: safeCwd() };
 }
 
 /**
@@ -836,26 +872,8 @@ export async function runHephaestus<T = unknown>(
   //
   // Resolving here does not undo live version selection: the NEXT call resolves
   // again and gets the new release. Only mid-run substitution is removed.
-  let pinnedRoot = root;
-  try {
-    pinnedRoot = fs.realpathSync(root);
-  } catch {
-    // An unreadable link is not a reason to refuse to run — fall back to the
-    // path as given, which is what this code did before.
-  }
-  const env = withDesktopEngineHost(withPythonRuntimeBoundary(py.python, withCliPath({
-    ...process.env,
-    // Same proxy Desktop uses, loopback bypassed (see engineSpawnSpec).
-    ...systemNetworkChildEnv(process.env),
-    ...opts.env,
-    ...mergeEnginePolicyEnv(process.env, opts.env ?? {}),
-    AGENTLAS_HOST_RUNTIME: "desktop",
-    HEPHAESTUS_RUNTIME_ROOT: pinnedRoot,
-    // Only absolute inherited entries: a relative one (`.`) would resolve against this folder, the chat's project.
-    PYTHONPATH: [pinnedRoot, absolutePythonPathEntries(process.env.PYTHONPATH, path.delimiter, path.isAbsolute)].filter(Boolean).join(path.delimiter),
-    PYTHONUTF8: "1",
-    PYTHONIOENCODING: "utf-8",
-  })));
+  const pinnedRoot = pinnedEngineRoot(root);
+  const env = engineRunEnv(py.python, pinnedRoot, opts.env);
 
   const fullArgs = safeModuleArgs(pinnedRoot, module, args, isPyLauncher(py.python) ? ["-3"] : []);
 

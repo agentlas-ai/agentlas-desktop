@@ -2,8 +2,10 @@ import { goalObjectiveText, type GoalIntakeDecision, type GoalSourceMessage } fr
 import { getChat } from "../store/chats";
 import { getDb } from "../store/db";
 import { getLongRunByGoalId, longRunOwnerHold } from "../store/long-runs";
+import { invocationJudgmentContext, withInvocationJudgmentContext } from "../runtime/judgment-context";
 import { judgeGoalCadence, type GoalCadenceModelCall } from "./judged-goal-cadence";
 import {
+  firstJudgeWithoutPin,
   judgeRequired,
   type JudgmentRuntimeAttempt,
   type RequiredJudgeSpec,
@@ -12,8 +14,17 @@ import {
 
 type IntakeLabel = Exclude<GoalIntakeDecision["intent"], "execute"> | "execute_single_turn" | "execute_multi_turn" | "execute_series" | "execute_ongoing";
 const INTAKE_LABELS: readonly IntakeLabel[] = ["execute_single_turn", "execute_multi_turn", "execute_series", "execute_ongoing", "question", "explore", "conditional", "unknown"];
+/** What Claude writes for a label. The four that begin alike were cut after "exec" in half of the answers, which then waited for the rest. */
+const INTAKE_WORDS = { execute_single_turn: "single", execute_multi_turn: "multi", execute_series: "series", execute_ongoing: "ongoing" } as const;
 const FINITE_EXECUTION: ReadonlySet<IntakeLabel> = new Set(["execute_single_turn", "execute_multi_turn", "execute_series"]);
 export const AUTOMATIC_GOAL_INTENT_TIMEOUT_MS = 60_000;
+/**
+ * The person's message waits for this one-label answer before its model starts, so it does not run at the turn's reasoning effort
+ * (owner's machine, Opus judgments of 2026-12: median 16.9 s at high, 3.1 s at low). An answer the model itself is not sure of is
+ * asked once more at the effort it used to run at: the label decides whether the message becomes a Goal.
+ */
+export const AUTOMATIC_GOAL_INTENT_EFFORT = "low";
+const UNSURE_BELOW = 0.6;
 
 export interface AutomaticGoalIntentResolution extends GoalIntakeDecision {
   classification: "classified" | "unavailable" | "continued_existing";
@@ -63,7 +74,8 @@ export async function resolveAutomaticGoalIntent(
   };
   if (source.role !== "user" || !source.text.trim() || options.signal?.aborted) return abstain();
   try {
-    const result = await (options.judgeFn ?? judgeRequired)({
+    const judge = options.judgeFn ?? judgeRequired;
+    const spec: RequiredJudgeSpec<IntakeLabel> = {
       kind: "automatic-goal-intake-v4",
       question: "Is the current user committing to finite work now (finishable in this one reply, or needing more than one turn), explicitly requesting ongoing work until they stop it, or only asking, exploring, or describing a conditional future wish?",
       labels: INTAKE_LABELS,
@@ -88,7 +100,32 @@ export async function resolveAutomaticGoalIntent(
       maxInputChars: null,
       timeoutMs: Math.min(AUTOMATIC_GOAL_INTENT_TIMEOUT_MS,
         Math.max(1, options.timeoutMs ?? AUTOMATIC_GOAL_INTENT_TIMEOUT_MS)),
-    });
+    };
+    // Claude's judge had the whole coding agent around it for this one label (its prompt, its tools, the web); it is asked without them,
+    // as the tool choice beside it is. The answer is used once its label is written, unless marked unsure: nobody reads the reason.
+    // The personal agent's message is asked about before its turn has a runtime: the one that would answer first is looked up, or every such
+    // message carried the whole coding agent (38,900 tokens instead of 3,000).
+    const turn = invocationJudgmentContext();
+    const first = turn?.selection || options.judgeFn ? null : await firstJudgeWithoutPin();
+    const claude = (turn?.selection ?? first)?.kind === "claude-code";
+    const quickly = { ...spec, effort: AUTOMATIC_GOAL_INTENT_EFFORT, answerFromConfidence: UNSURE_BELOW };
+    const light = { ...quickly, requireNoTools: true, unenforcedShape: true, labelFirst: INTAKE_WORDS, askedEveryMessage: true } as const;
+    let result = await (!claude ? judge(quickly) : first ? withInvocationJudgmentContext(first, turn?.signal, () => judge(light)) : judge(light));
+    // Looked up, it was only a guess at who answers: when it does not, the others are asked as before.
+    if (claude && result.source !== "llm" && (first || result.attempts?.at(-1)?.outcome === "invalid_output") && !options.signal?.aborted) {
+      const unread = result;
+      result = await judge(quickly);
+      result = { ...result, attempts: [...(unread.attempts ?? []), ...(result.attempts ?? [])] };
+    }
+    // Only an answer that really ran at the lower effort is worth a second look: a model without effort levels would say the same again.
+    if (result.source === "llm" && result.verdict && result.confidence < UNSURE_BELOW && !options.signal?.aborted
+        && result.runtimeReceipt?.effort === AUTOMATIC_GOAL_INTENT_EFFORT) {
+      const quick = result;
+      const second = await judge(spec);
+      result = second.source === "llm" && second.verdict
+        ? { ...second, attempts: [...(quick.attempts ?? []), ...(second.attempts ?? [])] }
+        : quick;
+    }
     if (options.signal?.aborted || result.source !== "llm" || !result.verdict || !INTAKE_LABELS.includes(result.verdict)) {
       return abstain({ failureKind: result.failureKind, attempts: result.attempts });
     }

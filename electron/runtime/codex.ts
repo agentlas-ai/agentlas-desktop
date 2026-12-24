@@ -28,6 +28,8 @@ import { createCodexNativeTurnController, probeCodexNativeSteering } from "./cod
 import type { ObservedTokenUsage } from "../../shared/observed-usage";
 import { StringDecoder } from "node:string_decoder";
 import { codexOutputSchemaFallbackBlock, openAiStrictSchemaOrNull } from "./strict-output-schema";
+import { codexProviderRetry, providerRetryText } from "../../shared/provider-retry";
+import { withHelperRetryReport } from "./provider-retry";
 import type { Runner, RunnerEvents, RunnerRequest, RunnerResult , RunnerFailure } from "./runner";
 import { codexAnswerMark, countAgentMessages, normalizeMessagePhase, type AgentMessageCounts, type AnswerMark } from "./final-answer-turns";
 import { WORK_PROJECT_RESIDENCY_BUSY_CODE } from "./project-residency";
@@ -2205,7 +2207,9 @@ async function runCodexResidentTurn(input: {
       }
       case "warning": {
         const message = typeof params?.message === "string" ? params.message : "";
-        if (message) events.onStatus(`codex: ${message.slice(0, 400)}`);
+        const retry = codexProviderRetry(params);
+        if (retry) events.onStatus(providerRetryText(retry, req.locale === "ko" ? "ko" : "en"), { code: "provider_retry", retry });
+        else if (message) events.onStatus(`codex: ${message.slice(0, 400)}`);
         break;
       }
       case "mcpServer/startupStatus/updated": {
@@ -2391,6 +2395,7 @@ async function runCodexResidentTurn(input: {
           threadId: expectedThreadId,
           turnId: expectedTurnId,
           unattended: req.unattended === true || req.noSynchronousAsk === true,
+          locale: req.locale === "ko" ? "ko" : "en",
           signal: elicitationAbort.signal,
           isCurrent,
           // Codex's own MCP tool approvals are answered by the same arbiter as its bash approvals
@@ -2464,7 +2469,7 @@ async function runCodexResidentTurn(input: {
         `[tool-approval] runtime=${KIND} capability=${codexApprovalCapability(ask)} tool=${ask.tool} decision=${decision}`,
       );
       // What no run may do carries its reason to the model here too (the reply has no field for one).
-      if (decision === "deny" && isEveryModeRefusal(toolApprovalRefusal(ask))) await tellCodexThread(session, params?.threadId, toolApprovalRefusalText(ask));
+      if (decision === "deny" && (isEveryModeRefusal(toolApprovalRefusal(ask)) || toolApprovalRefusal(ask)?.cause === "answer_pending")) await tellCodexThread(session, params?.threadId, toolApprovalRefusalText(ask));
       return reply;
       } finally { silence?.toolEnd(silenceRequestKey); }
     },
@@ -3295,8 +3300,9 @@ function publishCodexNativeControlState(events: RunnerEvents,
 }
 export const runCodex: Runner = async (
   req: RunnerRequest,
-  events: RunnerEvents,
+  ownEvents: RunnerEvents,
 ): Promise<RunnerResult> => {
+  const events = withHelperRetryReport(req, ownEvents);
   publishCodexNativeControlState(events, "unselected", "pending", "native_control_pending");
   // Judgment's gateway replaces all model input and runs with --ignore-user-config. It runs from the isolated product
   // mirror (sign-in linked, empty config) so its one-off threads land in the product store, not in the person's Codex

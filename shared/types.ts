@@ -936,6 +936,8 @@ export interface AskUserRequestEvent {
   allowFreeText: boolean;
   askedBy: string | null;
   chatId: string | null;
+  /** The web page the question is about: shown in full before the person agrees to open it. */
+  link?: string;
   createdAt: number;
   /** 0 이면 이 질문은 끝났다(만료·취소) — 시트에서 치우라는 신호. */
   expiresAt: number;
@@ -2245,6 +2247,8 @@ export interface ChatMessagesCursor {
 export interface ChatMessagesPage {
   messages: ChatHistoryEntry[];
   hasOlder: boolean;
+  /** The runs that belong to these messages; only for a page asked for with `conversation`. */
+  runs?: InvocationRunReceipt[];
 }
 
 export interface ChatHistoryEntry {
@@ -4989,8 +4993,18 @@ export interface McpInvocationRequest {
   toolBrokerScope?: { runId: string; nodeId: string };
   /** 자동화가 저장한 실행 도구 선호도. */
   toolMode?: AutomationToolMode;
+  /**
+   * Main-only: an automation step whose graph named no tool host was refused because the signed-in browser it uses by default was not
+   * ready. It is tried again letting the tool judgment decide; if that names the browser too, the step is still refused, never run without it.
+   */
+  browserHostMissing?: true;
   /** 자동화가 저장한 Hub 사용 정책. */
   hubMode?: AutomationHubMode;
+  /**
+   * This message asks another AI to check the answer with this id (shared/second-opinion.ts). It always runs read-only (planMode is
+   * set with it), and Main writes what the reviewer is given from its own records.
+   */
+  reviewOfMessageId?: string;
   /** 계획 모드 — 실행 전에 사용자에게 읽히는 작업 계획과 검증 기준을 먼저 세운다. */
   planMode?: boolean;
   /** 목표 추진 모드 — 사용자의 요청을 지속 가능한 목표로 구조화한다. */
@@ -5263,7 +5277,9 @@ export interface McpInvocationEvent {
   status?: string;
   /** Machine-readable transient progress. Status copy is presentation only. */
   activity?: {
-    code: "runtime_wait" | "queue_wait" | "recovery_retry" | "session_resume" | "goal_pass_retry";
+    code: "runtime_wait" | "queue_wait" | "recovery_retry" | "session_resume" | "goal_pass_retry" | "provider_retry";
+    /** provider_retry only: which resend, and why (shared/provider-retry.ts). */
+    retry?: { attempt?: number; max?: number; reason: "unreachable" | "busy" | "limited" | "auth" | "server" };
   };
   text?: string;
   /** Validated semantic ask projection; raw control markers remain hidden. */
@@ -8253,7 +8269,8 @@ export interface AgentlasIpc {
     importClosedQuestions: (legacy: Record<string, unknown>) => Promise<number>;
   };
   chats: {
-    messagesPage: (input: { chatId: string; limit?: number; before?: ChatMessagesCursor }) => Promise<ChatMessagesPage>;
+    /** `conversation`: only the rows a Work conversation shows, with the runs that belong to them. */
+    messagesPage: (input: { chatId: string; limit?: number; before?: ChatMessagesCursor; conversation?: boolean }) => Promise<ChatMessagesPage>;
     /** A One teammate's messages from the rooms it worked in (newest first window, oldest first order). */
     agentRoomWork?: (input: { agentId: string; limit?: number }) => Promise<Array<ChatHistoryEntry & { room: { chatId: string; title: string; sessionChatId: string } }>>;
     /** 최신순 활성 채팅 (보관된 것 제외). 사이드바 "최근 채팅" 섹션에서 사용 */
@@ -8265,6 +8282,8 @@ export interface AgentlasIpc {
     listByProject: (projectId: string) => Promise<Chat[]>;
     listByFirm: (firmId: string) => Promise<Chat[]>;
     get: (id: string) => Promise<Chat | null>;
+    /** The person began to write a message: what every message waits for first is started now (electron/runtime/composing-prewarm.ts). Carries no text. */
+    composing: (chatId: string | null) => Promise<void>;
     /** firmId가 있으면 firm의 CEO 에이전트로 자동 묶임. agentId 직접 지정도 가능 (개별 에이전트) */
     create: (input: {
       agentId?: string;

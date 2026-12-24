@@ -1013,6 +1013,7 @@ const api: AgentlasIpc = {
       ipcRenderer.invoke("chats:listByProject", projectId),
     listByFirm: (firmId: string) => ipcRenderer.invoke("chats:listByFirm", firmId),
     get: (id: string) => ipcRenderer.invoke("chats:get", id),
+    composing: (chatId: string | null) => ipcRenderer.invoke("chats:composing", chatId),
     create: (input) => ipcRenderer.invoke("chats:create", input),
     appendOneUserMessage: (id: string, text: string) =>
       ipcRenderer.invoke("chats:appendOneUserMessage", id, text),
@@ -1751,6 +1752,7 @@ Object.assign(api, {
     rowsByIds: (ids: string[]) => ipcRenderer.invoke("home:rowsByIds", ids),
     participants: (chatId: string) => ipcRenderer.invoke("home:participants", chatId),
     search: (text: string) => ipcRenderer.invoke("home:search", text),
+    archived: () => ipcRenderer.invoke("home:archived"),
     roomWaiting: (chatId: string) => ipcRenderer.invoke("home:roomWaiting", chatId),
     stopRoom: (chatId: string) => ipcRenderer.invoke("home:stopRoom", chatId),
     lines: (ids: string[]) => ipcRenderer.invoke("home:lines", ids),

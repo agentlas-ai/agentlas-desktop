@@ -54,6 +54,7 @@ import { pickLocalized, useT, type Locale } from "@/lib/i18n";
 import { readComposerDraft, writeComposerDraft } from "@/lib/composer-draft-storage";
 import { loadChatSkillPluginMentions, matchingSkillPluginMentions, type SkillPluginMention } from "@/lib/skill-plugin-mentions";
 import { ipc, grantForDroppedFile, grantForPastedAttachment } from "@/lib/ipc";
+import { noteComposing } from "@/lib/composing";
 import { fitImageUnder } from "@/lib/attachment-image-fit";
 import { useComposerMenuExtensions, type ComposerMenuExtension, type ComposerMenuItem } from "@/lib/composer-menu-extensions";
 import { useChatAlwaysApproval, type ChatAlwaysApprovalControl } from "@/lib/use-chat-always-approval";
@@ -967,6 +968,7 @@ function ChatInputComponent({
   function onInputChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const next = e.target.value;
     setInput(next);
+    if (next) noteComposing(activeChatId);
     const caret = e.target.selectionStart ?? next.length;
     const token = mentionAtCaret(next, caret);
     setTrigger(token ? { kind: "mention", query: token.query, startIndex: token.start } : null);
@@ -2747,7 +2749,7 @@ export function ComposerGoalBar({
       : "Your next request will define the goal and its acceptance criteria");
   // These are plan steps, never a count of verified acceptance criteria.
   const steps = observed && !plan?.fallback ? plan?.tactics?.filter(step => step.status !== "retired") : null;
-  const progress = steps && steps.length > 1 ? { done: steps.filter(step => step.status === "done").length, total: steps.length } : null;
+  const progress = steps && steps.length > 1 ? { done: plan?.confirmed ?? steps.filter(step => step.status === "done").length, total: steps.length } : null;
   const criteriaTitle = (criteria ?? []).join("\n");
   const editable = observed && Boolean(onEdit && label && ["paused", "blocked", "queued", "waiting_user", "draft"].includes(runStatus ?? ""));
   /*

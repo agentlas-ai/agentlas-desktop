@@ -1,4 +1,5 @@
-import type { OneActivityItem, OneActivityState } from "./one-activity";
+import { isLiveProviderRetry, type OneActivityItem, type OneActivityState } from "./one-activity";
+import { providerRetryDoneText, providerRetryText } from "@shared/provider-retry";
 import { diffStatFromUnifiedDiff, normalizeToolCall, mcpServerName, stripCwdPrefix, type ToolCallDetail } from "@shared/tool-call-detail";
 import { mergeConsecutiveThoughts } from "@shared/turn-activity-rows";
 import { parseShellCommand, stripShellWrapper } from "@shared/exploratory-shell";
@@ -635,7 +636,9 @@ export function buildOneWorkPresentation(
           startedAt: item.observedAt,
           ...cellAttribution(item),
           level,
-          message: message || activityCodeCopy(item.activityCode, locale),
+          message: item.activityCode === "provider_retry"
+            ? isLiveProviderRetry(item) ? providerRetryText(item.retry, locale) : providerRetryDoneText(item.retry, locale)
+            : message || activityCodeCopy(item.activityCode, locale),
           ...(item.activityCode ? { activityCode: item.activityCode } : {}),
           ...(item.detail?.trim() ? { details: item.detail.trim() } : {}),
         });
@@ -860,7 +863,12 @@ function liveHeadline(cells: OneWorkCell[], state: OneActivityState, locale: "ko
   // 1. The runtime said which step of its own plan it is on.
   const step = state.terminalStatus ? undefined : activePlanStep(state.plan?.entries);
   if (step) return step.activeText ?? step.text;
-  // 2. What is running now.
+  // 2. The model service refuses and the runtime asks again: said above "Thinking" (nothing thinks), below a step that does run.
+  const retrying = state.terminalStatus ? undefined : state.items.filter(isLiveProviderRetry).at(-1);
+  if (retrying && !cells.some((cell) => cell.status === "running" && cell.kind !== "notice" && cell.kind !== "thought" && cell.kind !== "answer")) {
+    return providerRetryText(retrying.retry, locale);
+  }
+  // 3. What is running now.
   for (let index = cells.length - 1; index >= 0; index -= 1) {
     const cell = cells[index];
     if (cell.status !== "running" || cell.kind === "notice") continue;
@@ -875,7 +883,7 @@ function liveHeadline(cells: OneWorkCell[], state: OneActivityState, locale: "ko
   if (state.items.some((item) => item.kind === "run" && item.status === "running" && item.activityCode === "queue_wait")) {
     return ko ? "차례를 기다리는 중" : "Waiting in queue";
   }
-  // 3. Between steps: the most recent tool step or model-written thought headline, whichever came last.
+  // 4. Between steps: the most recent tool step or model-written thought headline, whichever came last.
   for (let index = cells.length - 1; index >= 0; index -= 1) {
     const cell = cells[index];
     if (cell.kind === "notice" || cell.kind === "answer" || (cell.kind === "thought" && !cell.headline)) continue;

@@ -560,7 +560,7 @@ export const NOT_OWNER_ANSWER_SOURCES: readonly string[] = ["one-delegation"];
 /* ── What the model is told when a card ends without a "yes" (item 5) ─────────────────────────────────────────────── */
 
 /** Why a call the rule asks about did not run. */
-export type ApprovalRefusalCause = "owner_denied" | "no_answer" | "nobody_to_ask" | "app_owns_schedules" | "owner_is_using_app" | "run_environment";
+export type ApprovalRefusalCause = "owner_denied" | "no_answer" | "answer_pending" | "nobody_to_ask" | "app_owns_schedules" | "owner_is_using_app" | "run_environment";
 /** `os_scheduler`, `quit_owner_app` and `launch_owner_app` are not cards: they are refused outright in every mode, so no one is asked (refusedInEveryMode, below). */
 export interface ApprovalRefusal { action: Exclude<ApprovalActionClass, "other"> | "os_scheduler" | "quit_owner_app" | "launch_owner_app"; cause: ApprovalRefusalCause }
 
@@ -569,11 +569,12 @@ export interface ApprovalRefusal { action: Exclude<ApprovalActionClass, "other">
  * One fixed `key: value` line per fact, closed vocabularies only: nothing of the call, the owner or the machine is in it.
  */
 export const APPROVAL_REFUSAL_RESULT_MODULE: { readonly id: string; readonly revision: number; readonly stability: "fixed-policy"; readonly changeTriggers: readonly "release"[]; readonly order: number } = {
-  id: "approval.refusal.result", revision: 3, stability: "fixed-policy", changeTriggers: ["release"], order: 0,
+  id: "approval.refusal.result", revision: 4, stability: "fixed-policy", changeTriggers: ["release"], order: 0,
 };
 const REFUSAL_NEXT: Readonly<Record<ApprovalRefusalCause, string>> = {
   owner_denied: "the owner said no to this call; do not repeat it; continue without it or ask the owner in your reply what they want instead",
   no_answer: "nobody answered the approval card before it closed (not a refusal); say in your reply what is waiting for approval, or continue another way; do not repeat this exact call now",
+  answer_pending: "the approval card is still open and nobody has answered it yet (not a refusal); go on with everything that does not need this call; if the task still needs it when the rest is done, run exactly the same command once more: it runs if the owner has said yes, otherwise it waits for the answer; do not delete it another way; if you finish without it, say in your reply what was not done",
   nobody_to_ask: "this run has nobody to approve it (unattended); leave the payment undone and report it so the owner can do it in a conversation",
   app_owns_schedules: "OS schedulers (launchd, cron, at, systemd timers, Windows tasks) are not set up from a run; make the schedule as an app automation (read_automation_protocol, then the ## Automation block) so the owner can see and pause it, or give the owner the exact command to run themselves",
   owner_is_using_app: "this would stop an app the owner is using (Claude, ChatGPT / Codex, Antigravity, Cursor or Agentlas) or a process of it, and cut the sessions running in it; leave the app open; stop only what this run started, by its pid; if the task needs the app closed, give the owner the exact command to run themselves",

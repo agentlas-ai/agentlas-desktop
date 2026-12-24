@@ -330,7 +330,10 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
             : "Code can perform multiple page actions. Always allow in this conversation skips this check.")
       : null;
   const options = [
-    { id: "once", title: ko ? "예" : "Yes", role: "primary" as const, note: ko ? "이번 한 번만 실행합니다." : "Runs this action once." },
+    { id: "once", title: ko ? "예" : "Yes", role: "primary" as const, showNote: isUnsafeCode, note: isUnsafeCode
+      ? (ko ? "한 번만 실행합니다. AI가 다른 일로 넘어갔다면 다시 시도할 때 실행됩니다."
+            : "Runs once. If the AI has moved on, it runs when the AI tries again.")
+      : (ko ? "이번 한 번만 실행합니다." : "Runs this action once.") },
     ...(req.allowAlways ? [{
       id: "always",
       title: ko ? "예, 항상 허용" : "Yes, always allow",
@@ -357,7 +360,7 @@ export function BrowserActionApprovalSheet({ chatId, onStandaloneHeightChange, s
         denyNote={req.owner?.chatId && req.owner.context !== "build" ? { draftKey: req.requestId } : null}
         footer={feedbackNode}
         deck={deck}
-        trailing={<span className="baa-timer" title={ko ? "남은 시간 — 지나면 실행되지 않습니다" : "Time left: the action is not run after it ends"}>{ko ? `${remainingSeconds}초` : `${remainingSeconds}s`}</span>}
+        trailing={<span className="baa-timer" title={ko ? "남은 시간 — 지나면 실행되지 않습니다" : "Time left: the action is not run after it ends"}>{remainingSeconds >= 120 ? (ko ? `${Math.floor(remainingSeconds / 60)}분` : `${Math.floor(remainingSeconds / 60)} min`) : ko ? `${remainingSeconds}초` : `${remainingSeconds}s`}</span>}
         className="baa-chip"
         testId="browser-action-approval"
         attrs={{ "data-browser-approval-id": req.requestId }}

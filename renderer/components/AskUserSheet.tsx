@@ -33,6 +33,15 @@ export function AskUserSheet() {
   return <>{cards.map((request) => <AskUserCard key={request.requestId} req={request} />)}</>;
 }
 
+/** The whole address, with the part that says whose page it is standing out. */
+function linkParts(link: string | undefined): { before: string; host: string; after: string } | null {
+  if (!link) return null;
+  try {
+    const { protocol, host } = new URL(link);
+    return { before: `${protocol}//`, host, after: link.slice(protocol.length + 2 + host.length) };
+  } catch { return { before: "", host: link, after: "" }; }
+}
+
 function AskUserCard({ req }: { req: AskUserRequestEvent }) {
   const pathname = usePathname();
   const { locale } = useT();
@@ -143,6 +152,7 @@ function AskUserCard({ req }: { req: AskUserRequestEvent }) {
   const defaultOption = req.options[0]?.label ?? null;
   const submitValue = typedAnswer || defaultOption;
   const pending = Boolean(currentSubmission?.pending);
+  const link = linkParts(req.link);
 
   /*
    * 오너 지시 2026-08-24: 묻는 자리는 앱 어디서나 한 모양이다.
@@ -172,7 +182,8 @@ function AskUserCard({ req }: { req: AskUserRequestEvent }) {
           active: currentSubmission ? currentSubmission.value === option.label : !typedAnswer && index === 0,
           disabled: currentSubmission?.pending,
         }))}
-        otherOption={req.allowFreeText ? {
+        // "Other" is one choice among others; a question with none is simply written in.
+        otherOption={req.allowFreeText && req.options.length > 0 ? {
           title: copy.other,
           note: copy.otherNote,
         } : undefined}
@@ -202,6 +213,7 @@ function AskUserCard({ req }: { req: AskUserRequestEvent }) {
         }}
         statusLabel={copy.needsInput}
       >
+        {link && <p className="aus-link" data-ask-link="true"><span>{link.before}</span><strong>{link.host}</strong><span>{link.after}</span></p>}
         {currentSubmission?.pending && <p role="status">{currentSubmission.value === null
           ? (ko ? "질문을 닫는 중…" : "Closing the question…")
           : (ko ? "답변 전달 중…" : "Sending answer…")}</p>}
@@ -228,6 +240,17 @@ function AskUserCard({ req }: { req: AskUserRequestEvent }) {
         @media (max-width: 600px) {
           .aus { right: 16px; left: 16px; width: auto; }
         }
+        .aus-link {
+          margin: 0;
+          max-height: 6.5em;
+          overflow-y: auto;
+          overflow-wrap: anywhere;
+          user-select: text;
+          font-size: 12px;
+          line-height: 1.6;
+          color: var(--rd-ink-3);
+        }
+        .aus-link strong { font-weight: 600; color: var(--rd-ink); }
         .aus-top {
           display: flex;
           align-items: center;

@@ -36,3 +36,9 @@
 .rowActions:last-child { right: 0; }
 .agentTag { color: var(--agent-tag-orange, #b54b09); font-weight: 650; }
 :global(:root[data-theme="dark"]) .agentTag { color: var(--agent-tag-orange, #ff954f); }
+/* The archive is the list's quiet last line; it is there only when something is in it. */
+.list button.archived { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; margin-top: 6px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-deep); font: inherit; font-size: 12.5px; text-align: start; cursor: pointer; }
+.list button.archived:hover, .list button.archived:focus-visible { background: var(--rd-surface-2, var(--paper-2)); color: var(--ink); }
+.list button.archived span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list button.archived svg { flex: 0 0 auto; }
+.archivedCount { font-variant-numeric: tabular-nums; }

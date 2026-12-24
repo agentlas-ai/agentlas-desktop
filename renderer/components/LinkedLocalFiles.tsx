@@ -21,7 +21,7 @@ export function LinkedLocalFiles({ text, chatId, locale, shownElsewhere }: { tex
     let cancelled = false;
     void Promise.all(named.map(async (ref) => {
       try {
-        const r = await api.fs.readTextFile(ref, { kind: "chat-workspace", chatId });
+        const r = await api.fs.readTextFile(ref, { kind: "chat-assets", chatId });
         return !r?.reason || r.reason === "binary" || r.reason === "too-large" || r.reason === "not-text-ext" ? ref : null;
       } catch { return null; }
     })).then((found) => { if (!cancelled) setConfirmed(new Set(found.filter((ref): ref is string => ref !== null))); });

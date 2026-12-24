@@ -19,9 +19,10 @@ import { listCopy, listFailureText } from "@/lib/workspace-list-copy";
 import { requestNewChat } from "@/lib/new-chat-request";
 import { AttentionDot } from "./AttentionDot";
 import { RenameChatDialog } from "./RenameChatDialog";
+import { ArchivedChatsDialog } from "./ArchivedChatsDialog";
 import { NewAgentChatDialog } from "./NewAgentChatDialog";
 import { briefingSourceName } from "./one/ConversationListButton";
-import { IconArrowUp, IconChevronDown, IconChevronRight, IconEdit, IconFolder, IconInbox, IconPanelRight, IconPlus, IconSettings, IconTrash, IconUsers } from "./Icon";
+import { IconArchive, IconArrowUp, IconChevronDown, IconChevronRight, IconEdit, IconFolder, IconInbox, IconPanelRight, IconPlus, IconSettings, IconTrash, IconUsers } from "./Icon";
 import { PinIcon } from "./space/PinIcon";
 import { SpaceMenu, type SpaceMenuItem } from "./space/SpaceMenu";
 import { CHAT_DRAG_MIME, spaceCopy, type ChatDragPayload } from "./space/copy";
@@ -53,7 +54,7 @@ function withTimeout<T>(read: Promise<T>): Promise<T> {
 }
 
 interface HomeRowsState {
-  rows: readonly HomeTreeRow[]; truncated: boolean; failed: boolean; ready: boolean; projects: Project[];
+  rows: readonly HomeTreeRow[]; truncated: boolean; archived: number; failed: boolean; ready: boolean; projects: Project[];
   /** A failed read has another try coming by itself (2, 4, 8 s); false = it gave up and waits for the person or the next change. */
   retrying: boolean;
   /** This window has no `home` bridge at all (an old preload): asking again cannot help. */
@@ -67,6 +68,7 @@ function useHomeRows(): HomeRowsState {
   const remembered = recallHomeSnapshot();
   const [rows, setRows] = useState<readonly HomeTreeRow[]>(remembered?.rows ?? []);
   const [truncated, setTruncated] = useState(remembered?.truncated ?? false);
+  const [archived, setArchived] = useState(0);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
@@ -112,6 +114,7 @@ function useHomeRows(): HomeRowsState {
           return merged;
         });
         setTruncated(snapshot.truncated);
+        setArchived(snapshot.archived ?? 0);
         if (!cancelled) { setFailed(false); setRetrying(false); setReady(true); }
       } catch {
         if (!cancelled && ticket === generation) {
@@ -144,6 +147,9 @@ function useHomeRows(): HomeRowsState {
       const ticket = generation;
       try {
         const result = await withTimeout(bridge.rowsByIds(ids));
+        // A row that left the list may stand in the archive now, and one that came may have left it: the count is read with the whole list.
+        const listed = new Set(result.rows.map((row) => row.id)), had = new Set((recallHomeSnapshot()?.rows ?? []).map((row) => row.id));
+        if (!cancelled && result.chatIds.some((id) => listed.has(id) !== had.has(id))) scheduleFull();
         if (!cancelled && ticket === generation) setRows((previous) => {
           const next = patchHomeRows(previous, result) as readonly HomeTreeRow[];
           if (next !== previous) rememberHomeSnapshot({ rows: next, truncated: recallHomeSnapshot()?.truncated ?? false });
@@ -186,7 +192,7 @@ function useHomeRows(): HomeRowsState {
   }, []);
 
   const reload = useCallback(() => reloadRef.current(), []);
-  return { rows, truncated, failed, ready, projects, retrying, bridgeMissing, reload };
+  return { rows, truncated, archived, failed, ready, projects, retrying, bridgeMissing, reload };
 }
 
 interface RowHandlers {
@@ -261,7 +267,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
   const params = useSearchParams();
   const pathname = usePathname() ?? "";
   const currentProject = params.get("projectId") ?? params.get("id");
-  const { rows, truncated, failed, ready, projects, retrying, bridgeMissing, reload } = useHomeRows();
+  const { rows, truncated, archived, failed, ready, projects, retrying, bridgeMissing, reload } = useHomeRows();
   const running = useRunningChats();
   const [collapsed, setCollapsed] = useAppUiPreference("projectCollapsed");
   const spaceFocus = useFocusedSpaceChatId();
@@ -276,6 +282,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
   const [renaming, setRenaming] = useState<{ chatId: string; current: string } | null>(null);
   // The agent-chat dialog (one agent = a one-to-one, two or more = a group room) for the project whose row asked; the only way a person makes a group room.
   const [agentChatFor, setAgentChatFor] = useState<{ projectId: string | null; projectName: string | null } | null>(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [dropMark, setDropMark] = useState<{ id: string; side: "before" | "after" } | null>(null);
   const dragRef = useRef<ChatDragPayload | null>(null);
   const groupIdsRef = useRef(new Map<string, string[]>());
@@ -360,6 +367,15 @@ export function HomeTree({ locale }: { locale: Locale }) {
     try { await api.chats.remove(chatId); }
     catch (cause) { await alertPopup(listFailureText(cause, locale), { locale, tone: "warning" }); }
   }, [running, ko, locale, copy]);
+  // No question first: the conversation stays whole and comes back from "Archived conversations" below the list.
+  const onArchive = useCallback(async (chatId: string) => {
+    const api = ipc();
+    if (!api?.chats?.archive) return;
+    if (running.has(chatId)) { await alertPopup(copy.stopFirstArchive, { locale, tone: "warning" }); return; }
+    try { await api.chats.archive(chatId); }
+    catch (cause) { await alertPopup(listFailureText(cause, locale), { locale, tone: "warning" }); }
+  }, [running, locale, copy]);
+  const projectNames = useMemo(() => new Map(projects.map((project) => [project.id, project.name])), [projects]);
   const onRename = (row: HomeTreeRow) => setRenaming({ chatId: row.id, current: row.title.trim() === "New chat" ? "" : row.title.trim() });
   const listContext: ListContext = {
     locale, activeId, running, pinned: pinnedSet, openInSpace: openSet, dropMark, handlers,
@@ -441,8 +457,11 @@ export function HomeTree({ locale }: { locale: Locale }) {
       {menu ? <SpaceMenu x={menu.x} y={menu.y} label={copy.rowMenu} returnFocus={menu.anchor} onClose={() => setMenu(null)}
         items={rowMenuItems(menu.row, locale, pinnedSet.has(menu.row.id), rowGroupKey(menu.row), spaceRef(menu.row), onOpen, {
           rename: () => onRename(menu.row),
+          archive: () => { void onArchive(menu.row.id); },
           remove: () => { void onRemove(menu.row.id); },
         })} /> : null}
+      {archiveOpen ? <ArchivedChatsDialog locale={locale} projectNames={projectNames} onClose={() => setArchiveOpen(false)}
+        onRestored={(row) => { setArchiveOpen(false); openChatInSpace(spaceRef(row), "replace-pane"); }} /> : null}
       {renaming ? <RenameChatDialog chatId={renaming.chatId} current={renaming.current} locale={locale} onClose={() => setRenaming(null)} /> : null}
       <NewAgentChatDialog open={agentChatFor !== null} projectId={agentChatFor?.projectId ?? null} projectName={agentChatFor?.projectName ?? null} locale={locale} onClose={() => setAgentChatFor(null)} />
       <div className={`project-sidebar-label ${styles.projectsLabel}`}>
@@ -453,6 +472,10 @@ export function HomeTree({ locale }: { locale: Locale }) {
         {projectGroups.map((group) => section(group.projectId, group))}
         {section(null, noProject)}
         {truncated ? <div className={styles.note}>{copy.truncated}</div> : null}
+        {archived > 0 ? (
+          <button type="button" className={styles.archived} data-archived-chats="true" onClick={() => setArchiveOpen(true)}>
+            <IconArchive size={14} /><span>{copy.archivedChats}</span><span className={styles.archivedCount}>{archived}</span></button>
+        ) : null}
         {note}
         {ready && !failed && projects.length === 0 && rows.length === 0
           ? <button type="button" className="project-sidebar-empty" onClick={() => openProjectSettings()}>{copy.emptyFirst}</button> : null}
@@ -464,7 +487,7 @@ export function HomeTree({ locale }: { locale: Locale }) {
 /** The menu form of the drags (Open / Open in a new pane / Move to top / Pin / Rename / Delete); the layout ones call the same functions a drop calls. */
 function rowMenuItems(
   row: HomeTreeRow, locale: Locale, isPinned: boolean, groupKey: string, ref: { chatId: string; kind: "room" | "work" }, onOpen: (row: HomeTreeRow) => void,
-  actions: { rename: () => void; remove: () => void },
+  actions: { rename: () => void; archive: () => void; remove: () => void },
 ): SpaceMenuItem[] {
   const copy = listCopy(locale);
   return [
@@ -473,6 +496,7 @@ function rowMenuItems(
     { id: "move-top", label: copy.moveTop, icon: <IconArrowUp size={15} />, dividerBefore: true, onSelect: () => updateSpaceLayout((layout) => moveToTop(layout, groupKey, row.id)) },
     { id: "pin", label: isPinned ? copy.unpin : copy.pin, icon: <PinIcon size={15} />, onSelect: () => updateSpaceLayout((layout) => togglePin(layout, row.id)) },
     { id: "rename", label: copy.rename, icon: <IconEdit size={15} />, onSelect: actions.rename },
+    { id: "archive", label: copy.archive, icon: <IconArchive size={15} />, onSelect: actions.archive },
     { id: "delete", label: copy.delete, icon: <IconTrash size={15} />, dividerBefore: true, danger: true, onSelect: actions.remove },
   ];
 }

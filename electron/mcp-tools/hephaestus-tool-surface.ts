@@ -1,3 +1,5 @@
+import { scopedServerInstructions } from "../memory/change-reach";
+
 /**
  * Which `hephaestus-network` tools an ordinary Work turn carries (owner decision 2026-10-17, "B: work-core").
  *
@@ -43,7 +45,8 @@ export const HEPHAESTUS_NETWORK_CONTEXT_MAP_TOOLS: readonly string[] = Object.fr
 ]);
 
 /**
- * The `work-core` tools one run carries: all of them, except the Context Map for a run that has no source project to map. The one
+ * The `work-core` tools one run carries: all of them, except the Context Map for a run that has no source project to map, or one small
+ * enough to be read whole (small-project.ts). The one
  * list every runtime binds (Codex `enabled_tools`, Claude Code's deny list, the proxy allow list, the in-process inventory), so no
  * runtime offers a tool another hides.
  */
@@ -51,6 +54,16 @@ export function hephaestusWorkCoreTools(input: { sourceProject: boolean }): read
   return input.sourceProject
     ? HEPHAESTUS_NETWORK_WORK_CORE_TOOLS
     : HEPHAESTUS_NETWORK_WORK_CORE_TOOLS.filter((name) => !HEPHAESTUS_NETWORK_CONTEXT_MAP_TOOLS.includes(name));
+}
+
+/**
+ * The server's own instructions without the Context Map when the wire does not carry its tools: they told the model to call
+ * context.slice, context.impact and context.verify, so a run without them still spent a round looking for them. The engine writes one
+ * paragraph per subject; only whole paragraphs that are about the Context Map go, and any other text is untouched.
+ */
+export function instructionsForSurface(instructions: string, allow: readonly string[]): string {
+  if (allow.some((name) => HEPHAESTUS_NETWORK_CONTEXT_MAP_TOOLS.includes(name))) return scopedServerInstructions(instructions);
+  return instructions.split("\n").filter((line) => !/context\.(?:slice|impact|verify)|Context Map/.test(line)).join("\n");
 }
 
 /**

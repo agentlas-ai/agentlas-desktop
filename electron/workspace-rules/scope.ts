@@ -97,10 +97,10 @@ export function personalSoloCondition(s: HomeListSchema, has: (name: string) => 
  * The conditions a chat has to meet to be a row of the Workspace list (the Home tree, decided by row facts only, never by title or text). `params` holds the one
  * placeholder of these conditions (the grace instant of a room just made); a query that adds its own conditions after them appends its own parameters after it.
  */
-export function homeListWhere(s: HomeListSchema, now: number): { where: string[]; params: unknown[] } {
+export function homeListWhere(s: HomeListSchema, now: number, archived = false): { where: string[]; params: unknown[] } {
   const has = (name: string) => s.chatColumns.has(name);
   const where: string[] = [
-    "c.archived_at IS NULL",
+    archived ? "c.archived_at IS NOT NULL" : "c.archived_at IS NULL",
     has("kind") ? "c.kind = 'user'" : "1=1",
     has("parent_chat_id") ? "c.parent_chat_id IS NULL" : "1=1",
     has("surface_pack") ? "c.surface_pack IS NULL" : "1=1",
@@ -115,12 +115,14 @@ export function homeListWhere(s: HomeListSchema, now: number): { where: string[]
   // Work lists always did.
   const oneUsed = [has("used_at") ? "c.used_at IS NOT NULL" : "1=1", "c.created_at >= ?"].join(" OR ");
   const originOne = has("origin_surface") ? "c.origin_surface = 'one'" : "0=1";
-  where.push(`((${originOne} AND (${oneUsed})) OR (NOT (${originOne}) AND ${homeTaskPick(s, "id")} IS NOT NULL))`);
+  // Archiving a conversation archives its task with it, so an archived one is known by having been used.
+  if (archived) { if (has("used_at")) where.push("c.used_at IS NOT NULL"); }
+  else where.push(`((${originOne} AND (${oneUsed})) OR (NOT (${originOne}) AND ${homeTaskPick(s, "id")} IS NOT NULL))`);
   // The personal agent is the assistant, not a room member: a conversation the root agent holds with nobody
   // else seated opens from the personal agent's own entry, not from Agent Chats.
   const solo = personalSoloCondition(s, has);
   if (solo) where.push(`NOT (${solo})`);
-  return { where, params: [new Date(now - NEW_ROOM_GRACE_MS).toISOString()] };
+  return { where, params: archived ? [] : [new Date(now - NEW_ROOM_GRACE_MS).toISOString()] };
 }
 
 /** The kind of a list row: a Work session (not of the One surface), a group room (a taskforce or a group seat), or an agent chat. The Home tree and `workspaceConversationKind` both use it. */

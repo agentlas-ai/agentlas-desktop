@@ -26,6 +26,7 @@ import { getSource as getMarketSource } from "../marketplace";
 import { listBundledHubPlugins } from "../../shared/bundled-hub-catalog";
 import { resolveAutomationToolMode } from "../../shared/automation-tool-policy";
 import { listPendingHubPluginApprovals } from "./hub-plugin-bridge";
+import { buildAutomaticGoalCriteria } from "../../shared/automatic-goal-criteria";
 import { judgedComputerUse } from "../system-agents/judged-tool-mode";
 import { invocationJudgmentContext, withInvocationJudgmentContext } from "../runtime/judgment-context";
 import { isKeylessPlaywrightMcpDuplicate } from "./mcp-config";
@@ -471,6 +472,15 @@ const stickySelectionMemo = new Map<string, SelectionMemoEntry>();
 const goalSelectionMemo = new Map<string, { scopeKey: string; selectedIds: string[] }>();
 /** key = `${structuralKey}\u0000${serverId}` → 마지막 접속 성공 시각 */
 const probeMemo = new Map<string, number>();
+/** Programs of the app itself that need no key and show no window. */
+const ALWAYS_ATTACHED_HOST_PROGRAMS = ["hephaestus-network", "one-team", "agentlas-ui", "agentlas-turn"] as const;
+/**
+ * The app's own programs that started in this app session, by server id: the exact row that did, and when. Starting one only to see it
+ * start cost every Goal turn 0.9 s (owner's machine, 97 turns of 2026-12), and every conversation again after five quiet minutes. One
+ * that has started is used at once; when that was a while ago it is checked again behind the turn, and a failure is asked about before
+ * the next one. Services outside the app are not in this list: a Goal still checks those each turn.
+ */
+const startedHostPrograms = new Map<string, { row: string; at: number; checking?: boolean }>();
 /**
  * ── Previous-turn verdict ─────────────────────────────────────
  * The tool-need judgment blocked every turn before its model started (owner's machine, 30 days: median 8.5 s from turn start to
@@ -494,8 +504,43 @@ const PREVIOUS_TURN_NEEDS_MAX = 300;
 /** A background judgment older than this is taken as lost: no turn waits for it and a new one may start. The judgment's own ceiling
  *  is 300 s (system-agents/judgment.ts), so a live one never reaches it. */
 const PREVIOUS_TURN_JUDGMENT_CEILING_MS = 330_000;
+/** How old the previous turn's judgment may get before a message stops waiting for it. Nearly all have answered by then (98% of 2,986); one
+ *  whose server was 14 s late to begin held the next message for 11-12 s. That message starts with the verdict before it, as follow-ups do. */
+export const PREVIOUS_TURN_JUDGMENT_WAIT_MS = 3_000;
 /** The receipt text of a tool that rides a reused verdict (the "Agentlas Plugins · auto-select" row). Never prompt text. */
 export const PREVIOUS_TURN_SELECTION_REASON = "reused from the previous turn of this conversation; this turn's judgment updates the next turn";
+/**
+ * One message's own tool judgment, held by its turn. The tools are first chosen while "is this message a Goal?" is still open; when it
+ * becomes one, the Goal's contract is that same message written down, so the selection made again under it takes the answer already on
+ * its way instead of asking the model a second time (25 long requests: 4.3 s more on median before the work could start; 16 long
+ * requests asked both ways three times over chose the same tools every time).
+ */
+export interface OwnMessageJudgment {
+  /** The turn's own signal: the first selection may be given up while its judgment goes on. */
+  signal: AbortSignal | undefined;
+  /** Everything the judge was shown, except the Goal. */
+  question?: string;
+  answer?: Promise<ResolvedMcpNeeds | null>;
+}
+
+/** The Goal says nothing the message does not: its objective is the message, its criteria the ones the host writes around it. */
+function goalOnlyRestates(goal: { objective: string; acceptanceCriteria: readonly string[] }, message: string): boolean {
+  const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+  return flat(goal.objective) === flat(message) && (["finite", "ongoing"] as const).some((lifecycle) => {
+    const own = buildAutomaticGoalCriteria({ sourceText: message, lifecycle }).map((criterion) => flat(criterion.text));
+    return own.length === goal.acceptanceCriteria.length && own.every((text, index) => text === flat(goal.acceptanceCriteria[index]));
+  });
+}
+
+/** Wait for an answer only as long as this selection is wanted; the answer itself goes on. */
+async function whileWanted<T>(answer: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return answer;
+  signal.throwIfAborted();
+  let stop = (): void => undefined;
+  const stopped = new Promise<never>((_done, fail) => { stop = () => fail(signal.reason); signal.addEventListener("abort", stop, { once: true }); });
+  try { return await Promise.race([answer, stopped]); } finally { signal.removeEventListener("abort", stop); }
+}
+
 type DecidedMcpNeeds = Pick<ResolvedMcpNeeds, "needed" | "reason" | "omitted">;
 interface PreviousTurnNeedsEntry {
   needs: DecidedMcpNeeds;
@@ -584,6 +629,7 @@ function memoSet<V>(store: Map<string, V>, key: string, value: V): void {
 export function invalidateMcpSelectionMemo(): void {
   selectionMemo.clear();
   probeMemo.clear();
+  startedHostPrograms.clear();
   stickySelectionMemo.clear();
   // A judgment already in flight is left to finish (one per situation); its verdict is ids only and holds no credential state.
   previousTurnNeeds.clear();
@@ -686,6 +732,8 @@ export async function autoSelectMcpTools(input: {
   hubMode?: AutomationHubMode;
   /** Abort the optional tool-need judgment when the parent invocation stops. */
   signal?: AbortSignal;
+  /** Set by a turn that may choose its tools twice: before and after its message became a Goal (see OwnMessageJudgment). */
+  ownMessageJudgment?: OwnMessageJudgment;
   /** 같은 채팅의 후속 턴을 알아보기 위한 대화 식별자. 없으면 재사용하지 않는다. */
   conversationId?: string | null;
   /** Main re-reads the active durable binding before reusing a selection. */
@@ -1072,6 +1120,29 @@ export async function autoSelectMcpTools(input: {
     signal,
     timeoutMs: 15_000,
   });
+  // ── This message's own judgment (see OwnMessageJudgment) ──
+  const own = input.bypassSelectionMemo ? undefined : input.ownMessageJudgment;
+  const ownQuestion = own ? createHash("sha256").update(JSON.stringify([input.userPrompt, input.agentName, input.workingFolder ?? null,
+    input.systemPrompt, needsCandidates, runtimeCapabilities])).digest("hex") : "";
+  const keepOwnJudgment = (answer: Promise<ResolvedMcpNeeds>): void => {
+    if (!own || activeGoalScope) return;
+    own.question = ownQuestion;
+    own.answer = answer.catch(() => null);
+  };
+  /** Ask the model, or take the answer this message already has on its way. */
+  const judgeThisMessage = async (): Promise<ResolvedMcpNeeds> => {
+    if (own && !activeGoalScope) {
+      const answer = deps.resolveNeeds(needsRequest(own.signal));
+      keepOwnJudgment(answer);
+      return whileWanted(answer, input.signal);
+    }
+    if (own?.answer && own.question === ownQuestion && activeGoalScope?.objective && activeGoalScope.acceptanceCriteria
+      && goalOnlyRestates({ objective: activeGoalScope.objective, acceptanceCriteria: activeGoalScope.acceptanceCriteria }, input.userPrompt)) {
+      const answer = await whileWanted(own.answer, input.signal);
+      if (answer?.decided) return answer;
+    }
+    return deps.resolveNeeds(needsRequest(input.signal));
+  };
   // ── Previous-turn verdict (see previousTurnNeeds) ──
   // One entry per structural situation: the conversation and everything structuralKey already separates (tool mode, Hub mode,
   // menus, baselines, the installed-tool and plugin fingerprints), the active Goal scope, the agent, the runtime's own web search,
@@ -1094,10 +1165,13 @@ export async function autoSelectMcpTools(input: {
   const judgeBehindThisTurn = (key: string): Promise<DecidedMcpNeeds | null> => {
     const run = async (): Promise<DecidedMcpNeeds | null> => {
       try {
-        const verdict = await deps.resolveNeeds(needsRequest(undefined));
+        const answer = deps.resolveNeeds(needsRequest(undefined));
+        keepOwnJudgment(answer);
+        const verdict = await answer;
         if (!verdict?.decided) return null;
         const decided = decidedMcpNeeds(verdict);
-        writePreviousTurnNeeds(key, decided);
+        // A later turn that no longer waited started its own: an older request's verdict does not replace that one's.
+        if (previousTurnJudgments.get(key) === flight) writePreviousTurnNeeds(key, decided);
         return decided;
       } catch {
         return null;
@@ -1113,6 +1187,30 @@ export async function autoSelectMcpTools(input: {
     previousTurnJudgments.set(key, flight);
     return flight.settled;
   };
+  // The app's own always-attached programs do not depend on the verdict: their check (0.5 s of start-up) runs beside it, not after it.
+  const earlyChecks = new Map<string, { row: string; status: ReturnType<AutoSelectMcpDependencies["testServerConnection"]> }>();
+  for (const id of ALWAYS_ATTACHED_HOST_PROGRAMS) {
+    const server = pinnedReasons.has(id) ? initialInstalledServers.find((candidate) => candidate.catalogId === id) : undefined;
+    if (!server?.enabled || server.configurationValid === false || server.transport !== "stdio") continue;
+    const row = registryFingerprint([server]);
+    const started = startedHostPrograms.get(server.id);
+    if (started?.row === row) {
+      if (Date.now() - started.at >= SELECTION_MEMO_TTL_MS && !started.checking) {
+        started.checking = true;
+        const settle = (ok: boolean): void => {
+          if (startedHostPrograms.get(server.id) !== started) return;
+          if (ok) startedHostPrograms.set(server.id, { row, at: Date.now() }); else startedHostPrograms.delete(server.id);
+        };
+        // Without the turn's signal: the answer is for the next turn, whether or not this one is stopped.
+        deps.testServerConnection(server).then((status) => settle(status.connected && status.missingEnv.length === 0), () => settle(false));
+      }
+      continue;
+    }
+    const status = deps.testServerConnection(server, input.signal);
+    status.then((result) => { if (result.connected && result.missingEnv.length === 0) startedHostPrograms.set(server.id, { row, at: Date.now() }); },
+      () => undefined); // read where the tool is resolved below
+    earlyChecks.set(server.id, { row, status });
+  }
   let needs: ResolvedMcpNeeds;
   if (modelPicks) {
     needs = { needed: [], decided: true, reason: "the model picks its tools in the turn (harness_search); no pre-run judgment", omitted: [] };
@@ -1131,12 +1229,17 @@ export async function autoSelectMcpTools(input: {
         flight = undefined;
       }
       // The previous turn's judgment is still running: it is the verdict this turn wants, and waiting for it costs no more than
-      // judging did. A second judgment is not started beside it (one per situation). A selection of the same text is the turn that
-      // started it selecting again, and does not wait.
-      const waited = Boolean(flight && flight.textHash !== taskTextHash);
+      // judging did, as long as it is not late. A second judgment is not started beside it (one per situation). A selection of the same
+      // text is the turn that started it selecting again, and does not wait.
+      let waited = Boolean(flight && flight.textHash !== taskTextHash);
       if (flight && waited) {
-        await settledWithin(flight.settled, flight.startedAt + PREVIOUS_TURN_JUDGMENT_CEILING_MS - Date.now(), input.signal);
+        await settledWithin(flight.settled, flight.startedAt + PREVIOUS_TURN_JUDGMENT_WAIT_MS - Date.now(), input.signal);
         previous = readPreviousTurnNeeds(previousTurnKey) ?? previous;
+        // Still not there: it is given up, and this turn's own judgment runs behind it for the next one.
+        if (previousTurnJudgments.get(previousTurnKey) === flight && !input.signal?.aborted) {
+          previousTurnJudgments.delete(previousTurnKey);
+          flight = undefined; waited = false;
+        }
       }
       needs = { ...decidedMcpNeeds(previous.needs), decided: true };
       reusedPreviousTurn = true;
@@ -1145,7 +1248,7 @@ export async function autoSelectMcpTools(input: {
       if (live) live.served = served;
       if (!waited && !flight) laterVerdict = judgeBehindThisTurn(previousTurnKey);
     } else {
-      needs = await deps.resolveNeeds(needsRequest(input.signal));
+      needs = await judgeThisMessage();
       if (previousTurnKey && needs.decided) {
         const decided = decidedMcpNeeds(needs);
         writePreviousTurnNeeds(previousTurnKey, decided, { textHash: taskTextHash, needs: decided, reused: false, at: Date.now() });
@@ -1448,6 +1551,8 @@ export async function autoSelectMcpTools(input: {
       for (const key of requiredMcpManualEnvKeys(server, hasOAuth)) if (!await readServerEnv(server, key, deps)) missingConfiguredEnv.push(key);
       if (missingConfiguredEnv.length) return { ...base, installed: false, missingEnv: missingConfiguredEnv, state: "missing-key" };
     }
+    if (server.transport === "stdio" && startedHostPrograms.get(server.id)?.row === registryFingerprint([server])
+      && ALWAYS_ATTACHED_HOST_PROGRAMS.some((id) => id === server!.catalogId)) return { ...base, installed: true, missingEnv: [], state: "ready" };
     // 이 대화에서 방금 붙었던 서버는 다시 띄우지 않는다. **성공만** 기억한다.
     const probeKey = structuralKey ? `${structuralKey}\u0000${server.id}` : "";
     if (probeKey && !activeGoalScope && server.transport === "stdio") {
@@ -1457,7 +1562,8 @@ export async function autoSelectMcpTools(input: {
       }
     }
     try {
-      const status = await deps.testServerConnection(server, input.signal);
+      const early = earlyChecks.get(server.id);
+      const status = await (early && early.row === registryFingerprint([server]) ? early.status : deps.testServerConnection(server, input.signal));
       if (status.missingEnv.length > 0) {
         return { ...base, installed: false, missingEnv: [...new Set(status.missingEnv)].sort(), state: "missing-key" };
       }

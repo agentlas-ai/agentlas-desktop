@@ -1,6 +1,8 @@
 // Builds the memory context injected into the system prompt before a run.
 // Kept compact (token-bounded) on purpose — it runs on every turn.
+import { KEPT_SECTIONS_LINE, KeptSections } from "./kept-sections";
 import fs from "node:fs";
+import { isEngineRuleNode } from "./change-reach";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -63,8 +65,13 @@ import { memoryClassificationRules, workspaceRulesOn } from "./classification";
 import { alwaysLoadSpec, pickAlwaysLoad, renderAlwaysLoad } from "../../shared/memory-classification";
 import { sharedOpenHere } from "./shared-ids";
 import { recordMemoryRecallApplied } from "./recall-receipt";
+import { FIRST_SETUP_WAIT_MS, readyWithinFirstSetup } from "../architecture/project-bootstrap";
+import { codeMapIsOfFolder, repositoryChildren } from "./map-owner";
 import {
   buildProjectContextSlice,
+  codeMapIsTooLarge,
+  hasCanonicalCodeMap,
+  projectMapIsCurrent,
   projectSourceSignature,
   triggerProjectContextMapRefresh,
 } from "./context-map";
@@ -149,6 +156,7 @@ type CodeMapSeed = {
 // Reads what the turn actually injects. Prefers the small seed; an older
 // project that predates the seed still works through the full map.
 function readCodeMapSeed(projectPath: string): CodeMapSeed | null {
+  if (!codeMapIsOfFolder(projectPath)) return null;
   return (
     readProjectIndexJson<CodeMapSeed>(
       projectPath,
@@ -176,12 +184,13 @@ async function ensureCodeMap(
   projectPath: string,
   sourceSignature: string,
   signal?: AbortSignal,
+  behind = false,
 ): Promise<void> {
   try {
     if (signal?.aborted || !verifyActivatedFolderIdentity(projectPath)) return;
     // Core owns the canonical v2 map and fingerprint refresh. A readable seed
     // is not proof of freshness, so trigger Core before accepting it.
-    if (await triggerProjectContextMapRefresh(projectPath, { signal, sourceSignature })) {
+    if (await triggerProjectContextMapRefresh(projectPath, { signal, sourceSignature, behind })) {
       return;
     }
     if (signal?.aborted || !verifyActivatedFolderIdentity(projectPath)) return;
@@ -211,8 +220,16 @@ async function ensureCodeMap(
   }
 }
 
+/** How many repositories are named to the model; a folder of clones can hold hundreds. */
+const REPOSITORIES_NAMED = 24;
+
 function summarizeCodeMap(projectPath: string): string | null {
   try {
+    const repositories = repositoryChildren(projectPath);
+    if (repositories.length) {
+      const more = repositories.length - REPOSITORIES_NAMED;
+      return `### Repositories\nThis folder holds ${repositories.length} separate repositories: ${repositories.slice(0, REPOSITORIES_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+    }
     const m = readCodeMapSeed(projectPath);
     if (!m) {
       warnProjectMemoryGap(projectPath, "code-map", "no readable seed or map — regenerating in the background");
@@ -232,7 +249,8 @@ function summarizeCodeMap(projectPath: string): string | null {
       .join(", ");
     const lines = [
       `### Code map (${m.project ?? "project"} · ${m.stats?.codeFiles ?? "?"} code files, ${m.stats?.symbols ?? "?"} symbols)`,
-      `To locate code, do NOT scan source first — query the map index instead of grepping the tree.`,
+      // A map too large to be looked up is an overview only.
+      ...(codeMapIsTooLarge(projectPath) ? [] : [`To locate code, do NOT scan source first — query the map index instead of grepping the tree.`]),
     ];
     if (mods) lines.push(`Modules: ${mods}`);
     if (eps) lines.push(`Entry points: ${eps}`);
@@ -410,12 +428,13 @@ function summarizeSitemapFile(projectPath: string): string | null {
       name?: string;
       id?: string;
       path?: string;
+      source?: string;
       dependencies?: unknown[];
     };
     const status = node.status ?? "unknown";
     byStatus[status] = (byStatus[status] ?? 0) + 1;
     const kind = String(node.type ?? node.kind ?? "").toLowerCase();
-    if (kind && kind !== "file" && kind !== "directory" && functional.length < 12) {
+    if (kind && kind !== "file" && kind !== "directory" && functional.length < 12 && !isEngineRuleNode(node)) {
       // A code-map surface's title is only "source module (N code files)"; its folder is what names it (several such
       // lines reached every turn without saying which module). A node with neither title nor path says nothing and is skipped.
       const title = String(node.title || node.name || "").trim();
@@ -922,10 +941,11 @@ function globalMemorySections(agentId: string | null | undefined, taskPrompt: st
   return section ? [section] : [];
 }
 
-function formatMemorySections(sections: string[]): string {
+function formatMemorySections(sections: string[], keeps = false): string {
   if (sections.length === 0) return "";
   return [
     "## Agentlas memory",
+    ...(keeps ? [KEPT_SECTIONS_LINE] : []),
     ...sections,
   ].join("\n\n");
 }
@@ -1031,6 +1051,90 @@ export function ownerProfilePiece(scope: { agentId?: string | null; projectId?: 
   } catch { return null; }
 }
 
+/** The parts of a writable turn's memory step that read only the folder and the request, started while the turn still waits for its tool choice. */
+export interface ProjectMapHeadStart {
+  projectPath: string;
+  taskPrompt: string;
+  /** The folder's setup, as given. */
+  folderReady: Promise<boolean>;
+  /** Resolves with the source signature once a map can be read; "" when the folder may not be read yet (its first contact) or the turn stopped. */
+  signature: Promise<string>;
+  /** Asked for when the prompt is written: the part of the newest map that is there by then. */
+  slice: () => Promise<string | null>;
+  /** Whether the map was brought up to date. Never rejects. */
+  refreshed: Promise<boolean>;
+  /** The folder's setup was still running when the message had waited long enough: this message goes without a map, and starts none of its own. */
+  withoutMap: () => boolean;
+}
+
+/**
+ * The folder's map for one message. A map that exists is used at once, even when files changed since (Core labels it "predates recent edits"),
+ * and is brought up to date behind the message; the refreshed one is used if it is there before the prompt is written. Rebuilding takes about
+ * 1 s in a small folder and 9-10 s in one of 3,200 files, after every edit: a message never waits for that. Only a folder without a usable map
+ * waits for its first, and a first contact for the map its setup just built (the app adds its own lines to .gitignore right after that setup, so
+ * that map would be called older than the edits although nobody edited anything). `known` = the folder was activated before, so its map may be read while the setup is checked again; writing (the refresh)
+ * still waits for that setup. Never rejects.
+ */
+export function startProjectMap(projectPath: string, taskPrompt: string, folderReady: Promise<boolean>, signal?: AbortSignal, known = false): ProjectMapHeadStart {
+  const usable = (): boolean => !signal?.aborted && verifyActivatedFolderIdentity(projectPath);
+  const lookUp = (sourceSignature: string): Promise<string | null> => buildProjectContextSlice(projectPath, taskPrompt, { refresh: false, signal, sourceSignature }).catch(() => null);
+  let standing: Promise<string | null> = Promise.resolve(null);
+  let renewed: string | null = null;
+  let settle: (done: boolean) => void = () => {};
+  const refreshed = new Promise<boolean>((resolve) => { settle = resolve; });
+  const refresh = async (current: string, behind: boolean): Promise<boolean> => {
+    if (!await folderReady || !usable()) return false;
+    await ensureCodeMap(projectPath, current, signal, behind);
+    if (!usable()) return false;
+    await ensureSitemap(projectPath, current, signal);
+    return usable();
+  };
+  const startedAt = Date.now();
+  let late = false;
+  const signature = (async (): Promise<string> => {
+    // No longer than the message itself waits for a setup (recordFolderVisit). A folder that was activated before but has no map comes here too:
+    // the message went on, and then waited for the whole setup after all in this place (7.6 s in a folder of 3,200 files, minutes in a large one).
+    if (!known) {
+      let settled = false;
+      void folderReady.then(() => { settled = true; }, () => { settled = true; });
+      const ready = await readyWithinFirstSetup(projectPath, folderReady);
+      if (!ready) { late = !settled; return ""; }
+    }
+    if (!usable()) return "";
+    if (repositoryChildren(projectPath).length || (codeMapIsTooLarge(projectPath) && codeMapIsOfFolder(projectPath))) {
+      // No map is made of a folder of several repositories (the engine's rule), and one too large to be looked up is not rebuilt for a message.
+      // The sitemap is still kept, behind the message.
+      settle(false);
+      void Promise.all([folderReady, projectSourceSignature(projectPath, signal)])
+        .then(([ready, current]) => (ready && current && usable() ? ensureSitemap(projectPath, current, signal) : undefined)).catch(() => undefined);
+      return "no-lookup";
+    }
+    const current = await projectSourceSignature(projectPath, signal);
+    if (!current || !usable()) return "";
+    if (!projectMapIsCurrent(projectPath, current) && await hasCanonicalCodeMap(projectPath)) {
+      if (!usable()) return "";
+      const renewal = refresh(current, true).then(async (done) => {
+        settle(done && projectMapIsCurrent(projectPath, current));
+        if (done && projectMapIsCurrent(projectPath, current)) renewed = await lookUp(current);
+        return renewed;
+      }).catch(() => { settle(false); return null; });
+      // A first contact waits for the map its setup just built, but not longer than for the setup itself.
+      let timer: NodeJS.Timeout | undefined;
+      const inTime = !known && await Promise.race([refreshed, new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, startedAt + FIRST_SETUP_WAIT_MS - Date.now())); })]);
+      if (timer) clearTimeout(timer);
+      if (!usable()) return "";
+      standing = inTime ? renewal : lookUp(current);
+      return current;
+    }
+    const done = await refresh(current, false);
+    settle(done && projectMapIsCurrent(projectPath, current));
+    if (!done) return "";
+    standing = lookUp(current);
+    return current;
+  })().catch(() => "").then((value) => { if (!value) settle(false); return value; });
+  return { projectPath, taskPrompt, folderReady, signature, refreshed, withoutMap: () => late, slice: async () => { await signature; return renewed ?? await standing.then((found) => renewed ?? found); } };
+}
+
 export async function buildMemoryContext(
   projectPath: string | null,
   agentId?: string | null,
@@ -1038,6 +1142,8 @@ export async function buildMemoryContext(
     /** what the always-loaded owner piece carries this turn (see ownerProfilePiece). */
     ownerProfile?: OwnerProfileCarry | null;
     materializeCodeMap?: boolean;
+    /** Used only for this folder; its slice only for this exact request. */
+    headStart?: ProjectMapHeadStart | null;
     taskPrompt?: string;
     projectId?: string | null;
     /** When set, records content-free `context_source` markers for each source that entered the prompt. */
@@ -1047,6 +1153,8 @@ export async function buildMemoryContext(
     visibilityDomain?: string;
     signal?: AbortSignal;
     recallBoundary?: "assigned-target";
+    /** Filled with the project sections of the returned text that a runner may leave out once its conversation holds them (kept-sections.ts); needs `chatId`. */
+    kept?: string[];
     /** P3b: the reader facts of a team-run node (borrowed guest; the host's answer to "is this the personal agent's own conversation"). They only reach the recall policy. */
     guest?: boolean;
     personalRead?: boolean;
@@ -1098,6 +1206,8 @@ export async function buildMemoryContext(
   // turn's prompt and their approximate injected token size. Emitted only when a
   // runId is supplied; the marker carries source name + size, never any value.
   const injected: Array<{ source: ContextSourceName; text: string }> = [];
+  const standing = options.kept && options.chatId ? new KeptSections(`${options.chatId}|${agentId ?? ""}`) : null;
+  const keep = (kind: string, section: string): string => standing?.keep(kind, section) ?? section;
   // Canonical entry ids whose rendered section actually entered this prompt (ids only, never text).
   const appliedMemoryIds = new Set<string>();
   // K2b': which lines this turn's prompt shows (the memory_ticket tool answers a `targets` id only for a line the model was shown); ids only, in memory, for this run.
@@ -1143,55 +1253,51 @@ export async function buildMemoryContext(
     ) : null;
     if (soul && soul.trim()) {
       const soulSection = `### Project memory (${projectPath})\n${selectSoulText(soul, options.taskPrompt, projectPath)}`;
-      sections.push(soulSection);
+      sections.push(keep("soul", soulSection));
       injected.push({ source: "pm_soul", text: soulSection });
     } else {
       warnProjectMemoryGap(projectPath, "project-soul", "missing or empty");
     }
-    // Core refreshes the canonical Code Map and projects its functional
-    // surfaces/dependencies into the Sitemap. Do this before reading either
-    // layer so the first writable turn consumes one coherent snapshot.
-    let sourceSignature: string | undefined;
-    if (options.materializeCodeMap !== false) {
-      sourceSignature = await projectSourceSignature(projectPath, options.signal);
-      if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
-      await ensureCodeMap(projectPath, sourceSignature, options.signal);
-      if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
-      await ensureSitemap(projectPath, sourceSignature, options.signal);
+    // The map this message reads: the one started early for this folder and request, or one started here (another request, or a folder that
+    // could not be read early). A read-only turn starts none and only looks at what exists.
+    const writable = options.materializeCodeMap !== false;
+    const task = options.taskPrompt ?? "";
+    const early = writable && options.headStart?.projectPath === projectPath ? options.headStart : null;
+    let map = early && early.taskPrompt === task ? early : null;
+    if (early && !await early.signature) map = null;
+    const withoutMap = early?.withoutMap() === true;
+    if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
+    if (writable && !map && !withoutMap) {
+      map = startProjectMap(projectPath, task, early?.folderReady ?? Promise.resolve(true), options.signal, true);
+      await map.signature;
       if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
     }
     // The slice is another process's work: it runs while this one reads and ranks the notes below, and joins in its place.
-    const pendingSlice = buildProjectContextSlice(projectPath, options.taskPrompt, {
-      // A writable turn refreshed above with the same source signature. Reusing
-      // it avoids repeating the full Git/status/stat signature in one prompt.
-      refresh: false,
-      signal: options.signal,
-      sourceSignature,
-    });
-    pendingSlice.catch(() => undefined);
+    const readOnlySlice = map || withoutMap ? null : buildProjectContextSlice(projectPath, options.taskPrompt, { refresh: false, signal: options.signal });
+    readOnlySlice?.catch(() => undefined);
     // Reading and ranking hold this thread: let the process start first.
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
     const sitemap = summarizeSitemap(projectPath);
     if (sitemap) {
-      sections.push(sitemap);
+      sections.push(keep("sitemap", sitemap));
       injected.push({ source: "sitemap", text: sitemap });
     }
     const pmNotes = projectPmSection(projectPath, options.taskPrompt);
-    if (pmNotes) sections.push(pmNotes);
+    if (pmNotes) sections.push(keep("notes", pmNotes));
     const careerGraph = summarizeCareerGraph(projectPath);
-    if (careerGraph) sections.push(careerGraph);
+    if (careerGraph) sections.push(keep("career", careerGraph));
     // Read-only Desktop turns may consume an existing map but must not spawn a
     // generator or create project-local state merely by asking a question.
     const codeMap = summarizeCodeMap(projectPath);
     if (codeMap) {
-      sections.push(codeMap);
+      sections.push(keep("code-map", codeMap));
       injected.push({ source: "code_map", text: codeMap });
     }
-    const contextSlice = await pendingSlice;
+    const contextSlice = await (map ? map.slice() : readOnlySlice);
     if (!stillCurrent() || !verifyActivatedFolderIdentity(projectPath)) return "";
     if (contextSlice) {
-      sections.push(contextSlice);
+      sections.push(keep("slice", contextSlice));
       injected.push({ source: "code_map", text: contextSlice });
     }
     if (memorySection) {
@@ -1221,5 +1327,7 @@ export async function buildMemoryContext(
   if (previousTurn) injected.push({ source: "memory", text: previousTurn });
   if (!stillCurrent()) return "";
   flushMarkers();
-  return formatMemorySections(withPreviousTurn([...sections, ...statusSection()]));
+  const gone = standing?.gone(["slice"]) ?? [];
+  if (standing) options.kept!.push(...standing.kept);
+  return formatMemorySections(withPreviousTurn([...gone, ...sections, ...statusSection()]), (standing?.kept.length ?? 0) > 0);
 }

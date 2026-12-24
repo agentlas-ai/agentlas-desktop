@@ -189,10 +189,13 @@ export function ToolApprovalCard({
         // folder; mobile agentlas_screen.dart _inlineToolApprovalCard uses the same notes.
         : folderAccess
           ? (ko ? "지금 이 요청에만 허용해요." : "This request only.")
+          : shellCommandCard
+            // The run stands still for a minute, then does its other work while this card stays (tool-approval.ts ApprovalHold).
+            ? (ko ? "이 명령에만 허용해요. AI가 다른 일로 넘어갔다면 다시 시도할 때 실행돼요." : "This command only. If the AI has moved on, it runs when the AI tries it again.")
           : (ko ? "이번 호출에만 허용해요." : "For this call only."),
       active: true,
       role: "primary",
-      showNote: escalation,
+      showNote: escalation || shellCommandCard,
       disabled: locked,
     },
     {

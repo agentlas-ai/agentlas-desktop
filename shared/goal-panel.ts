@@ -16,7 +16,7 @@
 import { goalDisplayState, goalOwnerAttention, type GoalOwnerAttention, type GoalDisplayState } from "./goal-display-state";
 import { goalObjectiveText } from "./auto-goal";
 import { goalStopReasonText } from "./goal-stop-reason-text";
-import { GOAL_SHAPE_LIMITS, pausedDependents, pendingRetryAt, retryDependents, resourceRetryDue, projectTacticSelection, type GoalShapeKind, type LiveGoalPlan, type LiveStrategy, type LiveTactic } from "./goal-shape";
+import { GOAL_SHAPE_LIMITS, confirmedTacticIds, pausedDependents, pendingRetryAt, retryDependents, resourceRetryDue, projectTacticSelection, type GoalShapeKind, type LiveGoalPlan, type LiveStrategy, type LiveTactic } from "./goal-shape";
 
 export const GOAL_PANEL_SCHEMA = "agentlas.goal-panel.v1" as const;
 
@@ -240,6 +240,9 @@ export function buildGoalPanelView(input: GoalPanelBuildInput): GoalPanelView {
       agi: null, suggestions: [], children: [],
     };
   };
+  // A repeat's own row goes on saying how often it ran.
+  const confirmedIds = plan && selection ? confirmedTacticIds(plan, selection.pending) : new Set<string>();
+  const confirmed = (nodes: GoalPanelNode[]) => nodes.filter((node) => confirmedIds.has(node.id)).length;
   const liveTactics = (plan?.tactics ?? []).filter((t) => t.status !== "retired").sort((a, b) => a.ord - b.ord);
   const strategyNode = (strategy: LiveStrategy): GoalPanelNode => {
     const children = liveTactics.filter((t) => t.strategy_id === strategy.id).map(tacticNode);
@@ -260,7 +263,7 @@ export function buildGoalPanelView(input: GoalPanelBuildInput): GoalPanelView {
       id: strategy.id, kind: "strategy", intent: oneLine(strategy.hypothesis), method,
       doneWhen: "", state: nodeState,
       stateReason: nodeState === "blocked" ? (open[0]?.stateReason ?? null) : null,
-      current: children.some((child) => child.current), progress: { done, total: children.length },
+      current: children.some((child) => child.current), progress: { done: confirmed(children), total: children.length },
       recurring: false, runs: 0, ownerPaused: strategy.ownerPaused === true,
       agi: null, suggestions: [], children,
     };
@@ -303,7 +306,7 @@ export function buildGoalPanelView(input: GoalPanelBuildInput): GoalPanelView {
         : { ko: "한 번에 끝내는 목표", en: "A single sub-goal" },
       diagnosis: plan?.mission?.diagnosis ? oneLine(plan.mission.diagnosis) : null,
       doneWhen,
-      progress: leaves.length ? { done: leaves.filter((leaf) => leaf.state === "done").length, total: leaves.length } : null,
+      progress: leaves.length ? { done: confirmed(leaves), total: leaves.length } : null,
       agi: null,
       suggestions: [],
     },

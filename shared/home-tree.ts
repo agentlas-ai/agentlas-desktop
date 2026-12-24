@@ -37,7 +37,12 @@ export interface HomeTreeSnapshot {
   rows: HomeTreeRow[];
   /** True when more rows matched than were sent (the tree then says so instead of silently dropping). */
   truncated: boolean;
+  /** How many conversations the archive holds (absent from an older Main). */
+  archived?: number;
 }
+
+/** A conversation in the archive. The archive is the list's other half: the same conversations, by the same rules, once they are put away. */
+export interface HomeArchivedRow extends HomeTreeRow { archivedAt: string }
 
 export interface HomeTreeParticipant {
   agentId: string;
@@ -74,6 +79,8 @@ export const HOME_TREE_CHANNELS = {
   rowsByIds: "home:rowsByIds",
   participants: "home:participants",
   search: "home:search",
+  /** The archived conversations, last archived first. */
+  archived: "home:archived",
   /** A group room's live state: members waiting behind their own earlier turn or out a provider limit. Live only; nothing stored. */
   roomWaiting: "home:roomWaiting",
   /** The room's own Stop: ends the whole request (running and waiting turns, queued turns, hand-offs to come). */
