@@ -15,7 +15,8 @@ const load = Module._load;
 let source, count = 0;
 Module._load = function (name, parent, ...rest) {
   if (name === "../mcp-tools/builtin-mcp-launch" && /[\\/]turn-tools[\\/]mcp-server\.js$/.test(parent.filename)) {
-    return { BUILTIN_MCP_LAUNCH_ARGV_MAX_CHARS: 4096, defineBuiltinMcpLaunch: (slug, value) => {
+    // Everything else the module exports is the packaged one: a hand-written copy fell behind when a new export was used (2.0.50 mac build).
+    return { ...load.apply(this, [name, parent, ...rest]), defineBuiltinMcpLaunch: (slug, value) => {
       if (slug !== "agentlas-turn" || typeof value !== "string") throw Error("unexpected turn launcher");
       source = value; count++;
       return { launchArgs: () => [], sourceSha256: "", isAuthenticArgs: () => false };

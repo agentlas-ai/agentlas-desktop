@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.50 — 2026-12-24
+## 2.0.51 — 2026-12-24
 
 - Personal agent: a message is answered while a long request of the same conversation still waits or is stopped. Before, every later message ended as "Reply failed", also on the phone.
 - When credits run out, the answer says so and offers a button to add credits instead of a defect report. A reply that failed before it started now says why.
