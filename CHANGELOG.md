@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.52 — 2026-12-25
+
+- Local models: a model that cannot use tools answers in words instead of failing every work request, and the conversation says once that it cannot do work on this computer. Models that can use tools are picked first, and models that only make search indexes are no longer offered for a conversation.
+- Local models: a model server that is slow to answer, as on a computer that has just started, is found a few seconds later instead of being reported as missing. The model chip no longer stays on "checking".
+- First start: a model already on this computer (Ollama, LM Studio or MLX) is named and can be chosen. Before, the setup said that no AI was found.
+- Personal agent: a few errors in a row from the model service no longer stop your own next message from reaching the model.
+- Stop: a turn that you stopped yourself no longer shows a warning about something else.
+- The texts about the connection, about privacy and about where a model is connected now say what the app really does.
+- Phone: the line that says how to answer a question card follows this computer's language.
+- Automations: a step that works on the screen is described for every system, not only for a Mac.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.51 — 2026-12-24
 
 - Personal agent: a message is answered while a long request of the same conversation still waits or is stopped. Before, every later message ended as "Reply failed", also on the phone.

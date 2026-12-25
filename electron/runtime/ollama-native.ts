@@ -30,6 +30,8 @@ export interface OllamaContextLimits {
   loaded?: number;
   /** f16 KV-cache bytes one token of window costs (model_info layers × KV heads × key+value width × 2 bytes). */
   kvBytesPerToken?: number;
+  /** Whether the server says this model takes tools (/api/show capabilities); undefined when it does not say. */
+  tools?: boolean;
 }
 
 /** KV-cache bytes per token of window from /api/show model_info; undefined when the model does not report its shape. */
@@ -157,7 +159,9 @@ export async function probeOllamaContextLimits(
     const show = await fetchImpl(`${host}/api/show`, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ model }), signal: timeout(4000) });
     if (show.ok) {
-      const info = ((await show.json()) as { model_info?: Record<string, unknown> }).model_info ?? {};
+      const shown = (await show.json()) as { model_info?: Record<string, unknown>; capabilities?: unknown };
+      if (Array.isArray(shown.capabilities) && shown.capabilities.length > 0) value.tools = shown.capabilities.includes("tools");
+      const info = shown.model_info ?? {};
       for (const [name, raw] of Object.entries(info)) {
         if (name.endsWith(".context_length") && Number.isSafeInteger(raw) && Number(raw) > 0) { value.modelMax = Number(raw); break; }
       }

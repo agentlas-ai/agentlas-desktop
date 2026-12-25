@@ -199,7 +199,7 @@ export function LocalModelHubPanel({ locale, standalone = false, selectedPackage
           })}
           {!filtered.length && (query.trim()
             ? <p className={styles.empty}>{ko ? "검색 결과가 없습니다." : "No matching models."}</p>
-            : <p className={styles.empty} data-no-installed-models>{ko ? "아직 설치된 모델이 없습니다." : "No models installed yet."}{onExplore && <> <button type="button" className={styles.link} onClick={onExplore}>{ko ? "탐색에서 받기 →" : "Get one in Explore →"}</button></>}</p>)}
+            : <p className={styles.empty} data-no-installed-models>{ko ? "아직 설치된 모델이 없습니다." : "No models installed yet."}{onExplore && <> <button type="button" className={styles.link} onClick={onExplore}>{ko ? "탐색에서 받기 →" : "Get one in Explore →"}</button></>}<br />{ko ? "Ollama나 LM Studio에서 쓰던 모델은 대화창의 모델 메뉴에서 고르세요." : "Models you already have in Ollama or LM Studio are in the chat's model menu."}</p>)}
         </div>
         {model ? <div className={styles.detail} data-selected-package={model.packageId}>
           <h2>{model.repository.split("/").at(-1)}</h2><p className={styles.muted}>{model.repository.split("/")[0]} · {model.quantization} · {bytes(model.byteLength)}</p>

@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { currentUiLocale } from "../ui-locale";
 import { rustCall } from "../rust-core/gate";
 
 import { stripAgentControlBlocks } from "../../shared/agent-control-blocks";
@@ -106,7 +107,7 @@ export function repairMobileBridgeUtf16(value: string): string {
  * client's only stream-desync detector. Mobile therefore strips the accumulated
  * text at render time instead.
  */
-export function stripMobileBridgeControlFences(value: string, locale: "ko" | "en" = "ko"): string {
+export function stripMobileBridgeControlFences(value: string, locale: "ko" | "en" = currentUiLocale()): string {
   // ★질문 펜스는 지우지 않고 **평문으로 렌더**한다(shared/ask-fence-flatten.ts).
   // 지우면 모바일 사용자는 질문받은 사실조차 모른 채 대화가 멎는다 — 텔레그램은
   // 평문화기를 갖고 있었는데 모바일만 통째 삭제였다(실측 2026-08-18). 나머지 제어

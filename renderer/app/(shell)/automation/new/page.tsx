@@ -956,7 +956,7 @@ function NewAutomationPage({ onStartOver }: { onStartOver: () => void }) {
                 setToolMode("computer-use");
               }}
               label={locale === "ko" ? "컴퓨터 유즈" : "Computer Use"}
-              detail={locale === "ko" ? "Mac 화면·앱 조작" : "Mac screen and apps"}
+              detail={locale === "ko" ? "이 컴퓨터의 화면·앱 조작" : "Screen and apps on this computer"}
             />
           </div>
         </Field>

@@ -29,6 +29,8 @@ import { probeCursor } from "./cursor";
 import { probeOllama } from "./ollama";
 import { probeLMStudio } from "./lmstudio";
 import { probeMLX } from "./mlx";
+import { probeLocalServer } from "./local-probe-late";
+import { emitDesktopStoreChange } from "../store/change-bus";
 import { observeManagedLocalRuntime, probeManagedLocalRuntime } from "../local-model-hub/runtime-adapter";
 import { hasApiKey } from "../secrets/vault";
 import { isRuntimeCredentialUnavailable, probeRuntimeCredentialAccess } from "./credential-access";
@@ -148,7 +150,7 @@ function cloneRuntimeStatuses(list: RuntimeStatus[]): RuntimeStatus[] {
  * approval, dispatch, effect ledger), so the lane takes tool work (A4 gap 10). A model that cannot emit tool calls is a
  * typed refusal of that run (workforce_broker_tool_protocol_unsupported for a team grant), never a silent tool-less pass.
  */
-export function conservativeLocalRuntimeAllocation(models: string[], ollamaSelectedModel?: string | null): Pick<
+export function conservativeLocalRuntimeAllocation(models: string[], ollamaSelectedModel?: string | null, withoutTools: readonly string[] = []): Pick<
   RuntimeStatus,
   "allocationModels" | "allocationModelProfiles" | "effort" | "efforts"
 > {
@@ -165,7 +167,7 @@ export function conservativeLocalRuntimeAllocation(models: string[], ollamaSelec
         costTier: "balanced" as const,
         contextWindow: LOCAL_RUNTIME_UNKNOWN_WINDOW,
         capabilities: [],
-        supportsTools: true,
+        supportsTools: !withoutTools.some((name) => name === modelId || ollamaModelNamesEqual(name, modelId)),
         supportsMultimodal: false,
         efforts: ["none"],
       },
@@ -173,6 +175,12 @@ export function conservativeLocalRuntimeAllocation(models: string[], ollamaSelec
     effort: "none",
     efforts: [{ id: "none", label: "None" }],
   };
+}
+
+/** A local server answered after the list was made without it: the next read has it, and open screens read again. */
+function localServerAnsweredLate(): void {
+  clearDetectCache();
+  emitDesktopStoreChange({ entity: "runtime" });
 }
 
 /** 감지 캐시 무효화 — 활성 런타임 변경·CLI 재로그인 직후 등 "연결" 칩이 낡으면 안 되는 시점에 호출. */
@@ -681,9 +689,9 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     kimiDisabled ? Promise.resolve(null) : boundedProbe(probeKimi({ observationOnly, onSettled: clearDetectCache }), KIMI_PROBE_BUDGET_MS),
     grokDisabled ? Promise.resolve(null) : probeGrok(),
     cursorDisabled ? Promise.resolve(null) : probeCursor(),
-    ollamaDisabled ? Promise.resolve(null) : probeOllama(),
-    lmstudioDisabled ? Promise.resolve(null) : probeLMStudio(),
-    mlxDisabled ? Promise.resolve(null) : probeMLX(),
+    ollamaDisabled ? Promise.resolve(null) : probeLocalServer("ollama", probeOllama, localServerAnsweredLate),
+    lmstudioDisabled ? Promise.resolve(null) : probeLocalServer("lmstudio", probeLMStudio, localServerAnsweredLate),
+    mlxDisabled ? Promise.resolve(null) : probeLocalServer("mlx", probeMLX, localServerAnsweredLate),
     agentlasLocalDisabled || observationOnly ? Promise.resolve(null) : probeManagedLocalRuntime(),
     claudeCodeDisabled ? Promise.resolve([]) : probeClaudeEfforts(),
     claudeCodeDisabled ? Promise.resolve(null) : boundedProbe(probeClaudeModels().catch(() => null), CLAUDE_LIST_BUDGET_MS),
@@ -903,7 +911,7 @@ async function detectRuntimesUncached(observationOnly = false): Promise<RuntimeS
     const preferred = remembered && ollamaModelListIncludes(ollama.models, remembered) ? remembered : ollama.models[0] ?? null;
     list.push({ kind: "ollama", backend: "ollama", source: "ollama", version: ollama.version,
       active: active?.kind === "ollama", model: preferred, availableModels: ollama.models,
-      ...conservativeLocalRuntimeAllocation(ollama.models, preferred) });
+      ...conservativeLocalRuntimeAllocation(ollama.models, preferred, ollama.withoutTools) });
   }
   // LM Studio / MLX — OpenAI 호환 로컬 서버. Ollama와 동일한 "단일 런타임 + 동적 모델 목록" 모양.
   if (lmstudio && lmstudio.models.length > 0) {

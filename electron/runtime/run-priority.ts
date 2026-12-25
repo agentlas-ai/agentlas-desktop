@@ -34,6 +34,28 @@ export function withRunPriority<T>(priority: RunPriority, fn: () => T): T {
   return priorityContext.run(priority, fn);
 }
 
+/**
+ * The turn that answers a message the owner just wrote (a typed or phone message, the personal agent's reply to it), with how many
+ * launches each runtime was already given past an open launch breaker (invocation-breaker.ts). A turn the product opened carries
+ * null, so it never inherits the mark from the owner turn that started it.
+ */
+const ownerMessageContext = new AsyncLocalStorage<Map<string, number> | null>();
+export const OWNER_MESSAGE_LAUNCHES_PAST_BREAKER = 6;
+
+export function withOwnerMessage<T>(fn: () => T): T {
+  return ownerMessageContext.run(new Map(), fn);
+}
+
+/** Takes one of this owner turn's launches of `key`; false outside such a turn or when they are used up. */
+export function takeOwnerMessageLaunch(key: string): boolean {
+  const taken = ownerMessageContext.getStore();
+  if (!taken) return false;
+  const used = taken.get(key) ?? 0;
+  if (used >= OWNER_MESSAGE_LAUNCHES_PAST_BREAKER) return false;
+  taken.set(key, used + 1);
+  return true;
+}
+
 const harnessOpenedContext = new AsyncLocalStorage<true>();
 
 /**
@@ -43,7 +65,7 @@ const harnessOpenedContext = new AsyncLocalStorage<true>();
  * after a restart; N8). The owner's own message is never marked, so it never waits for a slot an API run would have taken.
  */
 export function withHarnessOpenedTurn<T>(fn: () => T): T {
-  return harnessOpenedContext.run(true, fn);
+  return ownerMessageContext.run(null, () => harnessOpenedContext.run(true, fn));
 }
 
 /** True inside a turn the product opened (withHarnessOpenedTurn). */

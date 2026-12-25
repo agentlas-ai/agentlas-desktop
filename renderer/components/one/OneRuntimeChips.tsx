@@ -58,6 +58,8 @@ export function OneRuntimeChips({
   useEffect(() => { observedRunRef.current?.(observedRun); }, [observedRun?.state, observedRun?.kind, observedRun?.backend, observedRun?.model]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { observedRunRef.current?.(null); }, []);
   const [inventory, setInventory] = useState<RuntimeStatus[]>([]);
+  // True once the check came back, whatever it found: "Checking" may not stay on a chip nothing is checking any more.
+  const [inventoryRead, setInventoryRead] = useState(false);
   const models = useComposerModels(inventory);
   // What Main resolves for a conversation with no pin of its own: the orchestrator pool's first usable member (the same answer the run takes).
   const [poolPick, setPoolPick] = useState<RuntimeSelection | null>(null);
@@ -92,7 +94,8 @@ export function OneRuntimeChips({
     let generation = 0;
     const refresh = () => {
       const request = ++generation;
-      void api.runtime.detect().then((runtimes) => { if (!cancelled && request === generation) setInventory(runtimes); }).catch(() => { if (!cancelled && request === generation) setInventory([]); });
+      void api.runtime.detect().then((runtimes) => { if (!cancelled && request === generation) setInventory(runtimes); }).catch(() => { if (!cancelled && request === generation) setInventory([]); })
+        .finally(() => { if (!cancelled && request === generation) setInventoryRead(true); });
     };
     const off = ipcEvents()?.onStoreChanged?.((change) => { if (change.entity === "runtime") refresh(); });
     refresh();
@@ -290,11 +293,12 @@ export function OneRuntimeChips({
   } : null, [canPickModel, chatId, models]);
   if (!ready) return null;
   // 선택이 비어 있으면 실제로 돌 모델 이름을 보인다 — "기본값" 문구는 없다.
+  const unsettledLabel = !inventoryRead ? locale === "ko" ? "모델 확인 중…" : "Checking model…"
+    : models.length ? locale === "ko" ? "모델 선택" : "Choose a model"
+    : locale === "ko" ? "연결된 모델 없음" : "No model connected";
   const requestedModelLabel = runtime
     ? runtimeModelDisplayLabel(runtime, locale, models.filter((model) => sameRuntimeIdentity(model.runtime, runtime)))
-    : draft
-      ? shownPin?.model ?? (shownPin ? runtimeModelFallbackLabel(shownPin.kind, locale) : locale === "ko" ? "모델 확인 중…" : "Checking model…")
-      : shownPin?.model ?? (shownPin ? runtimeModelFallbackLabel(shownPin.kind, locale) : locale === "ko" ? "모델 확인 중…" : "Checking model…");
+    : shownPin?.model ?? (shownPin ? runtimeModelFallbackLabel(shownPin.kind, locale) : unsettledLabel);
   const modelLabel = [requestedModelLabel, effortText(runtime)].filter(Boolean).join(" ");
   const waiting = choice?.status === "pending" || choice?.status === "unknown";
   const failedChoice = failed || choice?.status === "conflicted";

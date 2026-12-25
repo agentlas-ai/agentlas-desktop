@@ -37,7 +37,7 @@ export const COPY = {
   workerEmpty: ["No Worker model chosen · follows the Orchestrator order", "워커 모델 미선택 · 오케스트레이터 순서 적용"],
   noMultimodalCli: ["No image-generation CLI · connect Codex or Antigravity", "이미지 생성 CLI 없음 · Codex 또는 Antigravity 연결 필요"],
   checkingRuntimes: ["Checking connected models…", "연결된 모델 확인 중…"],
-  noRuntime: ["No model connected · connect one on the right", "연결된 모델 없음 · 오른쪽에서 연결"],
+  noRuntime: ["No model connected yet. Connect one in Settings.", "연결된 모델이 없습니다. 설정에서 연결하세요."],
   skippedModel: ["Skipped: this engine does not have the model", "건너뜀: 이 엔진에 없는 모델"],
   skippedMissing: ["Skipped: not installed", "건너뜀: 설치되지 않음"],
   duplicate: ["Same as another line", "다른 줄과 같음"],

@@ -17,7 +17,7 @@ import type { NativeOwnerTextBinding, NativeOwnerTextInput, NativeOwnerTextRecei
 import { withNativeApprovalExecution } from "../runtime/native-approval-provenance";
 import { withNativeWriterExecution } from "../runtime/native-writer-host";
 import { stopWorkSessionRunIfLoaded, stopWorkSessionChatIfLoaded } from "../work/session-dispatch";
-import { invocationRunPriority, withHarnessOpenedTurn, withRunPriority } from "../runtime/run-priority";
+import { invocationRunPriority, withHarnessOpenedTurn, withOwnerMessage, withRunPriority } from "../runtime/run-priority";
 import { getAuthenticatedActorIds, onAuthSessionOwnershipChanged, onAuthSessionRestored } from "../auth";
 import { assertFinanceWorkChatOwner } from "../finance/work-project";
 import { agentContextOwnerBinding } from "../runtime/agent-context-admission";
@@ -5957,8 +5957,10 @@ export class InvocationService {
           turn.observation?.onPromptBound();
         }
         const publishAutomaticGoalDegradedNotice = (reason: string, failureKind?: string) => {
-          const ko = "이번 요청은 이어서 챙기지 않고 한 번만 처리합니다. 계속 이러면 설정의 모델 역할에서 연결된 AI와 사용 한도를 확인해 주세요.";
-          const en = "This request will not be followed up on; it runs once. If this keeps happening, check the connected AI and its usage limit under Model roles in Settings.";
+          // The person pressed Stop: nothing is running once more, and the connected AI has nothing to be checked for.
+          if (controller.signal.aborted) return;
+          const ko = "이번 요청은 이어서 챙기지 않고 한 번만 처리합니다. 계속 이러면 설정의 모델과 엔진에서 연결된 AI를 확인해 주세요.";
+          const en = "This request will not be followed up on; it runs once. If this keeps happening, check the connected AI under Models and engines in Settings.";
           const noticeEvent: McpInvocationEvent = {
             kind: "notice",
             notice: {
@@ -6423,7 +6425,7 @@ export class InvocationService {
         // A system-written turn that answers the owner's own message (the personal agent's reply, a group room member's first turn) is not a turn the product
         // opened on its own: it does not wait for a slot behind the turns it spawned (section F).
         const answersOwner = runPriority !== "owner" && ownerSpokeOfTurn(runReq, { hostRecovery: hostRecoveryOf(runReq) !== null, hostNoticePurpose });
-        const prioritizedDispatch = () => withRunPriority(runPriority, runPriority === "owner" || answersOwner ? dispatch : () => withHarnessOpenedTurn(dispatch));
+        const prioritizedDispatch = () => withRunPriority(runPriority, runPriority === "owner" || answersOwner ? () => withOwnerMessage(dispatch) : () => withHarnessOpenedTurn(dispatch));
         return handedOver ? handedOver.then(prioritizedDispatch) : prioritizedDispatch(); })
       .then((result) => {
         // The runner promise has settled. Persist host effect completeness

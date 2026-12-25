@@ -162,7 +162,11 @@ export interface DetectionSummary {
   agentlasSignedIn: boolean;
   /** Subscription CLIs found on this computer. signedIn=false means the CLI exists but needs a login; `unverified` = the sign-in could not be read. */
   clis: Array<{ id: CliId; signedIn: boolean; unverified?: true }>;
+  /** Apps on this computer that already have a model to talk to (Ollama, LM Studio, MLX), by the name the person knows. */
+  local: string[];
 }
+
+const LOCAL_MODEL_APPS: Readonly<Record<string, string>> = { ollama: "Ollama", lmstudio: "LM Studio", mlx: "MLX" };
 
 /**
  * Fold runtime.detect rows + the CLIs' own sign-in answers + auth session into what the chat says and offers. A row only says the program is
@@ -170,7 +174,7 @@ export interface DetectionSummary {
  * computer with a signed-out Claude heard "signed in", and skipping here left that Claude in charge of the first message.
  */
 export function summarizeDetection(
-  statuses: ReadonlyArray<{ kind: string; signInRequired?: unknown; modelDiscovery?: ModelDiscoverySummary }>,
+  statuses: ReadonlyArray<{ kind: string; signInRequired?: unknown; modelDiscovery?: ModelDiscoverySummary; model?: string | null; availableModels?: readonly string[] }>,
   sessionSignedIn: boolean,
   probes: ReadonlyArray<{ kind: string; state: RuntimeAuthState }> = [],
 ): DetectionSummary {
@@ -181,12 +185,15 @@ export function summarizeDetection(
     const state = engineConnection({ runtime: row, hasProbe: true, probe: probes.find((probe) => probe.kind === id)?.state });
     clis.push({ id, signedIn: state === "connected", ...(state === "unverified" ? { unverified: true as const } : {}) });
   }
-  return { agentlasSignedIn: sessionSignedIn || statuses.some((status) => status.kind === "agentlas"), clis };
+  const local = statuses.filter((status) => LOCAL_MODEL_APPS[status.kind] && (status.model || (status.availableModels?.length ?? 0) > 0))
+    .map((status) => LOCAL_MODEL_APPS[status.kind]);
+  return { agentlasSignedIn: sessionSignedIn || statuses.some((status) => status.kind === "agentlas"), clis, local };
 }
 
 export const CONNECT_IDS = {
   agentlas: "agentlas",
   other: "other",
+  local: "local",
   later: "later",
   cli: (id: CliId) => `cli:${id}`,
   route: (id: RouteId) => `route:${id}`,
@@ -224,6 +231,8 @@ export function buildConnectChoices(locale: Locale, detection: DetectionSummary,
     return [
       { id: CONNECT_IDS.agentlas, label: ko ? "Agentlas로 할게요" : "Use Agentlas", keywords: ["agentlas", "에이전틀라스", "에이전틀러스", "에이젠틀라스", "무료", "free", "추천"], primary: true },
       ...detection.clis.map((cli) => cliChoice(cli.id)),
+      ...(detection.local.length > 0 ? [{ id: CONNECT_IDS.local, label: ko ? "이 컴퓨터의 모델로 할게요" : "Use the model on this computer",
+        keywords: ["로컬", "컴퓨터", "local", "computer", ...detection.local.map((name) => name.toLowerCase())] }] : []),
       { id: CONNECT_IDS.other, label: ko ? "다른 걸로 할게요" : "Something else", keywords: ["다른", "else", "other", "more", "더"] },
       laterChoice(locale),
     ];
@@ -382,7 +391,7 @@ export interface Outcome {
   name: string | null;
   chrome: boolean;
   /** Kind that finished connecting, or null when skipped / not verified. */
-  ai: "agentlas" | CliId | null;
+  ai: "agentlas" | "local" | CliId | null;
   projects: number;
   sessions: number;
   /** The mailbox address that exists after this chat, or null. */
@@ -401,7 +410,7 @@ export function summaryLine(locale: Locale, outcome: Outcome): string {
   const parts: string[] = [];
   if (outcome.name) parts.push(ko ? `이름: ${outcome.name}` : `Name: ${outcome.name}`);
   if (outcome.chrome) parts.push(ko ? "Chrome: 연결" : "Chrome: connected");
-  const aiName = outcome.ai === "agentlas" ? "Agentlas" : outcome.ai ? CLI_INFO[outcome.ai].name : null;
+  const aiName = outcome.ai === "agentlas" ? "Agentlas" : outcome.ai === "local" ? (locale === "ko" ? "이 컴퓨터의 모델" : "the model on this computer") : outcome.ai ? CLI_INFO[outcome.ai].name : null;
   if (aiName) parts.push(ko ? `AI 연결: ${aiName}` : `AI: ${aiName}`);
   if (outcome.plan) parts.push(ko ? `플랜: ${outcome.plan}` : `Plan: ${outcome.plan}`);
   if (outcome.sessions > 0 || outcome.projects > 0) {
@@ -527,6 +536,7 @@ export interface OnboardingCopy {
   detectNone: string;
   detectFound: (parts: string[]) => string;
   cliSignedIn: (name: string) => string;
+  localFound: (names: string) => string;
   cliNeedsLogin: (name: string) => string;
   cliUnverified: (name: string) => string;
   agentlasSignedIn: string;
@@ -643,6 +653,7 @@ const KO: OnboardingCopy = {
   detectNone: "설치된 AI 도구는 아직 못 찾았어요. Agentlas는 설치 없이 바로 쓸 수 있어요.",
   detectFound: (parts) => `찾았어요. ${parts.join(", ")}.`,
   cliSignedIn: (name) => `${name}(로그인됨)`,
+  localFound: (names) => `이 컴퓨터의 모델(${names})`,
   cliNeedsLogin: (name) => `${name}(로그인 필요)`,
   cliUnverified: (name) => `${name}(로그인은 확인하지 못함)`,
   agentlasSignedIn: "Agentlas 계정에는 이미 로그인돼 있어요.",
@@ -653,7 +664,7 @@ const KO: OnboardingCopy = {
   installApproval: (name) => ({ title: `${eulReul(name)} 이 컴퓨터에 설치할까요?`, body: "처음 한 번만 1~2분 걸려요. 설치가 끝나면 공식 로그인 창이 열려요.", yes: "설치할게요" }),
   loginApproval: (name) => ({ title: `${name}에 로그인할까요?`, body: "공식 로그인 창이 열려요. 비밀번호는 Agentlas에 저장되지 않아요.", yes: "로그인할게요" }),
   agentlasApproval: { title: "Agentlas 계정으로 로그인할까요?", body: "브라우저가 열려요. 매달 무료 AI 사용량이 포함돼 있어요.", yes: "로그인할게요" },
-  routeApproval: (name) => ({ title: `${eunNeun(name)} 설정 화면에서 연결해요. 지금 이동할까요?`, body: "온보딩은 닫히지만 나중에 다시 이어서 할 수 있어요.", yes: "이동할게요" }),
+  routeApproval: (name) => ({ title: `${eunNeun(name)} 다른 화면에서 연결해요. 지금 이동할까요?`, body: "온보딩은 닫히지만 나중에 다시 이어서 할 수 있어요.", yes: "이동할게요" }),
   declined: "알겠어요, 하지 않을게요.",
   repairLooking: (name, stage) => (stage === "install" ? `${eulReul(name)} 설치하다 막혔어요. 이유를 살펴볼게요.` : `${name} 로그인 창을 여는 데서 막혔어요. 이유를 살펴볼게요.`),
   repairCardTitle: "이렇게 고쳐 볼게요",
@@ -758,6 +769,7 @@ const EN: OnboardingCopy = {
   detectNone: "I didn't find an AI tool installed yet. Agentlas works without installing anything.",
   detectFound: (parts) => `Found ${parts.join(", ")}.`,
   cliSignedIn: (name) => `${name} (signed in)`,
+  localFound: (names) => `models on this computer (${names})`,
   cliNeedsLogin: (name) => `${name} (needs sign-in)`,
   cliUnverified: (name) => `${name} (sign-in not confirmed)`,
   agentlasSignedIn: "You're already signed in to Agentlas.",
@@ -768,7 +780,7 @@ const EN: OnboardingCopy = {
   installApproval: (name) => ({ title: `Install ${name} on this computer?`, body: "This takes 1 to 2 minutes, once. The official sign-in window opens afterwards.", yes: "Install it" }),
   loginApproval: (name) => ({ title: `Sign in to ${name}?`, body: "The official sign-in window opens. Agentlas never stores your password.", yes: "Sign in" }),
   agentlasApproval: { title: "Sign in with your Agentlas account?", body: "Your browser opens. Free monthly AI usage is included.", yes: "Sign in" },
-  routeApproval: (name) => ({ title: `${name} is connected in Settings. Go there now?`, body: "This closes the onboarding, and you can pick it up again later.", yes: "Go there" }),
+  routeApproval: (name) => ({ title: `You connect ${name} on another screen. Go there now?`, body: "This closes the onboarding, and you can pick it up again later.", yes: "Go there" }),
   declined: "Okay, I won't.",
   repairLooking: (name, stage) => (stage === "install" ? `Installing ${name} got stuck. Let me look at why.` : `Opening the ${name} sign-in window got stuck. Let me look at why.`),
   repairCardTitle: "I'll try this fix",
@@ -862,7 +874,8 @@ export function onboardingCopy(locale: Locale): OnboardingCopy {
 
 export function describeDetection(locale: Locale, detection: DetectionSummary): string {
   const c = onboardingCopy(locale);
-  if (detection.clis.length === 0) return c.detectNone;
+  if (detection.clis.length === 0 && detection.local.length === 0) return c.detectNone;
   const parts = detection.clis.map((cli) => (cli.signedIn ? c.cliSignedIn : cli.unverified ? c.cliUnverified : c.cliNeedsLogin)(CLI_INFO[cli.id].name));
+  if (detection.local.length > 0) parts.push(c.localFound(detection.local.join(", ")));
   return c.detectFound(parts);
 }

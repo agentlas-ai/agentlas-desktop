@@ -515,7 +515,7 @@ const dict = {
 
     // Settings
     "settings.title": "설정 — 모델과 엔진",
-    "settings.banner": "Agentlas는 LLM을 호스팅하지 않아요. 모든 호출은 내 데스크탑에서 내 구독·키·로컬 모델로 직접 이뤄져요. API 키는 OS 보안 저장소({store})에만 저장되고 Agentlas 서버를 거치지 않아요.",
+    "settings.banner": "작업은 이 컴퓨터에서 내 구독·키·로컬 모델로 실행돼요. API 키는 OS 보안 저장소({store})에만 저장되고 Agentlas 서버를 거치지 않아요. Agentlas 모델과 개인 에이전트의 빠른 답변만 Agentlas 서버를 거쳐요.",
     "settings.detected": "감지된 LLM",
     "settings.byok": "BYOK — 직접 API 키 연결",
     "settings.byok.note": "키는 이 데스크탑의 보안 저장소({store})에만 저장돼요. Agentlas 서버를 거치지 않아요.",
@@ -2921,7 +2921,7 @@ const dict = {
 
     // Settings
     "settings.title": "Settings: Models and engines",
-    "settings.banner": "Agentlas doesn't host any LLM. Every call happens on your machine, with your subscription/keys/local models. API keys are stored only in your OS credential store ({store}), so they never touch Agentlas servers.",
+    "settings.banner": "Work runs on this computer with your subscriptions, keys or local models. API keys are stored only in your OS credential store ({store}) and never touch Agentlas servers. Only Agentlas models and your personal agent's fast replies go through the Agentlas server.",
     "settings.detected": "Detected LLMs",
     "settings.byok": "BYOK: Connect your own API keys",
     "settings.byok.note": "Keys are stored only in this computer's credential store ({store}). They never touch Agentlas servers.",

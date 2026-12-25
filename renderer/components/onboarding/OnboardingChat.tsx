@@ -749,6 +749,7 @@ export function OnboardingChatCore({ plan, settled, onStepDone, onFinish, onDism
           if ((await connectAgentlas(outcome)) === "done") return;
           continue;
         }
+        if (picked === CONNECT_IDS.local) { outcome.ai = "local"; await say(text().alreadyConnected(detection.local.join(", "))); return; }
         const cli = parseCliChoice(picked);
         if (cli) {
           if ((await connectCli(cli, detection, outcome)) === "done") return;
@@ -777,8 +778,10 @@ export function OnboardingChatCore({ plan, settled, onStepDone, onFinish, onDism
       if (api?.runtime?.detect && api.auth?.getSession) {
         const end = busyLine(text().connectChecking);
         try {
-          const [rows, probes] = await Promise.all([api.runtime.detect(true),
+          let [rows, probes] = await Promise.all([api.runtime.detect(true),
             Promise.resolve(api.runtime.probeAuth?.(null, true)).catch(() => null)]);
+          // A model server that is slow to answer (a cold PC) is asked on in the background; its answer is there a few seconds later.
+          if (rows.every((row) => row.kind === "agentlas")) { await sleep(4_000); rows = await api.runtime.detect(true); }
           let signedIn = false;
           try { signedIn = Boolean((await api.auth.getSession())?.signedIn); } catch { /* signed out */ }
           detection = summarizeDetection(rows, signedIn, Array.isArray(probes) ? probes : []);

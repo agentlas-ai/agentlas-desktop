@@ -225,6 +225,9 @@ export type ResolvedTool =
  * 사용자는 언제든 중지할 수 있고(req.signal), 각 왕복은 사용자가 보는 중에 일어난다.
  */
 const MAX_TOOL_LOOP_TURNS = 200;
+/** Conversations already told that their model takes no tools (once for a conversation and model while the app runs). */
+const toollessModelTold = new Set<string>();
+
 /** The repair nudge of the empty-answer turn and of the last turn of the bound (ledger part "repair nudge user message 'tools: done. Answer the user...'"). */
 export const TOOLS_DONE_ANSWER_NUDGE = "tools: done. Answer the user: what was done + result, brief prose. No tools, no JSON.";
 /** Shared host-loop progress consumes completed outcomes, never a request alone. */
@@ -2125,6 +2128,22 @@ async function runLocalOpenAiChatInner(
     if (opts.ollamaContext) {
       // The first request of a run reads the server fresh: a model swapped since the last run must not reuse a cached window.
       const limits = await probeOllamaContextLimits(host, model, req.signal, undefined, { fresh: turn === 0 && contextRemeasures === 0 });
+      // The server says this model takes no tools: a request that carries them is refused whole (HTTP 400), so they stay home and the model
+      // answers in words. Windows 2026-12-25: qwen2.5vl:3b, every work request failed three times as "an app-side problem".
+      if (limits.tools === false && requestBody.tools !== undefined) {
+        if (broker) throw new Error("workforce_broker_tool_protocol_unsupported");
+        delete requestBody.tools;
+        sawUnsupportedToolCallAttempt = true;
+        const told = `${req.chatId ?? ""}\0${host}\0${model}`;
+        if (!toollessModelTold.has(told)) {
+          toollessModelTold.add(told);
+          const i18n = {
+            ko: `${model} 모델은 파일·웹·앱을 다루지 못해서 글로만 답합니다. 작업을 맡기려면 대화의 모델 메뉴에서 다른 모델을 골라 주세요.`,
+            en: `${model} can't work with files, the web or apps, so it answers in words only. To have work done, choose another model in the chat's model menu.`,
+          };
+          events.onNotice?.({ level: "warning", code: "local-model-no-tools", message: req.locale === "ko" ? i18n.ko : i18n.en, i18n });
+        }
+      }
       const reserve = requestOutputLimit(requestBody) ?? 4_096;
       const plan = planOllamaContext({ host, model, promptTokens: estimateRequestPromptTokens(requestBody), outputReserve: reserve, limits,
         memoryMax: ollamaMemoryCeiling(host, limits) });
@@ -2373,7 +2392,10 @@ async function runLocalOpenAiChatInner(
           events.onStatus(req.locale === "ko" ? "모델의 도구 호출 형식이 깨져 같은 요청을 다시 보냅니다…" : "The model's tool call was malformed; sending the same request again…");
           continue;
         }
-        const failureClass = localHttpFailureClass(errText, resp.status);
+        // Ollama says "no tools" in prose only; its model card has the machine word for it (asked again here, for a card that could not be read before).
+        const failureClass = opts.ollamaContext && resp.status === 400 && requestBody.tools !== undefined
+          && (await probeOllamaContextLimits(host, model, req.signal, undefined, { fresh: true })).tools === false
+          ? "tools" : localHttpFailureClass(errText, resp.status);
         if (failureClass === "context") {
           // G32: the window we sized for may belong to a model that was swapped for a smaller one. Re-measure once; retry
           // only if the server now reports a window below the one this request was sized for. Same or unknown -> typed failure.

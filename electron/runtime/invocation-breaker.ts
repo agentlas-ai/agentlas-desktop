@@ -1,3 +1,4 @@
+import { takeOwnerMessageLaunch } from "./run-priority";
 import type { Runner, RunnerResult } from "./runner";
 
 /**
@@ -16,6 +17,9 @@ import type { Runner, RunnerResult } from "./runner";
  * of spinning; a caller that falls back finds the other runtime tripped too and exhausts its
  * candidates. Successes are never counted, so a busy healthy swarm is untouched, and the breaker
  * closes by itself once the minute has no storm in it.
+ *
+ * The owner's own message is not a loop: a few server errors (429/500/529) opened the breaker, and every message written in that
+ * minute failed with no model call. Its turn still launches, a bounded number of times, so a loop inside that turn stays stopped.
  */
 export const INVOCATION_BREAKER_WINDOW_MS = 60_000;
 export const INVOCATION_BREAKER_FAILURE_THRESHOLD = 12;
@@ -57,7 +61,7 @@ export class InvocationBreaker {
 
   wrap(runner: Runner, key: string, runtimeLabel: string): Runner {
     return async (req, events) => {
-      if (this.isOpen(key)) {
+      if (this.isOpen(key) && !takeOwnerMessageLaunch(key)) {
         await this.clock.sleep(INVOCATION_BREAKER_REFUSAL_DELAY_MS);
         // Nothing was launched: the result says so (RuntimeTurnDelivery "not-dispatched"), so the host keeps this code, may move to
         // another candidate, and the send queue starts the owner's message again once the minute is over (runtime_invocation_storm

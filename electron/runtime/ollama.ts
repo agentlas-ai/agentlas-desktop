@@ -25,6 +25,20 @@ export interface OllamaProbe {
   version: string;
   /** 로컬에 받아둔 모델 이름들 (예: ["gemma3:latest", "deepseek-r1:8b"]) */
   models: string[];
+  /** Models the server itself says take no tools (`capabilities` without "tools"). An older server that reports no capabilities names none here. */
+  withoutTools: string[];
+}
+
+/**
+ * The server's own list as chat models: one that only embeds is no chat model, and one that takes tools comes before one that does not, so the
+ * model used when nobody chose one can do work (Windows 2026-12-25: a picture model without tools was used and every work request failed).
+ */
+export function ollamaChatModels(rows: ReadonlyArray<{ name?: string; capabilities?: unknown }>): Pick<OllamaProbe, "models" | "withoutTools"> {
+  const named = rows.flatMap((row) => typeof row.name === "string" && row.name.length > 0
+    ? [{ name: row.name, can: Array.isArray(row.capabilities) && row.capabilities.length > 0 ? row.capabilities as unknown[] : null }] : []);
+  const chat = named.filter((row) => row.can === null || row.can.includes("completion"));
+  const withoutTools = chat.filter((row) => row.can !== null && !row.can.includes("tools")).map((row) => row.name);
+  return { models: [...chat.map((row) => row.name).filter((name) => !withoutTools.includes(name)), ...withoutTools], withoutTools };
 }
 
 /** 로컬 Ollama 서버 감지. 서버가 안 떠 있으면 null. */
@@ -35,10 +49,8 @@ export async function probeOllama(timeoutMs = 1500): Promise<OllamaProbe | null>
   try {
     const tagsRes = await fetch(`${host}/api/tags`, { signal: ctrl.signal });
     if (!tagsRes.ok) return null;
-    const tagsJson = (await tagsRes.json()) as { models?: Array<{ name?: string }> };
-    const models = (tagsJson.models ?? [])
-      .map((m) => m.name)
-      .filter((n): n is string => typeof n === "string" && n.length > 0);
+    const tagsJson = (await tagsRes.json()) as { models?: Array<{ name?: string; capabilities?: unknown }> };
+    const { models, withoutTools } = ollamaChatModels(tagsJson.models ?? []);
 
     let version = "unknown";
     try {
@@ -50,7 +62,7 @@ export async function probeOllama(timeoutMs = 1500): Promise<OllamaProbe | null>
     } catch {
       // 버전 조회 실패는 비치명적 — 서버는 살아있음
     }
-    return { version, models };
+    return { version, models, withoutTools };
   } catch {
     return null;
   } finally {
