@@ -191,6 +191,8 @@ export interface McpConfigResult {
   includedServers?: Array<{ serverId: string; catalogId: string | null; configKey: string }>;
   /** One Team is attached as a Toolchain consumer only (a Work task): search, run, result. */
   toolchainConsumer?: true;
+  /** One Team is attached whole: the only seat that holds the graph and Toolchain authoring tools. */
+  graphTools?: true;
   /** The Work-session dispatch tools (one-team, work-session scope) are in this config. */
   workSessionTools?: true;
   /** Remove this run's Main capability file and revoke its in-memory binding. */
@@ -1734,6 +1736,7 @@ export async function buildMcpConfigFile(opts?: McpConfigBuildOptions): Promise<
   }
   return { configPath, allowedTools, codexConfigArgs, runtimeEnv: cliMcpRuntimeEnvironment(runtimeEnv, mainOnlyRemoteAliases, mcpServers, codexConfigArgs), includedServerIds, includedServers, cleanup,
     ...(toolchainConsumer && includedServers.some((server) => server.catalogId === "one-team") ? { toolchainConsumer: true as const } : {}),
+    ...(!toolchainConsumer && !roomMember && !graphTeamGrant && !workSessionMain && !peerOnly && includedServers.some((server) => server.catalogId === "one-team") ? { graphTools: true as const } : {}),
     // The Work-session dispatch tools reached this run (one-team in work-session scope): the host may name them.
     ...(workSessionMain && includedServers.some((server) => server.catalogId === "one-team") ? { workSessionTools: true as const } : {}),
     ...(workspacePreviewCapabilityCleanup ? { workspacePreviewCapabilityCleanup } : {}),

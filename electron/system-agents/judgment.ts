@@ -234,14 +234,16 @@ export function measuredJudgmentP50(selection: JudgmentSelectionIdentity): numbe
 export function noToolsJudgmentFallback(timeoutMs: number,
   readPool: () => { state: string; selections: RuntimeSelection[] } = readJudgmentPool,
   /** Caller-specific qualification on top of isolation and latency (the tool judge: a measured model, judgment-competence.ts). */
-  eligible: (selection: RuntimeSelection) => boolean = () => true): RuntimeSelection | null {
+  eligible: (selection: RuntimeSelection) => boolean = () => true,
+  /** Also take one this process has not timed yet: for a caller that would otherwise wait on the slow pin, not skip judging. */
+  untimed = false): RuntimeSelection | null {
   const pool = readPool();
   if (pool.state !== "configured") return null;
   for (const selection of pool.selections) {
     if (inspectJudgmentCapability(selection, "no_tools").status !== "verified") continue;
     if (!eligible(selection)) continue;
     const p50 = measuredJudgmentP50(selection);
-    if (p50 !== null && p50 < timeoutMs) return selection;
+    if (p50 === null ? untimed : p50 < timeoutMs) return selection;
   }
   return null;
 }

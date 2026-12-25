@@ -139,13 +139,14 @@ export const TOOLCHAIN_CONSUMER_PROTOCOL =
   "Use a tc_ Toolchain tool when one fits; otherwise call toolchain_search before operating an app or page by hand. An empty result means do the work normally.";
 
 /**
- * The automation guidance for one turn. One's own conversation authors graphs with the One Team
+ * The automation guidance for one turn, by the tools it really holds. One's own conversation authors graphs with the One Team
  * tools; a Work task holding only the Toolchain consumer tools is told what those are for and keeps
- * the registration fallback; every other run gets the fallback alone.
+ * the registration fallback; every other run gets the fallback alone. One Team attached is not enough: a Work task holds it for
+ * delegation alone, and was told to save graphs and call toolchain_search, which it then looked for instead of registering or working.
  */
-export function automationProtocolFor(oneTeamAttached: boolean, toolchainConsumer: boolean): string {
-  if (oneTeamAttached && !toolchainConsumer) return ONE_GRAPH_PROTOCOL;
-  return oneTeamAttached ? `${TOOLCHAIN_CONSUMER_PROTOCOL}\n${AUTOMATION_PROTOCOL_POINTER}` : AUTOMATION_PROTOCOL_POINTER;
+export function automationProtocolFor(graphTools: boolean, toolchainConsumer: boolean): string {
+  if (graphTools && !toolchainConsumer) return ONE_GRAPH_PROTOCOL;
+  return toolchainConsumer ? `${TOOLCHAIN_CONSUMER_PROTOCOL}\n${AUTOMATION_PROTOCOL_POINTER}` : AUTOMATION_PROTOCOL_POINTER;
 }
 
 /** A read-permission turn cannot register a schedule (creating one grants unattended later work, which read does not allow: client.ts

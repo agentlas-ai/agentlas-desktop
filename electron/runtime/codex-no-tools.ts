@@ -5,6 +5,7 @@ import net from "node:net";
 import type { Duplex } from "node:stream";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { openAiStrictSchemaOrNull } from "./strict-output-schema";
 import { observationSystemWithSchema } from "../../shared/runtime-capabilities";
 import type { RunnerEvents, RunnerFailure, RunnerRequest, RunnerResult } from "./runner";
@@ -142,6 +143,53 @@ export function validateCodexNoToolsResponse(body: string): string {
   if (!text) throw new Error("codex_no_tools_output_empty");
   return text;
 }
+/** A request turned away before any model ran (too many at once, or the service was briefly down) is sent again, as Codex does by itself. */
+const TURNED_AWAY = new Set([429, 500, 502, 503, 504]);
+const SEND_AGAIN_MS = [500, 1_000, 2_000, 4_000, 8_000] as const;
+/** All waits of one judgment together: the tool choice before a message has 15 s in all, and a refusal that stands lets another model answer. */
+const SEND_AGAIN_TOTAL_MS = 5_000;
+/** Null when the service asks for a longer wait than a judgment is worth: that refusal stands. */
+export function codexSendAgainAfterMs(status: number, retryAfter: string | null, tries: number): number | null {
+  if (!TURNED_AWAY.has(status) || tries >= SEND_AGAIN_MS.length) return null;
+  const asked = retryAfter && /^\d+(\.\d+)?$/.test(retryAfter.trim()) ? Number(retryAfter) * 1_000 : 0;
+  return asked > 10_000 ? null : Math.max(SEND_AGAIN_MS[tries]!, asked);
+}
+/** The account's allowance is used up: the service says that with 429 too, and sending again only makes the person wait before another model is asked. */
+const ALLOWANCE_SPENT = new Set(["usage_limit_reached", "usage_not_included", "insufficient_quota", "quota_exceeded"]);
+export function codexAllowanceSpent(body: string): boolean {
+  try {
+    const error = object(object(JSON.parse(body))?.error);
+    return [error?.type, error?.code].some(word => typeof word === "string" && ALLOWANCE_SPENT.has(word));
+  } catch { return false; }
+}
+/**
+ * The answer's words while they arrive, for the host's own reader only (a judge that needs one label can use it before the model
+ * finishes its reason). Nothing here reaches Codex: it still gets the whole stream after validateCodexNoToolsResponse, and the first
+ * frame that is not plain answer text or bookkeeping ends the early reading.
+ */
+export function codexEarlyAnswerText(onText: (text: string) => void): (chunk: Uint8Array) => void {
+  const decoder = new TextDecoder();
+  let pending = "", text = "", over = false;
+  return (chunk) => {
+    if (over) return;
+    pending = (pending + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, "\n");
+    const blocks = pending.split("\n\n");
+    pending = blocks.pop()!;
+    const before = text;
+    for (const block of blocks) {
+      const data = block.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+      if (!data) continue;
+      try {
+        const frame = object(JSON.parse(data));
+        if (!frame || !FRAME_TYPES.has(frame.type)) throw new Error("codex_no_tools_frame_unknown");
+        if (frame.item !== undefined) validateItem(frame.item);
+        if (frame.part !== undefined) validatePart(frame.part);
+        if (frame.type === "response.output_text.delta" && typeof frame.delta === "string") text += frame.delta;
+      } catch { over = true; return; }
+    }
+    if (text !== before) onText(text);
+  };
+}
 export function codexNoToolsArgs(req: RunnerRequest, baseUrl: string, instructions: string, schemaFile?: string, authStorage?: string, contextWindowTokens?: number): string[] {
   return ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
     "--sandbox", "read-only", "-c", "project_doc_max_bytes=0", "-c", 'approval_policy="never"',
@@ -232,11 +280,22 @@ export async function runCodexNoTools(
         const value = incoming.headers[name];
         if (typeof value === "string") headers[name] = value;
       }
-      let response: Response;
+      let response: Response, spent = false;
       // Native OpenAI auth adds account-id only for ChatGPT sign-in. API-key
       // accounts retain the official API route without inspecting the bearer.
       const endpoint = headers["chatgpt-account-id"] ? CODEX_RESPONSES_URL : OPENAI_RESPONSES_URL;
-      try { response = await forward(JSON.stringify(payload), headers, controller.signal, endpoint); }
+      try {
+        for (let tries = 0, waited = 0; ; tries += 1) {
+          response = await forward(JSON.stringify(payload), headers, controller.signal, endpoint);
+          const wait = codexSendAgainAfterMs(response.status, response.headers.get("retry-after"), tries);
+          spent = response.status === 429 && response.body !== null
+            && codexAllowanceSpent(await readBounded(response.body as unknown as AsyncIterable<Uint8Array>).catch(() => ""));
+          if (spent || wait === null || waited + wait > SEND_AGAIN_TOTAL_MS) break;
+          waited += wait;
+          await response.body?.cancel().catch(() => {});
+          await delay(wait, undefined, { signal: controller.signal });
+        }
+      }
       catch {
         fail(failure("codex_no_tools_provider_connection_failed", "unavailable"));
         throw new Error("codex_no_tools_provider_connection_failed");
@@ -252,7 +311,7 @@ export async function runCodexNoTools(
         return;
       }
       if (!response.ok) {
-        fail(failure(`codex_no_tools_provider_http_${response.status}`, response.status === 429 ? "rate_limit"
+        fail(failure(`codex_no_tools_provider_http_${response.status}`, spent ? "quota" : response.status === 429 ? "rate_limit"
           : [401, 403].includes(response.status) ? "auth" : "unavailable"));
         throw new Error(gatewayFailure!.providerCode);
       }
@@ -263,8 +322,9 @@ export async function runCodexNoTools(
         throw new Error("codex_no_tools_response_encoding_unknown");
       }
       const reader = response.body.getReader();
+      const early = codexEarlyAnswerText(text => events.onPartial(text));
       async function* chunks(): AsyncGenerator<Uint8Array> {
-        try { for (;;) { const next = await reader.read(); if (next.done) return; yield next.value; } }
+        try { for (;;) { const next = await reader.read(); if (next.done) return; early(next.value); yield next.value; } }
         finally { reader.releaseLock(); }
       }
       let body: string;

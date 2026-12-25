@@ -3,10 +3,12 @@ import { getChat } from "../store/chats";
 import { getDb } from "../store/db";
 import { getLongRunByGoalId, longRunOwnerHold } from "../store/long-runs";
 import { invocationJudgmentContext, withInvocationJudgmentContext } from "../runtime/judgment-context";
+import { isVerifiedJudgmentCapability } from "../system-agents/judgment-capability";
 import { judgeGoalCadence, type GoalCadenceModelCall } from "./judged-goal-cadence";
 import {
   firstJudgeWithoutPin,
   judgeRequired,
+  noToolsJudgmentFallback,
   type JudgmentRuntimeAttempt,
   type RequiredJudgeSpec,
   type RequiredVerdict,
@@ -14,7 +16,7 @@ import {
 
 type IntakeLabel = Exclude<GoalIntakeDecision["intent"], "execute"> | "execute_single_turn" | "execute_multi_turn" | "execute_series" | "execute_ongoing";
 const INTAKE_LABELS: readonly IntakeLabel[] = ["execute_single_turn", "execute_multi_turn", "execute_series", "execute_ongoing", "question", "explore", "conditional", "unknown"];
-/** What Claude writes for a label. The four that begin alike were cut after "exec" in half of the answers, which then waited for the rest. */
+/** What Claude and Codex write for a label. The four that begin alike were cut after "exec" in half of the answers, which then waited for the rest. */
 const INTAKE_WORDS = { execute_single_turn: "single", execute_multi_turn: "multi", execute_series: "series", execute_ongoing: "ongoing" } as const;
 const FINITE_EXECUTION: ReadonlySet<IntakeLabel> = new Set(["execute_single_turn", "execute_multi_turn", "execute_series"]);
 export const AUTOMATIC_GOAL_INTENT_TIMEOUT_MS = 60_000;
@@ -25,6 +27,8 @@ export const AUTOMATIC_GOAL_INTENT_TIMEOUT_MS = 60_000;
  */
 export const AUTOMATIC_GOAL_INTENT_EFFORT = "low";
 const UNSURE_BELOW = 0.6;
+/** A judge borrowed for a runtime that cannot answer without its whole agent must not be known to take longer than this (as for the tool choice). */
+const BORROWED_JUDGE_MS = 15_000;
 
 export interface AutomaticGoalIntentResolution extends GoalIntakeDecision {
   classification: "classified" | "unavailable" | "continued_existing";
@@ -106,13 +110,22 @@ export async function resolveAutomaticGoalIntent(
     // The personal agent's message is asked about before its turn has a runtime: the one that would answer first is looked up, or every such
     // message carried the whole coding agent (38,900 tokens instead of 3,000).
     const turn = invocationJudgmentContext();
-    const first = turn?.selection || options.judgeFn ? null : await firstJudgeWithoutPin();
-    const claude = (turn?.selection ?? first)?.kind === "claude-code";
+    // A runtime that only answers as a whole agent (Antigravity: 23 s before the turn could start, 2026-12-25) is not asked while the owner's
+    // judgment pool has one that answers without: the tool choice of the same message already goes there.
+    const borrowed = turn?.selection && !options.judgeFn && !isVerifiedJudgmentCapability(turn.selection, "no_tools")
+      ? noToolsJudgmentFallback(BORROWED_JUDGE_MS, undefined, (selection) => selection.kind === "claude-code" || selection.kind === "codex", true) : null;
+    const first = borrowed ?? (turn?.selection || options.judgeFn ? null : await firstJudgeWithoutPin());
+    const asked = (first ?? turn?.selection)?.kind;
+    // Codex had the same around it (5 s a message instead of 2, 2026-12-25).
+    const claude = asked === "claude-code", codex = asked === "codex";
     const quickly = { ...spec, effort: AUTOMATIC_GOAL_INTENT_EFFORT, answerFromConfidence: UNSURE_BELOW };
-    const light = { ...quickly, requireNoTools: true, unenforcedShape: true, labelFirst: INTAKE_WORDS, askedEveryMessage: true } as const;
-    let result = await (!claude ? judge(quickly) : first ? withInvocationJudgmentContext(first, turn?.signal, () => judge(light)) : judge(light));
+    const light = { ...quickly, requireNoTools: true, unenforcedShape: true, labelFirst: INTAKE_WORDS, askedEveryMessage: true,
+      ...(borrowed ? { timeoutMs: Math.min(spec.timeoutMs!, BORROWED_JUDGE_MS) } : {}) } as const;
+    let result = await (!claude && !codex ? judge(quickly) : first ? withInvocationJudgmentContext(first, turn?.signal, () => judge(light)) : judge(light));
     // Looked up, it was only a guess at who answers: when it does not, the others are asked as before.
-    if (claude && result.source !== "llm" && (first || result.attempts?.at(-1)?.outcome === "invalid_output") && !options.signal?.aborted) {
+    // Codex without tools also refuses setups it cannot vouch for (another provider, a profile): those are asked the way they always were.
+    if ((claude || codex) && result.source !== "llm" && (first || result.attempts?.at(-1)?.outcome === "invalid_output"
+      || codex && ["refused", "unavailable", "unsupported", "rate_limit"].includes(result.failureKind ?? "")) && !options.signal?.aborted) {
       const unread = result;
       result = await judge(quickly);
       result = { ...result, attempts: [...(unread.attempts ?? []), ...(result.attempts ?? [])] };

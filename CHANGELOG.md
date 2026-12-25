@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.53 — 2026-12-25
+
+- Goals on Codex: the first turn of a new goal starts at once and gets its plan while it works. Before, it waited 12 seconds or more for the plan. A Codex that cannot be told something while it runs still gets the plan first.
+- Before each message the app decides whether it is a goal. On Codex this takes less time, and a request that the service turned away for a moment is sent again. When the allowance is used up, another connected model is asked without a wait.
+- Antigravity, Cursor, Grok, Kimi and other runtimes: that decision is made by a Claude or Codex you already connected, when there is one, so the answer starts earlier.
+- Browser: the agent can open a page file of its working folder by its file address, and can look at a page in light and dark mode without asking you each time. Files outside the folder, hidden files and files on other computers stay closed, and a page's own script cannot read the folder's other files.
+- Browser on Windows: choosing a file to upload no longer contacts another computer that the work does not use.
+- Automations: the instructions about automations name only the tools that the run really has.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.52 — 2026-12-25
 
 - Local models: a model that cannot use tools answers in words instead of failing every work request, and the conversation says once that it cannot do work on this computer. Models that can use tools are picked first, and models that only make search indexes are no longer offered for a conversation.

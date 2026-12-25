@@ -7,6 +7,19 @@ import { adoptDrawnGoalShape, bindGoalPlanDispatch, drawnGoalPlanMessage, restor
 
 export const GOAL_PLAN_HANDED_OVER_EVENT = "goal_plan_handed_over";
 
+/**
+ * Runtimes whose running turn can be told something (RunnerNativeTurnController.steer): Claude Code writes to its resident session, Codex takes
+ * `turn/steer`. A new Goal's plan is drawn beside their first turn; every other runtime still gets the plan before it starts. Codex was missing
+ * here until 2.0.53: each new Goal on Codex waited 12 s or more for its plan before the model was asked anything.
+ */
+const PLAN_BESIDE_TURN_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "codex"]);
+export async function planCanReachRunningTurn(runtimeKind: string, source?: string): Promise<boolean> {
+  if (!PLAN_BESIDE_TURN_RUNTIMES.has(runtimeKind)) return false;
+  if (runtimeKind !== "codex") return true;
+  // An older Codex, or one that could not be asked on a slow computer, takes no word while it runs: its turn waits for the plan as before.
+  try { return await (await import("../runtime/codex")).codexTurnCanBeTold(source); } catch { return false; }
+}
+
 /** Hands the plan drawn beside a turn (goal-shaping.ts beginGoalShapeBesideTurn) to that turn while it runs. */
 export interface GoalPlanHandover {
   planReady(): void;

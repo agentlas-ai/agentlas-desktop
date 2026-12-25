@@ -329,6 +329,12 @@ async function getBin(source?: string, cwd = agentRunCwd(), env = process.env): 
   return cachedBin;
 }
 
+/** Can a turn of this Codex be told something while it runs? The turn asks the same question when it starts; the answer is kept per executable. */
+export async function codexTurnCanBeTold(source?: string): Promise<boolean> {
+  const cwd = agentRunCwd(), env = process.env, bin = await getBin(source, cwd, env);
+  return Boolean(bin && await probeCodexNativeSteering({ bin, cwd, env }));
+}
+
 /** The `[OUTPUT CONTRACT]` fallback block (empty when the schema rides a strict native channel). It is request-scoped,
  * so it follows the wrapped system sections instead of sitting inside the agent-definition slot. */
 function codexSchemaFallbackBlock(req: RunnerRequest): string {

@@ -2077,6 +2077,99 @@ async function waitForVisibleMatch(reply, args, callChildWithin) {
 `;
 
 
+/*
+ * A page the run made itself, seen the way a person sees it. Two everyday checks had no plain tool (2026-12-25, one report page: 20 s on an
+ * unanswered script card, about 30 s of ways around it, 9 s for a hand-made server; the same task elsewhere took none of it):
+ *   - light and dark mode: browser_resize takes `colorScheme`. The host runs its own fixed line for it; the caller gives one of three words and
+ *     no code, so there is nothing to approve. Scripts of the caller keep their card.
+ *   - the file:// address of a page inside the run's own folders (the upload roots): the library refuses every file: address, so the page is
+ *     shown from this process, on 127.0.0.1 only, under a random path. Only the kinds of file a page is made of are given out, never a hidden
+ *     one and never one outside that folder; any other file: address is refused as before.
+ */
+export const BROWSER_OWN_PAGE_SOURCE = String.raw`
+const RESIZE_COLOR_SCHEMES = { light: 'light', dark: 'dark', system: null };
+const BROWSER_RESIZE_SCHEME_GUIDANCE = ' colorScheme shows the page in light or dark mode.';
+const BROWSER_NAVIGATE_FILE_GUIDANCE = ' A page file in the working folder opens by its file:// address.';
+function withColorSchemeSchema(tool) {
+  if (!tool.inputSchema || typeof tool.inputSchema !== 'object') return;
+  tool.inputSchema = { ...tool.inputSchema, properties: { ...(tool.inputSchema.properties || {}),
+    colorScheme: { type: 'string', enum: Object.keys(RESIZE_COLOR_SCHEMES) } } };
+}
+/** null: the call asks for no scheme. Otherwise the arguments without it, and the fixed line that sets it (code null: not one of the words). */
+function resizeColorScheme(name, args) {
+  if (name !== 'browser_resize' || !args || typeof args !== 'object' || args.colorScheme === undefined) return null;
+  const { colorScheme, ...rest } = args;
+  return { args: rest, code: Object.prototype.hasOwnProperty.call(RESIZE_COLOR_SCHEMES, colorScheme)
+    ? 'async (page) => { await page.emulateMedia({ colorScheme: ' + JSON.stringify(RESIZE_COLOR_SCHEMES[colorScheme]) + ' }); return { ok: true }; }' : null };
+}
+const OWN_PAGE_TYPES = { '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.pdf': 'application/pdf' };
+/** The real path of a page file inside root, or null. */
+function ownPageFile(file, root, insideRoot) {
+  let real; try { real = fs.realpathSync(file); if (!fs.statSync(real).isFile()) return null; } catch (e) { return null; }
+  if (!insideRoot(real, root) || !OWN_PAGE_TYPES[path.extname(real).toLowerCase()]) return null;
+  // Windows also knows a hidden folder by a short name (HIDDEN~1).
+  return path.relative(root, real).split(path.sep).some((part) => part.startsWith('.') || (process.platform === 'win32' && /^[^.]{1,6}~\d+(?:\.|$)/.test(part))) ? null : real;
+}
+/** The app's shared run folder holds one folder for each conversation: a page is given its own conversation's files only. */
+function ownPageRoot(file, root) {
+  const parts = path.relative(root, file).split(path.sep);
+  return path.basename(root) === 'agent-cwd' && parts.length > 1 ? path.join(root, parts[0]) : root;
+}
+function createOwnPages(roots, insideRoot) {
+  const tokens = new Map(); let listening = null;
+  const answer = (req, res) => {
+    const refuse = (code) => { res.writeHead(code, { 'Content-Length': 0 }); res.end(); };
+    if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(405);
+    if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) return refuse(403);
+    let parts; try { parts = String(req.url).split(/[?#]/)[0].split('/').slice(1).map(decodeURIComponent); } catch (e) { return refuse(400); }
+    const root = [...tokens].find(([, token]) => token === parts[0])?.[0];
+    if (!root || parts.length < 2 || parts.slice(1).some((part) => !part || part.startsWith('.') || (process.platform === 'win32' ? /[\\/\0:]/ : /[\\/\0]/).test(part))) return refuse(404);
+    const file = ownPageFile(path.join(root, ...parts.slice(1)), root, insideRoot);
+    if (!file) return refuse(404);
+    // As for a file opened by hand: the page shows its styles, scripts, pictures and sound, but its scripts cannot read the folder's files as text.
+    const use = req.headers['sec-fetch-dest'], type = path.extname(file).toLowerCase();
+    if (use === 'empty' && type !== '.wasm') return refuse(403);
+    if ((use === 'iframe' || use === 'frame' || use === 'object' || use === 'embed') && ['.js', '.mjs', '.css'].includes(type)) return refuse(403);
+    const total = fs.statSync(file).size;
+    // Video and sound are asked for in parts.
+    const range = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range || ''));
+    const start = range ? Number(range[1]) : 0, end = range && range[2] ? Math.min(Number(range[2]), total - 1) : total - 1;
+    if (range && (start >= total || end < start)) return refuse(416);
+    res.writeHead(range ? 206 : 200, { 'Content-Type': OWN_PAGE_TYPES[path.extname(file).toLowerCase()], 'Content-Length': total ? end - start + 1 : 0,
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin', 'Accept-Ranges': 'bytes',
+      ...(range ? { 'Content-Range': 'bytes ' + start + '-' + end + '/' + total } : {}) });
+    if (req.method === 'HEAD' || !total) return res.end();
+    const source = fs.createReadStream(file, { start, end }).on('error', () => res.destroy());
+    // The browser often stops in the middle (video, a reload): the file is let go then too, or Windows could not replace it.
+    res.on('close', () => source.destroy()); source.pipe(res);
+  };
+  /** The address that shows this file: page, or null when it is not one of the run's own pages. */
+  return async (address) => {
+    let url; try { url = new URL(address); } catch (e) { return null; }
+    if (url.protocol !== 'file:') return null;
+    let file; try { file = fileURLToPath(url.href.split(/[?#]/)[0]); } catch (e) { return null; }
+    // Windows: only looking at a path on another computer signs this person in to it. Such a path is left alone unless the run works there.
+    if (process.platform === 'win32' && /^[\\/]{2}/.test(file) && !roots.some((one) => insideRoot(file, one))) return null;
+    try { file = fs.realpathSync(file); } catch (e) { return null; }
+    const found = roots.filter((one) => insideRoot(file, one)).sort((a, b) => b.length - a.length)[0];
+    if (!found || !ownPageFile(file, found, insideRoot)) return null;
+    const root = ownPageRoot(file, found);
+    listening ??= new Promise((resolve, reject) => {
+      // A file that goes away while it is being given out ends that answer, not the browser tools.
+      const server = http.createServer((req, res) => { try { answer(req, res); } catch (e) { res.destroy(); } }); server.unref();
+      server.once('error', (error) => { listening = null; reject(error); });
+      server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+    });
+    const port = await listening;
+    if (!tokens.has(root)) tokens.set(root, randomBytes(16).toString('hex'));
+    return 'http://127.0.0.1:' + port + '/' + [tokens.get(root), ...path.relative(root, file).split(path.sep)].map(encodeURIComponent).join('/') + url.search + url.hash;
+  };
+}
+`;
+
 export const BROWSER_FIND_GUIDANCE_SOURCE = String.raw`
 // Playwright refs are lowercase (e123, f1e2). "E2" (a spreadsheet cell) is page text.
 const SNAPSHOT_REF_TEXT = /^\s*(?:\[?\s*[Rr][Ee][Ff]\s*[=:]\s*)?((?:f\d{1,4})?e\d{1,6})\s*\]?\s*$/;
@@ -2155,9 +2248,12 @@ function patchBrowserToolDescriptions(tools) {
   if (!Array.isArray(tools)) return tools;
   for (const tool of tools) {
     if (tool && tool.name === 'browser_click') withClickEffectSchema(tool);
+    if (tool && tool.name === 'browser_resize') withColorSchemeSchema(tool);
     if (!tool || typeof tool.description !== 'string') continue;
     if (tool.name === 'browser_find' && !tool.description.includes('Snapshot refs such as e123')) tool.description += BROWSER_FIND_REF_GUIDANCE;
     if (tool.name === 'browser_snapshot' && !tool.description.includes('starts with no site open')) tool.description += BROWSER_SNAPSHOT_START_GUIDANCE;
+    if (tool.name === 'browser_resize' && !tool.description.includes('colorScheme')) tool.description += BROWSER_RESIZE_SCHEME_GUIDANCE;
+    if (tool.name === 'browser_navigate' && !tool.description.includes('file://')) tool.description += BROWSER_NAVIGATE_FILE_GUIDANCE;
   }
   return tools;
 }
@@ -3234,7 +3330,7 @@ import http from 'node:http';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const INSTALL_BROWSER_BOUNDARY = ${JSON.stringify(installBoundary)};
 ${assertInstallBrowserPath.toString()}
@@ -3512,6 +3608,7 @@ ${BROWSER_APPROVAL_CONTEXT_SOURCE}
 ${BROWSER_FIND_GUIDANCE_SOURCE}
 ${BROWSER_UPLOAD_FALLBACK_SOURCE}
 ${BROWSER_WAIT_FALLBACK_SOURCE}
+${BROWSER_OWN_PAGE_SOURCE}
 ${BROWSER_SITE_LEARNING_CORE_SOURCE}
 ${BROWSER_SITE_LEARNING_GLUE_SOURCE}
 function readCdpPageUrl() {
@@ -3875,7 +3972,9 @@ async function main() {
     let dir = '';
     for (const raw of args.paths) {
       let real = '';
-      try { real = typeof raw === 'string' && path.isAbsolute(raw) ? fs.realpathSync(raw) : ''; } catch (e) { real = ''; }
+      // Windows: looking at a path on another computer signs this person in to it (as for a page file above).
+      const elsewhere = process.platform === 'win32' && /^[\\/]{2}/.test(String(raw)) && !uploadRoots.some((root) => insideRoot(String(raw), root));
+      try { real = typeof raw === 'string' && path.isAbsolute(raw) && !elsewhere ? fs.realpathSync(raw) : ''; } catch (e) { real = ''; }
       let file = null;
       try { file = real ? fs.statSync(real) : null; } catch (e) { file = null; }
       if (!real || !file || !file.isFile() || !uploadRoots.some((root) => insideRoot(real, root))) { refused.push(String(raw)); continue; }
@@ -4191,7 +4290,12 @@ async function main() {
       const denied = await gate(step.name, step.arguments || {});
       if (denied) { results.push(step.name + ': BLOCKED(' + denied + ')'); writeClient({ jsonrpc: '2.0', id: replyId, result: browserApprovalFailure(denied) }); return; }
       if (step.name === 'browser_navigate' && step.arguments && step.arguments.url) currentUrl = String(step.arguments.url);
-      const resp = await callChild(step.name, step.arguments || {});
+      let stepArguments = step.arguments || {};
+      if (step.name === 'browser_navigate' && /^file:/i.test(String(stepArguments.url || ''))) {
+        const url = await ownPageAddress(String(stepArguments.url)).catch(() => null);
+        if (url) stepArguments = { ...stepArguments, url };
+      }
+      const resp = await callChild(step.name, stepArguments);
       const isErr = resp && resp.result && resp.result.isError;
       results.push(step.name + (isErr ? ': error' : ': ok'));
       if (isErr) { writeClient({ jsonrpc: '2.0', id: replyId, result: { content: [{ type: 'text', text: 'Replay failed at ' + step.name + '. The page may have changed — re-explore and re-save the skill.\n' + results.join('\n') }], isError: true } }); return; }
@@ -4200,6 +4304,12 @@ async function main() {
   };
 
   // client → child 방향
+  const ownPageAddress = createOwnPages(uploadRoots, insideRoot);
+  const pageChecked = new Set();
+  // The address of a page lives as long as this process: a saved skill keeps the file's own address.
+  const pageOf = new Map();
+  const recordedSteps = () => recording.map((step) => step && step.name === 'browser_navigate' && step.arguments && pageOf.has(step.arguments.url)
+    ? { ...step, arguments: { ...step.arguments, url: pageOf.get(step.arguments.url) } } : step);
   const handleClientLine = (line) => {
     if (!line.trim()) { forwardRaw(line); return; }
     let msg; try { msg = JSON.parse(line); } catch (e) { forwardRaw(line); return; }
@@ -4216,6 +4326,16 @@ async function main() {
       siteLearningNoteCall(msg.id, name);
       const originalArgs = msg.params.arguments || {};
       let args = normalizeToolArguments(name, originalArgs);
+      // A page file of the run's own folders opens by its file: address (BROWSER_OWN_PAGE_SOURCE); any other one goes on and is refused.
+      if (name === 'browser_navigate' && /^file:/i.test(String(args.url || '')) && !pageChecked.delete(msg.id)) {
+        const goOn = (url) => {
+          if (closing) return;
+          if (url) pageOf.set(url, String(args.url)); else pageChecked.add(msg.id);
+          handleClientLine(url ? JSON.stringify({ ...msg, params: { ...msg.params, arguments: { ...args, url } } }) : line);
+        };
+        void ownPageAddress(String(args.url)).then(goOn, () => goOn(null));
+        return;
+      }
       const argumentFailure = browserEvaluateArgumentFailure(name, args) || browserFindArgumentFailure(name, args);
       if (argumentFailure) { writeClient({ jsonrpc: '2.0', id: msg.id, result: argumentFailure }); return; }
       let upload;
@@ -4231,7 +4351,7 @@ async function main() {
       if (name === 'browser_show_owner') { writeClient({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'The owner now has a card with an Open browser button for the page you acted on last. Tell them in chat what to do there, then wait for their reply.' }] } }); return; }
       if (name === 'browser_skill_list') { writeClient({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(listSkills()) }] } }); return; }
       if (name === 'browser_skill_save') {
-        try { const doc = saveSkill(args.name, recording.slice(), args.description); writeClient({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'Saved skill "' + doc.name + '" with ' + doc.steps.length + ' steps → ' + skillPath(doc.name) }] } }); }
+        try { const doc = saveSkill(args.name, recordedSteps(), args.description); writeClient({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'Saved skill "' + doc.name + '" with ' + doc.steps.length + ' steps → ' + skillPath(doc.name) }] } }); }
         catch (e) { writeClient({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'Save failed: ' + String(e) }], isError: true } }); }
         return;
       }
@@ -4258,6 +4378,16 @@ async function main() {
       void ensureBrowserForTool().then(() => {
         if (closing) return;
         if (name === 'browser_skill_replay') { void doReplay(args.name, msg.id); return; }
+        const scheme = resizeColorScheme(name, args);
+        if (scheme) {
+          const fail = (text) => writeClient({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text }], isError: true } });
+          if (!scheme.code) { fail('colorScheme is one of: ' + Object.keys(RESIZE_COLOR_SCHEMES).join(', ') + '. The window was not changed.'); return; }
+          void callChildWithin('browser_run_code_unsafe', { code: scheme.code }, 5000).then((reply) => {
+            if (!reply || reply.error || (reply.result && reply.result.isError)) { fail('The page did not take the color scheme, and the window was not changed.'); return; }
+            forwardRaw(JSON.stringify({ ...msg, params: { ...msg.params, arguments: scheme.args } }));
+          });
+          return;
+        }
         // 일반 액션: CDP의 실제 현재 페이지를 다시 읽은 뒤 승인 게이트 + 기록.
         const gateable = RECORDABLE.has(name) || name === 'browser_handle_dialog' || name === 'browser_evaluate' || name === 'browser_run_code' || name === 'browser_run_code_unsafe';
         if (gateable) {
