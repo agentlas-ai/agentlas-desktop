@@ -1111,7 +1111,7 @@ const PORTS: PortDefinition[] = [
           ...(live?.ok ? { tools: live.tools.map(({ name, description, schemaDigest, inputSchema }) => ({ name, description, schemaDigest, inputSchema,
             call: { operation: "tool.call", args: { toolId: name, providerRef: custom.id, schemaDigest, arguments: {} } } })) }
             : live ? { liveState: live.code } : {}),
-          next: custom.enabled ? (live?.ok ? "harness_call a tool's `call` with its arguments filled in" : `harness_call tool.describe {"toolId":"${custom.id}","live":true} lists its tools, each with its exact tool.call`) : "connector.connect" });
+          next: custom.enabled ? (live?.ok ? "harness_call a tool's `call` with its arguments filled in" : live ? live.next : `harness_call tool.describe {"toolId":"${custom.id}","live":true} lists its tools, each with its exact tool.call`) : "connector.connect" });
       }
       // A host-channel built-in exists for this call only through the calling run's sealed binding (no launch here).
       const installed = row.enabled ? await waitForAbort(ctx.signal, dispatch.findServer(row.providerRef)) : null;
@@ -1134,6 +1134,8 @@ const PORTS: PortDefinition[] = [
           : live ? { liveState: live.code } : {}),
         next: !row.enabled ? "connector.connect" : live?.ok ? "harness_call a tool's `call` with its arguments filled in"
           : bound?.ok && bound.prepared ? "it is in this run's tool list: call it by its MCP tool name"
+          // The live read just failed: its own reason says what to do. Naming the same read again sent a run in a circle (2026-12-26).
+          : live ? live.next
           : `harness_call tool.describe {"toolId":"${row.providerRef}","live":true} lists its tools, each with its exact tool.call` });
     },
   },
@@ -1801,6 +1803,12 @@ export async function searchHarness(query: string, kind?: HarnessItemKind, ctx?:
   // Only tools installed on this machine: a catalog entry that is not installed is offered through
   // agentlas_resolve_plugins as an install proposal, never as a search result the model could try to use.
   if (want("tool")) for (const row of await toolRows(ctx?.chatId)) if (row.installed) out.push({ id: row.id, kind: "tool", name: row.name, description: `${row.description}${row.enabled ? "" : " (off)"}` });
+  // The other way round too: a search narrowed to "operation" names the installed tools whose words answer it. A run that had to look at
+  // a page it made searched {kind:"operation", query:"screenshot"}, was shown no browser, and downloaded one (2026-12-26).
+  if (kind === "operation" && query.trim()) {
+    const { harnessRelevance } = await import("./search-rank");
+    for (const row of await toolRows(ctx?.chatId)) if (row.installed && row.enabled && harnessRelevance(query, [row.id, row.name], [row.description]) > 0) out.push({ id: row.id, kind: "tool", name: row.name, description: row.description });
+  }
   if (want("feature")) {
     const { FEATURE_MODULES } = await import("./feature-registry");
     for (const feature of FEATURE_MODULES) out.push({ id: `feature:${feature.featureId}`, kind: "feature", name: feature.featureId, description: `surfaces: ${feature.surfaces.join(", ") || "-"}` });

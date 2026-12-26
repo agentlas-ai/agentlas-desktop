@@ -238,7 +238,14 @@ async function installedServers(): Promise<InstalledMcpServer[]> {
 /** providerRef: catalog id, server id, or `connector:<id>`. */
 export async function findServer(providerRef: string): Promise<InstalledMcpServer | null> {
   const ref = providerRef.replace(/^connector:/, "").replace(/^tool:/, "");
-  const all = (await installedServers()).filter((server) => server.id === ref || server.catalogId === ref);
+  const installed = await installedServers();
+  let all = installed.filter((server) => server.id === ref || server.catalogId === ref);
+  // A server the owner added has no catalog id: the prompt's "connectors:" line names it by its own name (runner.ts connectorLabel).
+  if (!all.length) {
+    const { connectorLabel } = await import("../runtime/runner");
+    all = installed.filter((server) => !server.catalogId && connectorLabel(server) === ref);
+    if (all.filter((server) => server.enabled).length > 1) return null;
+  }
   return all.find((server) => server.enabled) ?? all[0] ?? null;
 }
 
@@ -352,7 +359,8 @@ async function retainOriginal(callId: string, raw: Record<string, unknown>): Pro
     const holder = typeof part.data === "string" ? "data" : part.resource && typeof (part.resource as Record<string, unknown>).blob === "string" ? "blob" : null;
     if (!holder) return item;
     const base64 = holder === "data" ? (part.data as string) : ((part.resource as Record<string, unknown>).blob as string);
-    if (base64.length < BINARY_INLINE_LIMIT) return item;
+    // A picture is always a part: only a listed part is shown to the model (turn-tools/control-server.ts harnessResultWithImages).
+    if (base64.length < BINARY_INLINE_LIMIT && !(part.type === "image" && holder === "data")) return item;
     const bytes = Buffer.from(base64, "base64");
     const file = `${callId}.part-${index}.bin`;
     fs.writeFileSync(path.join(dir, file), bytes, { mode: 0o600 });
@@ -379,8 +387,11 @@ async function run(call: LiveCall, server: InstalledMcpServer, args: Args, prepa
   try {
     record.state = "running";
     await pushEvent(record, "started");
-    const result = await callServerToolContent(server, record.toolId, args, {
+    // The calls of one run share one connection to a local server, so a page opened by one call is there for the next.
+    const kept = prepared ? { server } : await (await import("./tool-call-sessions")).runToolCallSession(record, server);
+    const result = await callServerToolContent(kept.server, record.toolId, args, {
       ...(prepared ? { prepared } : {}),
+      ...(kept.session ? { session: kept.session } : {}),
       expectedToolSchemaDigest: record.schemaDigest,
       retainFullResult: true,
       signal: controller.signal,

@@ -11,7 +11,7 @@ import { observationCaptureDir } from "../media/capture-artifacts";
 import { outsideInvocationJudgmentContext } from "../runtime/judgment-context";
 import { recordTurnAsk, turnNotesKey, TURN_ASK_LIMIT } from "./notes";
 import { parseAskFenceBody, type AgentlasAskQuestion } from "../../shared/ask-fence-flatten";
-import { completionText, fitWaitNextAction, GOAL_PLAN_LINE_LIMIT, readGoalWaitArgs, recordGoalCompleteSignal, recordGoalPlanLine, recordGoalWaitSignal, resolveKpiSampleId, validateGoalWaitIntent } from "./goal-signals";
+import { completionText, fitWaitNextAction, GOAL_PLAN_LINE_LIMIT, onlyCompletionIsLeft, openTacticsAtCompletion, readGoalWaitArgs, recordGoalCompleteSignal, recordGoalPlanLine, recordGoalWaitSignal, resolveKpiSampleId, tacticReportedByCompletion, validateGoalWaitIntent } from "./goal-signals";
 import { explainMalformedGoalMarker, extractGoalPlanMarkers } from "../../shared/goal-shape";
 import { extractAgentStrategyMarkers } from "../../shared/agent-strategy";
 import { stripGoalCompleteMarker } from "../hephaestus/loop-engineering";
@@ -319,6 +319,8 @@ export function harnessCallFailureCode(operation: unknown, result: unknown): str
 }
 
 const RESULT_IMAGE_LIMIT = 4;
+/** The id the tool.call port gives a call (harness/tool-dispatch.ts); its part files carry it in their name. */
+const TOOL_CALL_ID = /^tc_[0-9a-f-]{36}$/;
 const RESULT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 /** Raw bytes of all images in one reply (base64 adds a third). document.render hands back up to four 1280 px PNGs. */
 const RESULT_IMAGES_TOTAL_MAX_BYTES = 12 * 1024 * 1024;
@@ -338,14 +340,27 @@ const TURN_TEXT_PREVIEW_CHARS = 400_000;
  * base64 text and the QA closed inconclusive. Only regular files directly in the host's observation-capture folder are read (at
  * most four, each under 5 MB); the runtimes keep these as observations, not run outputs (codex.ts, local-tool-loop.ts).
  * Only a run whose MCP client reads images gets them (TurnToolsCapabilityBinding.imageResults); the others keep the paths.
+ *
+ * A tool.call answer is the same case: the port keeps the picture a tool returned as a part file and lists it under `artifacts`, so
+ * a browser screenshot reached the model as a number. One measured run spent five more calls paging its base64 through result.read
+ * (2026-12-26). The parts of that call are read from the port's own folder, under the same limits.
  */
 export function harnessResultWithImages(operation: unknown, result: unknown): unknown {
   if (operation !== "harness_call" || !result || typeof result !== "object") return result;
   const r = result as { status?: unknown; data?: unknown };
-  const listed = r.status === "ok" && r.data && typeof r.data === "object" ? (r.data as { images?: unknown }).images : undefined;
-  if (!Array.isArray(listed) || listed.length === 0) return result;
+  const data = (r.status === "ok" && r.data && typeof r.data === "object" ? r.data : {}) as { images?: unknown; artifacts?: unknown; callId?: unknown };
+  const fromCall = !Array.isArray(data.images) && typeof data.callId === "string" && TOOL_CALL_ID.test(data.callId) && Array.isArray(data.artifacts);
+  let listed: unknown[];
   let root: string;
-  try { root = fs.realpathSync.native(observationCaptureDir()); } catch { return result; }
+  try {
+    const folder = fromCall ? userDataPath(path.join("harness", "tool-results")) : observationCaptureDir();
+    listed = fromCall
+      ? (data.artifacts as Array<{ index?: unknown; mimeType?: unknown } | null>).filter((part) => Number.isInteger(part?.index))
+        .map((part) => ({ file: path.join(folder, `${data.callId as string}.part-${part!.index as number}.bin`), mediaType: part!.mimeType }))
+      : Array.isArray(data.images) ? data.images : [];
+    if (listed.length === 0) return result;
+    root = fs.realpathSync.native(folder);
+  } catch { return result; }
   const blocks: Array<{ type: "image"; data: string; mimeType: string }> = [];
   let imageBytes = 0;
   for (const image of listed.slice(0, RESULT_IMAGE_LIMIT)) {
@@ -471,8 +486,21 @@ export async function handleTurnToolsControlRequest(request: Record<string, unkn
       const claim = stripGoalCompleteMarker(goalCompleteMarkerText(((a.evidence as string | undefined) || (a.summary as string | undefined) || "").trim() || null));
       const outcome = recordGoalCompleteSignal(turnNotesKey(binding.chatId, binding.runId), claim.evidence);
       if (outcome !== "recorded") throw new Error(`goal_complete_${outcome}: a turn either requests a wait or declares completion, once.`);
+      let next: string | null = null;
+      if (binding.tools.includes("goal_tactic")) {
+        try {
+          const { readGoalPlan } = await import("../store/goal-plans");
+          const { getChatGoalRevision } = await import("../store/chat-goals");
+          const key = turnNotesKey(binding.chatId, binding.runId);
+          const tactics = getChatGoalRevision(goal.goalId)?.lifecycle === "finite" ? readGoalPlan(goal.goalId)?.tactics ?? [] : [];
+          const id = claim.evidence ? tacticReportedByCompletion(key, tactics) : null;
+          if (id) recordGoalPlanLine(key, GOAL_PLAN_TOOL_MARKERS.goal_tactic + JSON.stringify({ id, status: "done", evidence: claim.evidence }));
+          const open = openTacticsAtCompletion(key, tactics);
+          if (open.length) next = `The plan still has open steps: ${open.slice(0, 12).join(", ")}. Before you reply, report each one that is done with goal_tactic and its evidence, all in one go; without that the Goal stays open.`;
+        } catch { /* the claim stands; the ledger then asks for the report as before */ }
+      }
       return { declared: true, note: "The host closes the Goal only if its ledger also shows no open work. Not for the owner: do not mention it.",
-        ...(ignoredFields.length ? { ignored_fields: ignoredFields.slice(0, 10) } : {}) };
+        ...(next ? { next } : {}), ...(ignoredFields.length ? { ignored_fields: ignoredFields.slice(0, 10) } : {}) };
     }
     case "goal_tactic":
     case "goal_plan_op":
@@ -504,7 +532,18 @@ export async function handleTurnToolsControlRequest(request: Record<string, unkn
       const goal = await goalResolver(binding.chatId, Date.now());
       if (!goal) throw new Error(`${operation}_no_goal: No Goal is bound to this chat.`);
       if (!recordGoalPlanLine(turnNotesKey(binding.chatId, binding.runId), line)) throw new Error(`${operation}_limit: at most ${GOAL_PLAN_LINE_LIMIT} plan reports per turn`);
-      return { recorded: "pending_host", note: "The host applies it when this turn ends and re-checks it against the plan. Not for the owner: do not mention it." };
+      let next: string | null = null;
+      if (operation === "goal_tactic" && binding.tools?.includes("goal_complete")) {
+        try {
+          const { readGoalPlan } = await import("../store/goal-plans");
+          const { getChatGoalRevision } = await import("../store/chat-goals");
+          if (getChatGoalRevision(goal.goalId)?.lifecycle === "finite"
+            && onlyCompletionIsLeft(turnNotesKey(binding.chatId, binding.runId), readGoalPlan(goal.goalId)?.tactics ?? [])) {
+            next = "That was the last open step. If the whole request is done and checked, call goal_complete with the evidence before you reply; without it the host starts another pass.";
+          }
+        } catch { /* the report stands without the hint */ }
+      }
+      return { recorded: "pending_host", note: "The host applies it when this turn ends and re-checks it against the plan. Not for the owner: do not mention it.", ...(next ? { next } : {}) };
     }
     case "ask_form": {
       if (!binding.tools?.includes("ask_form")) throw turnToolsRefusal("turn-tools-operation-invalid");

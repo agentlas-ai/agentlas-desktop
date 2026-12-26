@@ -115,7 +115,7 @@ import {
 } from "./goal-ledger";
 import { getAgentById, listInstalledAgents } from "./registry";
 import { isAgentArchived, restoreAgentForUse } from "../archive/auto-archive";
-import { createGoalPlanHandover, planCanReachRunningTurn, type GoalPlanHandover } from "../long-run/goal-plan-handover";
+import { createGoalPlanHandover, firstTurnNeedNotWaitForPlan, runningTurnCanBeTold, type GoalPlanHandover } from "../long-run/goal-plan-handover";
 import { askProofKindsAhead } from "../long-run/proof-kinds-ahead";
 import { applyGoalPlanMarkers, beginGoalShapeBesideTurn, bindGoalPlanDispatch, buildGoalPlanTurnContext, ensureGoalShapeBeforeTurn, goalPlanContinuationNote, goalPlanStandingPart, predictedGoalPlanPrompt, goalPlanFinished, recordGoalPlanPassStop } from "../long-run/goal-shaping";
 import { goalContinuationPredictionText } from "../long-run/turn-prediction";
@@ -6610,13 +6610,13 @@ async function runMcpInvocationInContext(
            * 없으면 이 턴을 시작하기 전에 정한다. 실패는 단일 전술 폴백 — 목표를 막지 않는다. 턴마다 바뀌는 절이라
            * 세션 재사용 문맥(stable)에는 넣지 않는다.
            */
-          // A turn a person started on a runtime that can be told something while it runs (goal-plan-handover.ts) does not wait for a new Goal's plan (8-28 s).
+          // A turn a person started on one of the runtimes named in goal-plan-handover.ts does not wait for a new Goal's plan (8-28 s).
           const shapeBeside = goalToolsReplaceText && onNativeTurnController && req.runId && activeGoalRevision !== null && !planReadOnly && !isUnattendedExecution(executionContext)
-            && await planCanReachRunningTurn(active.kind, active.source ?? undefined)
-            ? beginGoalShapeBesideTurn({ goalId: activeGoalId, objective: activeGoal.objective, signal, runtimeSelection: confirmedRuntime, locale }) : null;
+            && await firstTurnNeedNotWaitForPlan(active.kind, active.source ?? undefined)
+            ? beginGoalShapeBesideTurn({ goalId: activeGoalId, objective: activeGoal.objective, signal, runtimeSelection: confirmedRuntime, locale, canBeTold: runningTurnCanBeTold(active.kind) }) : null;
           if (shapeBeside) {
             goalPlanHandover = createGoalPlanHandover({ goalId: activeGoalId, revision: activeGoalRevision!, objective: activeGoal.objective, runId: req.runId!, chatId: chat.id, locale, signal,
-              reported: () => hasGoalReport(turnNotesKey(req.chatId ?? chat.id, req.runId!)),
+              reported: () => hasGoalReport(turnNotesKey(req.chatId ?? chat.id, req.runId!)), canBeTold: runningTurnCanBeTold(active.kind),
               onPlan: (plan) => { void askProofKindsAhead({ goalId: activeGoalId!, invocationRunId: req.runId!, runtimeKind: active.kind, chatId: chat.id, signal: login?.stopSignal ?? signal }); sink({ kind: "tool-use", status: locale === "ko" ? `계획을 세웠습니다: ${plan.tactics.length}단계` : `The plan is ready: ${plan.tactics.length} steps` }); } });
             void shapeBeside.drawn.then((ready) => { if (ready) goalPlanHandover?.planReady(); });
           }

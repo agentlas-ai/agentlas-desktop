@@ -168,7 +168,7 @@ export function scrubProductRunEnv(env: Record<string, string | undefined>, plat
   for (const name of PRODUCT_HOME_VARIABLES) if (isAgentlasProductHome(env[name])) drop(name);
   for (const name of Object.keys(env)) if (RUN_ONLY.test(name)) drop(name);
   // What a run's shell got for its sandbox, known by its value: a person's own setting of the same name stays.
-  const temps = ["TMPDIR", "TMP", "TEMP"].filter((name) => isRunTemp(env[name]));
+  const temps = ["TMPDIR", "TMP", "TEMP", "TMPPREFIX"].filter((name) => isRunTemp(env[name]));
   if (temps.length > 0) {
     // Inside the write sandbox the run's folder is the only temp folder that works, so it stays there.
     const temp = accountTemp(env, platform);

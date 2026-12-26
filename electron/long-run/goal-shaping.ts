@@ -353,19 +353,21 @@ interface DrawnGoalShape { revision: number; provisionalSeq: number; plan: GoalS
 const drawnShapes = new Map<string, DrawnGoalShape>();
 const MAX_DRAWN = 32;
 
-function provisionalGoalShape(objective: string): GoalShapePlan {
+/** `canBeTold` false (Antigravity): this turn never gets the drawn plan, so none is promised. A turn that was promised one ended without a report (2026-12-26). */
+function provisionalGoalShape(objective: string, canBeTold = true): GoalShapePlan {
   const whole = fallbackGoalShape(objective);
-  return { ...whole, rationale: "The host is drawing up the plan beside this turn and sends it when it is ready. Start on the goal now.",
+  return { ...whole, rationale: canBeTold ? "The host is drawing up the plan beside this turn and sends it when it is ready. Start on the goal now."
+    : "The whole goal is one task. Start on it now.",
     tactics: [{ ...whole.tactics[0]!, id: PROVISIONAL_TASK_ID, description: "The whole goal" }] };
 }
 
 /** Null when the Goal has a plan already (or no run): then ensureGoalShapeBeforeTurn decides, as before. `drawn` says whether there is one to hand over. */
-export function beginGoalShapeBesideTurn(input: Omit<EnsureGoalShapeInput, "onJudging" | "ownerRequested">): { plan: LiveGoalPlan; drawn: Promise<boolean> } | null {
+export function beginGoalShapeBesideTurn(input: Omit<EnsureGoalShapeInput, "onJudging" | "ownerRequested"> & { canBeTold?: boolean }): { plan: LiveGoalPlan; drawn: Promise<boolean> } | null {
   if (!getLongRunByGoalId(input.goalId) || shapeLocks.has(input.goalId)) return null;
   const { revision, ownerText } = goalOwnerText(input.goalId, input.objective);
   if (readGoalPlan(input.goalId, revision)) return null;
   const createdAt = new Date(input.nowMs ?? Date.now()).toISOString(), trigger = revision > 1 ? "goal_revised" : "goal_created";
-  const plan = saveGoalPlan({ goalId: input.goalId, revision, fallback: true, createdAt, plan: provisionalGoalShape(input.objective),
+  const plan = saveGoalPlan({ goalId: input.goalId, revision, fallback: true, createdAt, plan: provisionalGoalShape(input.objective, input.canBeTold !== false),
     receipt: { schemaVersion: "agentlas.goal-shape-decision.v1", trigger, ok: null, reason: "drawn_beside_turn" } });
   const drawn = withGoalShapeLock(input.goalId, input.signal, async () => {
     const judgment = await judgeGoalShape({ objective: input.objective, ownerText, createdAt, signal: input.signal, callModel: input.callModel,
@@ -662,7 +664,7 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
   const reportInstructions: string[] = [];
   // The typed tools carry the shapes in their schemas; only what a schema cannot say stays.
   if (input.typedTools) {
-    reportInstructions.push("tactic done/blocked: goal_tactic (evidence proves done_when); plan change: goal_plan_op; pending_host is queued, verify turn-end application");
+    reportInstructions.push("tactic done/blocked: goal_tactic (evidence proves done_when); the whole goal done and only one tactic open: goal_complete alone reports both; plan change: goal_plan_op; pending_host is queued, verify turn-end application");
   } else {
     // Exact tool schemas also teach the fallback markers when direct typed delivery is unavailable.
     reportInstructions.push("text fallback: each report line starts with its marker, then JSON (never bare JSON): <<agentlas-tactic>> {\"id\":\"<exact observed tactic id>\",\"status\":\"done\",\"evidence\":\"<proof of done_when>\"}; plan change: <<agentlas-plan-op>> <JSON op>; delivered goal_tactic/goal_plan_op schemas govern; host revalidates before apply");
@@ -697,7 +699,7 @@ export function buildGoalPlanTurnContext(plan: LiveGoalPlan, input: {
   // of the parts inside it therefore does not decide when it is resent; a change in any part resends the whole block.
   return purposePrompt([
     { id: "purpose.goal.plan.heading", revision: 1, stability: "fixed-policy", changeTriggers: ["release"], text: "## Goal plan (agentlas.goal-shape.v1)" },
-    { id: "purpose.goal.plan.report-contract", revision: 4, stability: "configuration", changeTriggers: ["release", "tool-grant", "runtime"], text: reportInstructions.join("\n") },
+    { id: "purpose.goal.plan.report-contract", revision: 5, stability: "configuration", changeTriggers: ["release", "tool-grant", "runtime"], text: reportInstructions.join("\n") },
     { id: "purpose.goal.plan.locale", revision: 1, stability: "configuration", changeTriggers: ["locale"], text: `locale: plan-op text = ${strategyLocale === "ko" ? "Korean" : "English"}` },
     { id: "purpose.goal.plan.snapshot", revision: 3, stability: "task-context", changeTriggers: ["plan-revision", "goal-revision", "checkpoint"], text: snapshot.join("\n") },
     { id: "purpose.goal.plan.live", revision: 1, stability: "turn-context", changeTriggers: ["checkpoint", "retrieval", "tool-grant"], text: lines.join("\n") },

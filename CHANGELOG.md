@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.54 — 2026-12-26
+
+- Goals on Antigravity and other runtimes that cannot be told something while they run: the first turn of a new goal starts at once. The plan is made beside it and is used from the next turn when the goal needs one.
+- Goals: finishing a goal takes fewer steps. When one step is left, reporting the goal complete also reports that step, and the answer names any step that is still open.
+- Goals: the decision whether a message is a goal is also read when the model answers with the option's full name.
+- Codex: a work run can write a multi-line file from its shell, and a failed tool lookup no longer names itself as the next step.
+- Tools: the calls of one run share one connection to a local server, a picture that a tool returns reaches the model as a picture, and a connector you added is found by the name shown for it.
+
+This release binds Agentlas OS v1.2.102 at 8384888ee2b5927e54171bdacae787f2c123f74d. The public runtime asset `agentlas-os-runtime-v1.2.102.tar.gz` is pinned at SHA-256 `39b5d31576cf4925df729fbe97b834ab4f5c985e1f2b28160e61299663d4bc99`. Source readiness does not prove a public installer or installed update. Verify the Releases page and the installed app version separately.
+
 ## 2.0.53 — 2026-12-25
 
 - Goals on Codex: the first turn of a new goal starts at once and gets its plan while it works. Before, it waited 12 seconds or more for the plan. A Codex that cannot be told something while it runs still gets the plan first.

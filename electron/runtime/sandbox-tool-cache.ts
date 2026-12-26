@@ -165,8 +165,14 @@ export function ensureSandboxRunTmpDir(scope: string, home: string = os.homedir(
   }
 }
 
-/** `-c` pairs that point a codex shell's temp variables at the folder (shell commands only, never its MCP servers). */
-export function sandboxTmpEnvConfigArgs(dir: string): string[] {
-  const value = JSON.stringify(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
-  return ["TMPDIR", "TMP", "TEMP"].flatMap((name) => ["-c", `shell_environment_policy.set.${name}=${value}`]);
+/**
+ * `-c` pairs that point a codex shell's temp variables at the folder (shell commands only, never its MCP servers).
+ * zsh does not read TMPDIR for a here-document: it writes one under $TMPPREFIX, which is /tmp/zsh unless set. macOS runs a
+ * codex shell as zsh, so every `cat > file <<X` there was refused and left a 0-byte file (measured 2026-12-26).
+ */
+export function sandboxTmpEnvConfigArgs(dir: string, platform: NodeJS.Platform = process.platform): string[] {
+  const root = dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`;
+  const vars: Array<[string, string]> = [["TMPDIR", root], ["TMP", root], ["TEMP", root]];
+  if (platform !== "win32") vars.push(["TMPPREFIX", `${root}zsh`]);
+  return vars.flatMap(([name, value]) => ["-c", `shell_environment_policy.set.${name}=${JSON.stringify(value)}`]);
 }

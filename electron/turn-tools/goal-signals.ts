@@ -1,5 +1,6 @@
 import { parseGoalWaitIntent, type GoalWaitIntent } from "../long-run/wait-emitter";
 import { GOAL_COMPLETE_MARKER } from "../hephaestus/loop-engineering";
+import { extractGoalPlanMarkers } from "../../shared/goal-shape";
 
 /*
  * What a model said through the agentlas-turn goal tools during one pass. Instead of teaching the host a second
@@ -69,6 +70,42 @@ export function recordGoalPlanLine(key: string, line: string): boolean {
 export function hasGoalReport(key: string): boolean {
   const signals = pending.get(key)?.signals;
   return Boolean(signals?.complete || signals?.planLines?.length);
+}
+
+/**
+ * After a tactic report: true when the plan has no open tactic beyond the ones this pass reported done, and the pass has neither
+ * declared completion nor asked to wait. A run that reported its last tactic and answered without goal_complete was sent back for one
+ * or two more full passes (25-60 s, 2 of 10 measured runs, 2026-12-26), so the report's own answer names the step that is left.
+ */
+export function onlyCompletionIsLeft(key: string, tactics: ReadonlyArray<{ id: string; status: string }>): boolean {
+  const signals = pending.get(key)?.signals;
+  if (!signals?.planLines || signals.complete || signals.wait || !tactics.length) return false;
+  // A plan change of this pass is applied only when the turn ends: what it leaves open is not known here.
+  const read = extractGoalPlanMarkers(signals.planLines.join("\n"));
+  if (read.ops.length || read.tactics.some((report) => report.status !== "done")) return false;
+  const done = new Set(read.tactics.map((report) => report.id));
+  return done.size > 0 && tactics.every((tactic) => tactic.status === "done" || tactic.status === "retired" || done.has(tactic.id));
+}
+
+/**
+ * The one tactic a completion claim also reports: the only open one of the plan, active, one-off, and nothing was reported this pass.
+ * "This step is done" and "the goal is done" are then the same claim on the same evidence, and saying it twice cost two more model
+ * calls, four where the runtime reads a tool's schema first (18-20 s at the end of every Antigravity run, 2026-12-26).
+ */
+export function tacticReportedByCompletion(key: string, tactics: ReadonlyArray<{ id: string; status: string; kind: string }>): string | null {
+  const signals = pending.get(key)?.signals;
+  if (signals?.planLines?.length || signals?.wait) return null;
+  const open = tactics.filter((tactic) => tactic.status !== "done" && tactic.status !== "retired");
+  return open.length === 1 && open[0]!.status === "active" && open[0]!.kind === "one_off" ? open[0]!.id : null;
+}
+
+/**
+ * The steps a completion claim leaves open: active in the plan and not reported this pass. The claim was answered "declared" while four
+ * steps of a plan that arrived mid-turn stood open, so a Goal whose work was done and checked stayed open (2 of 2 runs, 2026-12-26).
+ */
+export function openTacticsAtCompletion(key: string, tactics: ReadonlyArray<{ id: string; status: string }>): string[] {
+  const reported = new Set(extractGoalPlanMarkers((pending.get(key)?.signals.planLines ?? []).join("\n")).tactics.map((report) => report.id));
+  return tactics.filter((tactic) => tactic.status === "active" && !reported.has(tactic.id)).map((tactic) => tactic.id);
 }
 
 /** Removes and returns the pass's signals (null when none). */
